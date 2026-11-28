@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { CredentialScope } from './types'
-import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsOverview, TimeSeriesPoint, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SubsystemStats, DoctorReport, DoctorCategory, ProviderBundle, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker } from './types'
+import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsOverview, TimeSeriesPoint, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SubsystemStats, ProviderBundle, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker } from './types'
 
 const apiCall = _apiCall
 
@@ -566,15 +566,6 @@ export const api = {
 
     purgeProvider: (providerId: string): Promise<void> =>
       fetch(`/api/llm-router/dashboard/providers/${encodeURIComponent(providerId)}/purge`, { method: 'DELETE' }).then(assertOkVoid),
-  },
-
-  // Database Doctor
-  doctor: {
-    inspect: (): Promise<DoctorReport> =>
-      fetch('/api/llm-router/dashboard/doctor/inspect').then(assertOk),
-
-    fix: (categories: DoctorCategory[]): Promise<{ fixed: number }> =>
-      postJson('/api/llm-router/dashboard/doctor/fix', { categories }),
   },
 }
 

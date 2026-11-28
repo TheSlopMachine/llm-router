@@ -34,12 +34,15 @@ func (TokenAllowedProvider) TableName() string {
 }
 
 // TokenAllowedModel pins one provider/model on a token allow-list.
-// The model identifier is a soft reference: provider/model strings outlive
-// catalog rows, so no foreign key guards them.
+// ProviderID is the provider part of ModelID and cascades on provider
+// delete. The model part stays a soft reference: model names outlive
+// catalog rows.
 type TokenAllowedModel struct {
-	TokenID string      `gorm:"primaryKey"`
-	Token   RouterToken `gorm:"foreignKey:TokenID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
-	ModelID string      `gorm:"primaryKey"`
+	TokenID    string           `gorm:"primaryKey"`
+	Token      RouterToken      `gorm:"foreignKey:TokenID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
+	ModelID    string           `gorm:"primaryKey"`
+	ProviderID string           `gorm:"not null;index"`
+	Provider   ProviderInstance `gorm:"foreignKey:ProviderID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
 }
 
 // TableName pins the token allowed models table name.

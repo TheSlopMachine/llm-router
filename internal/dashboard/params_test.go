@@ -78,19 +78,18 @@ func buildWiredParams(test *testing.T) Params {
 		EventsSvc:       eventsService,
 		Logger:          logger,
 		RequestShutdown: func() {},
-		SQLiteDatabase:  sqliteDatabase,
 	}
 }
 
 // TestNewWiresGormServices proves the full server-equivalent stack builds:
-// every GORM service plus the data and doctor services.
+// every GORM service plus the data service.
 func TestNewWiresGormServices(test *testing.T) {
 	handler, err := New(buildWiredParams(test))
 	if err != nil {
 		test.Fatalf("New with wired params: %v", err)
 	}
-	if handler.dataGormService == nil || handler.doctorGormService == nil {
-		test.Fatal("GORM data and doctor services must be wired")
+	if handler.dataGormService == nil {
+		test.Fatal("GORM data service must be wired")
 	}
 	if handler.gormAdminService == nil || handler.gormProviderService == nil ||
 		handler.gormCredentialService == nil || handler.gormTokenService == nil ||
@@ -103,7 +102,6 @@ func TestNewWiresGormServices(test *testing.T) {
 // input is a construction error, never a later nil dereference.
 func TestNewRejectsMissingWiring(test *testing.T) {
 	cases := map[string]func(parameters *Params){
-		"nil database":   func(parameters *Params) { parameters.SQLiteDatabase = nil },
 		"nil admin":      func(parameters *Params) { parameters.AdminSvc = nil },
 		"nil provider":   func(parameters *Params) { parameters.ProviderSvc = nil },
 		"nil credential": func(parameters *Params) { parameters.CredSvc = nil },

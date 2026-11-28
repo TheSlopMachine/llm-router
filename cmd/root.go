@@ -71,7 +71,6 @@ func init() {
 		newConfigCommand(),
 		newPasswordCommand(),
 		newStatusCommand(),
-		newDoctorCommand(),
 		newUpdateCommand(),
 		newVersionCommand(),
 	)

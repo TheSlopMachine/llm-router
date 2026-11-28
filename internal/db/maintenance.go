@@ -85,18 +85,6 @@ func AssertOpenState(ctx context.Context, database *gorm.DB) error {
 	return nil
 }
 
-// CheckIntegrity runs the doctor integrity check.
-func CheckIntegrity(ctx context.Context, database *gorm.DB) error {
-	var message string
-	if err := database.WithContext(ctx).Raw("PRAGMA integrity_check").Scan(&message).Error; err != nil {
-		return fmt.Errorf("run integrity_check: %w", err)
-	}
-	if message != "ok" {
-		return fmt.Errorf("integrity_check reports %q", message)
-	}
-	return nil
-}
-
 // PruneEvents deletes event rows older than retentionDays and reclaims
 // freed pages. RetentionDays must be at least 1; callers validate before
 // calling. The cutoff travels as a validated integer literal: SQLite date

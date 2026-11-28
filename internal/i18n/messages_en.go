@@ -114,8 +114,8 @@ persists only events at or above its LOG_LEVEL, so "--severity debug" shows
 nothing below that level.
 
 --subsystem narrows to one part of the server, for example providers,
-virtual_models, plugins, plugin_repos, plugin_storage, tokens, credentials,
-proxy or doctor. --filter and --exclude match any other event key exactly:
+virtual_models, plugins, plugin_repos, tokens, credentials, proxy or
+docker. --filter and --exclude match any other event key exactly:
 "--filter code=rate_limit" matches the value, "--filter token_id" matches
 events that carry the key. Both repeat. Keys are listed in docs/EVENT-KEYS.md.
 
@@ -210,23 +210,6 @@ password changed in the dashboard survives restarts. A password in
 	"cli.severity":            "invalid severity %q: want debug, info, warn, error or fatal",
 	"cli.time":                "invalid time %q: want RFC 3339 (2026-10-21T09:00:00Z) or an age like 30m, 6h, 2d",
 	"cli.filter":              "invalid filter %q: want key or key=value",
-
-	"doctor.short": "Check the database and fix what can be fixed",
-	"doctor.long": `Check the database for broken references and inconsistent records, the
-same checks as the dashboard doctor.
-
-The command needs the server stopped: it takes the database lock for the
-whole run. Exit code 1 means issues remain.`,
-	"doctor.flag.fix":     "apply every available fix",
-	"doctor.stopFirst":    "stop it first: llm-router daemon stop",
-	"doctor.openDatabase": "open sqlite database",
-	"doctor.build":        "build doctor",
-	"doctor.inspect":      "inspect",
-	"doctor.none":         "no issues found",
-	"doctor.fixed":        "fixed %d",
-	"doctor.inspectAfter": "inspect after fix",
-	"doctor.remain":       "%d issues remain:",
-	"doctor.fix":          "fix",
 
 	"update.short": "Update to the latest release",
 	"update.long": `Update the binary to the latest release of %s.

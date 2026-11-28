@@ -1475,7 +1475,6 @@ func (r TokenRules) Allows(model ModelId) bool {
 // DisabledBy comparisons across credential, provider, and healthcheck.
 const (
 	DisabledByAdmin       = "admin"
-	DisabledBySystem      = "system"
 	DisabledByPlugin      = "plugin"
 	DisabledByHealthcheck = "healthcheck"
 )
@@ -1495,10 +1494,9 @@ type ProviderInstance struct {
 	// Settings and discovery keep working.
 	Disabled bool `json:"disabled,omitempty"`
 	// DisabledBy names who disabled the provider: DisabledByAdmin
-	// (dashboard PUT) or DisabledBySystem (doctor fix for backend-less
-	// types). Empty when enabled.
+	// (dashboard PUT). Empty when enabled.
 	DisabledBy string `json:"disabled_by,omitempty"`
-	// DisabledReason carries the human reason (system cause or admin note).
+	// DisabledReason carries the admin note.
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// DisabledAt marks when the provider was disabled. Nil when enabled.
 	DisabledAt *time.Time `json:"disabled_at,omitempty"`

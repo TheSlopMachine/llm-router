@@ -115,6 +115,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 	providerService := provider.NewGorm(sqliteDatabase)
 	providerService.SetLogger(logger)
 	providerService.SetLuaService(luaService)
+	luaService.SetOnTypesRemoved(providerService.DeleteByTypes)
 	genericAdapter := &generic.Adapter{}
 	genericAdapter.SetLogger(logger)
 	providerService.RegisterGoAdapter(genericAdapter)
@@ -218,12 +219,12 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 	modelInfoService.SetLogger(logger)
 	virtualService.SetLogger(logger)
 
+	startupCleanup(logger, credentialService, providerService)
+
 	// Model caches persist in SQLite; warm the missing ones in the background
 	// so first clicks never wait on upstream discovery.
 	logger.Debug("Model cache warmup starts")
 	go modelInfoService.WarmMissing(context.Background())
-
-	startupCleanup(logger, credentialService, providerService)
 
 	wireInvalidation(logger, providerService, modelInfoService, luaService)
 
@@ -247,7 +248,6 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		DockerSvc:       dockerService,
 		Logger:          logger,
 		RequestShutdown: requestShutdown,
-		SQLiteDatabase:  sqliteDatabase,
 		Version:         applicationConfig.Version,
 	})
 	if err != nil {

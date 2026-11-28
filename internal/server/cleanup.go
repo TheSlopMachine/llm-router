@@ -10,11 +10,16 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
-// startupCleanup removes credential rows that can never route. Fresh
-// databases hold none; the pass stays warn-only so cleanup never fails
-// startup.
+// startupCleanup removes provider and credential rows that can never
+// route. Fresh databases hold none; the pass logs failures and never fails
+// startup. It runs after every Go adapter is registered.
 func startupCleanup(logger *slog.Logger, credentialService *credential.GormService, providerService *provider.GormService) {
 	ctx := context.Background()
+	if deleted, err := providerService.DeleteWithoutBackend(ctx); err != nil {
+		logger.Error("Provider cleanup fails", "count", len(deleted), "error", err)
+	} else if len(deleted) > 0 {
+		logger.Info("Providers without backend deleted", "count", len(deleted))
+	}
 	// Virtual models resolve from the model name and need no credentials;
 	// rows left over from the credential-bound era are dead weight.
 	for _, key := range []string{"agents", provider.TypeVirtual} {
@@ -44,12 +49,6 @@ func wireInvalidation(logger *slog.Logger, providerService *provider.GormService
 			logger.Warn("Default provider sync fails", "plugin_id", typeKey, "error", err)
 		} else {
 			logger.Debug("Default provider sync completes", "plugin_id", typeKey)
-		}
-		// A type served again lifts the doctor disable of its providers.
-		if _, err := luaService.Lookup(typeKey); err == nil {
-			if _, err := providerService.LiftSystemDisable(ctx, typeKey); err != nil {
-				logger.Warn("Provider system disable lift fails", "plugin_id", typeKey, "error", err)
-			}
 		}
 		providers, err := providerService.GetByType(ctx, typeKey)
 		if err != nil {

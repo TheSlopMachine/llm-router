@@ -103,6 +103,14 @@ func TestProviderDeleteCascades(t *testing.T) {
 	if err := members.Upsert(ctx, record.VirtualModelMember{VirtualModelID: "manual", Position: 0, ProviderID: "provider", ModelName: "model"}); err != nil {
 		t.Fatalf("seed member: %v", err)
 	}
+	tokens := repository.NewGormRepository[record.RouterToken](database.Handle, "id")
+	if err := tokens.Upsert(ctx, record.RouterToken{ID: "token", Name: "token", TokenHash: "hash", CreatedAt: now}); err != nil {
+		t.Fatalf("seed token: %v", err)
+	}
+	allowedModels := repository.NewGormRepository[record.TokenAllowedModel](database.Handle, "token_id", "model_id")
+	if err := allowedModels.Upsert(ctx, record.TokenAllowedModel{TokenID: "token", ModelID: "provider/model", ProviderID: "provider"}); err != nil {
+		t.Fatalf("seed allowed model: %v", err)
+	}
 
 	providers := repository.NewGormRepository[record.ProviderInstance](database.Handle, "id")
 	if _, err := providers.Delete(ctx, clause.Eq{Column: "id", Value: "provider"}); err != nil {
@@ -142,6 +150,9 @@ func TestProviderDeleteCascades(t *testing.T) {
 	if got := countRows[record.VirtualModelMember](t, ctx, database.Handle, "virtual_model_id", "position"); got != 0 {
 		t.Errorf("members hold %d rows, want 0 cascade", got)
 	}
+	if got := countRows[record.TokenAllowedModel](t, ctx, database.Handle, "token_id", "model_id"); got != 0 {
+		t.Errorf("allowed models hold %d rows, want 0 cascade", got)
+	}
 }
 
 func TestTokenDeleteCascadesRules(t *testing.T) {
@@ -160,7 +171,7 @@ func TestTokenDeleteCascadesRules(t *testing.T) {
 		t.Fatalf("seed allowed provider: %v", err)
 	}
 	allowedModels := repository.NewGormRepository[record.TokenAllowedModel](database.Handle, "token_id", "model_id")
-	if err := allowedModels.Upsert(ctx, record.TokenAllowedModel{TokenID: "token", ModelID: "provider/model"}); err != nil {
+	if err := allowedModels.Upsert(ctx, record.TokenAllowedModel{TokenID: "token", ModelID: "provider/model", ProviderID: "provider"}); err != nil {
 		t.Fatalf("seed allowed model: %v", err)
 	}
 	allowedCredentials := repository.NewGormRepository[record.TokenAllowedCredential](database.Handle, "token_id", "credential_id")

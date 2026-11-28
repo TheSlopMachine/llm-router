@@ -10,8 +10,8 @@ import (
 
 // IsTypeAvailable reports whether a backend serves typeKey right now:
 // a built-in Go adapter or a currently registered Lua plugin type.
-// Rows with unavailable types stay in the database so reinstalling the
-// plugin restores them, but the dashboard hides them.
+// Rows of a disabled plugin stay in the database so enabling the plugin
+// restores them, but the dashboard hides them.
 func (s *GormService) IsTypeAvailable(typeKey string) bool {
 	if _, ok := s.GoAdapterFor(typeKey); ok {
 		return true

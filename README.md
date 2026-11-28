@@ -50,7 +50,7 @@ This starts the server on the configured port (default is `8080`).
 | `config` | Interactive settings menu. |
 | `passwd` | Set the dashboard password. |
 | `logs` | Print server events. |
-| `status`, `doctor` | Inspect the running server and database. |
+| `status` | Inspect the running server. |
 | `update` | Install the latest release. |
 
 ### systemd and Docker

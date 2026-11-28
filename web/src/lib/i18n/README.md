@@ -51,7 +51,7 @@ Top level domains group keys by feature.
 - `plugins` - Tabs, catalog, installed, repos, install, update, permissions.
 - `proxy` - Mode, pool status, sources, custom pools, retry mode.
 - `settings` - Language, theme, accent, cluster, telemetry, password.
-- `data` - Export, import, clear, purge, doctor.
+- `data` - Export, import, clear, purge.
 - `metrics` - Time ranges, overview, peaks, totals.
 - `upload` - File upload and inject position.
 - `misc` - Delete confirm, copy model ID, agent text, step labels.
@@ -115,7 +115,7 @@ Suffix conventions:
 'settings.language.label': 'Language',
 'settings.password.change': 'Change password',
 'data.export': 'Export',
-'data.doctor.title': 'Database Doctor',
+'data.purge': 'Purge',
 'metrics.range.1day': '1 Day',
 'metrics.total_requests': 'Total API Requests',
 'time.units.minute.one': 'minute',

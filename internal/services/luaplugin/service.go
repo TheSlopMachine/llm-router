@@ -119,10 +119,13 @@ type Service struct {
 	// callbacks. Handler paths snapshot them under RLock; Set methods
 	// replace them under Lock so detached lifecycle hooks never race
 	// with late wiring.
-	wiringMu     sync.RWMutex
-	onChanged    func(typeKey string)
-	logger       *slog.Logger
-	minimumLevel slog.Level
+	wiringMu  sync.RWMutex
+	onChanged func(typeKey string)
+	// onTypesRemoved deletes the providers of types no plugin serves
+	// any more. A failure fails the plugin change that removed them.
+	onTypesRemoved func(ctx context.Context, typeKeys []string) error
+	logger         *slog.Logger
+	minimumLevel   slog.Level
 
 	// healthTrigger receives failed attempt identities for detached
 	// health-check dispatch (nil = disabled).
@@ -268,6 +271,27 @@ func (s *Service) SetOnChanged(callback func(typeKey string)) {
 	s.wiringMu.Lock()
 	defer s.wiringMu.Unlock()
 	s.onChanged = callback
+}
+
+// SetOnTypesRemoved registers the callback that deletes the providers of
+// types a plugin stops serving: on plugin delete and on an update that
+// drops a type.
+func (s *Service) SetOnTypesRemoved(callback func(ctx context.Context, typeKeys []string) error) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.onTypesRemoved = callback
+}
+
+// removeTypes runs the onTypesRemoved callback. Without a callback no
+// provider subsystem is wired, so no provider rows exist to delete.
+func (s *Service) removeTypes(ctx context.Context, typeKeys []string) error {
+	s.wiringMu.RLock()
+	callback := s.onTypesRemoved
+	s.wiringMu.RUnlock()
+	if callback == nil || len(typeKeys) == 0 {
+		return nil
+	}
+	return callback(ctx, typeKeys)
 }
 
 // getLogger returns the configured logger under the wiring lock.
@@ -743,6 +767,21 @@ func unionKeys(first, second []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// droppedKeys returns the keys of previous missing from current.
+func droppedKeys(previous, current []string) []string {
+	kept := map[string]bool{}
+	for _, key := range current {
+		kept[key] = true
+	}
+	var dropped []string
+	for _, key := range previous {
+		if !kept[key] {
+			dropped = append(dropped, key)
+		}
+	}
+	return dropped
 }
 
 // appendLog persists one plugin log line to the events database with the

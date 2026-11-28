@@ -1106,6 +1106,11 @@ operator disabled the plugin). Provider `disable` carries `provider_id` and
 `provider_config`; plugin-toggle `disable` and every other lifecycle context
 carry `reason` only.
 
+Plugin removal deletes the plugin's providers with their credentials first.
+Each enabled provider gets a provider `disable`, then the plugin gets
+`delete`. An update that drops a type deletes that type's providers without
+a hook.
+
 Return values: `nil` or `true` on success, terminal error table on failure.
 Any other value is a crash.
 

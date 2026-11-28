@@ -15,7 +15,7 @@ cmd/service.go           daemon commands for the system service of a package ins
 cmd/config.go            config menu, init, get, set, unset, list over the .env file
 cmd/password.go          passwd (the only way to set the first password)
 cmd/logs.go              logs: reads the events database read-only
-cmd/status.go, doctor.go, update.go   status, database doctor, self-update
+cmd/status.go, update.go   status, self-update
 internal/instance/       one process per database: file lock + holder record next to DB_PATH
 internal/updater/        GitHub release lookup, checksum check, binary swap
 internal/systemservice/  systemd, OpenRC and FreeBSD rc.d control of the package service
@@ -41,7 +41,6 @@ internal/services/
   admin/                 dashboard password (one hash, no accounts) + sessions; "password set" cached once true
   config/                instance-wide router configuration
   datamanagement/        subsystem export/import/clear (JSON; plugins: zip of plugins.json without sources + one <id>.lua per plugin; providers and virtual_models import also take one item object) + provider export/import/purge
-  doctor/                database inspection and repair
   proxypool/             free-pool hosting, Lua feed bridge, SQLite cache, custom pools (built-in auto row seeded), lane scheduler adapter
   dockerhost/            plugin containers on the configured Docker host: connection settings, registry logins, directives and spec rules, compose YAML subset, naming and ownership labels, egress gateway, image pulls and builds, reconcile, container dials, cleanup
 internal/httpkit/        shared transport helpers (SSE headers, StreamWriter: 200 + headers on the first byte, flush per write)
@@ -55,7 +54,7 @@ internal/httpapi/        shared route tables + public/private mux builders
 internal/errors/         domain sentinels + ToAPIError + response header allow-list
 internal/db/             SQLite open (database + cache + events files), DSN, migrations, record shapes, maintenance allowlist
 internal/repository/     typed SQLite operations (generics API)
-internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics, plugins, repos, config, data export/import/clear, doctor, proxy status/refresh/pools, provider jobs, events)
+internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics, plugins, repos, config, data export/import/clear, proxy status/refresh/pools, provider jobs, events)
 internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (TokenRules-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
 internal/models/         shared wire types
 internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one source per capability)
@@ -259,14 +258,16 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   detached after commit; startup runs in the startup gate, one lifecycle
   step per plugin; shutdown runs before metrics stop; provider disable
   transitions dispatch from the provider service only
-  (`Update`/`SystemDisable`/`Delete` are the trigger sites); plugin
+  (`Update`/`Delete` are the trigger sites); plugin
   enable/disable toggles dispatch from `SetDisabled` (`enable`/`disable`
   reasons). The plugin registry serves enabled types only; disabled rows
   stay inventoried and fail with `provider_disabled`.
-- The doctor disables providers whose type has no backend (`disabled_by:
-  system`). `wireInvalidation` (`server/cleanup.go`) lifts that disable
-  through `LiftSystemDisable` when a plugin change leaves the type
-  registered. Admin disables stay.
+- A plugin that stops serving a type deletes its providers through
+  `SetOnTypesRemoved` (`provider.DeleteByTypes`): plugin delete runs it
+  before the row delete, and an update that drops a type runs it after the
+  commit. A failure fails the plugin change. Startup deletes providers whose
+  type has no Go adapter and no plugin row (`startupCleanup`,
+  `provider.DeleteWithoutBackend`). A disabled plugin keeps its providers.
 - Detached lifecycle steps run one at a time per plugin ID, in launch order
   (`lifecycleOrder` in `luaplugin/lifecycle.go`). A deinitialize step is
   the hook plus its Docker cleanup. Delete then install runs the old
@@ -310,10 +311,10 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 - With the system `.env` and an installed service, `daemon` commands go to the service manager (`systemservice.Detect`) and keep root. `enable` and `disable` exist only for that service. A service file without a running manager fails the commands.
 - A package install places `../share/llm-router/package-manager` next to the binary. `updater.InstalledBy` reads it and maps its text to an `updater.Manager` (`internal/updater/manager.go`: commands, root, whether the manager upgrades a running program). `update` runs those commands instead of replacing the binary (`cmd/update.go:updateWithManager`): through `sudo` or `doas` when a privileged manager runs without root, with the package repository deciding the latest version, and with the installed service left to the package scripts. Nix has no commands and Scoop skips a running app, so both print what to run. Packages and their service files live in TheSlopMachine/llm-packages.
 - `internal/db/migrations` owns every table. `internal/db/record/` holds the row shapes.
-- Reads and writes go through `gorm.G` with typed clauses (`make sql-policy-test`). `repository.GormRepository` owns the generic operations: 500-row upsert batches, `Clear` as the only `AllowGlobalUpdate` path. `maintenance.go` owns the only raw statements: checkpoint, vacuum, freelist count, optimize, integrity check, backup, events prune.
+- Reads and writes go through `gorm.G` with typed clauses (`make sql-policy-test`). `repository.GormRepository` owns the generic operations: 500-row upsert batches, `Clear` as the only `AllowGlobalUpdate` path. `maintenance.go` owns the only raw statements: checkpoint, vacuum, freelist count, optimize, backup, events prune.
 - The DSN pins foreign keys, WAL, synchronous NORMAL, busy timeout and the immediate lock.
 - Cache rows reference database rows without foreign keys. Deletes clear related cache rows explicitly. Deleting the cache file while stopped signs operators out, and the cache refills.
-- Foreign keys cascade: a provider delete removes its credentials, model overrides, managed virtual models, virtual members and virtual setting. A plugin delete removes hosts and durable storage. A metric bucket delete removes its dimension rows.
+- Foreign keys cascade: a provider delete removes its credentials, model overrides, managed virtual models, virtual members, virtual setting and token allow-list rows. A plugin delete removes hosts and durable storage. A metric bucket delete removes its dimension rows.
 - Provider `proxy.pool` references `proxy_pools` with RESTRICT.
 - `virtual_models.name_key` is UNIQUE and signals duplicate names.
 - `plugin_storage.expires_at` routes a row: TTL rows live in the cache, durable rows in the database.

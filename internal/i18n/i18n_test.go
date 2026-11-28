@@ -103,8 +103,8 @@ func TestTranslateAndFallback(t *testing.T) {
 
 func TestWrapKeepsCause(t *testing.T) {
 	cause := errors.New("boom")
-	wrapped := Wrap(cause, "doctor.fix")
-	if !errors.Is(wrapped, cause) || wrapped.Error() != "fix: boom" {
+	wrapped := Wrap(cause, "prompt.readInput")
+	if !errors.Is(wrapped, cause) || wrapped.Error() != "read input: boom" {
 		t.Errorf("Wrap = %v", wrapped)
 	}
 }

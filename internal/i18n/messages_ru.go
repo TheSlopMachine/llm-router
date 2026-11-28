@@ -114,8 +114,8 @@ Lock-файл рядом с базой хранит данные о запуще
 "--severity debug" не покажет то, что ниже этого уровня.
 
 --subsystem оставляет одну часть сервера, например providers,
-virtual_models, plugins, plugin_repos, plugin_storage, tokens, credentials,
-proxy или doctor. --filter и --exclude точно сравнивают любой другой ключ
+virtual_models, plugins, plugin_repos, tokens, credentials, proxy или
+docker. --filter и --exclude точно сравнивают любой другой ключ
 события: "--filter code=rate_limit" сравнивает значение, "--filter token_id"
 находит события, где есть этот ключ. Оба флага можно повторять. Список
 ключей в docs/EVENT-KEYS.md.
@@ -210,23 +210,6 @@ proxy или doctor. --filter и --exclude точно сравнивают лю�
 	"cli.severity":            "неверный уровень %q: нужен debug, info, warn, error или fatal",
 	"cli.time":                "неверное время %q: нужен RFC 3339 (2026-10-21T09:00:00Z) или возраст вроде 30m, 6h, 2d",
 	"cli.filter":              "неверный фильтр %q: нужен key или key=value",
-
-	"doctor.short": "Проверить базу данных и исправить, что можно",
-	"doctor.long": `Проверяет базу на битые ссылки и несогласованные записи, теми же
-проверками, что и doctor в дашборде.
-
-Серверу нужно быть остановленным: команда держит lock базы всё время работы.
-Код выхода 1 означает, что проблемы остались.`,
-	"doctor.flag.fix":     "применить все доступные исправления",
-	"doctor.stopFirst":    "сначала останови его: llm-router daemon stop",
-	"doctor.openDatabase": "открытие базы sqlite",
-	"doctor.build":        "создание doctor",
-	"doctor.inspect":      "проверка",
-	"doctor.none":         "проблем не найдено",
-	"doctor.fixed":        "исправлено %d",
-	"doctor.inspectAfter": "проверка после исправления",
-	"doctor.remain":       "осталось проблем: %d",
-	"doctor.fix":          "исправление",
 
 	"update.short": "Обновить до последнего релиза",
 	"update.long": `Обновляет бинарь до последнего релиза %s.

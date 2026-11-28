@@ -200,6 +200,9 @@ func (service *Service) InstallSQLite(ctx context.Context, source []byte, origin
 		previousSources = previousRecord.ProxySourceKeys
 	}
 	service.invalidatePoolBuckets(installed.ID, unionKeys(previousKeys, installed.TypeKeys), unionKeys(previousSources, installed.ProxySourceKeys))
+	if err := service.removeTypes(ctx, droppedKeys(previousKeys, installed.TypeKeys)); err != nil {
+		return nil, fmt.Errorf("delete providers of types plugin %q dropped: %w", installed.ID, err)
+	}
 	service.notify(unionKeys(previousKeys, installed.TypeKeys)...)
 	if previousRecord != nil {
 		service.launchReplacementHooks(previousRecord, installed)
@@ -276,8 +279,10 @@ func (service *Service) ListSQLite(ctx context.Context) ([]*PluginRecord, error)
 	return result, nil
 }
 
-// DeleteSQLite removes one plugin row. Allow host and durable storage rows
-// cascade from the base delete; TTL storage rows reference the
+// DeleteSQLite removes one plugin row. The providers of its types go first,
+// while the plugin still serves them, so their deinitialize hooks run. A
+// provider delete failure keeps the plugin. Allow host and durable storage
+// rows cascade from the base delete; TTL storage rows reference the
 // plugin softly from the cache file and clear explicitly after the durable
 // delete succeeds. A zero-row delete reports the not-found sentinel through
 // the WithResult tracker. The registry rebuilds and notifies the removed
@@ -289,6 +294,9 @@ func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error
 	existing, err := service.GetSQLite(ctx, pluginID)
 	if err != nil {
 		return err
+	}
+	if err := service.removeTypes(ctx, existing.TypeKeys); err != nil {
+		return fmt.Errorf("delete providers of plugin %q: %w", pluginID, err)
 	}
 	// The hook invocation precedes the delete; execution overlaps it
 	// detached and the delete proceeds regardless of the outcome.

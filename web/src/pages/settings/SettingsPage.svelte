@@ -3,8 +3,8 @@
   import { api } from '$lib/api'
   import { t } from '$lib/i18n.svelte'
   import { getErrorMessage } from '$lib/errors'
-  import { Button, HStack, Card, TextField, Banner, Chip, List, ListRow, Header, ProgressView, Field, Form, toast, modal, CardGroup, type HeaderAction } from '@fuckyouryan/fui'
-  import type { SubsystemStats, DoctorReport } from '$lib/types'
+  import { Button, Card, TextField, Banner, Header, ProgressView, Field, Form, toast, modal, CardGroup, type HeaderAction } from '@fuckyouryan/fui'
+  import type { SubsystemStats } from '$lib/types'
   import AppearanceCard from './AppearanceCard.svelte'
   import DockerCard from './DockerCard.svelte'
   import DataSubsystemCard from './DataSubsystemCard.svelte'
@@ -22,14 +22,7 @@
   let subsystemStatistics = $state<SubsystemStats | null>(null)
   let subsystemStatisticsLoading = $state(false)
 
-  // Database Doctor
-  let doctorReport = $state<DoctorReport | null>(null)
-  let doctorLoading = $state(false)
-  let doctorFixing = $state(false)
-
-  onMount(async () => {
-    await Promise.all([loadDataStats(), runDoctorInspect()])
-  })
+  onMount(loadDataStats)
 
   async function loadDataStats(): Promise<void> {
     subsystemStatisticsLoading = true
@@ -40,21 +33,6 @@
     } finally {
       subsystemStatisticsLoading = false
     }
-  }
-
-  async function runDoctorInspect(): Promise<void> {
-    doctorLoading = true
-    try {
-      doctorReport = await api.doctor.inspect()
-    } catch (e) {
-      toast.error(getErrorMessage(e))
-    } finally {
-      doctorLoading = false
-    }
-  }
-
-  async function refreshData(): Promise<void> {
-    await Promise.all([loadDataStats(), runDoctorInspect()])
   }
 
   async function updatePassword(): Promise<void> {
@@ -78,20 +56,6 @@
     }
   }
 
-  async function fixIssues(): Promise<void> {
-    if (doctorFixing) return
-    doctorFixing = true
-    try {
-      const fixResult = await api.doctor.fix([])
-      toast.success(`${fixResult.fixed} ${t('data.doctor.resolved')}`)
-      await refreshData()
-    } catch (e) {
-      toast.error(getErrorMessage(e))
-    } finally {
-      doctorFixing = false
-    }
-  }
-
   let clearingAll = $state(false)
   // bumped after a clear of every subsystem: the subsystem cards mount anew, so open item lists reload
   let subsystemCardsGeneration = $state(0)
@@ -109,7 +73,7 @@
       clearingAll = false
     }
     subsystemCardsGeneration++
-    await refreshData()
+    await loadDataStats()
   }
 
   async function purgeProvider(provider: DataItem): Promise<boolean> {
@@ -170,30 +134,6 @@
 
 <DockerCard />
 
-<Card title={t('data.doctor.title')}>
-  {#if doctorLoading}
-    <ProgressView />
-  {:else if doctorReport}
-    {#if doctorReport.total_issues === 0}
-      <Banner tint="success" text={t('data.doctor.no_issues')} />
-    {:else}
-      <Banner tint="warning" text={`${t('data.doctor.found')}: ${doctorReport.total_issues}`} />
-      <List>
-        {#each doctorReport.issues as issue (issue.title)}
-          <ListRow title={issue.title} subtitle={issue.description} icon="error" iconTint="danger">
-            {#snippet trailing()}<Chip text={String(issue.count)} tint="danger" />{/snippet}
-          </ListRow>
-        {/each}
-      </List>
-      <HStack halign="end">
-        <Button buttonStyle="prominent" role="destructive" onclick={fixIssues} disabled={doctorFixing}>
-          {doctorFixing ? t('data.doctor.resolving') : t('data.doctor.clean')}
-        </Button>
-      </HStack>
-    {/if}
-  {/if}
-</Card>
-
 {#if subsystemStatisticsLoading && !subsystemStatistics}
   <ProgressView />
 {/if}
@@ -207,7 +147,7 @@
           count={subsystem.count}
           items={itemExports[subsystem.key]}
           purgeItem={subsystem.key === 'providers' ? purgeProvider : undefined}
-          onchanged={refreshData}
+          onchanged={loadDataStats}
         />
       {/each}
     </CardGroup>

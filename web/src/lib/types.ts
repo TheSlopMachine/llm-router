@@ -669,23 +669,3 @@ export interface SubsystemStats {
   proxy_pools: number
   proxies: number
 }
-
-export type DoctorCategory =
-  | 'duplicate_virtual_models'
-  | 'corrupt_plugin_storage'
-  | 'missing_provider_backend'
-  | 'broken_token_indexes'
-  | 'integrity_check'
-
-export interface DoctorIssue {
-  category: DoctorCategory
-  title: string
-  description: string
-  count: number
-  keys?: string[]
-}
-
-export interface DoctorReport {
-  issues: DoctorIssue[]
-  total_issues: number
-}

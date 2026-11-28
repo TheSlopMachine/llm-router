@@ -27,6 +27,17 @@ func testContext() context.Context {
 	return context.Background()
 }
 
+// seedProviders inserts provider rows that token rules reference.
+func seedProviders(t *testing.T, database *db.Database, identifiers ...string) {
+	t.Helper()
+	for _, identifier := range identifiers {
+		provider := record.ProviderInstance{ID: identifier, Name: identifier, TypeKey: identifier, CreatedAt: util.Now(), UpdatedAt: util.Now()}
+		if err := gorm.G[record.ProviderInstance](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(testContext(), &provider); err != nil {
+			t.Fatalf("seed provider %s: %v", identifier, err)
+		}
+	}
+}
+
 func TestGormService_Create_Get_Validate_List_Delete(t *testing.T) {
 	service, _ := setupGormTokenService(t)
 	ctx := testContext()
@@ -80,10 +91,18 @@ func TestGormService_Create_Get_Validate_List_Delete(t *testing.T) {
 	}
 }
 
-func TestGormService_AllowedModels_SoftReferenceRoundtrip(t *testing.T) {
-	service, _ := setupGormTokenService(t)
+func TestGormService_AllowedModels_Roundtrip(t *testing.T) {
+	service, database := setupGormTokenService(t)
 	ctx := testContext()
 
+	_, err := service.Create(ctx, CreateOptions{
+		Name:  "Dangling Model Token",
+		Rules: models.TokenRules{AllowedModels: []models.ModelId{"openai/gpt-4"}},
+	})
+	if !stdErrors.Is(err, apierrors.ErrInvalidInput) {
+		t.Fatalf("model of a missing provider: want invalid-input, got %v", err)
+	}
+	seedProviders(t, database, "openai", "anthropic")
 	created, err := service.Create(ctx, CreateOptions{
 		Name: "Model Token",
 		Rules: models.TokenRules{
@@ -107,8 +126,9 @@ func TestGormService_AllowedModels_SoftReferenceRoundtrip(t *testing.T) {
 }
 
 func TestGormService_UpdateRules_ReplacesJoins(t *testing.T) {
-	service, _ := setupGormTokenService(t)
+	service, database := setupGormTokenService(t)
 	ctx := testContext()
+	seedProviders(t, database, "openai")
 
 	created, err := service.Create(ctx, CreateOptions{
 		Name:  "Mutable Token",
@@ -192,16 +212,7 @@ func TestGormService_AllowedProviders_ForeignKey(t *testing.T) {
 		t.Fatalf("dangling provider: want invalid-input, got %v", err)
 	}
 
-	provider := record.ProviderInstance{
-		ID:        "missing-provider",
-		Name:      "Missing Provider",
-		TypeKey:   "missing-provider",
-		CreatedAt: util.Now(),
-		UpdatedAt: util.Now(),
-	}
-	if err := gorm.G[record.ProviderInstance](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &provider); err != nil {
-		t.Fatalf("seed provider failed: %v", err)
-	}
+	seedProviders(t, database, "missing-provider")
 	created, err := service.Create(ctx, CreateOptions{
 		Name:  "Pinned Provider Token",
 		Rules: models.TokenRules{AllowedProviders: []string{"missing-provider"}},
@@ -222,16 +233,7 @@ func TestGormService_CredentialScopes_Roundtrip(t *testing.T) {
 	service, database := setupGormTokenService(t)
 	ctx := testContext()
 
-	provider := record.ProviderInstance{
-		ID:        "scope-provider",
-		Name:      "Scope Provider",
-		TypeKey:   "scope-provider",
-		CreatedAt: util.Now(),
-		UpdatedAt: util.Now(),
-	}
-	if err := gorm.G[record.ProviderInstance](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &provider); err != nil {
-		t.Fatalf("seed provider failed: %v", err)
-	}
+	seedProviders(t, database, "scope-provider")
 	credential := record.Credential{
 		ID:         "scope-credential-one",
 		ProviderID: "scope-provider",

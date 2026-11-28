@@ -73,8 +73,8 @@ func (s *GormService) notifyChanged(providerID string) {
 
 // notifyProviderDisabled fires the plugin deinitialize hook for a provider
 // that left the enabled state. It is a no-op without a wired Lua service.
-// Update, SystemDisable and Delete are the only callers: every disable
-// transition funnels through one of them, so the hook fires exactly once
+// Update and Delete are the only callers: every disable transition
+// funnels through one of them, so the hook fires exactly once
 // per transition and never from a second source.
 func (s *GormService) notifyProviderDisabled(snapshot *models.ProviderInstance) {
 	if s.luaService == nil {
@@ -367,114 +367,65 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 	return result, nil
 }
 
-// SystemDisable disables a provider on explicit system request. First wins:
-// an already-disabled provider keeps its original cause. One transaction
-// holds the read-modify-write on the transaction handle only.
-func (s *GormService) SystemDisable(ctx context.Context, identifier, reason string) error {
-	if reason == "" {
-		reason = "disabled by system"
-	}
-	if len(reason) > 1024 {
-		if s.logger != nil {
-			s.logger.Warn("Provider disable reason truncated", "provider_id", strings.TrimSpace(identifier), "count", len(reason))
-		}
-		reason = reason[:1024] + "…[truncated]"
-	}
-	if _, err := s.requireHandle(); err != nil {
-		return err
-	}
-	trimmed := strings.TrimSpace(identifier)
-	var disabledSnapshot *models.ProviderInstance
-	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: trimmed}).First(ctx)
+// DeleteByTypes removes every provider of the given types through Delete.
+// The plugin service calls it when a plugin stops serving types: on plugin
+// delete and on an update that drops a type. It stops at the first failure.
+func (s *GormService) DeleteByTypes(ctx context.Context, typeKeys []string) error {
+	for _, typeKey := range typeKeys {
+		instances, err := s.GetByType(ctx, typeKey)
 		if err != nil {
-			return db.Translate(err)
+			return err
 		}
-		if row.Disabled {
-			if s.logger != nil {
-				s.logger.Debug("Provider system disable skipped", "provider_id", trimmed, "reason", reason)
+		for _, instance := range instances {
+			if err := s.Delete(ctx, instance.ID); err != nil {
+				return err
 			}
-			return nil
 		}
-		now := util.Now()
-		row.Disabled = true
-		row.DisabledBy = models.DisabledBySystem
-		row.DisabledReason = reason
-		row.DisabledAt = &now
-		row.UpdatedAt = now
-		rows := []record.ProviderInstance{row}
-		if err := gorm.G[record.ProviderInstance](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
-			return db.Translate(err)
-		}
-		disabledSnapshot = providerModelFromRecord(row)
-		return nil
-	}); err != nil {
-		if s.logger != nil {
-			s.logger.Error("Provider system disable failed", "provider_id", trimmed, "error", err)
-		}
-		return err
-	}
-	if disabledSnapshot == nil {
-		if s.logger != nil {
-			s.logger.Info("Provider already disabled", "provider_id", trimmed)
-		}
-	} else if s.logger != nil {
-		s.logger.Info("provider disabled by system", "provider_id", trimmed, "reason", reason)
-	}
-	s.notifyChanged(trimmed)
-	if disabledSnapshot != nil {
-		s.notifyProviderDisabled(disabledSnapshot)
 	}
 	return nil
 }
 
-// LiftSystemDisable enables the providers of one type that the system
-// disabled, and returns their identifiers. The system disables only
-// providers whose type has no backend, so the caller runs this once the
-// type is registered again. Admin and other causes stay untouched. One
-// transaction holds the read-modify-write on the transaction handle only.
-func (s *GormService) LiftSystemDisable(ctx context.Context, typeKey string) ([]string, error) {
-	if _, err := s.requireHandle(); err != nil {
+// DeleteWithoutBackend removes providers whose type has no Go adapter and
+// no installed plugin row, and returns their identifiers. A disabled
+// plugin still owns its types. Startup runs it once all Go adapters are
+// registered, so rows left by removed plugins or by an import never route.
+func (s *GormService) DeleteWithoutBackend(ctx context.Context) ([]string, error) {
+	if s.luaService == nil {
+		return nil, fmt.Errorf("provider plugin service is not configured: %w", apierrors.ErrInvalidInput)
+	}
+	plugins, err := s.luaService.ListSQLite(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list plugins: %w", err)
+	}
+	pluginTypes := map[string]bool{}
+	for _, plugin := range plugins {
+		for _, typeKey := range plugin.TypeKeys {
+			pluginTypes[typeKey] = true
+		}
+	}
+	instances, err := s.List(ctx)
+	if err != nil {
 		return nil, err
 	}
-	lifted := []string{}
-	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		rows, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "type_key", Value: typeKey}, clause.Eq{Column: "disabled_by", Value: models.DisabledBySystem}, orderProvidersByIdentifier()).Find(ctx)
-		if err != nil {
-			return db.Translate(err)
+	deleted := []string{}
+	for _, instance := range instances {
+		if pluginTypes[instance.TypeKey] {
+			continue
 		}
-		now := util.Now()
-		for _, row := range rows {
-			row.Disabled = false
-			row.DisabledBy = ""
-			row.DisabledReason = ""
-			row.DisabledAt = nil
-			row.UpdatedAt = now
-			changed := []record.ProviderInstance{row}
-			if err := gorm.G[record.ProviderInstance](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &changed, 500); err != nil {
-				return db.Translate(err)
-			}
-			lifted = append(lifted, row.ID)
+		if _, ok := s.GoAdapterFor(instance.TypeKey); ok {
+			continue
 		}
-		return nil
-	}); err != nil {
-		if s.logger != nil {
-			s.logger.Error("Provider system disable lift failed", "type", typeKey, "error", err)
+		if err := s.Delete(ctx, instance.ID); err != nil {
+			return deleted, err
 		}
-		return nil, err
+		deleted = append(deleted, instance.ID)
 	}
-	for _, identifier := range lifted {
-		if s.logger != nil {
-			s.logger.Info("provider enabled after backend returned", "provider_id", identifier, "type", typeKey)
-		}
-		s.notifyChanged(identifier)
-	}
-	return lifted, nil
+	return deleted, nil
 }
 
 // Delete removes a provider in one delete. Credential, model override,
-// managed virtual model, and virtual member rows cascade from the foreign
-// keys; cached park, health, and model info rows reference the provider
+// managed virtual model, virtual member and token allow-list rows cascade
+// from the foreign keys; cached park, health, and model info rows reference the provider
 // softly across files and clear explicitly after the durable delete
 // succeeds. A zero-row delete reports the not-found sentinel through the
 // WithResult tracker.

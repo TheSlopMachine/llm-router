@@ -1,10 +1,6 @@
-// Credential/provider disablement predicates. Single owner for the
-// `disabled && disabled_by === ...` chains in Providers/ProviderDetailPage.
-import type { Credential, Provider } from './types'
-
-export function isSystemDisabled(e: { disabled?: boolean; disabled_by?: string | null }): boolean {
-  return !!e.disabled && e.disabled_by === 'system'
-}
+// Credential disablement predicates. Single owner for the
+// `disabled && disabled_by === ...` chains in ProviderDetailPage.
+import type { Credential } from './types'
 
 export function isAutoDisabled(cred: Credential): boolean {
   return !!cred.disabled && (cred.disabled_by === 'system' || cred.disabled_by === 'healthcheck')
@@ -12,8 +8,4 @@ export function isAutoDisabled(cred: Credential): boolean {
 
 export function isPluginDisabled(cred: Credential): boolean {
   return !!cred.disabled && cred.disabled_by === 'plugin'
-}
-
-export function formatDisableReason(reason: string | null | undefined): string {
-  return reason ? `: ${reason}` : ''
 }

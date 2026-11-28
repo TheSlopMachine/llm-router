@@ -45,29 +45,12 @@ func toProviderView(provider *models.ProviderInstance, providerService *provider
 	}
 }
 
-// providerTypeKnown reports whether the type key can actually serve requests:
-// built-in Go backends always; Lua types only while their plugin is installed.
-// A nil Lua service means the subsystem is absent, not that nothing is installed.
-func (h *Handler) providerTypeKnown(typeKey string) bool {
-	if typeKey == provider.TypeCustom || typeKey == provider.TypeVirtual {
-		return true
-	}
-	if h.luaService == nil {
-		return true
-	}
-	_, err := h.luaService.Lookup(typeKey)
-	return err == nil
-}
-
-// visibleProviders drops UI-hidden rows and rows whose plugin is uninstalled.
+// visibleProviders drops UI-hidden rows and rows whose plugin is disabled.
 // Router, models and metrics keep using the full service-level list.
 func (h *Handler) visibleProviders(all []*models.ProviderInstance) []*models.ProviderInstance {
 	out := make([]*models.ProviderInstance, 0, len(all))
 	for _, provider := range all {
-		if provider.IsUIHidden || !h.providerTypeKnown(provider.TypeKey) {
-			continue
-		}
-		if h.gormProviderService != nil && !h.gormProviderService.IsTypeAvailable(provider.TypeKey) {
+		if provider.IsUIHidden || !h.gormProviderService.IsTypeAvailable(provider.TypeKey) {
 			continue
 		}
 		out = append(out, provider)
@@ -76,14 +59,10 @@ func (h *Handler) visibleProviders(all []*models.ProviderInstance) []*models.Pro
 }
 
 // loadVisibleProvider resolves a provider for UI management endpoints.
-// Hidden rows and rows with an uninstalled plugin behave as nonexistent.
+// Hidden rows and rows with a disabled plugin behave as nonexistent.
 func (h *Handler) loadVisibleProvider(ctx context.Context, id string) (*models.ProviderInstance, bool) {
 	provider, err := h.gormProviderService.Get(ctx, id)
-	if err != nil || provider.IsUIHidden || !h.providerTypeKnown(provider.TypeKey) {
-		h.logDebug("Provider not visible", "provider_id", id)
-		return nil, false
-	}
-	if !h.gormProviderService.IsTypeAvailable(provider.TypeKey) {
+	if err != nil || provider.IsUIHidden || !h.gormProviderService.IsTypeAvailable(provider.TypeKey) {
 		h.logDebug("Provider not visible", "provider_id", id)
 		return nil, false
 	}

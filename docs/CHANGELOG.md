@@ -16,6 +16,9 @@
 - **Healthy proxies.** The proxy page listed every healthy proxy in one scrolling table. It used to fold the list away and show the first 200.
 - **Update through a package manager.** `llm-router update` refused to run on a package install. It now runs the package manager of the install: Homebrew, APT, DNF, Zypper, APK and pkg. A manager that needs root runs through `sudo` or `doas`. The package repository decides the latest version. Scoop and Nix installs print the command to run.
 - **Loading.** Tables and lists glided to their height when their data arrived, instead of jumping from the skeleton. Sections that load later slid into the page. The plugin tabs showed placeholder rows instead of a spinner.
+- **Plugin removal.** Deleting a plugin left its providers and credentials in the database. The router kept resolving them and logged `no plugin registered for type key` errors. Deleting a plugin now deletes them, and so does an update that drops a type. Startup deleted the providers that earlier removals left behind.
+- **Token rules.** A provider delete left the token's allowed models of that provider. They now go with the provider.
+- **Database Doctor.** The Doctor card and the `doctor` command were removed. The router keeps its data consistent itself. Providers the Doctor had disabled were enabled again.
 
 ## Done (2026-11-24, v0.12.4)
 

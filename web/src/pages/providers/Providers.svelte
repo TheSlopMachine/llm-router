@@ -7,8 +7,6 @@
   import { createListResource } from '$lib/list-resource.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
   import type { Provider, ProviderStats } from '$lib/types'
-  import { isSystemDisabled } from '$lib/credential-state'
-  import { formatDisableReason } from '$lib/format'
   import { t, n } from '$lib/i18n.svelte'
 
   const resource = createListResource<{ providers: Provider[]; providerStats: Record<string, ProviderStats> }>(
@@ -64,11 +62,7 @@
     image={provider.icon_url}
     icon={PROVIDERS_ICON}
     trailing={withToggle ? providerToggle : undefined}
-  >
-    {#if isSystemDisabled(provider)}
-      <Text variant="caption" tint="danger">{t('providers.detail.disabled_auto')}{formatDisableReason(provider.disabled_reason)}</Text>
-    {/if}
-  </ListRow>
+  />
 {/snippet}
 
 <Header title={t('providers.list.title')} subtitle={t('providers.list.subtitle')} primary={{ id: 'new', text: t('providers.actions.new'), icon: 'add', onclick: openCreate }} />

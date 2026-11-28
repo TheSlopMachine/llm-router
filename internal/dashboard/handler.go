@@ -49,7 +49,6 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/datamanagement"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
-	"github.com/TheSlopMachine/llm-router/internal/services/doctor"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
@@ -85,11 +84,10 @@ type Handler struct {
 	maintenanceService    *maintenance.GormService
 	eventsService         *events.Service
 	dockerService         *dockerhost.Service
-	// dataGormService and doctorGormService are the GORM data and doctor
-	// services constructed in New from the GORM set.
-	dataGormService   *datamanagement.GormService
-	doctorGormService *doctor.GormService
-	logger            *slog.Logger
+	// dataGormService is the GORM data service constructed in New from
+	// the GORM set.
+	dataGormService *datamanagement.GormService
+	logger          *slog.Logger
 	// requestShutdown signals graceful shutdown when the admin
 	// shutdown endpoint fires. Never called on public requests.
 	requestShutdown func()
@@ -273,10 +271,6 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/export", h.requireAuth(h.apiProviderExport))
 	mux.HandleFunc("POST /api/llm-router/dashboard/providers/import", h.requireAuth(h.apiProviderImport))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/providers/{id}/purge", h.requireAuth(h.apiProviderPurge))
-
-	// Database Doctor
-	mux.HandleFunc("GET /api/llm-router/dashboard/doctor/inspect", h.requireAuth(h.apiDoctorInspect))
-	mux.HandleFunc("POST /api/llm-router/dashboard/doctor/fix", h.requireAuth(h.apiDoctorFix))
 
 	// Chat proxy (dashboard session -> router, no token required)
 	mux.HandleFunc("POST /api/llm-router/dashboard/chat/completions", h.requireAuth(h.apiChatCompletions))

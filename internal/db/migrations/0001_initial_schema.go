@@ -29,6 +29,8 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 13, Name: "drop_plugin_history", Up: upDropPluginHistory},
 	{Version: 14, Name: "docker_wsl_distribution", Up: upDockerWSLDistribution},
 	{Version: 15, Name: "provider_virtual_default_off", Up: upProviderVirtualDefaultOff},
+	{Version: 16, Name: "token_model_provider", Up: upTokenModelProvider},
+	{Version: 17, Name: "lift_provider_system_disable", Up: upLiftProviderSystemDisable},
 }
 
 type instanceSettingSnapshot struct {

@@ -133,9 +133,6 @@ func TestMaintenanceRoundTrip(t *testing.T) {
 		if err := db.Maintenance(ctx, handle); err != nil {
 			t.Fatalf("maintenance: %v", err)
 		}
-		if err := db.CheckIntegrity(ctx, handle); err != nil {
-			t.Fatalf("integrity: %v", err)
-		}
 	}
 	backup := filepath.Join(t.TempDir(), "backup.sqlite3")
 	if err := db.BackupTo(ctx, database.Handle, backup); err != nil {

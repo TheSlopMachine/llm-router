@@ -60,9 +60,14 @@ func tokenRulesToJoinRows(tokenID string, rules models.TokenRules) ([]record.Tok
 	modelStrings = sortedUniqueStrings(modelStrings)
 	modelRows := make([]record.TokenAllowedModel, 0, len(modelStrings))
 	for _, modelID := range modelStrings {
+		providerID, _, err := models.ModelId(modelID).Parse()
+		if err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("allowed model: %v: %w", err, errors.ErrInvalidInput)
+		}
 		modelRows = append(modelRows, record.TokenAllowedModel{
-			TokenID: tokenID,
-			ModelID: modelID,
+			TokenID:    tokenID,
+			ModelID:    modelID,
+			ProviderID: providerID,
 		})
 	}
 

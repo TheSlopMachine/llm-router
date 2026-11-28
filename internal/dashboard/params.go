@@ -4,13 +4,11 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/services/admin"
 	configsvc "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/datamanagement"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
-	"github.com/TheSlopMachine/llm-router/internal/services/doctor"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
@@ -49,10 +47,6 @@ type Params struct {
 	// endpoint fires. Required: construction fails when it is missing so
 	// integrator miswiring surfaces at startup, never as a silent no-op.
 	RequestShutdown func()
-	// SQLiteDatabase is the SQLite handle pair backing the GORM services.
-	// Required: construction fails when it is missing so integrator
-	// miswiring surfaces at startup, never as a nil dereference later.
-	SQLiteDatabase *db.Database
 	// Version is the build version reported to authenticated status
 	// requests. Empty reports an empty string.
 	Version string
@@ -60,9 +54,6 @@ type Params struct {
 
 // New constructs a dashboard Handler.
 func New(parameters Params) (*Handler, error) {
-	if parameters.SQLiteDatabase == nil || parameters.SQLiteDatabase.Handle == nil || parameters.SQLiteDatabase.Cache == nil || parameters.SQLiteDatabase.Events == nil {
-		return nil, fmt.Errorf("dashboard sqlite database is not configured")
-	}
 	if parameters.AdminSvc == nil {
 		return nil, fmt.Errorf("dashboard admin service is not configured")
 	}
@@ -96,19 +87,10 @@ func New(parameters Params) (*Handler, error) {
 		parameters.RepoSvc,
 		parameters.ModelInfoSvc,
 	)
-	doctorGormService := doctor.NewGorm(
-		parameters.SQLiteDatabase,
-		parameters.ProviderSvc,
-		parameters.VirtualSvc,
-		parameters.TokenSvc,
-		parameters.ProviderSvc,
-		parameters.LuaSvc,
-	)
 	if parameters.ProxySvc != nil {
 		dataGormService.SetProxyBackend(parameters.ProxySvc)
 	}
 	dataGormService.SetLogger(parameters.Logger)
-	doctorGormService.SetLogger(parameters.Logger)
 	return &Handler{
 		gormAdminService:      parameters.AdminSvc,
 		gormProviderService:   parameters.ProviderSvc,
@@ -127,7 +109,6 @@ func New(parameters Params) (*Handler, error) {
 		dockerService:         parameters.DockerSvc,
 		dataGormService:       dataGormService,
 		version:               parameters.Version,
-		doctorGormService:     doctorGormService,
 		logger:                parameters.Logger,
 		requestShutdown:       parameters.RequestShutdown,
 		loginLimiter:          newLoginLimiter(),
