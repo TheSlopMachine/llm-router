@@ -218,8 +218,8 @@ func TestSiblingKeepsExtension(t *testing.T) {
 func TestInstalledByReadsMarker(t *testing.T) {
 	root := t.TempDir()
 	executable := filepath.Join(root, "bin", "llm-router")
-	if name, err := InstalledBy(executable); name != "" || err != nil {
-		t.Fatalf("InstalledBy without marker = %q, %v, want empty", name, err)
+	if manager, err := InstalledBy(executable); manager != nil || err != nil {
+		t.Fatalf("InstalledBy without marker = %v, %v, want nil", manager, err)
 	}
 	marker := filepath.Join(root, "share", "llm-router", "package-manager")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
@@ -228,8 +228,8 @@ func TestInstalledByReadsMarker(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("APT\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if name, err := InstalledBy(executable); name != "APT" || err != nil {
-		t.Errorf("InstalledBy = %q, %v, want APT", name, err)
+	if manager, err := InstalledBy(executable); err != nil || manager == nil || manager.Name != "APT" {
+		t.Errorf("InstalledBy = %v, %v, want APT", manager, err)
 	}
 	if err := os.WriteFile(marker, []byte("\n"), 0o644); err != nil {
 		t.Fatal(err)

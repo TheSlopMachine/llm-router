@@ -12,6 +12,10 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/i18n"
 )
 
+// versionLinePrefix starts the first line of "version". Update reads the
+// version of a new binary from that line.
+const versionLinePrefix = "llm-router version "
+
 const (
 	groupRun       = "run"
 	groupConfigure = "configure"
@@ -141,7 +145,7 @@ func newVersionCommand() *cobra.Command {
 		GroupID: groupMaintain,
 		Args:    cobra.NoArgs,
 		Run: func(command *cobra.Command, _ []string) {
-			fmt.Printf("llm-router version %s\n", versionInformation.Version)
+			fmt.Println(versionLinePrefix + versionInformation.Version)
 			fmt.Printf("  commit: %s\n", versionInformation.GitCommit)
 			fmt.Printf("  built:  %s\n", versionInformation.BuildTime)
 		},

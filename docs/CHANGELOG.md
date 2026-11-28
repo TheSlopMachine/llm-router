@@ -14,6 +14,7 @@
 - **Provider virtual models.** The provider switch for virtual models was on by default while every virtual model under it was off. The switch is now off by default, and turning it on enables every endpoint's model. Endpoints switched off before keep their state. An update switched off providers whose virtual models were all disabled.
 - **Startup.** The dashboard returned 502 for about ten seconds after a restart while plugins started their Docker containers. The router now serves at once and brings plugins up in the background. A request that needs a plugin's containers waits for them.
 - **Healthy proxies.** The proxy page listed every healthy proxy in one scrolling table. It used to fold the list away and show the first 200.
+- **Update through a package manager.** `llm-router update` refused to run on a package install. It now runs the package manager of the install: Homebrew, APT, DNF, Zypper, APK and pkg. A manager that needs root runs through `sudo` or `doas`. The package repository decides the latest version. Scoop and Nix installs print the command to run.
 - **Loading.** Tables and lists glided to their height when their data arrived, instead of jumping from the skeleton. Sections that load later slid into the page. The plugin tabs showed placeholder rows instead of a spinner.
 
 ## Done (2026-11-24, v0.12.4)
