@@ -151,8 +151,8 @@ func TestDockerPluginWaitsForDockerHost(t *testing.T) {
 }
 
 // Docker calls outside lifecycle hooks wait for the plugin's pending
-// teardown, so none observes objects still being removed.
-func TestDockerCallsWaitForTeardown(t *testing.T) {
+// lifecycle steps, so none observes objects still being created or removed.
+func TestDockerCallsWaitForLifecycleSteps(t *testing.T) {
 	ctx := context.Background()
 	service := setupService(t)
 	docker := dockerhost.New(testutil.SetupTestSQLite(t))
@@ -165,7 +165,7 @@ func TestDockerCallsWaitForTeardown(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 
-	release := blockTeardown(service, installed.ID)
+	release := blockLifecycle(service, installed.ID)
 	type outcome struct {
 		content string
 		err     error
@@ -177,17 +177,17 @@ func TestDockerCallsWaitForTeardown(t *testing.T) {
 	}()
 	select {
 	case result := <-finished:
-		t.Fatalf("docker call ran during a teardown: %+v", result)
+		t.Fatalf("docker call ran during a lifecycle step: %+v", result)
 	case <-time.After(100 * time.Millisecond):
 	}
 	release()
 	select {
 	case result := <-finished:
 		if result.err != nil || result.content != "unreachable,true,unreachable" {
-			t.Errorf("docker call after the teardown = %q, %v", result.content, result.err)
+			t.Errorf("docker call after the step = %q, %v", result.content, result.err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("docker call never ran after the teardown")
+		t.Fatal("docker call never ran after the step")
 	}
 }
 

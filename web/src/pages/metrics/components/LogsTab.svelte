@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import {
-    Banner, Button, Card, ContentUnavailable, HStack, Section, Table, Text, VStack, ZStack, modal,
+    Banner, Button, Card, ContentUnavailable, HStack, Section, Table, Text, VStack, ZStack, modal, reveal,
     type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
@@ -25,7 +25,6 @@
   const POLL_INTERVAL = 2000
   // Scrolled this close to the top, the table follows new events.
   const FOLLOW_SLACK = 4
-  const MIN_TABLE_HEIGHT = 360
   const VALUE_OPTIONS_LIMIT = 200
   // Events around a picked one: this many ms on each side.
   const AROUND_SPAN = 30_000
@@ -311,7 +310,7 @@
   {/if}
 {/snippet}
 
-<Section grow>
+<Section grow minHeight="var(--app-section-min-h)">
   {#if viewport.mobile}
     {@render toolbar('bar')}
     {#if filters.length > 0}{@render filterBuilder('chips')}{/if}
@@ -331,20 +330,22 @@
   {/if}
 
   {#if olderAvailable}
-    <HStack valign="center" halign="end">
-      <Button
-        buttonStyle="neutral"
-        size="sm"
-        icon={{ name: 'arrow_downward' }}
-        text={t('metrics.logs.load_older.action')}
-        loading={loadingOlder}
-        onclick={() => void loadOlder()}
-      />
-    </HStack>
+    <div transition:reveal>
+      <HStack valign="center" halign="end">
+        <Button
+          buttonStyle="neutral"
+          size="sm"
+          icon={{ name: 'arrow_downward' }}
+          text={t('metrics.logs.load_older.action')}
+          loading={loadingOlder}
+          onclick={() => void loadOlder()}
+        />
+      </HStack>
+    </div>
   {/if}
 
   <!-- the remaining height of the page; the table body scrolls inside it -->
-  <VStack grow minHeight={MIN_TABLE_HEIGHT} onscrollcapture={onTableScroll}>
+  <VStack grow onscrollcapture={onTableScroll}>
     <ZStack grow>
       <Table
         {columns}

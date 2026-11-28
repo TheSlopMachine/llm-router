@@ -1118,7 +1118,8 @@ lifecycle hook writes credentials. Each call has a 30 second bound. Calls fan
 out across types with at most 4 running at once; failures log and never block
 install, delete, disable, enable, startup or shutdown. Hooks of one plugin
 run in launch order: a reinstall's `initialize` starts after the previous
-`deinitialize` and its Docker cleanup end. Each call loads the
+`deinitialize` and its Docker cleanup end. Startup hooks run after the
+router starts serving. Each call loads the
 source again (see Sandbox limits), so top-level file code reruns on every
 call and stays side-effect free. One-time state persists through
 `llm_router.storage`.
@@ -2012,8 +2013,10 @@ Running is a no-op for `start`. The router stops every container when it
 shuts down and when the operator disables the plugin. It removes every
 object of the plugin when the plugin is deleted. Bring containers back from
 `initialize` or a job with `run_on_startup`. Docker calls from handlers and
-jobs wait until a pending `deinitialize` and its cleanup finish. A wait
-that outlasts the call returns `timeout`.
+jobs wait until the plugin's pending lifecycle hooks finish: an `initialize`,
+or a `deinitialize` and its cleanup. The router serves requests while the
+startup `initialize` runs, so a request right after a restart waits for it.
+A wait that outlasts the call returns `timeout`.
 
 ### `llm_router.docker.status`, `llm_router.docker.list`, `llm_router.docker.logs`
 

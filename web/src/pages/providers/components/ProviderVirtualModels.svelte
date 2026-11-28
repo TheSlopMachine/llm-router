@@ -1,6 +1,6 @@
 <script lang="ts">
   // The provider's virtual models: one per endpoint, falling through the provider's models of that
-  // endpoint. A provider-wide switch turns them all off.
+  // endpoint. A provider-wide switch, off by default, turns them on with every endpoint enabled.
   import { onMount } from 'svelte'
   import { ContentUnavailable, CopyButton, HStack, Section, Table, Text, Toggle, VStack } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
@@ -19,7 +19,7 @@
   }
 
   let groups = $state.raw<ProviderVMGroup[]>([])
-  let enabled = $state(true)
+  let enabled = $state(false)
   let switching = $state(false)
   // Managed records are ensured once per provider view: the toggle needs a record, and sync is
   // idempotent and cache-only.

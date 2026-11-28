@@ -10,6 +10,8 @@
   --app-splash-max-w: 400px;
   --app-token-search-min: 220px;
   --app-vmedit-name-min: 220px;
+  /* a section that takes the rest of the page (its table scrolls) never gets shorter */
+  --app-section-min-h: 480px;
 }
 
 /* ── Misc helpers still referenced by pages ───────────────────────────── */

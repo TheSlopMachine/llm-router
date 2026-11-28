@@ -42,6 +42,10 @@ func TestProviderModelsGetRebuildsManagedVirtuals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
+	// managed virtual models are off by default; the cache is still cold, so this creates none
+	if _, err := parameters.VirtualSvc.SetProviderVirtualModelsEnabled(ctx, created.ID, true); err != nil {
+		t.Fatalf("switch on virtual models: %v", err)
+	}
 
 	getModels := func() int {
 		request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers/"+created.ID+"/models", nil)

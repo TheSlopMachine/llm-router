@@ -362,9 +362,9 @@ const serverReadHeaderTimeout = 10 * time.Second
 // serverIdleTimeout closes keep-alive connections idle this long.
 const serverIdleTimeout = 2 * time.Minute
 
-// startupRefreshTimeout bounds the synchronous startup jobs before the
-// server listens: a pathological slow upstream must delay startup, never
-// block it. The ticker retries whatever was skipped.
+// startupRefreshTimeout bounds the startup jobs and plugin initializers: a
+// pathological slow upstream must delay the maintenance loop, never block
+// it. The ticker retries whatever was skipped.
 const startupRefreshTimeout = 30 * time.Second
 
 // shutdownLifecycleTimeout bounds plugin deinitialize hooks on exit:
@@ -425,41 +425,53 @@ func shutdownListeners(publicServer *http.Server, adminServer *http.Server, logg
 	}
 }
 
-// Run starts the maintenance loop and blocks on the HTTP servers.
-// onListening, when set, runs once after every listener is bound.
-func (s *Server) Run(ctx context.Context, onListening func()) error {
-	// Resume the Docker connection first: plugin initializers may need the
-	// daemon, and a WSL daemon needs its distro running.
+// runStartup brings the plugins up while the listeners already serve, so
+// the dashboard never waits for Docker or a plugin. It resumes the Docker
+// connection first: plugin initializers may need the daemon, and a WSL
+// daemon needs its distro running. Startup jobs and initializers share one
+// gate; slow hooks cancel with it. A plugin's initializers run in its
+// lifecycle order, so its handlers' Docker calls wait for them. The
+// maintenance loop and the Docker sweep start after them.
+func (s *Server) runStartup(ctx context.Context) {
 	if err := s.dockerService.ResumeConnection(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("Docker connection not resumed", "subsystem", "docker", "error", err)
 	}
-	// Run startup plugin jobs before serving traffic so a restarted
-	// router refreshes-around stale state while the ticker runs.
-	rgate, cancel := context.WithTimeout(ctx, startupRefreshTimeout)
-	s.maintenanceService.RunStartupRefresh(rgate)
-	// Run plugin initializers in the same gate: a restarted router
-	// one-time-seeds shared state while the ticker runs. Slow hooks cancel
-	// with the gate; startup never blocks on them.
-	if err := s.luaService.RunStartupInitializers(rgate); err != nil && s.logger != nil {
+	gate, cancel := context.WithTimeout(ctx, startupRefreshTimeout)
+	defer cancel()
+	s.maintenanceService.RunStartupRefresh(gate)
+	if err := s.luaService.RunStartupInitializers(gate); err != nil && s.logger != nil {
 		s.logger.Warn("Plugin startup initializers fail", "error", err)
 	} else if s.logger != nil {
 		s.logger.Debug("Plugin startup initializers complete")
 	}
-	cancel()
-	// servicesCtx bounds every background writer: maintenance jobs, proxy
-	// flush loop and events pruning. Cancelling it first in graceful
-	// stops all writers before the databases vacuum in Close, including
-	// on the admin-shutdown path where the caller's ctx is not done.
+	if ctx.Err() != nil {
+		return
+	}
+	s.maintenanceService.Start(ctx)
+	s.dockerService.RunBackground(ctx)
+}
+
+// Run starts the background services and blocks on the HTTP servers.
+// onListening, when set, runs once after every listener is bound.
+func (s *Server) Run(ctx context.Context, onListening func()) error {
+	// servicesCtx bounds every background writer: startup plugin work,
+	// maintenance jobs, proxy flush loop and events pruning. Cancelling it
+	// first in graceful stops all writers before the databases vacuum in
+	// Close, including on the admin-shutdown path where the caller's ctx is
+	// not done.
 	servicesCtx, cancelServices := context.WithCancel(ctx)
 	defer cancelServices()
 	s.proxyService.Start(servicesCtx)
 	s.logger.Debug("Proxy service starts")
-	s.maintenanceService.Start(servicesCtx)
-	s.dockerService.RunBackground(servicesCtx)
 	if s.eventsService != nil {
 		s.eventsService.Start(servicesCtx)
 		s.logger.Debug("Events service starts")
 	}
+	startupDone := make(chan struct{})
+	go func() {
+		defer close(startupDone)
+		s.runStartup(servicesCtx)
+	}()
 	startFields := []any{"endpoint", s.applicationConfig.Addr, "database", s.sqlitePath, "cache", s.applicationConfig.CachePath, "events", s.applicationConfig.EventsPath}
 	if s.applicationConfig.AdminAddr != "" {
 		s.logger.Warn("Admin listener runs without authentication", "endpoint", s.applicationConfig.AdminAddr, "detail", "loopback only")
@@ -500,15 +512,16 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 	shutdown := func() {
 		shutdownListeners(s.httpServer, s.adminServer, s.logger, shutdownListenerTimeout)
 	}
-	// graceful runs the single shutdown path: background writers stop,
-	// plugin hooks, plugin containers stop, metrics flush, then both
-	// listeners. Listener shutdown
+	// graceful runs the single shutdown path: background writers stop (and
+	// the startup plugin work with them), plugin hooks, plugin containers
+	// stop, metrics flush, then both listeners. Listener shutdown
 	// waits for in-flight requests only until its timeout expires, so the
 	// admin shutdown response is always delivered first. The events queue
 	// drains after the listeners stop so the final lines persist before
 	// Close vacuums.
 	graceful := func() {
 		cancelServices()
+		<-startupDone
 		s.runShutdownHooks()
 		s.stopContainers()
 		s.metricsService.Stop()

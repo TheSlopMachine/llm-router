@@ -129,9 +129,10 @@ func sameMembers(current []models.VirtualModelEntry, desired []models.VirtualMod
 // deleted. Disabled providers hold no groups: their managed rows delete so
 // a disabled provider never leaves routable-looking virtual models behind;
 // re-enabling recreates them from the cache. A provider with its virtual
-// models switched off holds no groups either. New models start disabled
-// unless the provider's stored switch state lists their endpoint. Manual edits to
-// name/description/instruction survive: only the member list is rewritten.
+// models switched off (the default) holds no groups either. New models start
+// enabled unless the provider's stored switch state lists their endpoint as
+// switched off. Manual edits to name/description/instruction survive: only
+// the member list is rewritten.
 // Per-group failures accumulate into the returned error; completed groups
 // still apply.
 func (s *GormService) SyncProviderModels(ctx context.Context, providerID string) ([]ProviderVMGroup, error) {
@@ -148,15 +149,14 @@ func (s *GormService) SyncProviderModels(ctx context.Context, providerID string)
 		s.log().Error("Managed virtual model sync fails", "provider_id", providerID, "operation", "load_setting", "error", err)
 		return nil, err
 	}
-	switchedOff := setting != nil && setting.Disabled
-	restoreEnabled := map[string]bool{}
-	if setting != nil && !setting.Disabled {
-		for _, slug := range setting.EnabledEndpoints {
-			restoreEnabled[slug] = true
+	keepDisabled := map[string]bool{}
+	if switchedOn(setting) {
+		for _, slug := range setting.DisabledEndpoints {
+			keepDisabled[slug] = true
 		}
 	}
 	var groups []ProviderVMGroup
-	if switchedOff {
+	if !switchedOn(setting) {
 		s.log().Debug("Managed virtual model sync purges switched-off provider", "provider_id", providerID)
 	} else if !instance.Disabled {
 		groups, err = s.GroupsForProvider(ctx, providerID)
@@ -216,15 +216,15 @@ func (s *GormService) SyncProviderModels(ctx context.Context, providerID string)
 				}
 				continue
 			}
-			// New provider virtual models start disabled: routing through a
-			// provider-wide fall-through is the admin's opt-in. Switching the
-			// provider's virtual models on again restores the enabled ones.
+			// The provider switch is the admin's opt-in, so a new model
+			// starts enabled. An endpoint switched off before the provider
+			// switch went off stays off.
 			virtualModel := &models.VirtualModel{
 				Name:        autoName,
 				Description: fmt.Sprintf("Fall-through across %s %s models.", instance.Name, endpointNoun(group.Label)),
 				Models:      toEntries(entries),
 				ManagedBy:   marker,
-				Disabled:    !restoreEnabled[group.Endpoint],
+				Disabled:    keepDisabled[group.Endpoint],
 			}
 			if err := s.Create(ctx, virtualModel); err != nil {
 				fail(group.Endpoint, "create", err)

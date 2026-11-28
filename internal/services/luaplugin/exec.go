@@ -148,7 +148,7 @@ func (s *Service) handlerCallEx(
 		if !configuration.lifecycleHook {
 			pluginID := record.ID
 			ctx.docker.settle = func(callContext context.Context) error {
-				return s.lifecycle.awaitTeardown(callContext, pluginID)
+				return s.lifecycle.awaitSteps(callContext, pluginID)
 			}
 		}
 	}

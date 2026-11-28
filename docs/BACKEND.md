@@ -27,7 +27,7 @@ internal/services/
   router/                ModelId → backend, token allow-list gate, single pass, no repeats
   provider/              ProviderInstance CRUD (all types, one path) + schema/capability delegation
   credential/            credential storage + admin mutation + plugin lifecycle writes (no ordering, no usage)
-  virtual/               virtual models (fall-through lists + instruction). Provider-managed ones: one per endpoint, members are the provider's enabled models, resynced on model import and toggles. Per-provider switch (`provider_virtual_settings`): off holds no managed rows and keeps which were enabled
+  virtual/               virtual models (fall-through lists + instruction). Provider-managed ones: one per endpoint, members are the provider's enabled models, resynced on model import and toggles. Per-provider switch (`provider_virtual_settings`, no row = off): off holds no managed rows and keeps which endpoints were switched off; on creates the rest enabled
   responses/             router-side compat records (responses, conversations, assistants, threads, messages, runs)
   batches/               router-side Anthropic message batches (entries + JSONL-ready results)
   luaplugin/             Lua execution core: manifest, author/plugin-name plugin identity, sandbox, pooled states per plugin bucket, HTTP+SSRF, storage+TTL, credentials/proxies tables, jobs, catalog descriptions (`describe.go`: subsystems and icon of an uninstalled source, cached by digest)
@@ -248,13 +248,16 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   buckets older than 1h and evicts from memory after durable writes.
 - `maintenance.Start(ctx)`: one goroutine, one 60s tick, independent work
   (due plugin jobs with overlap-skip and 4-worker bound, model sync).
-  `RunStartupRefresh` runs `run_on_startup` jobs before listen under a 30s
-  gate; failures log, never fail startup.
+- Startup (`server.runStartup`) runs in the background once the listeners
+  serve, so the dashboard never waits for Docker or plugins: Docker resume,
+  then `RunStartupRefresh` (`run_on_startup` jobs) and the startup
+  initializers under one 30s gate, then `maintenance.Start` and the Docker
+  sweep. Failures log, never fail startup. Shutdown waits for it to stop.
 - `luaplugin` lifecycle hooks (`lifecycle.go`): optional `initialize` /
   `deinitialize` slots fan out concurrently (4 workers, 30s per call,
   failures log, never block). Install/update/delete dispatch
-  detached after commit; startup runs in the server gate next to
-  `RunStartupRefresh`; shutdown runs before metrics stop; provider disable
+  detached after commit; startup runs in the startup gate, one lifecycle
+  step per plugin; shutdown runs before metrics stop; provider disable
   transitions dispatch from the provider service only
   (`Update`/`SystemDisable`/`Delete` are the trigger sites); plugin
   enable/disable toggles dispatch from `SetDisabled` (`enable`/`disable`
@@ -265,13 +268,14 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   through `LiftSystemDisable` when a plugin change leaves the type
   registered. Admin disables stay.
 - Detached lifecycle steps run one at a time per plugin ID, in launch order
-  (`lifecycleOrder` in `luaplugin/lifecycle.go`). A deinitialize step is a
-  teardown: the hook plus its Docker cleanup. Delete then install runs the
-  old teardown before the new `initialize`. Docker calls outside lifecycle
-  hooks wait for the plugin's pending teardowns (`dockerBridge.settle`).
+  (`lifecycleOrder` in `luaplugin/lifecycle.go`). A deinitialize step is
+  the hook plus its Docker cleanup. Delete then install runs the old
+  teardown before the new `initialize`. Docker calls outside lifecycle
+  hooks wait for the plugin's pending steps (`dockerBridge.settle`), so a
+  request right after startup or install waits for its containers.
 - Shutdown enters one path (SIGINT/SIGTERM, listener error, or
   `POST /api/llm-router/shutdown` on the admin listener): background
-  writers stop (maintenance, proxy flush, events prune, Docker sweep),
+  writers stop (startup plugin work, maintenance, proxy flush, events prune, Docker sweep),
   hooks, plugin containers stop (20s), metrics
   flush, then both listeners `Shutdown` (in-flight requests wait only
   until the 10s timeout expires, so the shutdown response is always
@@ -279,7 +283,7 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   `Close` vacuums all three files after checkpointing each write-ahead
   log; vacuum failures never skip the remaining closes. `make stop` waits
   up to 30s
-  for the admin listener first (binds after the startup gate), uses the
+  for the admin listener first, uses the
   endpoint with a 45s wait and kills past it; the frontend is
   always killed.
 - `proxypool.Service.Start(ctx)` starts the proxypool library scheduler and

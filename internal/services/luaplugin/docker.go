@@ -26,7 +26,7 @@ const (
 
 // dockerBridge binds the Docker service to one plugin policy for one call.
 // settle, when set, blocks each Docker call until the plugin's pending
-// teardowns finish.
+// lifecycle steps finish.
 type dockerBridge struct {
 	service *dockerhost.Service
 	policy  dockerhost.Policy
@@ -395,7 +395,7 @@ func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 	table := L.NewTable()
 	callContext := ctx.callContext
 	// blocked pushes nil plus a fault and reports true when a call cannot
-	// run: Docker is unavailable, or a teardown of this plugin did not
+	// run: Docker is unavailable, or a lifecycle step of this plugin did not
 	// finish within the call context.
 	blocked := func(L *lua.LState) bool {
 		if bridge.service == nil {
@@ -408,7 +408,7 @@ func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		}
 		if err := bridge.settle(callContext()); err != nil {
 			L.Push(lua.LNil)
-			L.Push(dockerFaultTable(L, &dockerhost.Fault{Reason: dockerhost.ReasonTimeout, Message: "plugin teardown did not finish: " + err.Error(), Cause: err}))
+			L.Push(dockerFaultTable(L, &dockerhost.Fault{Reason: dockerhost.ReasonTimeout, Message: "plugin lifecycle step did not finish: " + err.Error(), Cause: err}))
 			return true
 		}
 		return false

@@ -5,7 +5,33 @@ import (
 	"testing"
 )
 
-func TestProviderVirtualModelsSwitchRestoresEnabledState(t *testing.T) {
+func TestProviderVirtualModelsStartSwitchedOff(t *testing.T) {
+	service, _ := newSyncTestStackSwitchedOff(t)
+	ctx := context.Background()
+
+	settings, err := service.ProviderSettings(ctx, "demo")
+	if err != nil || settings.Enabled {
+		t.Fatalf("default settings: %+v, %v; want disabled", settings, err)
+	}
+	if _, err := service.SyncProviderModels(ctx, "demo"); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if all, _ := service.List(ctx); len(all) != 0 {
+		t.Fatalf("sync of a switched-off provider created %d models, want 0", len(all))
+	}
+
+	groups, err := service.SetProviderVirtualModelsEnabled(ctx, "demo", true)
+	if err != nil {
+		t.Fatalf("switch on: %v", err)
+	}
+	for _, group := range groups {
+		if group.Virtual == nil || group.Virtual.Disabled {
+			t.Fatalf("switching on enables every endpoint: %+v", group.Virtual)
+		}
+	}
+}
+
+func TestProviderVirtualModelsSwitchKeepsDisabledEndpoints(t *testing.T) {
 	service, _ := newSyncTestStack(t)
 	ctx := context.Background()
 
@@ -13,19 +39,14 @@ func TestProviderVirtualModelsSwitchRestoresEnabledState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	chat := groupByEndpoint(groups)["chat"].Virtual
-	if chat == nil || !chat.Disabled {
-		t.Fatalf("new managed models start disabled: %+v", chat)
+	speech := groupByEndpoint(groups)["speech"].Virtual
+	if speech == nil || speech.Disabled {
+		t.Fatalf("new managed models start enabled: %+v", speech)
 	}
-	enabledChat := *chat
-	enabledChat.Disabled = false
-	if err := service.Update(ctx, chat.ID, &enabledChat); err != nil {
-		t.Fatalf("enable chat: %v", err)
-	}
-
-	settings, err := service.ProviderSettings(ctx, "demo")
-	if err != nil || !settings.Enabled {
-		t.Fatalf("default settings: %+v, %v; want enabled", settings, err)
+	disabledSpeech := *speech
+	disabledSpeech.Disabled = true
+	if err := service.Update(ctx, speech.ID, &disabledSpeech); err != nil {
+		t.Fatalf("disable speech: %v", err)
 	}
 
 	if _, err := service.SetProviderVirtualModelsEnabled(ctx, "demo", false); err != nil {

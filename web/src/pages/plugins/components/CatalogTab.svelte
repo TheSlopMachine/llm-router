@@ -19,6 +19,7 @@
   }
 
   let {
+    loading,
     repos,
     plugins,
     updates,
@@ -29,6 +30,8 @@
     onRepoRemoved,
     onRefreshRepos
   }: {
+    /** the first load is running: placeholder rows stand in for the repositories */
+    loading: boolean
     repos: RepoEntry[]
     plugins: Plugin[]
     updates: PluginUpdate[]
@@ -246,7 +249,9 @@
   </Card>
 {/if}
 
-{#if repos.length === 0}
+{#if loading}
+  <List loading />
+{:else if repos.length === 0}
   {#snippet addRepoAction()}
     <Button buttonStyle="prominent" icon={{ name: 'add' }} onclick={openAddRepo}>{t('plugins.repo.add')}</Button>
   {/snippet}

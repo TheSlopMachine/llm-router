@@ -286,11 +286,11 @@ func TestLifecycleDeleteStillDeletesOnHookFailure(t *testing.T) {
 	}
 }
 
-// blockTeardown queues a teardown step for a plugin that holds the
-// plugin's lifecycle order until the returned release runs.
-func blockTeardown(service *Service, pluginID string) (release func()) {
+// blockLifecycle queues a step for a plugin that holds the plugin's
+// lifecycle order until the returned release runs.
+func blockLifecycle(service *Service, pluginID string) (release func()) {
 	gate := make(chan struct{})
-	service.launchOrdered(pluginID, true, func() { <-gate })
+	service.launchOrdered(pluginID, func() { <-gate })
 	return func() { close(gate) }
 }
 
@@ -304,7 +304,7 @@ func TestLifecycleHooksWaitForEarlierTeardown(t *testing.T) {
 	}
 	pollStorage(t, service, record.ID, "init", InitializeReasonInstall)
 
-	release := blockTeardown(service, record.ID)
+	release := blockLifecycle(service, record.ID)
 	updated := strings.Replace(hooksPluginSource, "@version 1.0.0", "@version 1.0.1", 1)
 	if _, err := service.InstallSQLite(context.Background(), []byte(updated), PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("update: %v", err)
@@ -319,6 +319,37 @@ func TestLifecycleHooksWaitForEarlierTeardown(t *testing.T) {
 	release()
 	pollStorage(t, service, record.ID, "deinit", DeinitializeReasonUpdate)
 	pollStorage(t, service, record.ID, "init", InitializeReasonUpdate)
+}
+
+// Startup initializers run while the router already serves: each plugin's
+// hooks are one step of its lifecycle order, after the steps launched before.
+func TestStartupInitializersRunInLifecycleOrder(t *testing.T) {
+	service := setupService(t)
+	record, err := service.InstallSQLite(context.Background(), []byte(hooksPluginSource), PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	pollStorage(t, service, record.ID, "init", InitializeReasonInstall)
+
+	release := blockLifecycle(service, record.ID)
+	finished := make(chan error, 1)
+	go func() { finished <- service.RunStartupInitializers(context.Background()) }()
+	time.Sleep(100 * time.Millisecond)
+	if mapped := storageReason(t, service, record.ID, "init"); mapped["reason"] != InitializeReasonInstall {
+		t.Fatalf("startup initialize ran during an earlier step: %+v", mapped)
+	}
+	release()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("startup initializers: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("startup initializers never finished")
+	}
+	if mapped := storageReason(t, service, record.ID, "init"); mapped["reason"] != InitializeReasonStartup {
+		t.Fatalf("startup initialize did not run: %+v", mapped)
+	}
 }
 
 func TestNotifyProviderDisabledSkipsUnknownType(t *testing.T) {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '$lib/api'
   import { createListResource } from '$lib/list-resource.svelte'
-  import { Picker, Header, Banner, ProgressView, TabPanel } from '@fuckyouryan/fui'
+  import { Picker, Header, Banner, TabPanel } from '@fuckyouryan/fui'
   import InstalledTab from './components/InstalledTab.svelte'
   import CatalogTab from './components/CatalogTab.svelte'
   import type { Plugin, PluginRepo, PluginUpdate, StoreFile } from '$lib/types'
@@ -39,6 +39,8 @@
     { plugins: [], repos: [], updates: [] }
   )
 
+  // only the first load draws placeholders; a reload keeps the rows on screen
+  let loading = $derived(resource.loading && resource.data.plugins.length === 0 && resource.data.repos.length === 0)
   let installedCount = $derived(resource.data.plugins.length)
   let catalogCount = $derived(resource.data.repos.reduce((n, entry) => n + entry.files.length, 0))
   let knownRepoIDs = $derived(resource.data.repos.map((entry) => entry.repo.id))
@@ -107,13 +109,12 @@
     ariaLabel={t('plugins.views')}
   />
 
-  {#if resource.loading && resource.data.plugins.length === 0 && resource.data.repos.length === 0}
-    <ProgressView />
-  {:else if resource.error && resource.data.plugins.length === 0 && resource.data.repos.length === 0}
+  {#if resource.error && !loading && resource.data.plugins.length === 0 && resource.data.repos.length === 0}
     <Banner tint="danger" text={resource.error} />
   {:else}
     <TabPanel active={tab === 'installed'}>
       <InstalledTab
+        {loading}
         plugins={resource.data.plugins}
         updates={resource.data.updates}
         repos={resource.data.repos}
@@ -125,6 +126,7 @@
     </TabPanel>
     <TabPanel active={tab === 'catalog'}>
       <CatalogTab
+        {loading}
         repos={resource.data.repos}
         plugins={resource.data.plugins}
         updates={resource.data.updates}

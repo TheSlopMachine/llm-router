@@ -9,6 +9,7 @@
   import { matchesPlugin, hasStoreOrigin, storeKey } from '$lib/plugin-search'
 
   let {
+    loading,
     plugins,
     updates,
     repos,
@@ -17,6 +18,8 @@
     onPluginRemoved,
     onBrowseCatalog
   }: {
+    /** the first load is running: placeholder rows stand in for the plugins */
+    loading: boolean
     plugins: Plugin[]
     updates: PluginUpdate[]
     repos: Array<{ repo: PluginRepo; files: StoreFile[]; error: string }>
@@ -116,7 +119,8 @@
     {/if}
   </Toolbar>
 
-  {#if plugins.length === 0}
+  <!-- one list from the placeholders to the rows: it glides to its height -->
+  {#if !loading && plugins.length === 0}
     {#snippet browseCatalogAction()}
       <Button buttonStyle="prominent" icon={{ name: 'download' }} onclick={() => onBrowseCatalog?.()}>{t('plugins.installed.browse_catalog')}</Button>
     {/snippet}
@@ -126,10 +130,10 @@
       caption={t('plugins.installed.browse')}
       action={browseCatalogAction}
     />
-  {:else if filtered.length === 0}
+  {:else if !loading && filtered.length === 0}
     <ContentUnavailable title={t('plugins.catalog.no_match')} icon="search" />
   {:else}
-    <List>
+    <List {loading}>
       {#each filtered as plugin (plugin.id)}
         {@const update = findUpdate(plugin)}
         {@const review = update?.new_permissions ?? plugin.permissions}

@@ -12,7 +12,24 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
+// newSyncTestStack builds a demo provider with its virtual models switched on.
 func newSyncTestStack(t *testing.T) (*GormService, *modelinfo.GormService) {
+	t.Helper()
+	service, modelInfoService := newSyncTestStackSwitchedOff(t)
+	switchVirtualOn(t, service, "demo")
+	return service, modelInfoService
+}
+
+// switchVirtualOn stores the switched-on row without a sync, so the test drives sync itself.
+func switchVirtualOn(t *testing.T, service *GormService, providerID string) {
+	t.Helper()
+	if err := saveSetting(context.Background(), service.database.Handle, providerID, true, []string{}); err != nil {
+		t.Fatalf("switch on virtual models of %s: %v", providerID, err)
+	}
+}
+
+// newSyncTestStackSwitchedOff builds a demo provider in its default state: virtual models off.
+func newSyncTestStackSwitchedOff(t *testing.T) (*GormService, *modelinfo.GormService) {
 	t.Helper()
 	database := testutil.SetupTestSQLite(t)
 	ctx := context.Background()
@@ -96,6 +113,7 @@ func TestSyncProviderModelsCreatesVideosGroup(t *testing.T) {
 		t.Fatalf("warm model cache: %v", err)
 	}
 	service := NewGorm(database, providerService, modelInfoService)
+	switchVirtualOn(t, service, "demo")
 
 	groups, err := service.SyncProviderModels(ctx, "demo")
 	if err != nil {
@@ -171,6 +189,7 @@ func TestSyncProviderModelsDisabledDeletesManaged(t *testing.T) {
 		t.Fatalf("warm model cache: %v", err)
 	}
 	service := NewGorm(database, providerService, modelInfoService)
+	switchVirtualOn(t, service, "demo")
 
 	if _, err := service.SyncProviderModels(ctx, "demo"); err != nil {
 		t.Fatalf("sync: %v", err)

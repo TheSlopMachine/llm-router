@@ -147,7 +147,10 @@ func (s *Service) RunDeinitialize(goCtx context.Context, record *PluginRecord, r
 }
 
 // RunStartupInitializers runs initialize with reason startup for every
-// enabled plugin type that declares it. Disabled plugins stay skipped: they
+// enabled plugin type that declares it and waits for them. The router already
+// serves requests, so each plugin's hooks run as one step of its lifecycle
+// order: Docker calls of its handlers wait for them, and an install or delete
+// from the dashboard runs after them. Disabled plugins stay skipped: they
 // left the registry on disable and re-enter on enable. The caller bounds the
 // whole sweep with its gate context (the server startup gate); slow hooks
 // cancel with it.
@@ -156,7 +159,32 @@ func (s *Service) RunStartupInitializers(goCtx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.runRecordHooks(goCtx, enabledRecords(records), string(HandlerInitialize), InitializeReasonStartup, "", nil)
+	handler := string(HandlerInitialize)
+	workers := make(chan struct{}, lifecycleMaxWorkers)
+	var group sync.WaitGroup
+	var firstErr atomicError
+	for _, record := range enabledRecords(records) {
+		tasks := hookTasks([]*PluginRecord{record}, handler, "", nil)
+		if len(tasks) == 0 {
+			continue
+		}
+		group.Add(1)
+		s.launchOrdered(record.ID, func() {
+			defer group.Done()
+			firstErr.store(s.runHookTasks(goCtx, tasks, handler, InitializeReasonStartup, workers))
+		})
+	}
+	done := make(chan struct{})
+	go func() {
+		group.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return firstErr.load()
+	case <-goCtx.Done():
+		return goCtx.Err()
+	}
 }
 
 // RunShutdownDeinitializers runs deinitialize with reason shutdown for every
@@ -185,32 +213,28 @@ func enabledRecords(records []*PluginRecord) []*PluginRecord {
 }
 
 // lifecycleOrder runs the lifecycle steps of one plugin ID one at a time,
-// in launch order. A teardown step is a deinitialize hook plus its Docker
-// cleanup. Docker calls outside lifecycle hooks wait for the teardowns
-// launched before them, so no call observes objects still being removed.
+// in launch order. A step is an initialize sweep, or a deinitialize hook plus
+// its Docker cleanup. Docker calls outside lifecycle hooks wait for the steps
+// launched before them, so no call observes objects still being created or
+// removed.
 type lifecycleOrder struct {
-	mu        sync.Mutex
-	tails     map[string]chan struct{}
-	teardowns map[string]chan struct{}
+	mu    sync.Mutex
+	tails map[string]chan struct{}
 }
 
 // enqueue appends one step for a plugin. The step starts once previous
 // closes (nil: at once) and calls finish when it ends.
-func (order *lifecycleOrder) enqueue(pluginID string, teardown bool) (previous <-chan struct{}, finish func()) {
+func (order *lifecycleOrder) enqueue(pluginID string) (previous <-chan struct{}, finish func()) {
 	order.mu.Lock()
 	defer order.mu.Unlock()
 	if order.tails == nil {
 		order.tails = map[string]chan struct{}{}
-		order.teardowns = map[string]chan struct{}{}
 	}
 	done := make(chan struct{})
 	if tail, queued := order.tails[pluginID]; queued {
 		previous = tail
 	}
 	order.tails[pluginID] = done
-	if teardown {
-		order.teardowns[pluginID] = done
-	}
 	return previous, func() {
 		order.mu.Lock()
 		defer order.mu.Unlock()
@@ -218,17 +242,14 @@ func (order *lifecycleOrder) enqueue(pluginID string, teardown bool) (previous <
 		if order.tails[pluginID] == done {
 			delete(order.tails, pluginID)
 		}
-		if order.teardowns[pluginID] == done {
-			delete(order.teardowns, pluginID)
-		}
 	}
 }
 
-// awaitTeardown blocks until every teardown of a plugin launched so far has
-// finished, or ctx ends.
-func (order *lifecycleOrder) awaitTeardown(ctx context.Context, pluginID string) error {
+// awaitSteps blocks until every lifecycle step of a plugin launched so far
+// has finished, or ctx ends.
+func (order *lifecycleOrder) awaitSteps(ctx context.Context, pluginID string) error {
 	order.mu.Lock()
-	pending := order.teardowns[pluginID]
+	pending := order.tails[pluginID]
 	order.mu.Unlock()
 	if pending == nil {
 		return nil
@@ -243,8 +264,8 @@ func (order *lifecycleOrder) awaitTeardown(ctx context.Context, pluginID string)
 
 // launchOrdered runs one lifecycle step detached, after every step launched
 // earlier for the same plugin.
-func (s *Service) launchOrdered(pluginID string, teardown bool, step func()) {
-	previous, finish := s.lifecycle.enqueue(pluginID, teardown)
+func (s *Service) launchOrdered(pluginID string, step func()) {
+	previous, finish := s.lifecycle.enqueue(pluginID)
 	go func() {
 		defer finish()
 		if previous != nil {
@@ -274,7 +295,7 @@ func (s *Service) launchLifecycleHook(record *PluginRecord, handler, reason stri
 	if record == nil {
 		return
 	}
-	s.launchOrdered(record.ID, handler == string(HandlerDeinitialize), func() {
+	s.launchOrdered(record.ID, func() {
 		hookCtx, cancel := context.WithTimeout(context.Background(), lifecycleHookTimeout)
 		defer cancel()
 		var err error
@@ -344,7 +365,7 @@ func (s *Service) NotifyProviderDisabled(instance *models.ProviderInstance) {
 	}
 	providerID := instance.ID
 	providerConfig := instance.Config
-	s.launchOrdered(record.ID, true, func() {
+	s.launchOrdered(record.ID, func() {
 		hookCtx, cancel := context.WithTimeout(context.Background(), lifecycleHookTimeout)
 		defer cancel()
 		if hookErr := s.RunDeinitialize(hookCtx, record, DeinitializeReasonDisable, providerID, providerConfig); hookErr != nil {
@@ -377,6 +398,12 @@ func (s *Service) runRecordHooks(
 	if !validLifecycleReason(handler, reason) {
 		return fmt.Errorf("luaplugin: %s called with unknown reason %q", handler, reason)
 	}
+	return s.runHookTasks(goCtx, hookTasks(records, handler, providerID, providerConfig), handler, reason, make(chan struct{}, lifecycleMaxWorkers))
+}
+
+// hookTasks lists one task per declaring type of the given records, in type
+// key order.
+func hookTasks(records []*PluginRecord, handler, providerID string, providerConfig map[string]any) []lifecycleTask {
 	var tasks []lifecycleTask
 	seen := map[string]bool{}
 	for _, record := range records {
@@ -393,23 +420,26 @@ func (s *Service) runRecordHooks(
 			tasks = append(tasks, lifecycleTask{record: record, typeKey: key, providerID: providerID, providerConfig: providerConfig})
 		}
 	}
-	if len(tasks) == 0 {
-		return nil
-	}
+	return tasks
+}
+
+// runHookTasks runs the tasks concurrently, each holding one slot of workers
+// while it runs, and waits for them. One failure never skips the others; the
+// first error returns.
+func (s *Service) runHookTasks(goCtx context.Context, tasks []lifecycleTask, handler, reason string, workers chan struct{}) error {
 	var group sync.WaitGroup
-	semaphore := make(chan struct{}, lifecycleMaxWorkers)
 	var firstErr atomicError
 loop:
 	for _, task := range tasks {
 		select {
 		case <-goCtx.Done():
 			break loop
-		case semaphore <- struct{}{}:
+		case workers <- struct{}{}:
 		}
 		group.Add(1)
 		go func(task lifecycleTask) {
 			defer group.Done()
-			defer func() { <-semaphore }()
+			defer func() { <-workers }()
 			if err := s.runLifecycleHook(goCtx, task.record, task.typeKey, handler, reason, task.providerID, task.providerConfig); err != nil {
 				firstErr.store(err)
 			}

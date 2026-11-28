@@ -69,7 +69,6 @@
     return rows
   })
 
-  let proxiesOpen = $state(false)
   const loadLabel = $derived(status ? `${status.inflight} / ${status.limit}` : '')
   // Exactly one candidate lane works at a time: foreground, or background unless a force is active.
   const idleLane = $derived(status ? (status.mode === 'background' && !status.forced_foreground ? 'foreground' : 'background') : '')
@@ -461,11 +460,7 @@
         </Table>
       </Section>
 
-      <!-- rarely needed: folded away so the overview stays short -->
-      <Card collapsible title={`${t('proxy.pool.healthy')} (${status.alive})`} bind:open={proxiesOpen}>
-        <!-- mounted only while open: it polls -->
-        {#if proxiesOpen}<HealthyProxies />{/if}
-      </Card>
+      <HealthyProxies />
     {:else}
       <ProgressView />
     {/if}

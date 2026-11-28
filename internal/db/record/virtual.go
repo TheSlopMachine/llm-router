@@ -26,16 +26,16 @@ func (VirtualModel) TableName() string {
 	return "virtual_models"
 }
 
-// ProviderVirtualSetting switches a provider's managed virtual models off.
-// No row means on. While off the managed rows do not exist; EnabledEndpoints
-// keeps the endpoint slugs whose model was enabled, so switching on restores
-// them.
+// ProviderVirtualSetting switches a provider's managed virtual models on.
+// No row means off. While off the managed rows do not exist;
+// DisabledEndpoints keeps the endpoint slugs whose model was switched off,
+// so switching on keeps them off and enables the rest.
 type ProviderVirtualSetting struct {
-	ProviderID       string           `gorm:"primaryKey"`
-	Provider         ProviderInstance `gorm:"foreignKey:ProviderID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
-	Disabled         bool             `gorm:"not null"`
-	EnabledEndpoints []string         `gorm:"serializer:json;not null"`
-	UpdatedAt        time.Time        `gorm:"not null"`
+	ProviderID        string           `gorm:"primaryKey"`
+	Provider          ProviderInstance `gorm:"foreignKey:ProviderID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
+	Enabled           bool             `gorm:"not null"`
+	DisabledEndpoints []string         `gorm:"serializer:json;not null"`
+	UpdatedAt         time.Time        `gorm:"not null"`
 }
 
 // TableName pins the provider virtual settings table name.

@@ -282,7 +282,7 @@ The UI is built from `@fuckyouryan/fui`. Use its part before writing markup or C
 
 | Need | Use |
 |---|---|
-| Content is loading | `ProgressView`, never a "Loading..." text |
+| Content is loading | `Table loading` or `List loading` (placeholder rows, the page keeps its shape); `ProgressView` where nothing has a shape yet; never a "Loading..." text |
 | Confirm a destructive or costly action | `confirmAt(anchor, ...)` at the clicked control, with `run` for the request |
 | Delete a row or card | `DeleteButton` |
 | A row: glyph, title, subtitle, trailing actions | `ListRow` in a `List` |
@@ -306,7 +306,7 @@ Every change of what the screen shows animates, and only through FUI.
 - A page, tab or wizard step that changes with one value: `Swap key={value}`.
 - A tab that keeps its state while hidden: `TabPanel active`.
 - A block that comes and goes in the flow: `transition:reveal`. Keyed list items that reorder: `animate:move`.
-- FUI widgets (Modal, Table, List, Banner, Toasts, the drawer) animate themselves. Add nothing around them.
+- FUI widgets (Modal, Section, Card, Table, List, Banner, Toasts, the drawer) animate themselves: a Section that arrives after its page slides in, a Table glides to its new height. Add nothing around them.
 - Never `svelte/transition`, own `@keyframes` or duration literals. A CSS transition uses `--fui-dur-*` and stops under `prefers-reduced-motion`.
 
 ### 9.3 Look
