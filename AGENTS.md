@@ -132,9 +132,9 @@ Established terms, language-mandated names and wire-compatible external fields k
 
 Query the OS, shell and working directory first. Training defaults do not apply.
 
-On win32 the shell is PowerShell: chain with `;`, quote paths with `"..."`, no Unix-isms.
+On win32 the shell is Git Bash (the Bash tool): POSIX syntax, forward slashes, quoted paths.
 
-- BAD: `head file`, `cat file`, `VAR=x make go-test`.
+- BAD: `VAR=x make go-test`.
 - GOOD: `make go-test PKG=./internal/...`.
 
 ## 3. Project
@@ -163,7 +163,7 @@ The `Makefile` is the entry point. Never run a raw command when a target covers 
 | `make check-frontend` | Svelte and TypeScript check | `bunx svelte-check`, `tsc` |
 | `make init` | Install deps, regenerate OpenAPI and API types (`NO_SKIP=1` forces) | `bun install` + codegen |
 | `make start` / `make restart` / `make stop` | Dev stack lifecycle | `go run .`, `bun run dev`, `kill` |
-| `make status` | Dev process state | `Get-Process`, `netstat`, pidfiles |
+| `make status` | Dev process state | `ps`, `netstat`, pidfiles |
 | `make log` | Backend events (`EVENT_FILTERS`, `EVENTS_SEVERITY`, `EVENTS_START`/`EVENTS_END`, `EVENTS_LIMIT`, `LINES`, `FOLLOW`) | reading log files |
 | `make log-frontend` | Frontend log | reading vite logs |
 | `make smoke-test` | Smoke harness on the running stack (`SMOKE_PLUGINS`, `SMOKE_TARGETS`) | running `scripts/smoke` |
@@ -171,7 +171,7 @@ The `Makefile` is the entry point. Never run a raw command when a target covers 
 
 - Scope `PKG=` only to iterate on one failing package. Finish with one full `make go-test`, never a chain of scoped runs.
 - `check-frontend-deps` and `check-build-deps` are prerequisites, not direct targets.
-- Filter events natively, never pipe `make log` into `grep` or `Select-String`. Filter keys are event metadata, listed in `docs/EVENT-KEYS.md`. Message text is not filterable.
+- Filter events natively, never pipe `make log` into `grep`. Filter keys are event metadata, listed in `docs/EVENT-KEYS.md`. Message text is not filterable.
   - GOOD: `make log EVENT_FILTERS="code=rate_limit" EVENTS_LIMIT=500`
 - `make harness-test` runs only in CI. Read its artifacts from CI logs.
 
@@ -194,10 +194,10 @@ Read-only git is allowed: `git status`, `git diff`, `git log`. Commit only when 
 2. Deleting database files. Ask the human to delete a corrupt database.
 3. Destructive git: `push`, `reset`, `checkout -f`, `clean`, force-push, amend.
 4. Littering the project: `*.log`, `*.pid`, `*.tmp`, binaries, scratch notes. Use an external scratch directory and delete verification files when done.
-5. Building or launching the app outside make targets (`go run .`, `go build`, `bun run dev`, `Start-Process`, wrappers around them).
-6. Discarding output: `> nul`, `2>/dev/null`, `Out-File` sinks. Read output from the tool result.
-7. Creating files from the shell (`>`, `>>`, heredocs, `Out-File`) or through executed scripts (`python -c` writers, patch scripts). Use the file tools so every change stays reviewable.
-8. Passing env vars with shell syntax (`VAR=value make`, `$env:VAR=...`). Use `make <target> VAR=value`.
+5. Building or launching the app outside make targets (`go run .`, `go build`, `bun run dev`, `nohup`, wrappers around them).
+6. Discarding output: `> /dev/null`, `2>/dev/null`. Read output from the tool result.
+7. Creating files from the shell (`>`, `>>`, heredocs) or through executed scripts (`python -c` writers, patch scripts). Use the file tools so every change stays reviewable.
+8. Passing env vars with shell syntax (`VAR=value make`, `export VAR=...`). Use `make <target> VAR=value`.
 9. Silent fallback. Surface every failure, or route it to an explicit named branch.
 10. Matching errors by string. Use sentinels with `errors.Is` / `errors.As`.
 11. Patching a weak API contract in the frontend with repeated `??` / `?.`. Fix the backend shape: arrays never null, objects never null when the schema promises them.
