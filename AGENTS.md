@@ -393,6 +393,28 @@ Docs change in the same change as the code. Present simple for current state, pa
 - A new service, table, pipeline step or kind of change adds a line to `docs/BACKEND.md`.
 - A new, renamed or removed event key adds or changes its row in `docs/EVENT-KEYS.md`.
 - A new target or variable adds a line to `scripts/help.txt` (check with `make help`) and a row to `scripts/README.md`.
-- `docs/CHANGELOG.md` is append-only for released versions. Add one `## Done (YYYY-MM-DD, vX.Y.Z)` entry with the version resolved from git tags. An entry whose tag does not exist yet may still be edited.
+- `docs/CHANGELOG.md` entries and their versions follow section 14.
 - `docs/PLUGIN-API.md` describes only the current contract. Every claim traces to code. Examples run as written, with verbatim shapes.
 - Before finishing a doc edit, re-read the whole file and grep for stale names (old APIs, removed fields, renamed keys).
+
+## 14. Versioning and changelog
+
+Versions follow semver. The human publishes every release and creates its tag. Never create, move or push a tag.
+
+| Level | Change | Examples |
+|---|---|---|
+| Major | Breaking: something that worked stops working until the user acts | A removed or renamed command, flag, route or field. A file format that no longer imports. A plugin API major. |
+| Minor | Feature: a new capability | A new command, setting, route, page or plugin API function. |
+| Patch | Fix: behavior moves to what the docs and the UI promise | A crash, a wrong result, a layout defect. |
+
+One release takes many commits. `docs/CHANGELOG.md` collects them in one unreleased entry at the top: `## Done (YYYY-MM-DD, vX.Y.Z)`.
+
+1. Before every changelog edit, read the latest tag: the first line of `git tag --list 'v*' --sort=-v:refname`. Never take the current version from the changelog, `package.json` or memory.
+2. A top entry whose version has a tag is released and frozen. Start a new entry above it.
+3. The unreleased version is the latest tag bumped by the highest level among the entry's items:
+   - fixes only: `v0.12.6` to `v0.12.7`
+   - at least one feature: `v0.12.6` to `v0.13.0`
+   - at least one breaking change: `v0.12.6` to `v1.0.0`
+4. Recompute the version with every added item. A feature added to the `v0.12.7` entry makes it `v0.13.0`: the patch returns to 0 and the entry keeps all its items.
+5. The heading date is the day of the last added item.
+6. Never keep two unreleased entries.
