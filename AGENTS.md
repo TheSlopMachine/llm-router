@@ -190,7 +190,7 @@ Read-only git is allowed: `git status`, `git diff`, `git log`. Commit only when 
 
 ## 5. Prohibitions
 
-1. Killing processes. Use `make stop` / `make restart`. Warn before `make restart` while work is in flight.
+1. Killing processes. Use `make stop` / `make restart`.
 2. Deleting database files. Ask the human to delete a corrupt database.
 3. Destructive git: `push`, `reset`, `checkout -f`, `clean`, force-push, amend.
 4. Littering the project: `*.log`, `*.pid`, `*.tmp`, binaries, scratch notes. Use an external scratch directory and delete verification files when done.
@@ -371,7 +371,7 @@ Debug in a closed loop: `make status`, filtered `make log` around the incident w
   - upstream failure: `upstream_error`, `timeout`, `rate_limit`, `payment_required`.
 - Through the admin listener no auth headers are needed. On the public listener `/v1` needs `Authorization: Bearer <token>` and `/api/llm-router/*` needs a session cookie. A `401` without them is expected.
 - When a fact needs the human's instance, name exactly what you need: "Please run `make status` and `make log LINES=200`, paste both outputs."
-- `make smoke-test` drives the running stack and never restarts it. Run `make restart` after code changes first.
+- `make smoke-test` drives the running stack and never restarts it. Run `make restart` after code changes first, without asking.
 - Smoke accounts come from the dev database, never from env. Missing credentials skip a plugin.
 - Matrix policy: `quota`, `payment`, `rate`, `not_found` and `invalid_request` move to the next model. `auth` fails the plugin. Exhaustion skips it with a reason.
 - Streams assert delivery, dashboard chat asserts non-empty `choices`, unary asserts content. A unary-only failure with passing streams means empty upstream text.
