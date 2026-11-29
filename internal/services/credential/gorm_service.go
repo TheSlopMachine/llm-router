@@ -155,6 +155,65 @@ func (s *GormService) Add(ctx context.Context, options AddOptions) (*models.Cred
 	return credentialModelFromRecord(row), nil
 }
 
+// Restore writes a backup credential under its own identifier: a new row, or
+// the stored row with the backup's label, data, expiry, disabled state and
+// order. Usage counters of a stored row stay. The data passes the provider's
+// credential validation first. A stored row of another provider fails with
+// the already-exists sentinel.
+func (s *GormService) Restore(ctx context.Context, credential *models.Credential) error {
+	providerService, err := s.requireProviderService()
+	if err != nil {
+		return err
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	if credential == nil || credential.ID == "" || credential.ProviderID == "" {
+		return fmt.Errorf("credential identifier and provider are required: %w", apierrors.ErrInvalidInput)
+	}
+	data := credential.Data
+	if data == nil {
+		data = map[string]any{}
+	}
+	if err := s.validateCredentialData(ctx, providerService, credential.ProviderID, data); err != nil {
+		s.log().Warn("Credential validation rejects input", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
+		return err
+	}
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		now := util.Now()
+		row, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: credential.ID}).First(ctx)
+		switch translated := db.Translate(err); {
+		case err == nil:
+			if row.ProviderID != credential.ProviderID {
+				return fmt.Errorf("credential %q belongs to provider %q: %w", credential.ID, row.ProviderID, apierrors.ErrAlreadyExists)
+			}
+		case stdErrors.Is(translated, apierrors.ErrNotFound):
+			row = record.Credential{ID: credential.ID, ProviderID: credential.ProviderID, CreatedAt: now}
+		default:
+			return translated
+		}
+		row.Label = credential.Label
+		row.Data = data
+		row.ExpiresAt = normalizeCredentialTime(credential.ExpiresAt)
+		row.Disabled = credential.Disabled
+		row.DisabledBy = credential.DisabledBy
+		row.DisabledReason = credential.DisabledReason
+		row.DisabledAt = normalizeCredentialTime(credential.DisabledAt)
+		row.SortOrder = credential.Order
+		row.UpdatedAt = now
+		rows := []record.Credential{row}
+		if err := gorm.G[record.Credential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+			return db.Translate(err)
+		}
+		return nil
+	}); err != nil {
+		s.log().Error("Credential restore fails", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
+		return err
+	}
+	s.log().Info("Credential restore succeeds", "cred_id", credential.ID, "provider_id", credential.ProviderID)
+	return nil
+}
+
 // Get returns a single credential by identifier. A miss reports the
 // not-found sentinel with credential context.
 func (s *GormService) Get(ctx context.Context, identifier string) (*models.Credential, error) {

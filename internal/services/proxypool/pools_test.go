@@ -27,10 +27,10 @@ func TestBuiltinFreePoolSeedsOnNew(t *testing.T) {
 	if len(pools) != 0 {
 		t.Fatalf("custom pools must exclude the built-in free pool: %+v", pools)
 	}
-	if _, err := service.findCustomPool(ctx, builtinFreePoolID); err != nil {
+	if _, err := service.findCustomPool(ctx, BuiltinFreePoolID); err != nil {
 		t.Fatalf("built-in free pool must resolve: %v", err)
 	}
-	if err := service.DeleteCustomPool(ctx, builtinFreePoolID); !stdErrors.Is(err, apierrors.ErrInvalidInput) {
+	if err := service.DeleteCustomPool(ctx, BuiltinFreePoolID); !stdErrors.Is(err, apierrors.ErrInvalidInput) {
 		t.Fatalf("built-in delete must refuse with invalid input, got %v", err)
 	}
 }

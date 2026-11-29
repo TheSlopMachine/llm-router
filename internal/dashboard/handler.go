@@ -265,11 +265,10 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 
 	// Data management
 	mux.HandleFunc("GET /api/llm-router/dashboard/data/stats", h.requireAuth(h.apiDataStats))
-	mux.HandleFunc("GET /api/llm-router/dashboard/data/{subsystem}/export", h.requireAuth(h.apiDataExport))
-	mux.HandleFunc("POST /api/llm-router/dashboard/data/{subsystem}/import", h.requireAuth(h.apiDataImport))
-	mux.HandleFunc("POST /api/llm-router/dashboard/data/{subsystem}/clear", h.requireAuth(h.apiDataClear))
-	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/export", h.requireAuth(h.apiProviderExport))
-	mux.HandleFunc("POST /api/llm-router/dashboard/providers/import", h.requireAuth(h.apiProviderImport))
+	mux.HandleFunc("POST /api/llm-router/dashboard/data/export", h.requireAuth(h.apiBackupExport))
+	mux.HandleFunc("POST /api/llm-router/dashboard/data/import/preview", h.requireAuth(h.apiBackupPreview))
+	mux.HandleFunc("POST /api/llm-router/dashboard/data/import", h.requireAuth(h.apiBackupImport))
+	mux.HandleFunc("POST /api/llm-router/dashboard/data/{section}/clear", h.requireAuth(h.apiDataClear))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/providers/{id}/purge", h.requireAuth(h.apiProviderPurge))
 
 	// Chat proxy (dashboard session -> router, no token required)

@@ -6,17 +6,21 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
+	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/datamanagement"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/token"
 )
 
 const archivePluginSource = `--- @plugin Archive Test
@@ -55,29 +59,93 @@ func serveData(test *testing.T, mux *http.ServeMux, method, target, contentType 
 	return recorder
 }
 
-// TestPluginsArchiveRoundTrip exports the plugins subsystem as a zip (settings
-// without sources plus one .lua per plugin), clears it, and imports the zip
-// back: the plugin returns with its source and disabled flag.
-func TestPluginsArchiveRoundTrip(test *testing.T) {
-	handler, mux := wiredDataMux(test)
-	ctx := context.Background()
-	record, err := handler.luaService.InstallSQLite(ctx, []byte(archivePluginSource), luaplugin.PluginOrigin{Manual: true})
+// exportBackup posts export options and returns the archive.
+func exportBackup(test *testing.T, mux *http.ServeMux, options datamanagement.ExportOptions) []byte {
+	test.Helper()
+	body, err := json.Marshal(options)
 	if err != nil {
-		test.Fatalf("install: %v", err)
+		test.Fatalf("encode export options: %v", err)
 	}
-	if _, err := handler.luaService.SetDisabled(ctx, record.ID, true); err != nil {
-		test.Fatalf("disable: %v", err)
+	response := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/export", "application/json", body)
+	if response.Code != http.StatusOK {
+		test.Fatalf("export: got %d (%s)", response.Code, response.Body.String())
 	}
-
-	exported := serveData(test, mux, http.MethodGet, "/api/llm-router/dashboard/data/plugins/export", "", nil)
-	if exported.Code != http.StatusOK {
-		test.Fatalf("export: got %d (%s)", exported.Code, exported.Body.String())
-	}
-	if contentType := exported.Header().Get("Content-Type"); contentType != "application/zip" {
+	if contentType := response.Header().Get("Content-Type"); contentType != "application/zip" {
 		test.Fatalf("export content type: got %q", contentType)
 	}
-	archive := exported.Body.Bytes()
+	return response.Body.Bytes()
+}
 
+// uploadBackup posts an archive to the preview or import route.
+func uploadBackup(test *testing.T, mux *http.ServeMux, route string, archive []byte, password string, options datamanagement.ImportOptions) *httptest.ResponseRecorder {
+	test.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	file, err := writer.CreateFormFile("file", "backup.zip")
+	if err != nil {
+		test.Fatalf("create form file: %v", err)
+	}
+	if _, err := file.Write(archive); err != nil {
+		test.Fatalf("write form file: %v", err)
+	}
+	encoded, err := json.Marshal(options)
+	if err != nil {
+		test.Fatalf("encode import options: %v", err)
+	}
+	if err := writer.WriteField("options", string(encoded)); err != nil {
+		test.Fatalf("write options: %v", err)
+	}
+	if err := writer.WriteField("password", password); err != nil {
+		test.Fatalf("write password: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		test.Fatalf("close form: %v", err)
+	}
+	return serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/"+route, writer.FormDataContentType(), body.Bytes())
+}
+
+func previewBackup(test *testing.T, mux *http.ServeMux, archive []byte, password string, options datamanagement.ImportOptions) datamanagement.ImportPreview {
+	test.Helper()
+	response := uploadBackup(test, mux, "import/preview", archive, password, options)
+	if response.Code != http.StatusOK {
+		test.Fatalf("preview: got %d (%s)", response.Code, response.Body.String())
+	}
+	var preview datamanagement.ImportPreview
+	if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil {
+		test.Fatalf("decode preview: %v", err)
+	}
+	return preview
+}
+
+func importBackup(test *testing.T, mux *http.ServeMux, archive []byte, password string, options datamanagement.ImportOptions) datamanagement.ImportResult {
+	test.Helper()
+	response := uploadBackup(test, mux, "import", archive, password, options)
+	if response.Code != http.StatusOK {
+		test.Fatalf("import: got %d (%s)", response.Code, response.Body.String())
+	}
+	var result datamanagement.ImportResult
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		test.Fatalf("decode import result: %v", err)
+	}
+	if result.Failure != nil {
+		test.Fatalf("import stopped: %+v", *result.Failure)
+	}
+	return result
+}
+
+// countOf sums one action over every kind of every section.
+func countOf(sections []datamanagement.SectionCounts, pick func(datamanagement.ItemCounts) int) int {
+	total := 0
+	for _, section := range sections {
+		for _, item := range section.Items {
+			total += pick(item)
+		}
+	}
+	return total
+}
+
+func archiveEntries(test *testing.T, archive []byte) map[string][]byte {
+	test.Helper()
 	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		test.Fatalf("open archive: %v", err)
@@ -95,59 +163,285 @@ func TestPluginsArchiveRoundTrip(test *testing.T) {
 		}
 		entries[file.Name] = content
 	}
-	if got := string(entries[datamanagement.PluginSourceFileName(record.ID)]); got != archivePluginSource {
-		test.Fatalf("archived source: got %q", got)
-	}
-	var settings datamanagement.PluginsExportBundle
-	if err := json.Unmarshal(entries[datamanagement.PluginsArchiveSettingsFile], &settings); err != nil {
-		test.Fatalf("decode settings: %v", err)
-	}
-	if len(settings.Plugins) != 1 || settings.Plugins[0].ID != record.ID || !settings.Plugins[0].Disabled {
-		test.Fatalf("settings plugins: %+v", settings.Plugins)
-	}
-	if len(settings.Plugins[0].Source) != 0 {
-		test.Fatal("settings must not carry sources")
-	}
+	return entries
+}
 
-	if cleared := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/plugins/clear", "", nil); cleared.Code != http.StatusOK {
-		test.Fatalf("clear: got %d (%s)", cleared.Code, cleared.Body.String())
-	}
-	if _, err := handler.luaService.GetSQLite(ctx, record.ID); err == nil {
-		test.Fatal("plugin must be gone after clear")
-	}
+// seededRouter holds what seedRouter created.
+type seededRouter struct {
+	pluginID       string
+	customID       string
+	credentialID   string
+	tokenID        string
+	tokenSecret    string
+	virtualModelID string
+}
 
-	imported := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/plugins/import", "application/zip", archive)
-	if imported.Code != http.StatusOK {
-		test.Fatalf("import: got %d (%s)", imported.Code, imported.Body.String())
-	}
-	restored, err := handler.luaService.GetSQLite(ctx, record.ID)
+// seedRouter installs the archive plugin with a configured default provider
+// and a credential, a custom provider with a credential, a virtual model over
+// the custom provider and a token pinned to the custom credential.
+func seedRouter(test *testing.T, handler *Handler) seededRouter {
+	test.Helper()
+	ctx := context.Background()
+	pluginID := seedConfiguredPluginProvider(test, handler)
+	custom, err := handler.gormProviderService.Create(ctx, provider.CreateOptions{Name: "Backup Custom", TypeKey: "custom", Config: customProviderConfig()})
 	if err != nil {
-		test.Fatalf("restored plugin: %v", err)
+		test.Fatalf("create provider: %v", err)
 	}
-	if string(restored.Source) != archivePluginSource || !restored.Disabled || restored.Version != "1.2.3" {
-		test.Fatalf("restored plugin: version %q disabled %v", restored.Version, restored.Disabled)
+	added, err := handler.gormCredentialService.Add(ctx, credential.AddOptions{ProviderID: custom.ID, Label: "custom key", Data: map[string]any{"api_key": "custom-secret"}})
+	if err != nil {
+		test.Fatalf("add credential: %v", err)
+	}
+	virtualModel := &models.VirtualModel{Name: "Backup Virtual", Models: []models.VirtualModelEntry{{ModelID: models.ModelId(custom.ID + "/some-model")}}}
+	if err := handler.gormVirtualService.Create(ctx, virtualModel); err != nil {
+		test.Fatalf("create virtual model: %v", err)
+	}
+	minted, err := handler.gormTokenService.Create(ctx, token.CreateOptions{Name: "client", Rules: models.TokenRules{
+		AllowAllModels:   true,
+		CredentialScopes: []models.CredentialScope{{ProviderID: custom.ID, CredentialIDs: []string{added.ID}}},
+	}})
+	if err != nil {
+		test.Fatalf("create token: %v", err)
+	}
+	return seededRouter{pluginID: pluginID, customID: custom.ID, credentialID: added.ID, tokenID: minted.ID, tokenSecret: minted.Token, virtualModelID: virtualModel.ID}
+}
+
+func clearEverything(test *testing.T, mux *http.ServeMux) {
+	test.Helper()
+	for _, section := range datamanagement.ClearableSections {
+		if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/"+string(section)+"/clear", "", nil); got.Code != http.StatusOK {
+			test.Fatalf("clear %s: got %d (%s)", section, got.Code, got.Body.String())
+		}
 	}
 }
 
-func TestPluginsArchiveImportRejectsMissingSource(test *testing.T) {
+var allSections = []datamanagement.Section{
+	datamanagement.SectionSettings,
+	datamanagement.SectionPlugins,
+	datamanagement.SectionProxy,
+	datamanagement.SectionProviders,
+	datamanagement.SectionVirtualModels,
+	datamanagement.SectionTokens,
+}
+
+// TestBackupRoundTripRestoresEverything exports everything encrypted with the
+// router key, clears the router and imports the file into it: plugins,
+// providers, credentials, virtual models and tokens come back under their
+// identifiers, and the token keeps its secret.
+func TestBackupRoundTripRestoresEverything(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	seeded := seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	entries := archiveEntries(test, archive)
+	if strings.Contains(string(entries["data.json"]), "custom-secret") {
+		test.Fatal("an encrypted backup carries the credential in plain text")
+	}
+	if got := string(entries["plugins/"+datamanagement.PluginSourceFileName(seeded.pluginID)]); got != archivePluginSource {
+		test.Fatalf("archived plugin source: got %q", got)
+	}
+
+	clearEverything(test, mux)
+	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+
+	plugin, err := handler.luaService.GetSQLite(ctx, seeded.pluginID)
+	if err != nil || plugin.Version != "1.2.3" {
+		test.Fatalf("restored plugin: %+v, %v", plugin, err)
+	}
+	pluginProvider, err := handler.gormProviderService.Get(ctx, "archive-type")
+	if err != nil || pluginProvider.Config["region"] != "eu" {
+		test.Fatalf("restored plugin provider: %+v, %v", pluginProvider, err)
+	}
+	restoredCredential, err := handler.gormCredentialService.Get(ctx, seeded.credentialID)
+	if err != nil || restoredCredential.Data["api_key"] != "custom-secret" || restoredCredential.ProviderID != seeded.customID {
+		test.Fatalf("restored credential: %+v, %v", restoredCredential, err)
+	}
+	if _, err := handler.gormVirtualService.Get(ctx, seeded.virtualModelID); err != nil {
+		test.Fatalf("restored virtual model: %v", err)
+	}
+	validated, err := handler.gormTokenService.Validate(ctx, seeded.tokenSecret)
+	if err != nil || validated.ID != seeded.tokenID {
+		test.Fatalf("restored token with the old secret: %+v, %v", validated, err)
+	}
+	scopes := validated.Rules.CredentialScopes
+	if len(scopes) != 1 || len(scopes[0].CredentialIDs) != 1 || scopes[0].CredentialIDs[0] != seeded.credentialID {
+		test.Fatalf("restored token scopes: %+v", scopes)
+	}
+}
+
+// TestBackupReimportChangesNothing imports the same file twice: the second
+// preview reports nothing to create or update, and no credential doubles.
+func TestBackupReimportChangesNothing(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsPlain})
+	before, err := handler.gormCredentialService.ListAll(ctx)
+	if err != nil {
+		test.Fatalf("list credentials: %v", err)
+	}
+	for attempt := range 2 {
+		preview := previewBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+		created := countOf(preview.Sections, func(item datamanagement.ItemCounts) int { return item.Created })
+		updated := countOf(preview.Sections, func(item datamanagement.ItemCounts) int { return item.Updated })
+		if created != 0 || updated != 0 {
+			test.Fatalf("attempt %d: preview of the router's own backup: %d created, %d updated: %+v", attempt, created, updated, preview.Sections)
+		}
+		importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+	}
+	after, err := handler.gormCredentialService.ListAll(ctx)
+	if err != nil {
+		test.Fatalf("list credentials: %v", err)
+	}
+	if len(after) != len(before) {
+		test.Fatalf("credentials after two imports: got %d, want %d", len(after), len(before))
+	}
+}
+
+// TestBackupMatchesCredentialsByData imports a credential the router already
+// holds under another identifier: it lands on the stored row, and the token
+// that names it follows to that row.
+func TestBackupMatchesCredentialsByData(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	seeded := seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsPlain})
+	if err := handler.gormCredentialService.Delete(ctx, seeded.credentialID); err != nil {
+		test.Fatalf("delete credential: %v", err)
+	}
+	again, err := handler.gormCredentialService.Add(ctx, credential.AddOptions{ProviderID: seeded.customID, Label: "pasted again", Data: map[string]any{"api_key": "custom-secret"}})
+	if err != nil {
+		test.Fatalf("add credential: %v", err)
+	}
+	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+	credentials, err := handler.gormCredentialService.ListByProvider(ctx, seeded.customID)
+	if err != nil || len(credentials) != 1 || credentials[0].ID != again.ID || credentials[0].Label != "custom key" {
+		test.Fatalf("credentials after import: %+v, %v", credentials, err)
+	}
+	validated, err := handler.gormTokenService.Validate(ctx, seeded.tokenSecret)
+	if err != nil || validated.Rules.CredentialScopes[0].CredentialIDs[0] != again.ID {
+		test.Fatalf("token after import: %+v, %v", validated, err)
+	}
+}
+
+// TestBackupRestoreRemovesWhatTheFileLacks restores a file: a provider
+// created after the export goes, a merge keeps it.
+func TestBackupRestoreRemovesWhatTheFileLacks(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	extra, err := handler.gormProviderService.Create(ctx, provider.CreateOptions{Name: "Added Later", TypeKey: "custom", Config: customProviderConfig()})
+	if err != nil {
+		test.Fatalf("create provider: %v", err)
+	}
+	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+	if _, err := handler.gormProviderService.Get(ctx, extra.ID); err != nil {
+		test.Fatalf("merge removed a provider: %v", err)
+	}
+	preview := previewBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportRestore})
+	if removed := countOf(preview.Sections, func(item datamanagement.ItemCounts) int { return item.Removed }); removed != 1 {
+		test.Fatalf("restore preview removes %d items, want 1: %+v", removed, preview.Sections)
+	}
+	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportRestore})
+	if _, err := handler.gormProviderService.Get(ctx, extra.ID); err == nil {
+		test.Fatal("restore kept a provider the backup lacks")
+	}
+}
+
+// TestBackupWithoutSecretsKeepsStoredSecrets exports without secrets: the
+// file carries no credentials and no tokens, and even a restore keeps the
+// stored ones.
+func TestBackupWithoutSecretsKeepsStoredSecrets(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	seeded := seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsNone})
+	data := string(archiveEntries(test, archive)["data.json"])
+	if strings.Contains(data, "custom-secret") || strings.Contains(data, `"tokens"`) {
+		test.Fatalf("a backup without secrets carries secrets: %s", data)
+	}
+	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportRestore})
+	if _, err := handler.gormCredentialService.Get(ctx, seeded.credentialID); err != nil {
+		test.Fatalf("restore without secrets removed a credential: %v", err)
+	}
+	if _, err := handler.gormTokenService.Validate(ctx, seeded.tokenSecret); err != nil {
+		test.Fatalf("restore without secrets removed a token: %v", err)
+	}
+}
+
+// TestBackupPasswordProtectsSecrets exports with a password: the import asks
+// for it, refuses a wrong one and opens with the right one.
+func TestBackupPasswordProtectsSecrets(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsPassword, Password: "correct horse"})
+	options := datamanagement.ImportOptions{Mode: datamanagement.ImportMerge}
+	for password, code := range map[string]string{"": errorCodeBackupPasswordRequired, "wrong": errorCodeBackupPasswordWrong} {
+		response := uploadBackup(test, mux, "import/preview", archive, password, options)
+		var body models.ErrorResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusUnprocessableEntity || body.Code != code {
+			test.Fatalf("password %q: got %d %+v, want %s", password, response.Code, body, code)
+		}
+	}
+	preview := previewBackup(test, mux, archive, "correct horse", options)
+	if preview.Backup.Secrets != datamanagement.SecretsPassword {
+		test.Fatalf("preview secrets mode: got %q", preview.Backup.Secrets)
+	}
+}
+
+// TestBackupOfAnotherRouterIsRefused reads a backup sealed with another key.
+func TestBackupOfAnotherRouterIsRefused(test *testing.T) {
 	_, mux := wiredDataMux(test)
+	foreign, err := credentialcipher.New(bytes.Repeat([]byte{0x77}, credentialcipher.KeySize))
+	if err != nil {
+		test.Fatalf("build cipher: %v", err)
+	}
+	check, err := foreign.Seal([]byte(`"llm-router-backup"`))
+	if err != nil {
+		test.Fatalf("seal check: %v", err)
+	}
+	manifest, err := json.Marshal(map[string]any{
+		"format": "llm-router-backup", "version": 1, "sections": []string{},
+		"secrets": map[string]any{"mode": "router_key", "check": check},
+	})
+	if err != nil {
+		test.Fatalf("encode manifest: %v", err)
+	}
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
-	entry, err := writer.Create(datamanagement.PluginsArchiveSettingsFile)
-	if err != nil {
-		test.Fatalf("create entry: %v", err)
-	}
-	if _, err := entry.Write([]byte(`{"repos":[],"plugins":[{"id":"tester/missing"}]}`)); err != nil {
-		test.Fatalf("write entry: %v", err)
+	for name, content := range map[string][]byte{"manifest.json": manifest, "data.json": []byte(`{}`)} {
+		entry, err := writer.Create(name)
+		if err != nil {
+			test.Fatalf("create %s: %v", name, err)
+		}
+		if _, err := entry.Write(content); err != nil {
+			test.Fatalf("write %s: %v", name, err)
+		}
 	}
 	if err := writer.Close(); err != nil {
 		test.Fatalf("close archive: %v", err)
 	}
-	if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/plugins/import", "application/zip", archive.Bytes()); got.Code != http.StatusBadRequest {
-		test.Fatalf("import without source: got %d (%s)", got.Code, got.Body.String())
+	response := uploadBackup(test, mux, "import/preview", archive.Bytes(), "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+	var body models.ErrorResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusUnprocessableEntity || body.Code != errorCodeBackupKeyMismatch {
+		test.Fatalf("foreign backup: got %d %s", response.Code, response.Body.String())
 	}
-	if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/plugins/import", "application/json", []byte(`{"repos":[],"plugins":[]}`)); got.Code != http.StatusBadRequest {
-		test.Fatalf("import of JSON: got %d (%s)", got.Code, got.Body.String())
+}
+
+// TestBackupOfOneProviderCarriesItsPlugin exports one provider: the file holds
+// that provider, the plugin serving it and no other provider.
+func TestBackupOfOneProviderCarriesItsPlugin(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	seeded := seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{ProviderIDs: []string{"archive-type"}, Secrets: datamanagement.SecretsRouterKey})
+	preview := previewBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+	sections := preview.Backup.Sections
+	if len(sections) != 3 || sections[0] != datamanagement.SectionPlugins || sections[2] != datamanagement.SectionProviders {
+		test.Fatalf("sections of a provider backup: %v", sections)
+	}
+	data := string(archiveEntries(test, archive)["data.json"])
+	if strings.Contains(data, "Backup Custom") || !strings.Contains(data, seeded.pluginID) {
+		test.Fatalf("provider backup content: %s", data)
 	}
 }
 
@@ -169,91 +463,14 @@ func TestPluginSourceDownload(test *testing.T) {
 	}
 }
 
-// TestProviderImportTakesOneItemAndSubsystemFiles imports the per-provider
-// export (one bundle object) and the subsystem export (an array).
-func TestProviderImportTakesOneItemAndSubsystemFiles(test *testing.T) {
-	handler, mux := wiredDataMux(test)
-	ctx := context.Background()
-	instance, err := handler.gormProviderService.Create(ctx, provider.CreateOptions{Name: "Archive Custom", TypeKey: "custom", Config: customProviderConfig()})
-	if err != nil {
-		test.Fatalf("create provider: %v", err)
-	}
-	countBefore := len(mustListProviders(test, handler))
-
-	single := serveData(test, mux, http.MethodGet, "/api/llm-router/dashboard/providers/"+url.PathEscape(instance.ID)+"/export", "", nil)
-	if single.Code != http.StatusOK {
-		test.Fatalf("provider export: got %d (%s)", single.Code, single.Body.String())
-	}
-	whole := serveData(test, mux, http.MethodGet, "/api/llm-router/dashboard/data/providers/export", "", nil)
-	if whole.Code != http.StatusOK {
-		test.Fatalf("subsystem export: got %d (%s)", whole.Code, whole.Body.String())
-	}
-
-	for name, file := range map[string][]byte{"one item": single.Body.Bytes(), "subsystem": whole.Body.Bytes()} {
-		if err := handler.gormProviderService.Delete(ctx, instance.ID); err != nil {
-			test.Fatalf("%s: delete provider: %v", name, err)
-		}
-		if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/providers/import", "application/json", file); got.Code != http.StatusOK {
-			test.Fatalf("%s import: got %d (%s)", name, got.Code, got.Body.String())
-		}
-		providers := mustListProviders(test, handler)
-		if len(providers) != countBefore {
-			test.Fatalf("%s import: got %d providers, want %d", name, len(providers), countBefore)
-		}
-		instance = findProviderByName(test, providers, "Archive Custom")
-	}
-}
-
-// TestVirtualModelImportTakesOneItemAndSubsystemFiles imports one virtual
-// model object (the per-row export) and the subsystem array.
-func TestVirtualModelImportTakesOneItemAndSubsystemFiles(test *testing.T) {
-	handler, mux := wiredDataMux(test)
-	ctx := context.Background()
-	instance, err := handler.gormProviderService.Create(ctx, provider.CreateOptions{Name: "Virtual Member", TypeKey: "custom", Config: customProviderConfig()})
-	if err != nil {
-		test.Fatalf("create provider: %v", err)
-	}
-	virtualModel := &models.VirtualModel{
-		Name:   "Archive Virtual",
-		Models: []models.VirtualModelEntry{{ModelID: models.ModelId(instance.ID + "/some-model")}},
-	}
-	if err := handler.gormVirtualService.Create(ctx, virtualModel); err != nil {
-		test.Fatalf("create virtual model: %v", err)
-	}
-
-	whole := serveData(test, mux, http.MethodGet, "/api/llm-router/dashboard/data/virtual_models/export", "", nil)
-	if whole.Code != http.StatusOK {
-		test.Fatalf("export: got %d (%s)", whole.Code, whole.Body.String())
-	}
-	var exported []json.RawMessage
-	if err := json.Unmarshal(whole.Body.Bytes(), &exported); err != nil || len(exported) != 1 {
-		test.Fatalf("export body: %v, %d items", err, len(exported))
-	}
-
-	for name, file := range map[string][]byte{"one item": exported[0], "subsystem": whole.Body.Bytes()} {
-		if err := handler.gormVirtualService.Delete(ctx, virtualModel.ID); err != nil {
-			test.Fatalf("%s: delete virtual model: %v", name, err)
-		}
-		if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/virtual_models/import", "application/json", file); got.Code != http.StatusOK {
-			test.Fatalf("%s import: got %d (%s)", name, got.Code, got.Body.String())
-		}
-		listed, err := handler.gormVirtualService.List(ctx)
-		if err != nil {
-			test.Fatalf("%s: list: %v", name, err)
-		}
-		if len(listed) != 1 || listed[0].Name != "Archive Virtual" {
-			test.Fatalf("%s import: got %+v", name, listed)
-		}
-		virtualModel = listed[0]
-	}
-}
-
 // seedConfiguredPluginProvider installs the archive plugin, seeds its
-// default row, and gives the row a setting and a credential.
-func seedConfiguredPluginProvider(test *testing.T, handler *Handler) {
+// default row, and gives the row a setting and a credential. It returns the
+// plugin ID.
+func seedConfiguredPluginProvider(test *testing.T, handler *Handler) string {
 	test.Helper()
 	ctx := context.Background()
-	if _, err := handler.luaService.InstallSQLite(ctx, []byte(archivePluginSource), luaplugin.PluginOrigin{Manual: true}); err != nil {
+	installed, err := handler.luaService.InstallSQLite(ctx, []byte(archivePluginSource), luaplugin.PluginOrigin{Manual: true})
+	if err != nil {
 		test.Fatalf("install: %v", err)
 	}
 	if err := handler.gormProviderService.SyncDefaultProviders(ctx); err != nil {
@@ -265,6 +482,7 @@ func seedConfiguredPluginProvider(test *testing.T, handler *Handler) {
 	if _, err := handler.gormCredentialService.Add(ctx, credential.AddOptions{ProviderID: "archive-type", Label: "key", Data: map[string]any{"api_key": "value"}}); err != nil {
 		test.Fatalf("add credential: %v", err)
 	}
+	return installed.ID
 }
 
 // requireDefaultPluginProvider asserts the archive plugin row is listed for
@@ -328,7 +546,7 @@ func TestProviderPurgeRemovesCustomProvider(test *testing.T) {
 	}
 }
 
-// TestProvidersClearKeepsDefaultProviders clears the providers subsystem:
+// TestProvidersClearKeepsDefaultProviders clears the providers section:
 // custom providers leave, the plugin and virtual default rows stay with
 // default settings.
 func TestProvidersClearKeepsDefaultProviders(test *testing.T) {
@@ -353,24 +571,4 @@ func TestProvidersClearKeepsDefaultProviders(test *testing.T) {
 
 func customProviderConfig() map[string]any {
 	return map[string]any{"base_url": "https://api.example.com/v1"}
-}
-
-func mustListProviders(test *testing.T, handler *Handler) []*models.ProviderInstance {
-	test.Helper()
-	providers, err := handler.gormProviderService.List(context.Background())
-	if err != nil {
-		test.Fatalf("list providers: %v", err)
-	}
-	return providers
-}
-
-func findProviderByName(test *testing.T, providers []*models.ProviderInstance, name string) *models.ProviderInstance {
-	test.Helper()
-	for _, instance := range providers {
-		if instance.Name == name {
-			return instance
-		}
-	}
-	test.Fatalf("provider %q not found", name)
-	return nil
 }

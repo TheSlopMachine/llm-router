@@ -1855,6 +1855,18 @@ func ParseProxyPoolRef(providerConfig map[string]any) (ProxyPoolRef, error) {
 	return poolReference, nil
 }
 
+// WithoutProxyPool returns a copy of a provider config map without its proxy
+// pool reference: the provider routes direct.
+func WithoutProxyPool(providerConfig map[string]any) map[string]any {
+	copied := make(map[string]any, len(providerConfig))
+	for key, value := range providerConfig {
+		if key != "proxy" {
+			copied[key] = value
+		}
+	}
+	return copied
+}
+
 // ProxyEntry is one proxy endpoint in a custom pool.
 type ProxyEntry struct {
 	URL     string `json:"url"`

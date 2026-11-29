@@ -22,24 +22,24 @@ func orderProxyPoolsByName() clause.OrderBy {
 	return clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "name"}}}}
 }
 
-// builtinFreePoolID is the seeded free-pool row: the provider
+// BuiltinFreePoolID is the seeded free-pool row: the provider
 // proxy_pool_id foreign key references it when operators select the "auto"
 // pool. It carries no entries; the library free pool serves them live.
-const builtinFreePoolID = "auto"
+const BuiltinFreePoolID = "auto"
 
 // EnsureBuiltinFreePool inserts the built-in free-pool row when missing.
 // Existing rows stay untouched: reruns never rewrite timestamps. Call it
 // wherever provider rows with proxy references write without the proxypool
 // service in the stack; server wiring seeds it through New.
 func EnsureBuiltinFreePool(ctx context.Context, database *db.Database) error {
-	if _, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: builtinFreePoolID}).First(ctx); err == nil {
+	if _, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: BuiltinFreePoolID}).First(ctx); err == nil {
 		return nil
 	} else if !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		return db.Translate(err)
 	}
 	now := util.Now().UTC()
 	row := record.ProxyPool{
-		ID: builtinFreePoolID, Name: builtinFreePoolID, Builtin: true,
+		ID: BuiltinFreePoolID, Name: BuiltinFreePoolID, Builtin: true,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := gorm.G[record.ProxyPool](database.Handle).Create(ctx, &row); err != nil {

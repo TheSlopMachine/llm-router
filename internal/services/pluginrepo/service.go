@@ -20,6 +20,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
 )
 
@@ -260,6 +261,37 @@ func (s *Service) EnsureBuiltinRepos() error {
 }
 
 // Remove deletes a repository record.
+// Restore stores a backup repository without fetching its index, so a
+// restore works while the store is unreachable. The identifier derives from
+// the index URL; a stored repository with it stays as it is.
+func (s *Service) Restore(repository *RepoRecord) error {
+	if repository == nil || strings.TrimSpace(repository.IndexURL) == "" {
+		return fmt.Errorf("repository index url is required")
+	}
+	restored := *repository
+	restored.IndexURL = strings.TrimSpace(repository.IndexURL)
+	restored.ID = repositoryIDForIndex(restored.IndexURL)
+	restored.Kind = "index"
+	restored.Builtin = false
+	existing, err := s.getRecord(restored.ID)
+	if err == nil && existing != nil {
+		return nil
+	}
+	if err != nil && !errors.Is(err, apierrors.ErrNotFound) {
+		return err
+	}
+	if restored.AddedAt.IsZero() {
+		restored.AddedAt = time.Now()
+	}
+	if err := s.putRecord(&restored); err != nil {
+		return err
+	}
+	if s.logger != nil {
+		s.logger.Info("Repository restored", "repo_id", restored.ID, "index_url", restored.IndexURL)
+	}
+	return nil
+}
+
 func (s *Service) Remove(id string) error {
 	if existing, err := s.getRecord(id); err == nil && existing != nil && existing.Builtin {
 		if s != nil && s.logger != nil {

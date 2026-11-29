@@ -104,7 +104,7 @@ func (s *Service) ImportPools(ctx context.Context, bundle *models.ProxyPoolsBund
 	}
 	for index := range bundle.Pools {
 		pool := bundle.Pools[index]
-		if strings.EqualFold(strings.TrimSpace(pool.ID), builtinFreePoolID) || strings.EqualFold(strings.TrimSpace(pool.Name), builtinFreePoolID) {
+		if strings.EqualFold(strings.TrimSpace(pool.ID), BuiltinFreePoolID) || strings.EqualFold(strings.TrimSpace(pool.Name), BuiltinFreePoolID) {
 			continue
 		}
 		if _, err := s.SaveCustomPool(ctx, &pool); err != nil {

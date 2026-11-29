@@ -40,7 +40,7 @@ internal/services/
   healthcheck/           failure-triggered credential verification (check_health, cooldown, singleflight, disable on unhealthy only with automation on)
   admin/                 dashboard password (one hash, no accounts) + sessions; "password set" cached once true
   config/                instance-wide router configuration
-  datamanagement/        subsystem export/import/clear (JSON; plugins: zip of plugins.json without sources + one <id>.lua per plugin; providers and virtual_models import also take one item object) + provider export/import/purge
+  datamanagement/        backups (zip export, import preview, import; "Backups" below), section counts and clears, provider purge
   proxypool/             free-pool hosting, Lua feed bridge, SQLite cache, custom pools (built-in auto row seeded), lane scheduler adapter
   dockerhost/            plugin containers on the configured Docker host: connection settings, registry logins, directives and spec rules, compose YAML subset, naming and ownership labels, egress gateway, image pulls and builds, reconcile, container dials, cleanup
 internal/httpkit/        shared transport helpers (SSE headers, StreamWriter: 200 + headers on the first byte, flush per write)
@@ -54,7 +54,7 @@ internal/httpapi/        shared route tables + public/private mux builders
 internal/errors/         domain sentinels + ToAPIError + response header allow-list
 internal/db/             SQLite open (database + cache + events files), DSN, migrations, record shapes, maintenance allowlist
 internal/repository/     typed SQLite operations (generics API)
-internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics, plugins, repos, config, data export/import/clear, proxy status/refresh/pools, provider jobs, events)
+internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics, plugins, repos, config, backups and clears, proxy status/refresh/pools, provider jobs, events)
 internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (TokenRules-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
 internal/models/         shared wire types
 internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one source per capability)
@@ -327,6 +327,13 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 - `credentials.data` stores `llmr-enc:v1:<base64>`: AES-256-GCM through the `credential_cipher` serializer. `docker_connections.secrets` and `docker_registry_credentials.secret` use the same serializer.
 - The key comes from `CREDENTIALS_KEY` or `CREDENTIALS_KEY_FILE` (created with mode 0600 when missing) and installs before `OpenSQLite`. Without it every credential read and write fails.
 
+### Backups
+
+- `datamanagement` owns backups. A backup is a zip: `manifest.json` (format version, router version, sections, secrets mode), `data.json`, one `plugins/<plugin id>.lua` per plugin.
+- Sections restore in `sectionOrder`: settings, docker, plugins, proxy, providers, virtual models, tokens, discovered proxies. `sectionRequirements` makes a providers export carry plugins and proxy pools. Built-in repositories, the virtual provider row and provider-managed virtual models stay out: every router rebuilds them.
+- Secrets are the values sealed at rest plus token hashes. Modes: `router_key` seals them with the credential key, `password` with an Argon2id key (parameters in the manifest), `plain` writes them as JSON, `none` leaves out credentials, tokens and registry logins. The manifest `check` proves the key before anything is read.
+- An import builds one plan of steps from the file and the current state (`backup_import.go`). The preview counts it; the import runs it and stops at the first failed step. Identifiers stay: providers, credentials, virtual models and tokens restore under their backup IDs through each service's `Restore`. A credential without a stored ID lands on a stored credential of the provider with the same data; a token on the stored one with the same hash. Token rules follow the credential mapping. References to providers, pools and credentials that will be missing are dropped with a warning. Restore mode also removes the stored items of the chosen sections that the file lacks.
+
 ### Dashboard authentication
 
 - One operator, no accounts. `dashboard_password` holds one bcrypt hash (row id 1). Login takes the password only.
@@ -360,7 +367,7 @@ allowed).
 | Spacing, insets, control sizes | FUI (`@fuckyouryan/fui`, its `docs/LAYOUT.md`): the default of the container or widget; the page only picks containers. The rules `make check-frontend` enforces live in `scripts/fcheck/layout.go` |
 | Table or column | numbered migration in `internal/db/migrations` (registry in `0001_initial_schema.go`), row shape in `internal/db/record`, table list in `internal/db/sqlite_test.go`, the owning service, "Storage" below |
 | Provider setting | the owning service: provider config keys (`provider/gorm_convert.go`, seeded-provider allow-list in `dashboard/providers.go`) or a table of that service (`provider_virtual_settings`) |
-| Data management subsystem | `datamanagement` service, switch in `dashboard/data_management.go`, `subsystemKeys` in `web/src/pages/settings/data-items.ts`, row in `SettingsPage.svelte` |
+| Backup section | `Section` and `sectionOrder` in `datamanagement/backup.go`, collect in `backup_export.go`, a plan builder in `backup_import.go`, a `Restore` in the owning service, its count in `Stats`, its title in `web/src/pages/settings/backup.ts` |
 | Plugin API function or handler | `luaplugin` (`sandbox.go`, `handler_names.go`), `luaplugin.PluginAPIVersion`, `docs/PLUGIN-API.md` |
 | Docker rule, directive or Lua function | rules in `dockerhost`, Lua argument mapping in `luaplugin/docker.go`, Engine calls in `dockerengine`, `docs/PLUGIN-API.md` |
 | Manifest tag | `luaplugin/manifest.go`; a new `@require_api` value joins `knownAPIs` |

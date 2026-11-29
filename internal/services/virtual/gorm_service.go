@@ -421,6 +421,70 @@ func (s *GormService) Update(ctx context.Context, identifier string, virtualMode
 	return nil
 }
 
+// Restore writes a manually maintained backup virtual model under its own
+// identifier: a new row, or the stored row with the backup's fields and
+// members. Provider-managed models are rebuilt by sync and fail as invalid
+// input. One transaction holds the read, the provider check, the base
+// upsert and the member replacement.
+func (s *GormService) Restore(ctx context.Context, virtualModel *models.VirtualModel) error {
+	if virtualModel == nil || strings.TrimSpace(virtualModel.ID) == "" || virtualModel.ManagedBy != "" {
+		return fmt.Errorf("virtual model needs an identifier and no provider marker: %w", apierrors.ErrInvalidInput)
+	}
+	if err := validateVirtualModel(virtualModel); err != nil {
+		s.log().Warn("Virtual model validation rejects invalid input", "model", virtualModel.ID, "error", err)
+		return err
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	identifier := strings.TrimSpace(virtualModel.ID)
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		now := util.Now()
+		restored := *virtualModel
+		restored.ID = identifier
+		restored.Version = 1
+		restored.CreatedAt = now
+		restored.UpdatedAt = now
+		existing, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		switch translated := db.Translate(err); {
+		case err == nil:
+			restored.Version = existing.Version + 1
+			restored.CreatedAt = existing.CreatedAt.UTC()
+		case !stdErrors.Is(translated, apierrors.ErrNotFound):
+			return translated
+		}
+		if err := checkVirtualMemberProviders(ctx, transaction, restored.Models); err != nil {
+			return err
+		}
+		row, members, err := virtualRecordFromModel(&restored, identifier)
+		if err != nil {
+			return err
+		}
+		rows := []record.VirtualModel{row}
+		if err := gorm.G[record.VirtualModel](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+			translated := db.Translate(err)
+			if stdErrors.Is(translated, apierrors.ErrAlreadyExists) {
+				return fmt.Errorf("virtual model name %q: %w", restored.Name, apierrors.ErrAlreadyExists)
+			}
+			return translated
+		}
+		if _, err := gorm.G[record.VirtualModelMember](transaction, clause.Eq{Column: "virtual_model_id", Value: identifier}).Delete(ctx); err != nil {
+			return db.Translate(err)
+		}
+		if len(members) > 0 {
+			if err := gorm.G[record.VirtualModelMember](transaction).CreateInBatches(ctx, &members, 500); err != nil {
+				return db.Translate(err)
+			}
+		}
+		return nil
+	}); err != nil {
+		s.log().Error("Virtual model restore fails", "model", identifier, "error", err)
+		return err
+	}
+	s.log().Info("Virtual model restore succeeds", "model", identifier)
+	return nil
+}
+
 // Delete removes a virtual model by ID in one conditioned delete. Member
 // rows cascade from the virtual model foreign key; no member scan runs. A
 // zero-row delete reports the not-found sentinel through the WithResult

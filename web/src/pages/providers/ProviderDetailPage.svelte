@@ -12,6 +12,7 @@
   import DockerSection from './components/DockerSection.svelte'
   import type { DockerSectionState } from '$lib/docker'
   import DynamicForm from '../../components/domain/DynamicForm.svelte'
+  import ExportWizard from '../settings/ExportWizard.svelte'
   import { t, tx } from '$lib/i18n.svelte'
   import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
   import { formatDisableReason } from '$lib/format'
@@ -122,10 +123,22 @@
     })
   }
 
+  // the backup export of this provider, its plugin and its proxy pool
+  async function openExport(p: Provider): Promise<void> {
+    try {
+      const stats = await api.data.stats()
+      modal.open({ title: t('data.export.title'), size: 'md', content: ExportWizard, props: { stats, providerIds: [p.id] } })
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    }
+  }
+
   function detailActions(p: Provider): HeaderAction[] {
-    if (p.is_ui_readonly) return []
+    const exportAction: HeaderAction = { id: 'export', text: t('data.export.action'), icon: 'download', onclick: () => void openExport(p) }
+    if (p.is_ui_readonly) return [exportAction]
     return [
       { id: 'edit', text: t('common.actions.edit'), icon: 'edit', onclick: openEditProvider },
+      exportAction,
       { id: 'delete', text: t('common.actions.delete'), icon: 'delete', tint: 'danger', onclick: () => void confirmDeleteProvider() },
     ]
   }

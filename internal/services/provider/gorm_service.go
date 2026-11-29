@@ -205,6 +205,69 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 	return result, nil
 }
 
+// Restore writes a backup provider under its own identifier: a new row, or
+// the stored row with the backup's name, configuration, icon and disabled
+// state. A stored row keeps its UI flags and creation time. A stored row of
+// another type fails with the already-exists sentinel.
+func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInstance) error {
+	if instance == nil || strings.TrimSpace(instance.ID) == "" {
+		return fmt.Errorf("provider identifier is required: %w", apierrors.ErrInvalidInput)
+	}
+	name := strings.TrimSpace(instance.Name)
+	if name == "" || len(name) > 100 {
+		return fmt.Errorf("provider %q: name must be 1 to 100 characters: %w", instance.ID, apierrors.ErrInvalidInput)
+	}
+	configuration := cloneProviderConfig(instance.Config)
+	if instance.TypeKey == TypeCustom {
+		normalized, err := models.NormalizeBaseURL(configBaseURL(configuration))
+		if err != nil {
+			return err
+		}
+		configuration[providerConfigBaseURLKey] = normalized
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	identifier := strings.TrimSpace(instance.ID)
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		now := util.Now()
+		candidate := *instance
+		candidate.ID = identifier
+		candidate.Name = name
+		candidate.Config = configuration
+		candidate.IconURL = strings.TrimSpace(instance.IconURL)
+		candidate.CreatedAt = now
+		candidate.UpdatedAt = now
+		existing, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		switch translated := db.Translate(err); {
+		case err == nil:
+			if existing.TypeKey != instance.TypeKey {
+				return fmt.Errorf("provider %q has type %q: %w", identifier, existing.TypeKey, apierrors.ErrAlreadyExists)
+			}
+			candidate.IsUIReadonly = existing.IsUIReadonly
+			candidate.IsUIHidden = existing.IsUIHidden
+			candidate.CreatedAt = existing.CreatedAt
+		case !stdErrors.Is(translated, apierrors.ErrNotFound):
+			return translated
+		}
+		rows := []record.ProviderInstance{providerRecordFromModel(&candidate)}
+		if err := gorm.G[record.ProviderInstance](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+			return db.Translate(err)
+		}
+		return nil
+	}); err != nil {
+		if s.logger != nil {
+			s.logger.Error("Provider restore failed", "provider_id", identifier, "error", err)
+		}
+		return err
+	}
+	if s.logger != nil {
+		s.logger.Info("Provider restored", "provider_id", identifier, "type", instance.TypeKey)
+	}
+	s.notifyChanged(identifier)
+	return nil
+}
+
 // Get returns a provider instance by identifier. A miss reports the
 // not-found sentinel with provider context.
 func (s *GormService) Get(ctx context.Context, identifier string) (*models.ProviderInstance, error) {

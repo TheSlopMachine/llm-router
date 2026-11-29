@@ -223,6 +223,47 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	return nil
 }
 
+// Restore writes a backup token under its own identifier with its stored
+// secret hash, name, rules and creation time. A stored row is replaced with
+// its join rows in one transaction, so the restored token keeps working for
+// clients that hold its secret.
+func (s *GormService) Restore(ctx context.Context, token *models.RouterToken) error {
+	if token == nil || token.ID == "" || token.TokenHash == "" {
+		return fmt.Errorf("token identifier and hash are required: %w", apierrors.ErrInvalidInput)
+	}
+	providers, modelRows, credentials, scopes, scopeCredentials, err := tokenRulesToJoinRows(token.ID, token.Rules)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("Restore token validation failed", "token_id", token.ID, "error", err)
+		}
+		return err
+	}
+	restored := *token
+	if restored.CreatedAt.IsZero() {
+		restored.CreatedAt = util.Now()
+	}
+	base := tokenRecordFromModel(&restored)
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		rows := []record.RouterToken{base}
+		if err := gorm.G[record.RouterToken](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+			return db.Translate(err)
+		}
+		if err := deleteTokenJoinRows(ctx, transaction, token.ID); err != nil {
+			return err
+		}
+		return writeTokenJoinRows(ctx, transaction, providers, modelRows, credentials, scopes, scopeCredentials)
+	}); err != nil {
+		if s.logger != nil {
+			s.logger.Error("Restore token failed", "token_id", token.ID, "error", err)
+		}
+		return err
+	}
+	if s.logger != nil {
+		s.logger.Info("Token restored", "token_id", token.ID, "name", token.Name)
+	}
+	return nil
+}
+
 // UpdateRules replaces allow flags and every join row in one transaction.
 func (s *GormService) UpdateRules(ctx context.Context, identifier string, rules models.TokenRules) error {
 	providers, modelRows, credentials, scopes, scopeCredentials, err := tokenRulesToJoinRows(identifier, rules)

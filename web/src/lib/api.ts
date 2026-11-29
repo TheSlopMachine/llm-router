@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { CredentialScope } from './types'
-import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsOverview, TimeSeriesPoint, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SubsystemStats, ProviderBundle, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker } from './types'
+import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsOverview, TimeSeriesPoint, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker } from './types'
 
 const apiCall = _apiCall
 
@@ -174,10 +174,6 @@ export const api = {
 
     get: (id: string): Promise<Plugin> =>
       fetch(`/api/llm-router/dashboard/plugins/${encodeURIComponent(id)}`).then(assertOk),
-
-    /** the stored Lua source */
-    source: (id: string): Promise<Blob> =>
-      fetch(`/api/llm-router/dashboard/plugins/${encodeURIComponent(id)}/source`).then(assertOkBlob),
 
     /** the identity and permissions of an uploaded source, without installing it */
     previewFile: (source: string): Promise<PluginPreview> =>
@@ -536,36 +532,32 @@ export const api = {
       postJson('/api/llm-router/dashboard/admin/password', { current_password: currentPassword, new_password: newPassword }),
   },
 
-  // Subsystem Data Management
+  // Backups and data management
   data: {
-    stats: (): Promise<SubsystemStats> =>
+    stats: (): Promise<SectionStats[]> =>
       fetch('/api/llm-router/dashboard/data/stats').then(assertOk),
 
-    exportSubsystem: (subsystem: string): Promise<any> =>
-      fetch(`/api/llm-router/dashboard/data/${encodeURIComponent(subsystem)}/export`).then(assertOk),
-
-    importSubsystem: (subsystem: string, payload: any): Promise<{ ok: boolean }> =>
-      postJson(`/api/llm-router/dashboard/data/${encodeURIComponent(subsystem)}/import`, payload),
-
-    /** the plugins subsystem export: a zip of plugins.json plus one .lua per plugin */
-    exportPluginsArchive: (): Promise<Blob> =>
-      fetch('/api/llm-router/dashboard/data/plugins/export').then(assertOkBlob),
-
-    importPluginsArchive: (archive: Blob): Promise<{ ok: boolean }> =>
-      fetch('/api/llm-router/dashboard/data/plugins/import', {
+    /** the backup zip with the file name the server gave it */
+    exportBackup: async (options: BackupExportOptions): Promise<{ blob: Blob; fileName: string }> => {
+      const response = await fetch('/api/llm-router/dashboard/data/export', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/zip' },
-        body: archive,
-      }).then(assertOk),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(options),
+      })
+      const blob = await assertOkBlob(response)
+      const fileName = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'llm-router-backup.zip'
+      return { blob, fileName }
+    },
 
-    clearSubsystem: (subsystem: string): Promise<{ ok: boolean }> =>
-      postJson(`/api/llm-router/dashboard/data/${encodeURIComponent(subsystem)}/clear`, {}),
+    /** what an import of the file would do; writes nothing */
+    previewImport: (file: File, password: string, options: BackupImportOptions): Promise<BackupPreview> =>
+      postBackup('/api/llm-router/dashboard/data/import/preview', file, password, options),
 
-    exportProvider: (providerId: string): Promise<ProviderBundle> =>
-      fetch(`/api/llm-router/dashboard/providers/${encodeURIComponent(providerId)}/export`).then(assertOk),
+    importBackup: (file: File, password: string, options: BackupImportOptions): Promise<BackupImportResult> =>
+      postBackup('/api/llm-router/dashboard/data/import', file, password, options),
 
-    purgeProvider: (providerId: string): Promise<void> =>
-      fetch(`/api/llm-router/dashboard/providers/${encodeURIComponent(providerId)}/purge`, { method: 'DELETE' }).then(assertOkVoid),
+    clearSection: (section: BackupSection): Promise<{ ok: boolean }> =>
+      postJson(`/api/llm-router/dashboard/data/${encodeURIComponent(section)}/clear`, {}),
   },
 }
 
@@ -583,6 +575,15 @@ async function assertOkBlob(response: Response): Promise<Blob> {
 
 async function assertOkVoid(response: Response): Promise<void> {
   if (!response.ok) throw await requestError(response)
+}
+
+/** a backup upload: the archive, its password and the import options as one multipart form */
+async function postBackup(path: string, file: File, password: string, options: BackupImportOptions): Promise<any> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('password', password)
+  form.append('options', JSON.stringify(options))
+  return assertOk(await fetch(path, { method: 'POST', body: form }))
 }
 
 async function postJson(path: string, payload: unknown, signal?: AbortSignal): Promise<any> {

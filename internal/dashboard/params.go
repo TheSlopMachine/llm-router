@@ -78,19 +78,33 @@ func New(parameters Params) (*Handler, error) {
 	if parameters.EventsSvc == nil {
 		return nil, fmt.Errorf("dashboard events service is not configured")
 	}
-	dataGormService := datamanagement.NewGorm(
-		parameters.ProviderSvc,
-		parameters.CredSvc,
-		parameters.VirtualSvc,
-		parameters.TokenSvc,
-		parameters.LuaSvc,
-		parameters.RepoSvc,
-		parameters.ModelInfoSvc,
-	)
-	if parameters.ProxySvc != nil {
-		dataGormService.SetProxyBackend(parameters.ProxySvc)
+	dataDependencies := datamanagement.Dependencies{
+		Providers:     parameters.ProviderSvc,
+		Credentials:   parameters.CredSvc,
+		Virtual:       parameters.VirtualSvc,
+		Tokens:        parameters.TokenSvc,
+		ModelInfo:     parameters.ModelInfoSvc,
+		RouterVersion: parameters.Version,
+		Logger:        parameters.Logger,
 	}
-	dataGormService.SetLogger(parameters.Logger)
+	// Optional services stay nil interfaces when missing, so their sections
+	// report unavailable instead of calling a nil pointer.
+	if parameters.LuaSvc != nil {
+		dataDependencies.Plugins = parameters.LuaSvc
+	}
+	if parameters.RepoSvc != nil {
+		dataDependencies.Repositories = parameters.RepoSvc
+	}
+	if parameters.ProxySvc != nil {
+		dataDependencies.Proxy = parameters.ProxySvc
+	}
+	if parameters.DockerSvc != nil {
+		dataDependencies.Docker = parameters.DockerSvc
+	}
+	if parameters.ConfigSvc != nil {
+		dataDependencies.Settings = parameters.ConfigSvc
+	}
+	dataGormService := datamanagement.NewGorm(dataDependencies)
 	return &Handler{
 		gormAdminService:      parameters.AdminSvc,
 		gormProviderService:   parameters.ProviderSvc,

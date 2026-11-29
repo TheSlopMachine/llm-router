@@ -79,12 +79,6 @@ export interface ModelOverride {
   output_modalities?: string[]
 }
 
-export interface ProviderBundle {
-  instance: Provider
-  credentials: Credential[]
-  overrides?: ModelOverride[]
-}
-
 export interface ModelReasoning {
   supported_efforts?: string[]
   default_effort?: string
@@ -659,13 +653,62 @@ export type { ApiPath, ApiMethod, ApiResponse, ApiError, ApiRequestBody, ApiQuer
 export { apiCall } from './api-client'
 export type { ModalButton, ModalMenu, ModalMenuAction } from '@fuckyouryan/fui'
 
-export interface SubsystemStats {
-  providers: number
-  credentials: number
-  virtual_models: number
-  plugins: number
-  plugin_repos: number
-  tokens: number
-  proxy_pools: number
-  proxies: number
+/** A part of a router backup (internal/services/datamanagement/backup.go), in restore order. */
+export type BackupSection = 'settings' | 'docker' | 'plugins' | 'proxy' | 'providers' | 'virtual_models' | 'tokens' | 'discovered_proxies'
+export type BackupSecrets = 'router_key' | 'password' | 'plain' | 'none'
+export type BackupImportMode = 'merge' | 'restore'
+export type BackupItemKind = 'settings' | 'docker_connection' | 'registries' | 'repositories' | 'plugins' | 'proxy_settings' | 'proxy_pools' | 'providers' | 'credentials' | 'virtual_models' | 'tokens' | 'discovered_proxies'
+export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin'
+
+export interface SectionStats {
+  section: BackupSection
+  count: number
+  /** sections an export of this one always carries */
+  requires: BackupSection[]
+  /** exported only with secrets */
+  needs_secrets: boolean
+  clearable: boolean
+}
+
+export interface BackupExportOptions {
+  sections: BackupSection[]
+  provider_ids?: string[]
+  secrets: BackupSecrets
+  password?: string
+}
+
+export interface BackupImportOptions {
+  mode: BackupImportMode
+  sections?: BackupSection[]
+}
+
+export interface BackupItemCounts {
+  kind: BackupItemKind
+  created: number
+  updated: number
+  unchanged: number
+  removed: number
+}
+
+export interface BackupSectionCounts {
+  section: BackupSection
+  items: BackupItemCounts[]
+}
+
+export interface BackupWarning {
+  section: BackupSection
+  code: BackupWarningCode
+  item: string
+  target: string
+}
+
+export interface BackupPreview {
+  backup: { router_version: string; created_at: string; secrets: BackupSecrets; sections: BackupSection[] }
+  sections: BackupSectionCounts[]
+  warnings: BackupWarning[]
+}
+
+export interface BackupImportResult {
+  sections: BackupSectionCounts[]
+  failure?: { section: BackupSection; kind: BackupItemKind; item: string; error: string }
 }

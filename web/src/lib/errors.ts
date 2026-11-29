@@ -1,5 +1,13 @@
 /** Error codes of dashboard responses (internal/dashboard/handler.go): branch on these, never on message text. */
-export type ApiErrorCode = 'unauthenticated' | 'already_exists' | 'concurrent_update' | 'auth_flow_unsupported'
+export type ApiErrorCode =
+  | 'unauthenticated'
+  | 'already_exists'
+  | 'concurrent_update'
+  | 'auth_flow_unsupported'
+  | 'backup_invalid'
+  | 'backup_password_required'
+  | 'backup_password_wrong'
+  | 'backup_key_mismatch'
 
 /** A failed dashboard request: the server's message, its HTTP status and its code when it sent one. */
 export class ApiRequestError extends Error {

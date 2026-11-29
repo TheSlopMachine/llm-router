@@ -19,6 +19,10 @@
 - **Plugin removal.** Deleting a plugin left its providers and credentials in the database. The router kept resolving them and logged `no plugin registered for type key` errors. Deleting a plugin now deletes them, and so does an update that drops a type. Startup deleted the providers that earlier removals left behind.
 - **Token rules.** A provider delete left the token's allowed models of that provider. They now go with the provider.
 - **Database Doctor.** The Doctor card and the `doctor` command were removed. The router keeps its data consistent itself. Providers the Doctor had disabled were enabled again.
+- **Backups.** Six separate exports were replaced by one backup file. An export takes everything or chosen sections, and a provider's export carries its plugin and proxy pool. Secrets are encrypted with the router key or a password, written as plain text, or left out. An import shows what it will add, change and remove before it writes. It restores in dependency order, so plugins no longer have to be imported first. Merge keeps the rest, Restore replaces the chosen sections. A provider's page exports that provider.
+- **Duplicate credentials on import.** Importing the same file twice added every credential again. Credentials, providers, virtual models and tokens now keep their identifiers, and a credential with the same data lands on the stored one. Imported tokens keep their secrets: clients no longer get 401 after a restore. Disabled credentials stayed disabled, and their order came back.
+- **Backup coverage.** The Docker connection, registry logins, router settings and the provider switches for virtual models were not exported. They are now part of a backup.
+- **Backup files.** Files of the former per-section exports no longer import. Export a new backup.
 
 ## Done (2026-11-24, v0.12.4)
 

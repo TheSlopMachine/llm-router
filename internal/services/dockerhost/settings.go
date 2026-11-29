@@ -290,6 +290,53 @@ func (service *Service) ScanHostKey(ctx context.Context, rawEndpoint string) (Ho
 	return HostKeyScan{HostKey: key, Fingerprint: fingerprint}, nil
 }
 
+// Backup is the Docker part of a router backup: the connection and every
+// registry login, both with their secrets. PutConnection and
+// PutRegistryCredential restore it.
+type Backup struct {
+	Connection ConnectionUpdate `json:"connection"`
+	Registries []RegistryBackup `json:"registries"`
+}
+
+// RegistryBackup is one registry login with its secret.
+type RegistryBackup struct {
+	Host     string `json:"host"`
+	Username string `json:"username"`
+	Secret   string `json:"secret"`
+}
+
+// Backup reads the connection and the registry logins with their secrets.
+func (service *Service) Backup(ctx context.Context) (Backup, error) {
+	row, err := service.loadConnectionRow(ctx, service.database)
+	if err != nil {
+		return Backup{}, err
+	}
+	logins, err := gorm.G[record.DockerRegistryCredential](service.database, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}}}).Find(ctx)
+	if err != nil {
+		return Backup{}, fmt.Errorf("list registry credentials: %w", db.Translate(err))
+	}
+	backup := Backup{
+		Connection: ConnectionUpdate{
+			Endpoint:        row.Endpoint,
+			Namespace:       row.Namespace,
+			DialMode:        row.DialMode,
+			GatewayImage:    row.GatewayImage,
+			SSHHostKey:      row.SSHHostKey,
+			WSLDistribution: row.WSLDistribution,
+			TLSCA:           &row.Secrets.TLSCA,
+			TLSCertificate:  &row.Secrets.TLSCertificate,
+			TLSKey:          &row.Secrets.TLSKey,
+			SSHPrivateKey:   &row.Secrets.SSHPrivateKey,
+			SSHPassphrase:   &row.Secrets.SSHPassphrase,
+		},
+		Registries: make([]RegistryBackup, 0, len(logins)),
+	}
+	for _, login := range logins {
+		backup.Registries = append(backup.Registries, RegistryBackup{Host: login.Host, Username: login.Username, Secret: login.Secret})
+	}
+	return backup, nil
+}
+
 // RegistryCredentials lists registry logins without secrets.
 func (service *Service) RegistryCredentials(ctx context.Context) ([]RegistryCredential, error) {
 	rows, err := gorm.G[record.DockerRegistryCredential](service.database, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}}}).Find(ctx)
