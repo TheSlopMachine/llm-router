@@ -23,6 +23,7 @@
 - **Duplicate credentials on import.** Importing the same file twice added every credential again. Credentials, providers, virtual models and tokens now keep their identifiers, and a credential with the same data lands on the stored one. Imported tokens keep their secrets: clients no longer get 401 after a restore. Disabled credentials stayed disabled, and their order came back.
 - **Backup coverage.** The Docker connection, registry logins, router settings and the provider switches for virtual models were not exported. They are now part of a backup.
 - **Backup files.** Files of the former per-section exports no longer import. Export a new backup.
+- **Model automation.** Auto-sync models and Disable failing models are on by default. A provider that never stored a value now reads both as on. A stored off stays off.
 
 ## Done (2026-11-24, v0.12.4)
 

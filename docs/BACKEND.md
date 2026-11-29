@@ -149,6 +149,10 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   with the provider `disable_failed_credentials` switch on. Off reports the
   verdict without touching the credential. Traffic paths carry no credential
   identity and never trigger.
+- Provider config composes in `composeProviderConfig`
+  (`internal/services/provider/gorm_convert.go`). It owns the defaults:
+  `models_auto_sync` and `disable_failed_models` read on until a value is
+  stored. Readers never apply their own default.
 - Request handlers run `(ctx, request)` (`complete_stream` adds `emit`).
   `check_health` keeps `(ctx, credential)` with the credential's
   `provider_config` inside; `check_model` takes

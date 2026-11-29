@@ -106,6 +106,21 @@ func TestComposeShape(t *testing.T) {
 	}
 }
 
+func TestComposeModelAutomationDefaults(t *testing.T) {
+	absent := composeProviderConfig(nil, nil, false, map[string]any{})
+	for _, key := range []string{"models_auto_sync", "disable_failed_models"} {
+		if absent[key] != true {
+			t.Errorf("%s must read true while absent, got %+v", key, absent[key])
+		}
+	}
+	stored := composeProviderConfig(nil, nil, false, map[string]any{"models_auto_sync": false, "disable_failed_models": false})
+	for _, key := range []string{"models_auto_sync", "disable_failed_models"} {
+		if stored[key] != false {
+			t.Errorf("%s must keep a stored false, got %+v", key, stored[key])
+		}
+	}
+}
+
 func TestSplitReads(t *testing.T) {
 	baseURL, proxyPoolID, disableFailed, settings := splitProviderConfig(map[string]any{
 		"base_url":                   "https://api.example.com/v1",

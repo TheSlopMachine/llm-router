@@ -18,6 +18,11 @@ const (
 	providerConfigDisableFailedKey = "disable_failed_credentials"
 )
 
+// providerModelAutomationKeys lists the settings switches that read on until
+// an operator stores a value. Compose fills them, so every reader sees the
+// default without knowing it.
+var providerModelAutomationKeys = []string{"models_auto_sync", "disable_failed_models"}
+
 // splitProviderConfig divides a dashboard configuration map into router
 // columns and plugin settings. BaseURL copies when a non-empty string
 // reads present; proxy pool copies when proxy.pool trims non-empty;
@@ -54,10 +59,14 @@ func splitProviderConfig(configuration map[string]any) (baseURL *string, proxyPo
 // composeProviderConfig builds the Lua-visible provider configuration from
 // columns and settings. BaseURL appears at the top level when set;
 // proxy.pool appears only when a pool reads set; disable_failed_credentials
-// always appears with its stored value; remaining keys come from settings.
-// The result is a fresh map on every call.
+// always appears with its stored value; the model automation switches
+// (models_auto_sync, disable_failed_models) read true while absent; remaining
+// keys come from settings. The result is a fresh map on every call.
 func composeProviderConfig(baseURL *string, proxyPoolID *string, disableFailed bool, settings map[string]any) map[string]any {
-	configuration := make(map[string]any, len(settings)+3)
+	configuration := make(map[string]any, len(settings)+len(providerModelAutomationKeys)+3)
+	for _, key := range providerModelAutomationKeys {
+		configuration[key] = true
+	}
 	for key, value := range settings {
 		configuration[key] = value
 	}

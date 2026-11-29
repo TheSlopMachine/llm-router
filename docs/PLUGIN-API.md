@@ -1524,6 +1524,8 @@ Provider config keys:
 |---|---|
 | `proxy.pool` | Operator pool selection. Absent key or empty string means direct. `"auto"` selects the free pool, any other value a custom pool by identifier or name. The provider page switch "Route through a proxy pool" writes `{pool = "auto"}`; the pool selector replaces the value; switching off deletes the `proxy` key. |
 | `disable_failed_credentials` | Boolean, default off. Master switch for `credentials.disable` / `credentials.enable` (see `credentials`). |
+| `models_auto_sync` | Boolean, default on. Refreshes the provider's model list on the maintenance tick. |
+| `disable_failed_models` | Boolean, default on. The dashboard disables a model that fails its test. |
 
 The provider page shows the switch when the type declares `proxy_schema`, even
 an empty one. Nodes of a non-empty `proxy_schema` render below the switch and
