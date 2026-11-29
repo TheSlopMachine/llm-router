@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { Banner, Button, ContentUnavailable, DeleteButton, FloatingView, HStack, Section, Table, Text, VStack, confirmAt, modal, type TableColumn } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, DeleteButton, FloatingView, HStack, RowText, Section, Table, Text, VStack, confirmAt, modal, type TableColumn } from '@fuckyouryan/fui'
   import PluginPermissionList from '../../../components/domain/PluginPermissionList.svelte'
   import DockerLogs from './DockerLogs.svelte'
   import { api } from '$lib/api'
@@ -95,33 +95,15 @@
 </script>
 
 {#snippet rowName(row: DockerRow)}
-  <VStack spacing="tight">
-    <!-- an image reference ends in its tag and digest: keep the end in view -->
-    <Text variant="value" lineLimit={1} truncationMode={row.kind === 'image' ? 'middle' : 'tail'} text={row.name} />
-    <Text variant="caption">{row.kind === 'image' ? t('providers.docker.image.label') : t('providers.docker.container.label')}</Text>
-  </VStack>
+  <RowText title={row.name} subtitle={row.kind === 'image' ? t('providers.docker.image.label') : t('providers.docker.container.label')} lineLimit={1} />
 {/snippet}
 
 {#snippet rowStatus(row: DockerRow)}
   {#if row.kind === 'image'}
-    {#if row.image.state === 'failed'}
-      <VStack spacing="tight" halign="start">
-        <Text size="sm" tint="danger">{describeImage(row.image)}</Text>
-        {#if row.image.error}
-          <Text size="xs" foregroundStyle="tertiary" lineLimit={1} title={row.image.error}>{row.image.error}</Text>
-        {/if}
-      </VStack>
-    {:else}
-      <Text size="sm" foregroundStyle="secondary">{describeImage(row.image)}</Text>
-    {/if}
+    <RowText title={describeImage(row.image)} subtitle={row.image.error} tint={row.image.state === 'failed' ? 'danger' : undefined} />
   {:else}
     {@const status = containerStatus(row.container)}
-    <VStack spacing="tight" halign="start">
-      <Text size="sm" tint={status.tint} foregroundStyle={status.tint ? undefined : 'secondary'}>{status.label}</Text>
-      {#if status.caption}
-        <Text size="xs" foregroundStyle="tertiary">{status.caption}</Text>
-      {/if}
-    </VStack>
+    <RowText title={status.label} subtitle={status.caption} tint={status.tint} />
   {/if}
 {/snippet}
 
@@ -131,7 +113,7 @@
     <HStack halign="end">
       {#if container.state === 'running'}
         <Button buttonStyle="text" icon={{ name: 'restart_alt' }} ariaLabel={t('providers.docker.restart.action')} title={t('providers.docker.restart.action')} disabled={acting} onclick={() => void act(container, ['stop', 'start'])} />
-        <Button buttonStyle="text" icon={{ name: 'stop' }} ariaLabel={t('providers.docker.stop.action')} title={t('providers.docker.stop.action')} disabled={acting} onclick={() => void act(container, ['stop'])} />
+        <Button buttonStyle="text" icon={{ name: 'stop', filled: true }} ariaLabel={t('providers.docker.stop.action')} title={t('providers.docker.stop.action')} disabled={acting} onclick={() => void act(container, ['stop'])} />
       {:else}
         <Button buttonStyle="text" icon={{ name: 'play_arrow' }} ariaLabel={t('providers.docker.start.action')} title={t('providers.docker.start.action')} disabled={acting} onclick={() => void act(container, ['start'])} />
       {/if}

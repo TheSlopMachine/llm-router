@@ -21,8 +21,11 @@ export interface DockerSectionState {
   waitText: string
 }
 
+/** the name an image goes by: its build's name, or its reference without the registry path and the digest */
 export function imageName(image: DockerImageStatus): string {
-  return image.build ?? image.reference
+  if (image.build) return image.build
+  const tagged = image.reference.split('@')[0]
+  return tagged.slice(tagged.lastIndexOf('/') + 1)
 }
 
 /** one line on where an image stands */

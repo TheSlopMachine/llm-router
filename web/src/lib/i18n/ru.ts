@@ -732,8 +732,6 @@ export const ru: TranslationRecord = {
   'data.clear.action': 'Очистить',
   'data.clear.desc': 'Все записи раздела будут удалены. Это действие необратимо.',
   'data.clear.success': 'Очищено',
-  'data.clear_all.action': 'Очистить всё',
-  'data.clear_all.desc': 'Удалить провайдеров, учётные данные, виртуальные модели, плагины, токены и прокси? Это действие необратимо.',
   'metrics.range.1day': '1 день',
   'metrics.range.7days': '7 дней',
   'metrics.range.28days': '28 дней',

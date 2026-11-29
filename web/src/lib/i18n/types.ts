@@ -731,8 +731,6 @@ export type TranslationKey =
   | 'data.clear.action'
   | 'data.clear.desc'
   | 'data.clear.success'
-  | 'data.clear_all.action'
-  | 'data.clear_all.desc'
   | 'metrics.range.1day'
   | 'metrics.range.7days'
   | 'metrics.range.28days'

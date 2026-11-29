@@ -298,9 +298,16 @@ func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error
 	if err := service.removeTypes(ctx, existing.TypeKeys); err != nil {
 		return fmt.Errorf("delete providers of plugin %q: %w", pluginID, err)
 	}
-	// The hook invocation precedes the delete; execution overlaps it
-	// detached and the delete proceeds regardless of the outcome.
+	// The delete waits for the deinitialize hook, then for the removal of
+	// the plugin's Docker objects. A failed removal keeps the plugin
+	// installed, so a retry reaches the same objects.
 	service.launchLifecycleHook(existing, string(HandlerDeinitialize), DeinitializeReasonDelete)
+	if err := service.lifecycle.awaitSteps(ctx, pluginID); err != nil {
+		return fmt.Errorf("wait for the deinitialize hook of plugin %q: %w", pluginID, err)
+	}
+	if err := service.removeDockerObjects(ctx, existing); err != nil {
+		return err
+	}
 	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		tracker := gorm.WithResult()
 		affected, err := gorm.G[record.Plugin](transaction, clause.Eq{Column: "id", Value: pluginID}, tracker).Delete(ctx)

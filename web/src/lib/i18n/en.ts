@@ -732,8 +732,6 @@ export const en: TranslationRecord = {
   'data.clear.action': 'Clear',
   'data.clear.desc': 'Every record of this section is removed. This cannot be undone.',
   'data.clear.success': 'Cleared',
-  'data.clear_all.action': 'Clear All',
-  'data.clear_all.desc': 'Remove providers, credentials, virtual models, plugins, tokens and proxies? This cannot be undone.',
   'metrics.range.1day': '1 Day',
   'metrics.range.7days': '7 Days',
   'metrics.range.28days': '28 Days',

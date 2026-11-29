@@ -201,7 +201,7 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
 - Containers join an internal network per plugin (standalone) or per compose project. One gateway container per plugin joins those networks and the `<namespace>.egress` bridge. Its proxy applies `netguard.HostAllowList` and public-address dials; containers get proxy variables with a per-gateway token.
 - Reconcile renders the engine config, hashes it with the files into the spec label and recreates on change. Images prepare in background tasks keyed by reference; builds download the context through `netguard.NewHTTPClient`. The gateway image is imported from the embedded payload.
 - `open_http` clients dial per new connection: `route` dials the container address on the host or through SSH `direct-tcpip`, `relay` runs `gateway relay` by exec. Transports are cached per plugin, target and port.
-- Cleanup: plugin delete removes every plugin object after `deinitialize`, plugin disable stops its containers, shutdown stops every namespace container after the hooks, an hourly sweep removes objects of plugins no longer declaring Docker. Gateway logs are polled every 30 s for blocked egress.
+- Cleanup: plugin delete waits for `deinitialize`, then removes every plugin object. A failed removal fails the delete and keeps the plugin row. Plugin disable stops its containers, shutdown stops every namespace container after the hooks, an hourly sweep removes objects of plugins no longer declaring Docker. Gateway logs are polled every 30 s for blocked egress.
 - Locks (`dockerhost/service.go`): target operations hold the plugin lock shared plus a per-target mutex. Plugin-wide teardown (`RemovePlugin`, `StopPlugin`, each swept owner) holds the plugin lock exclusively, so no target operation overlaps a removal. The sweep checks an owner again under that lock.
 - A stopped container keeps the endpoint of a network removed under it and then fails to start. `ensureGateway` and `reconcile` replace a stopped container that holds an endpoint of a network that no longer exists (`holdsRemovedNetwork`). The gateway keeps its proxy token.
 
@@ -273,9 +273,10 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   type has no Go adapter and no plugin row (`startupCleanup`,
   `provider.DeleteWithoutBackend`). A disabled plugin keeps its providers.
 - Detached lifecycle steps run one at a time per plugin ID, in launch order
-  (`lifecycleOrder` in `luaplugin/lifecycle.go`). A deinitialize step is
-  the hook plus its Docker cleanup. Delete then install runs the old
-  teardown before the new `initialize`. Docker calls outside lifecycle
+  (`lifecycleOrder` in `luaplugin/lifecycle.go`). A disable deinitialize
+  step is the hook plus stopping its containers. A delete waits for its
+  hook and the Docker removal before it returns, so a following install
+  starts after the old teardown. Docker calls outside lifecycle
   hooks wait for the plugin's pending steps (`dockerBridge.settle`), so a
   request right after startup or install waits for its containers.
 - Shutdown enters one path (SIGINT/SIGTERM, listener error, or

@@ -288,9 +288,9 @@ func (s *Service) launchReplacementHooks(previous, next *PluginRecord) {
 
 // launchLifecycleHook runs one record sweep detached, ordered after the
 // earlier lifecycle steps of the same plugin. Lua execution stays outside
-// transactions; failures log and never block the caller. Install, update
-// and delete paths use it so dashboard calls return while hooks finish in
-// the background.
+// transactions; failures log and never block the caller. Install and update
+// paths use it so dashboard calls return while hooks finish in the
+// background. A delete waits for its hook (DeleteSQLite).
 func (s *Service) launchLifecycleHook(record *PluginRecord, handler, reason string) {
 	if record == nil {
 		return
@@ -318,11 +318,11 @@ func (s *Service) launchLifecycleHook(record *PluginRecord, handler, reason stri
 	})
 }
 
-// afterDeinitialize releases Docker objects once the plugin's own hook has
-// run: a deleted plugin loses every object, a disabled plugin stops its
-// containers.
+// afterDeinitialize stops the containers of a disabled plugin once its own
+// hook has run. DeleteSQLite removes the objects of a deleted plugin itself
+// and waits for the removal.
 func (s *Service) afterDeinitialize(record *PluginRecord, reason string) {
-	if reason != DeinitializeReasonDelete && reason != DeinitializeReasonDisable {
+	if reason != DeinitializeReasonDisable {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), dockerCleanupTimeout)
@@ -335,16 +335,31 @@ func (s *Service) afterDeinitialize(record *PluginRecord, reason string) {
 	if err != nil || !declared {
 		return
 	}
-	if reason == DeinitializeReasonDelete {
-		err = dockerService.RemovePlugin(ctx, record.ID)
-	} else {
-		err = dockerService.StopPlugin(ctx, record.ID)
-	}
-	if err != nil {
+	if err := dockerService.StopPlugin(ctx, record.ID); err != nil {
 		if logger := s.getLogger(); logger != nil {
 			logger.Warn("Plugin Docker cleanup failed", "plugin_id", record.ID, "reason", reason, "error", err.Error())
 		}
 	}
+}
+
+// removeDockerObjects removes every Docker object of a deleted plugin:
+// containers, gateway, networks, volumes and built images. A plugin whose
+// manifest declares no Docker owns none. A manifest that no longer parses
+// may have declared it, so that plugin goes through the removal too.
+func (s *Service) removeDockerObjects(ctx context.Context, record *PluginRecord) error {
+	dockerService := s.dockerHost()
+	if dockerService == nil {
+		return nil
+	}
+	if _, declared, err := s.dockerPolicy(record); err == nil && !declared {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, dockerCleanupTimeout)
+	defer cancel()
+	if err := dockerService.RemovePlugin(ctx, record.ID); err != nil {
+		return fmt.Errorf("remove docker objects of plugin %q: %w", record.ID, err)
+	}
+	return nil
 }
 
 // NotifyProviderDisabled fires deinitialize with reason disable for the

@@ -1,5 +1,12 @@
 # Changelog
 
+## Done (2026-11-29, v0.12.6)
+
+- **Docker plugin delete.** A plugin delete returned before its Docker containers, networks, volumes and images were gone. A failed removal only logged a warning and left the objects on the host. The delete now waits for the removal. A failure fails the delete and keeps the plugin, so a retry removes them.
+- **Clear All.** The data card no longer has a Clear All button. A section still clears from its row.
+- **Docker rows.** An image showed its short name and tag instead of the full reference with its digest. Row icons were larger, and Stop was a filled square.
+- **Row spacing (FUI 4.2).** The lines of a row sat closer to each other than to its edges: in Docker rows, the backup choices and lists. Rows of the data card were equally tall with and without a delete button.
+
 ## Done (2026-11-27, v0.12.5)
 
 - **Plugin API 1.9.** Plugins got `llm_router.sha256_hex`, `json.null` and `json.array`. A request body could carry `null` and an empty `[]`, which an empty Lua table encoded as `{}`.

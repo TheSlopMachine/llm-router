@@ -191,6 +191,37 @@ func TestDockerCallsWaitForLifecycleSteps(t *testing.T) {
 	}
 }
 
+// A plugin delete waits for the removal of its Docker objects. A failed
+// removal fails the delete and keeps the plugin, so a retry reaches them.
+func TestDeleteFailsWhileDockerObjectsStay(t *testing.T) {
+	ctx := context.Background()
+	service := setupService(t)
+	docker := dockerhost.New(testutil.SetupTestSQLite(t))
+	service.SetDocker(docker)
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}); err != nil {
+		t.Fatalf("store connection: %v", err)
+	}
+	installed, err := service.InstallSQLite(ctx, []byte(dockerManifest+dockerPluginBody), PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := service.DeleteSQLite(ctx, installed.ID); err == nil {
+		t.Fatal("delete with an unreachable daemon succeeded")
+	} else if _, isFault := dockerhost.AsFault(err); !isFault {
+		t.Fatalf("delete error = %v, want a Docker fault", err)
+	}
+	if _, err := service.GetSQLite(ctx, installed.ID); err != nil {
+		t.Fatalf("plugin gone after a failed Docker removal: %v", err)
+	}
+
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{}); err != nil {
+		t.Fatalf("remove connection: %v", err)
+	}
+	if err := service.DeleteSQLite(ctx, installed.ID); err != nil {
+		t.Fatalf("delete without a Docker host: %v", err)
+	}
+}
+
 func TestDockerTableAbsentWithoutRequireAPI(t *testing.T) {
 	state := newSandboxState(&executionContext{})
 	defer state.Close()
