@@ -1,1 +1,3 @@
+# Text files are stored and checked out with LF on every OS, whatever
+# core.autocrlf says, so Git never converts line endings.
 * text=auto eol=lf
