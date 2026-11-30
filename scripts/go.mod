@@ -12,5 +12,3 @@ require (
 	github.com/itchyny/timefmt-go v0.1.5 // indirect
 	mvdan.cc/sh/v3 v3.7.0 // indirect
 )
-
-replace github.com/TheSlopMachine/lifecycle => ../../lifecycle
