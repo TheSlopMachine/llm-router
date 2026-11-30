@@ -32,6 +32,10 @@ type Service struct {
 	policies          PolicySource
 	connectionRemoved ConnectionRemovedHook
 
+	// connectionMu serializes connection changes: the leaving check, the
+	// host cleanup and the store.
+	connectionMu sync.Mutex
+
 	sessionMu sync.Mutex
 	current   *session
 

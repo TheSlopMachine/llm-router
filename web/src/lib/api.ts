@@ -475,8 +475,9 @@ export const api = {
     connection: (): Promise<DockerConnection> =>
       fetch('/api/llm-router/dashboard/docker/connection').then(assertOk),
 
-    saveConnection: (payload: DockerConnectionUpdate): Promise<DockerConnection> =>
-      putJson('/api/llm-router/dashboard/docker/connection', payload),
+    /** leaveHostObjects keeps the objects on a host the connection leaves; by default they are removed first */
+    saveConnection: (payload: DockerConnectionUpdate, leaveHostObjects = false): Promise<DockerConnection> =>
+      putJson(`/api/llm-router/dashboard/docker/connection${leaveHostObjects ? '?leave_host_objects=true' : ''}`, payload),
 
     testConnection: async (): Promise<DockerTestResult> => {
       const response = await fetch('/api/llm-router/dashboard/docker/connection/test', { method: 'POST' })

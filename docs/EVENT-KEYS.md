@@ -127,6 +127,7 @@ failed`). Every line carries `subsystem=docker` except the lifecycle line.
 | `code` | `docker_egress_blocked` on refused container egress | `EVENT_FILTERS="code=docker_egress_blocked"` |
 | `reason` | Refusal cause (`not_allowed`, `not_public`, `resolve_failed`) or lifecycle reason (`delete`, `disable`) | `EVENT_FILTERS="reason=not_allowed"` |
 | `endpoint` | Daemon endpoint, without secrets | read, do not filter |
+| `namespace` | Docker namespace whose objects a connection change removed | `EVENT_FILTERS="subsystem=docker namespace=llm-router"` |
 | `dial_mode` | Resolved container connection mode (`route`, `relay`) | `EVENT_FILTERS="dial_mode=relay"` |
 | `version` | Daemon version | read, do not filter |
 | `distribution` | WSL distro of a Docker setup or of the keeper | `EVENT_FILTERS="subsystem=docker distribution=Ubuntu-24.04"` |

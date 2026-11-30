@@ -22,6 +22,7 @@
 - **Store plugins in backups.** A backup holds every plugin store, the built-in one too. A store plugin travels as its store and file, and the import installs it from the store. It refuses a store version that asks for other permissions. A plugin uploaded by hand keeps its source in the file. Older backups still import.
 - **Plugins of imported providers.** An import of only the providers section skipped the providers whose plugin was not installed. It now installs those plugins and the proxy pools the providers need first, and removes no other plugin.
 - **Plugin type conflicts.** A backup plugin whose type another installed plugin serves stopped the import. It is skipped with a warning now.
+- **Docker disconnect.** Disconnecting a Docker host left the router's containers running on it, with their networks, volumes and images. Disconnect, a host change and a namespace change now delete them from the old host first. When the old host cannot be reached, the connection stays and Disconnect Anyway or Save Anyway leaves the objects there.
 
 ## Done (2026-11-29, v0.12.6)
 

@@ -21,6 +21,10 @@ func specError(format string, arguments ...any) *SpecError {
 	return &SpecError{Message: fmt.Sprintf(format, arguments...)}
 }
 
+// ErrHostCleanup reports that the objects on a Docker host the connection
+// leaves could not be removed. The stored connection stays.
+var ErrHostCleanup = errors.New("objects on the docker host were not removed")
+
 // Fault reasons. The Lua bridge returns faults as error tables with
 // docker = true and reason set.
 const (

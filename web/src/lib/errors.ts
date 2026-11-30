@@ -8,6 +8,7 @@ export type ApiErrorCode =
   | 'backup_password_required'
   | 'backup_password_wrong'
   | 'backup_key_mismatch'
+  | 'docker_cleanup_failed'
 
 /** A failed dashboard request: the server's message, its HTTP status and its code when it sent one. */
 export class ApiRequestError extends Error {

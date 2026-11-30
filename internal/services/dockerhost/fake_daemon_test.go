@@ -34,13 +34,39 @@ type fakeContainer struct {
 }
 
 // images maps a reference to its image ID. A reference missing from it
-// resolves to fakeImageID.
+// resolves to fakeImageID. volumes and builtImages map a volume name and a
+// built image ID to their labels.
 type fakeDaemon struct {
-	mu         sync.Mutex
-	counter    int
-	networks   map[string]*fakeNetwork
-	containers map[string]*fakeContainer
-	images     map[string]string
+	mu          sync.Mutex
+	counter     int
+	networks    map[string]*fakeNetwork
+	containers  map[string]*fakeContainer
+	images      map[string]string
+	volumes     map[string]map[string]string
+	builtImages map[string]map[string]string
+}
+
+func newFakeDaemon() *fakeDaemon {
+	return &fakeDaemon{
+		networks:    map[string]*fakeNetwork{},
+		containers:  map[string]*fakeContainer{},
+		images:      map[string]string{},
+		volumes:     map[string]map[string]string{},
+		builtImages: map[string]map[string]string{},
+	}
+}
+
+// serveFakeDaemon serves a fake daemon over loopback TCP.
+func serveFakeDaemon(t *testing.T) (*fakeDaemon, dockerengine.Endpoint) {
+	t.Helper()
+	daemon := newFakeDaemon()
+	server := httptest.NewServer(daemon)
+	t.Cleanup(server.Close)
+	endpoint, err := dockerengine.ParseEndpoint("tcp://" + strings.TrimPrefix(server.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return daemon, endpoint
 }
 
 const fakeImageID = "image-1"
@@ -56,13 +82,7 @@ func (daemon *fakeDaemon) imageID(reference string) string {
 // service holding a session on it.
 func newFakeSession(t *testing.T) (*Service, *session, *fakeDaemon) {
 	t.Helper()
-	daemon := &fakeDaemon{networks: map[string]*fakeNetwork{}, containers: map[string]*fakeContainer{}, images: map[string]string{}}
-	server := httptest.NewServer(daemon)
-	t.Cleanup(server.Close)
-	endpoint, err := dockerengine.ParseEndpoint("tcp://" + strings.TrimPrefix(server.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	daemon, endpoint := serveFakeDaemon(t)
 	connector, err := dockerengine.NewConnector(dockerengine.Options{Endpoint: endpoint})
 	if err != nil {
 		t.Fatal(err)
@@ -145,8 +165,34 @@ func (daemon *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/v"+dockerengine.APIVersion)
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
+	case r.Method == http.MethodGet && path == "/version":
+		writeJSON(w, http.StatusOK, map[string]string{"Version": "fake", "ApiVersion": dockerengine.APIVersion})
+	case r.Method == http.MethodGet && path == "/info":
+		writeJSON(w, http.StatusOK, map[string]string{"OSType": "linux"})
+	case r.Method == http.MethodGet && path == "/images/json":
+		listed := []map[string]any{}
+		for id, labels := range daemon.builtImages {
+			if matchesLabels(labels, r.URL.Query().Get("filters")) {
+				listed = append(listed, map[string]any{"Id": id, "Labels": labels})
+			}
+		}
+		writeJSON(w, http.StatusOK, listed)
 	case r.Method == http.MethodGet && len(parts) >= 3 && parts[0] == "images" && parts[len(parts)-1] == "json":
 		writeJSON(w, http.StatusOK, map[string]string{"Id": daemon.imageID(strings.Join(parts[1:len(parts)-1], "/"))})
+	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "images":
+		delete(daemon.builtImages, parts[1])
+		w.WriteHeader(http.StatusOK)
+	case r.Method == http.MethodGet && path == "/volumes":
+		listed := []map[string]any{}
+		for name, labels := range daemon.volumes {
+			if matchesLabels(labels, r.URL.Query().Get("filters")) {
+				listed = append(listed, map[string]any{"Name": name, "Labels": labels})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"Volumes": listed})
+	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "volumes":
+		delete(daemon.volumes, parts[1])
+		w.WriteHeader(http.StatusNoContent)
 	case parts[0] == "networks":
 		daemon.serveNetworks(w, r, parts)
 	case parts[0] == "containers":

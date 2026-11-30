@@ -314,7 +314,7 @@ func (planner *importPlanner) planDocker(ctx context.Context) error {
 		compared.TLSCA, compared.TLSCertificate, compared.TLSKey, compared.SSHPrivateKey, compared.SSHPassphrase = nil, nil, nil, nil, nil
 	}
 	planner.step(SectionDocker, KindDockerConnection, changeAction(true, sameJSON(compared, connection)), connection.Endpoint, func(ctx context.Context) error {
-		_, err := planner.dependencies().Docker.PutConnection(ctx, connection)
+		_, err := planner.dependencies().Docker.PutConnection(ctx, connection, dockerhost.RemoveHostObjects)
 		return err
 	})
 	if !planner.content.hasSecrets() {

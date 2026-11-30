@@ -4,7 +4,7 @@
   import { api } from '$lib/api'
   import { t, tx } from '$lib/i18n.svelte'
   import type { TranslationKey } from '$lib/i18n.svelte'
-  import { getErrorMessage } from '$lib/errors'
+  import { errorCode, getErrorMessage } from '$lib/errors'
   import { composeDockerEndpoint, parseDockerEndpoint, stageHint, DEFAULT_DOCKER_SOCKET, type DockerEndpointKind } from '$lib/docker'
   import type { DockerConnection, DockerConnectionTest, DockerStage } from '$lib/types'
   import DockerWizardSocket from './DockerWizardSocket.svelte'
@@ -43,6 +43,10 @@
   let stage = $state<DockerStage | undefined>(undefined)
   let result = $state<DockerConnectionTest | null>(null)
   let distribution = $state('')
+  /** the save ran on this visit of the test step */
+  let saved = $state(false)
+  /** the save failed because the objects on the old host were not removed */
+  let cleanupFailed = $state(false)
 
   /** most used first: Docker on the router machine, then SSH, then TLS */
   const kinds: Array<{ value: DockerEndpointKind; title: TranslationKey; hint: TranslationKey }> = [
@@ -63,6 +67,8 @@
     test: 'settings.docker.step_test.label',
   }
   let endpoint = $derived(composeDockerEndpoint({ kind, host, port, user, socket: kind === 'unix' ? localSocket : socket }))
+  /** saving deletes the objects on the stored host, so it waits for the operator */
+  let leavesHost = $derived(!!stored?.endpoint && endpoint !== stored.endpoint)
   const kindSteps: Record<DockerEndpointKind, Step[]> = {
     wsl: ['kind', 'distribution', 'service', 'test'],
     unix: ['kind', 'socket', 'test'],
@@ -127,9 +133,11 @@
   function goTo(next: Step): void {
     error = ''
     stage = undefined
+    saved = false
+    cleanupFailed = false
     step = next
     if (next === 'host_key') void scanHostKey()
-    if (next === 'test') void saveAndTest()
+    if (next === 'test' && !leavesHost) void saveAndTest()
   }
 
   function nextStep(): void {
@@ -165,11 +173,15 @@
     return value.trim() ? value : null
   }
 
-  async function saveAndTest(): Promise<void> {
+  async function saveAndTest(leaveHostObjects = false): Promise<void> {
     busy = true
+    saved = true
+    cleanupFailed = false
+    error = ''
+    stage = undefined
     result = null
     try {
-      await api.docker.saveConnection({
+      stored = await api.docker.saveConnection({
         endpoint,
         namespace: stored?.namespace ?? '',
         dial_mode: stored?.dial_mode ?? 'auto',
@@ -181,7 +193,7 @@
         tls_ca: kind === 'tcp' ? secret(tlsCA) : null,
         tls_certificate: kind === 'tcp' ? secret(tlsCertificate) : null,
         tls_key: kind === 'tcp' ? secret(tlsKey) : null,
-      })
+      }, leaveHostObjects)
       const answer = await api.docker.testConnection()
       if (answer.ok) {
         result = answer.result
@@ -191,6 +203,7 @@
       }
     } catch (e) {
       error = getErrorMessage(e)
+      cleanupFailed = errorCode(e) === 'docker_cleanup_failed'
     } finally {
       busy = false
     }
@@ -215,9 +228,12 @@
       case 'host_key':
         return [back, next(busy || !hostKey || !hostKeyConfirmed)]
       case 'test':
-        return result
-          ? [{ label: t('common.actions.done'), buttonStyle: 'prominent', onclick: finish }]
-          : [back, { label: t('settings.docker.retry.action'), buttonStyle: 'prominent', onclick: saveAndTest, disabled: busy, loading: busy }]
+        if (result) return [{ label: t('common.actions.done'), buttonStyle: 'prominent', onclick: finish }]
+        return [
+          back,
+          ...(cleanupFailed ? [{ label: t('settings.docker.save_anyway.action'), buttonStyle: 'text', role: 'destructive', onclick: () => saveAndTest(true), disabled: busy } satisfies ModalButton] : []),
+          { label: saved ? t('settings.docker.retry.action') : t('common.actions.save'), buttonStyle: 'prominent', onclick: () => saveAndTest(), disabled: busy, loading: busy },
+        ]
       default:
         return undefined
     }
@@ -291,6 +307,10 @@
   {:else}
     {#if busy}
       <ProgressView label={t('settings.docker.testing.status')} />
+    {:else if leavesHost && !saved && stored}
+      <Banner tint="warning" text={tx('settings.docker.leave_host.hint', { endpoint: stored.endpoint })} />
+    {:else if cleanupFailed}
+      <Text size="sm" foregroundStyle="secondary">{t('settings.docker.leave_objects.hint')}</Text>
     {:else if result}
       <Banner tint="success" text={tx('settings.docker.test.status', { version: result.server_version, mode: result.dial_mode })} />
       <VStack spacing="tight">

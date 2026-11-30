@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { Banner, Button, Card, Chip, Field, Form, FormRow, HStack, Picker, Table, Text, TextField, VStack, modal, toast, type TableColumn, DeleteButton } from '@fuckyouryan/fui'
+  import { Banner, Button, Card, Chip, Field, Form, FormRow, HStack, Picker, Table, Text, TextField, VStack, modal, reveal, toast, type TableColumn, DeleteButton } from '@fuckyouryan/fui'
   import DockerWizard from '../../components/domain/DockerWizard.svelte'
   import RegistryLoginModal from './RegistryLoginModal.svelte'
   import { api } from '$lib/api'
   import { openFormModal } from '$lib/modal-helpers'
   import { t, tx } from '$lib/i18n.svelte'
-  import { getErrorMessage } from '$lib/errors'
+  import { errorCode, getErrorMessage } from '$lib/errors'
   import { stageHint } from '$lib/docker'
   import type { DockerConnection, DockerConnectionTest, DockerRegistry, DockerStage } from '$lib/types'
 
@@ -16,11 +16,14 @@
   let testStage = $state<DockerStage | undefined>(undefined)
   let testing = $state(false)
   let error = $state('')
+  /** the change to offer again with the objects left on the old host, after their removal failed */
+  let cleanupRetry = $state<'disconnect' | 'save' | ''>('')
 
   let namespace = $state('')
   let dialMode = $state('auto')
   let gatewayImage = $state('')
-  let savingAdvanced = $state(false)
+  /** the connection change in flight: every control that changes the connection waits for it */
+  let pending = $state<'disconnect' | 'save' | ''>('')
 
   let registries = $state<DockerRegistry[]>([])
 
@@ -96,35 +99,58 @@
     }
   }
 
-  async function disconnect(): Promise<void> {
-    const confirmed = await modal.confirm({
-      title: t('settings.docker.disconnect.action'),
-      message: t('settings.docker.disconnect.hint'),
-      confirmText: t('settings.docker.disconnect.action'),
-      confirmRole: 'destructive',
-    })
-    if (!confirmed) return
+  function fail(e: unknown, retry: 'disconnect' | 'save'): void {
+    error = getErrorMessage(e)
+    cleanupRetry = errorCode(e) === 'docker_cleanup_failed' ? retry : ''
+  }
+
+  async function disconnect(leaveHostObjects = false): Promise<void> {
+    if (pending) return
+    if (!leaveHostObjects) {
+      const confirmed = await modal.confirm({
+        title: t('settings.docker.disconnect.action'),
+        message: t('settings.docker.disconnect.hint'),
+        confirmText: t('settings.docker.disconnect.action'),
+        confirmRole: 'destructive',
+      })
+      if (!confirmed || pending) return
+    }
+    pending = 'disconnect'
     error = ''
+    cleanupRetry = ''
     try {
-      applyConnection(await api.docker.saveConnection(update('', true)))
+      applyConnection(await api.docker.saveConnection(update('', true), leaveHostObjects))
       test = null
       testError = ''
     } catch (e) {
-      error = getErrorMessage(e)
+      fail(e, 'disconnect')
+    } finally {
+      pending = ''
     }
   }
 
-  async function saveAdvanced(): Promise<void> {
-    savingAdvanced = true
+  async function saveAdvanced(leaveHostObjects = false): Promise<void> {
+    if (pending) return
+    if (configured && connection && namespace !== connection.namespace && !leaveHostObjects) {
+      const confirmed = await modal.confirm({
+        title: t('settings.docker.namespace.label'),
+        message: tx('settings.docker.leave_host.hint', { endpoint: connection.endpoint }),
+        confirmText: t('common.actions.save'),
+        confirmRole: 'destructive',
+      })
+      if (!confirmed || pending) return
+    }
+    pending = 'save'
     error = ''
+    cleanupRetry = ''
     try {
-      applyConnection(await api.docker.saveConnection(update(connection?.endpoint ?? '', false)))
+      applyConnection(await api.docker.saveConnection(update(connection?.endpoint ?? '', false), leaveHostObjects))
       toast.success(t('settings.saved'))
       if (configured) await runTest()
     } catch (e) {
-      error = getErrorMessage(e)
+      fail(e, 'save')
     } finally {
-      savingAdvanced = false
+      pending = ''
     }
   }
 
@@ -157,7 +183,7 @@
 </script>
 
 {#snippet saveAdvancedAction()}
-  <Button buttonStyle="neutral" onclick={() => void saveAdvanced()} disabled={savingAdvanced}>{savingAdvanced ? t('common.actions.saving') : t('common.actions.save')}</Button>
+  <Button buttonStyle="neutral" onclick={() => void saveAdvanced()} disabled={!!pending} loading={pending === 'save'}>{t('common.actions.save')}</Button>
 {/snippet}
 
 {#snippet addRegistryAction()}
@@ -168,11 +194,23 @@
   {#if error}
     <Banner tint="danger" text={error} />
   {/if}
+  {#if cleanupRetry}
+    <div transition:reveal>
+      <HStack valign="center" wrap>
+        <Text grow size="sm" foregroundStyle="secondary">{t('settings.docker.leave_objects.hint')}</Text>
+        {#if cleanupRetry === 'disconnect'}
+          <Button buttonStyle="text" role="destructive" onclick={() => void disconnect(true)} disabled={!!pending} loading={pending === 'disconnect'}>{t('settings.docker.disconnect_anyway.action')}</Button>
+        {:else}
+          <Button buttonStyle="text" role="destructive" onclick={() => void saveAdvanced(true)} disabled={!!pending} loading={pending === 'save'}>{t('settings.docker.save_anyway.action')}</Button>
+        {/if}
+      </HStack>
+    </div>
+  {/if}
 
   {#if !configured}
     <HStack valign="center" wrap>
       <Text grow foregroundStyle="secondary">{t('settings.docker.unconfigured.status')}</Text>
-      <Button buttonStyle="prominent" icon={{ name: 'add' }} onclick={openWizard}>{t('settings.docker.setup.action')}</Button>
+      <Button buttonStyle="prominent" icon={{ name: 'add' }} onclick={openWizard} disabled={!!pending}>{t('settings.docker.setup.action')}</Button>
     </HStack>
   {:else if connection}
     <VStack spacing="tight">
@@ -185,7 +223,7 @@
         {:else if testError}
           <Chip text={t('settings.docker.failed.status')} size="sm" tint="danger" />
         {/if}
-        <Button buttonStyle="text" size="sm" icon={{ name: 'refresh' }} ariaLabel={t('settings.docker.test.action')} title={t('settings.docker.test.action')} onclick={() => void runTest()} disabled={testing} />
+        <Button buttonStyle="text" size="sm" icon={{ name: 'refresh' }} ariaLabel={t('settings.docker.test.action')} title={t('settings.docker.test.action')} onclick={() => void runTest()} disabled={testing || !!pending} />
       </HStack>
       {#if test}
         <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.test.status', { version: test.server_version, mode: test.dial_mode })} · {test.operating_system} · {test.architecture}{test.gpu ? ` · ${t('settings.docker.gpu_available.status')}` : ''}</Text>
@@ -204,8 +242,8 @@
       {/if}
     </VStack>
     <HStack halign="end">
-      <Button buttonStyle="text" role="destructive" onclick={() => void disconnect()}>{t('settings.docker.disconnect.action')}</Button>
-      <Button buttonStyle="neutral" icon={{ name: 'edit' }} onclick={openWizard}>{t('settings.docker.change.action')}</Button>
+      <Button buttonStyle="text" role="destructive" onclick={() => void disconnect()} disabled={!!pending} loading={pending === 'disconnect'}>{t('settings.docker.disconnect.action')}</Button>
+      <Button buttonStyle="neutral" icon={{ name: 'edit' }} onclick={openWizard} disabled={!!pending}>{t('settings.docker.change.action')}</Button>
     </HStack>
   {/if}
 

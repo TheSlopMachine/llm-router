@@ -53,14 +53,14 @@ func TestWSLKeeperFollowsConnection(t *testing.T) {
 	ctx := context.Background()
 	database := testutil.SetupTestSQLite(t)
 	service := New(database)
-	if _, err := service.PutConnection(ctx, ConnectionUpdate{Endpoint: "ssh://user@host", WSLDistribution: "Ubuntu"}); !errors.Is(err, ErrInvalidSettings) {
+	if _, err := service.PutConnection(ctx, ConnectionUpdate{Endpoint: "ssh://user@host", WSLDistribution: "Ubuntu"}, RemoveHostObjects); !errors.Is(err, ErrInvalidSettings) {
 		t.Fatalf("distro without the WSL endpoint: %v", err)
 	}
-	if _, err := service.PutConnection(ctx, ConnectionUpdate{Endpoint: wslDockerEndpoint, WSLDistribution: "Ubuntu"}); err != nil {
+	if _, err := service.PutConnection(ctx, ConnectionUpdate{Endpoint: wslDockerEndpoint, WSLDistribution: "Ubuntu"}, RemoveHostObjects); err != nil {
 		t.Fatalf("store: %v", err)
 	}
 	expect("Ubuntu")
-	if _, err := service.PutConnection(ctx, ConnectionUpdate{Endpoint: wslDockerEndpoint, WSLDistribution: "Debian"}); err != nil {
+	if _, err := service.PutConnection(ctx, ConnectionUpdate{Endpoint: wslDockerEndpoint, WSLDistribution: "Debian"}, RemoveHostObjects); err != nil {
 		t.Fatalf("switch: %v", err)
 	}
 	expect("Debian")
@@ -74,7 +74,7 @@ func TestWSLKeeperFollowsConnection(t *testing.T) {
 		t.Fatalf("resume: %v", err)
 	}
 	expect("Debian")
-	if _, err := restarted.PutConnection(ctx, ConnectionUpdate{}); err != nil {
+	if _, err := restarted.PutConnection(ctx, ConnectionUpdate{}, LeaveHostObjects); err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
 	if !stopped(restarted) {

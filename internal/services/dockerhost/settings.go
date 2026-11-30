@@ -171,10 +171,23 @@ func applySecret(target *string, update *string) {
 	}
 }
 
+// HostObjects says what PutConnection does with the objects on a host or
+// namespace that the connection leaves.
+type HostObjects int
+
+const (
+	// RemoveHostObjects removes them first. A failed removal keeps the
+	// stored connection.
+	RemoveHostObjects HostObjects = iota
+	// LeaveHostObjects leaves them on the host.
+	LeaveHostObjects
+)
+
 // PutConnection validates and stores the connection, then drops the live
-// session so the next call connects with the new settings. Removing the
-// endpoint runs the connection removed hook.
-func (service *Service) PutConnection(ctx context.Context, update ConnectionUpdate) (ConnectionSettings, error) {
+// session so the next call connects with the new settings. A new endpoint
+// or namespace leaves the old one. objects says what happens to the
+// objects there. Removing the endpoint runs the connection removed hook.
+func (service *Service) PutConnection(ctx context.Context, update ConnectionUpdate, objects HostObjects) (ConnectionSettings, error) {
 	update.Endpoint = strings.TrimSpace(update.Endpoint)
 	if err := validateEndpoint(update.Endpoint); err != nil {
 		return ConnectionSettings{}, err
@@ -206,8 +219,21 @@ func (service *Service) PutConnection(ctx context.Context, update ConnectionUpda
 	if err := validateWSLDistribution(update.Endpoint, update.WSLDistribution); err != nil {
 		return ConnectionSettings{}, err
 	}
+	service.connectionMu.Lock()
+	defer service.connectionMu.Unlock()
+	previous, err := service.loadConnectionRow(ctx, service.database)
+	if err != nil {
+		return ConnectionSettings{}, err
+	}
+	release := func() {}
+	leaves := previous.Endpoint != "" && (previous.Endpoint != update.Endpoint || previous.Namespace != update.Namespace)
+	if leaves && objects == RemoveHostObjects {
+		if release, err = service.clearNamespace(ctx); err != nil {
+			return ConnectionSettings{}, err
+		}
+	}
 	var stored record.DockerConnection
-	err := service.database.Transaction(func(transaction *gorm.DB) error {
+	err = service.database.Transaction(func(transaction *gorm.DB) error {
 		row, err := service.loadConnectionRow(ctx, transaction)
 		if err != nil {
 			return err
@@ -231,9 +257,11 @@ func (service *Service) PutConnection(ctx context.Context, update ConnectionUpda
 		return nil
 	})
 	if err != nil {
+		release()
 		return ConnectionSettings{}, err
 	}
 	service.resetSession()
+	release()
 	service.keepWSLDistribution(stored.WSLDistribution)
 	service.logInfo("Docker connection updated", "endpoint", update.Endpoint, "dial_mode", update.DialMode)
 	if update.Endpoint == "" {

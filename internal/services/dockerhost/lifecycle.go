@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,13 +120,63 @@ func (service *Service) RemovePlugin(ctx context.Context, pluginID string) error
 	return err
 }
 
-// removeOwned removes the namespace objects of one plugin: containers
-// first, then networks, volumes and images. The caller holds the plugin
-// lock exclusively.
+// removeOwned removes the namespace objects of one plugin. The caller holds
+// the plugin lock exclusively.
 func (service *Service) removeOwned(ctx context.Context, current *session, pluginID string) error {
-	var failures error
 	labels := current.namespaceLabels()
 	labels[labelPlugin] = pluginID
+	err := service.removeLabeled(ctx, current, labels)
+	service.dropTransports(func(key transportKey) bool { return key.pluginID == pluginID })
+	return err
+}
+
+// clearNamespace removes every object of the stored namespace on the stored
+// host: containers, gateways, networks, volumes and built images. It holds
+// the lock of every plugin that owns objects or is installed and returns
+// the release. The caller releases after it drops the session, so no target
+// operation creates objects on the old host in between.
+func (service *Service) clearNamespace(ctx context.Context) (func(), error) {
+	current, err := service.session(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHostCleanup, err)
+	}
+	pluginIDs, err := service.owners(ctx, current)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHostCleanup, err)
+	}
+	service.wiringMu.RLock()
+	source := service.policies
+	service.wiringMu.RUnlock()
+	if source != nil {
+		installed, err := installedPlugins(ctx, source)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHostCleanup, err)
+		}
+		pluginIDs = append(pluginIDs, sortedKeys(installed)...)
+	}
+	slices.Sort(pluginIDs)
+	pluginIDs = slices.Compact(pluginIDs)
+	unlocks := make([]func(), 0, len(pluginIDs))
+	for _, pluginID := range pluginIDs {
+		unlocks = append(unlocks, service.lockPlugin(pluginID))
+	}
+	release := func() {
+		for index := len(unlocks) - 1; index >= 0; index-- {
+			unlocks[index]()
+		}
+	}
+	if err := service.removeLabeled(ctx, current, current.namespaceLabels()); err != nil {
+		release()
+		return nil, fmt.Errorf("%w: %w", ErrHostCleanup, err)
+	}
+	service.logInfo("Docker objects of namespace removed", "namespace", current.namespace, "endpoint", current.endpoint.String())
+	return release, nil
+}
+
+// removeLabeled removes the objects that carry all labels: containers
+// first, then networks, volumes and images.
+func (service *Service) removeLabeled(ctx context.Context, current *session, labels map[string]string) error {
+	var failures error
 	containers, err := current.client.ContainerList(ctx, labels)
 	if err != nil {
 		return service.faultFromError(err, "list containers")
@@ -134,7 +186,6 @@ func (service *Service) removeOwned(ctx context.Context, current *session, plugi
 			failures = errors.Join(failures, service.faultFromError(err, "remove container %s", firstName(summary)))
 		}
 	}
-	service.dropTransports(func(key transportKey) bool { return key.pluginID == pluginID })
 	networks, err := current.client.NetworkList(ctx, labels)
 	if err != nil {
 		return errors.Join(failures, service.faultFromError(err, "list networks"))

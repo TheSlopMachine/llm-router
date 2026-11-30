@@ -124,7 +124,7 @@ func TestDockerPluginWaitsForDockerHost(t *testing.T) {
 		t.Fatalf("enable without a Docker host = %v, want ErrDockerUnconfigured", err)
 	}
 
-	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}); err != nil {
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}, dockerhost.RemoveHostObjects); err != nil {
 		t.Fatalf("store connection: %v", err)
 	}
 	if _, err := service.SetDisabled(ctx, installed.ID, false); err != nil {
@@ -142,7 +142,16 @@ func TestDockerPluginWaitsForDockerHost(t *testing.T) {
 		t.Errorf("undeclared image error = %v, want a raised spec error", err)
 	}
 
-	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{}); err != nil {
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{}, dockerhost.RemoveHostObjects); !errors.Is(err, dockerhost.ErrHostCleanup) {
+		t.Fatalf("remove connection from an unreachable host = %v, want ErrHostCleanup", err)
+	}
+	if connection, err := docker.Connection(ctx); err != nil || connection.Endpoint == "" {
+		t.Fatalf("failed cleanup dropped the connection: %+v, %v", connection, err)
+	}
+	if stored, err := service.GetSQLite(ctx, installed.ID); err != nil || stored.Disabled {
+		t.Fatalf("failed cleanup disabled the plugin: %v", err)
+	}
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{}, dockerhost.LeaveHostObjects); err != nil {
 		t.Fatalf("remove connection: %v", err)
 	}
 	stored, err := service.GetSQLite(ctx, installed.ID)
@@ -161,7 +170,7 @@ func TestDockerCallsWaitForLifecycleSteps(t *testing.T) {
 	service := setupService(t)
 	docker := dockerhost.New(testutil.SetupTestSQLite(t))
 	service.SetDocker(docker)
-	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}); err != nil {
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}, dockerhost.RemoveHostObjects); err != nil {
 		t.Fatalf("store connection: %v", err)
 	}
 	installed, err := service.InstallSQLite(ctx, []byte(dockerManifest+dockerPluginBody), PluginOrigin{Manual: true})
@@ -202,7 +211,7 @@ func TestDeleteFailsWhileDockerObjectsStay(t *testing.T) {
 	service := setupService(t)
 	docker := dockerhost.New(testutil.SetupTestSQLite(t))
 	service.SetDocker(docker)
-	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}); err != nil {
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}, dockerhost.RemoveHostObjects); err != nil {
 		t.Fatalf("store connection: %v", err)
 	}
 	installed, err := service.InstallSQLite(ctx, []byte(dockerManifest+dockerPluginBody), PluginOrigin{Manual: true})
@@ -218,7 +227,7 @@ func TestDeleteFailsWhileDockerObjectsStay(t *testing.T) {
 		t.Fatalf("plugin gone after a failed Docker removal: %v", err)
 	}
 
-	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{}); err != nil {
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{}, dockerhost.LeaveHostObjects); err != nil {
 		t.Fatalf("remove connection: %v", err)
 	}
 	if err := service.DeleteSQLite(ctx, installed.ID); err != nil {
@@ -233,7 +242,7 @@ func TestDockerStartRefusedWithoutEnabledProvider(t *testing.T) {
 	service := setupService(t)
 	docker := dockerhost.New(testutil.SetupTestSQLite(t))
 	service.SetDocker(docker)
-	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}); err != nil {
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}, dockerhost.RemoveHostObjects); err != nil {
 		t.Fatalf("store connection: %v", err)
 	}
 	if _, err := service.InstallSQLite(ctx, []byte(dockerManifest+dockerPluginBody), PluginOrigin{Manual: true}); err != nil {

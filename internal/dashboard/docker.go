@@ -10,10 +10,16 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 )
 
-// dockerErrorBody is a Docker failure: the message, the fault reason and,
-// for connection failures, the stage that failed.
+// errorCodeDockerCleanupFailed reports that a connection change kept the
+// stored connection because the objects on the old host were not removed.
+const errorCodeDockerCleanupFailed = "docker_cleanup_failed"
+
+// dockerErrorBody is a Docker failure: the message, the code the UI
+// branches on, the fault reason and, for connection failures, the stage
+// that failed.
 type dockerErrorBody struct {
 	Error  string `json:"error"`
+	Code   string `json:"code,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	Stage  string `json:"stage,omitempty"`
 }
@@ -35,6 +41,13 @@ func (h *Handler) dockerError(w http.ResponseWriter, err error) {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, apierrors.ErrNotFound):
 		h.jsonErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, dockerhost.ErrHostCleanup):
+		body := dockerErrorBody{Error: err.Error(), Code: errorCodeDockerCleanupFailed}
+		status := http.StatusBadGateway
+		if fault, ok := dockerhost.AsFault(err); ok {
+			body.Reason, body.Stage, status = fault.Reason, fault.Stage, fault.Status()
+		}
+		h.json(w, status, body)
 	default:
 		if fault, ok := dockerhost.AsFault(err); ok {
 			h.json(w, fault.Status(), dockerErrorBody{Error: fault.Message, Reason: fault.Reason, Stage: fault.Stage})
@@ -69,14 +82,17 @@ func (h *Handler) apiDockerConnectionGet(w http.ResponseWriter, r *http.Request)
 
 // apiDockerConnectionPut stores the Docker connection settings.
 // @Summary      Update Docker connection
-// @Description  Stores the Docker daemon connection. A null secret keeps the stored value; an empty string clears it.
+// @Description  Stores the Docker daemon connection. A null secret keeps the stored value; an empty string clears it. A new endpoint or namespace first removes every object of the old namespace on the old host, and a failed removal keeps the stored connection with code docker_cleanup_failed.
 // @Tags         Docker
 // @Accept       json
 // @Produce      json
 // @Param        body body dockerhost.ConnectionUpdate true "Connection"
+// @Param        leave_host_objects query bool false "Leave the objects on the old host"
 // @Success      200 {object} dockerhost.ConnectionSettings
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
+// @Failure      502 {object} dashboard.dockerErrorBody
+// @Failure      503 {object} dashboard.dockerErrorBody
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/docker/connection [put]
 func (h *Handler) apiDockerConnectionPut(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +104,16 @@ func (h *Handler) apiDockerConnectionPut(w http.ResponseWriter, r *http.Request)
 		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	settings, err := h.dockerService.PutConnection(r.Context(), body)
+	objects := dockerhost.RemoveHostObjects
+	switch r.URL.Query().Get("leave_host_objects") {
+	case "", "false":
+	case "true":
+		objects = dockerhost.LeaveHostObjects
+	default:
+		h.jsonErr(w, http.StatusBadRequest, "leave_host_objects must be true or false")
+		return
+	}
+	settings, err := h.dockerService.PutConnection(r.Context(), body, objects)
 	if err != nil {
 		h.dockerError(w, err)
 		return

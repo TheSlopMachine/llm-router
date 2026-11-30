@@ -98,7 +98,7 @@ type ProxyBackend interface {
 // DockerBackend is the Docker settings surface backups need.
 type DockerBackend interface {
 	Backup(ctx context.Context) (dockerhost.Backup, error)
-	PutConnection(ctx context.Context, update dockerhost.ConnectionUpdate) (dockerhost.ConnectionSettings, error)
+	PutConnection(ctx context.Context, update dockerhost.ConnectionUpdate, objects dockerhost.HostObjects) (dockerhost.ConnectionSettings, error)
 	PutRegistryCredential(ctx context.Context, host string, update dockerhost.RegistryCredentialUpdate) (dockerhost.RegistryCredential, error)
 	DeleteRegistryCredential(ctx context.Context, host string) error
 }
