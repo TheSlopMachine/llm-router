@@ -4,6 +4,7 @@
 //
 //	gateway proxy           serve the allow-list proxy (the container command)
 //	gateway relay HOST:PORT bridge stdin and stdout to one container port
+//	gateway host-stats      print the Docker host counters as JSON
 package main
 
 import (
@@ -26,7 +27,7 @@ func main() {
 
 func run(arguments []string) error {
 	if len(arguments) == 0 {
-		return fmt.Errorf("usage: gateway proxy | gateway relay HOST:PORT")
+		return fmt.Errorf("usage: gateway proxy | gateway relay HOST:PORT | gateway host-stats")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -48,6 +49,8 @@ func run(arguments []string) error {
 			return fmt.Errorf("usage: gateway relay HOST:PORT")
 		}
 		return dockergateway.Relay(ctx, arguments[1], os.Stdin, os.Stdout)
+	case dockergateway.CommandHostStats:
+		return printHostStats()
 	default:
 		return fmt.Errorf("unknown command %q", arguments[0])
 	}

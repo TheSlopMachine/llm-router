@@ -165,6 +165,53 @@ func (service *Service) removeOwned(ctx context.Context, current *session, plugi
 	return failures
 }
 
+// retireOutdated removes the workload containers of a plugin that run an
+// outdated image: a reference the policy no longer declares, or an image ID
+// other than the one the reference resolves to now. A declared reference
+// with no image keeps its containers. Volumes stay, and the next ensure
+// creates the container again. It holds the plugin lock exclusively.
+func (service *Service) retireOutdated(ctx context.Context, current *session, policy Policy) error {
+	declared := map[string]string{}
+	for _, request := range current.declaredImages(policy) {
+		summary, err := current.client.ImageInspect(ctx, request.reference)
+		if err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+			return service.faultFromError(err, "inspect image %s", request.reference)
+		}
+		declared[request.reference] = summary.ID
+	}
+	unlock := service.lockPlugin(policy.PluginID)
+	defer unlock()
+	containers, err := service.pluginContainers(ctx, current, policy.PluginID, "")
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, summary := range containers {
+		details, err := current.client.ContainerInspect(ctx, summary.ID)
+		if errors.Is(err, dockerengine.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			failures = errors.Join(failures, service.faultFromError(err, "inspect container %s", firstName(summary)))
+			continue
+		}
+		imageID, listed := declared[details.Config.Image]
+		if listed && (imageID == "" || imageID == details.Image) {
+			continue
+		}
+		if err := current.client.ContainerRemove(ctx, details.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+			failures = errors.Join(failures, service.faultFromError(err, "remove container %s", firstName(summary)))
+			continue
+		}
+		place := target{key: details.Config.Labels[labelKey], service: details.Config.Labels[labelService]}
+		service.dropTransports(func(key transportKey) bool {
+			return key.pluginID == policy.PluginID && key.target == place.String()
+		})
+		service.logInfo("Docker container outdated", "plugin_id", policy.PluginID, "container_key", place.String(), "image", details.Config.Image)
+	}
+	return failures
+}
+
 // Sweep removes namespace objects whose plugin is no longer installed with
 // @require_api docker. It checks each owner again under the exclusive
 // plugin lock, so a plugin installed during the sweep keeps its objects.
@@ -209,6 +256,77 @@ func (service *Service) sweepOwner(ctx context.Context, current *session, source
 		return err
 	}
 	return service.removeOwned(ctx, current, pluginID)
+}
+
+// StopInactive stops the running containers of installed plugins that are
+// not active: disabled, or without an enabled provider. The daemon starts
+// an on-failure container again after its own restart (a WSL distro boot),
+// so the router checks on every gateway poll. It uses a live session only.
+func (service *Service) StopInactive(ctx context.Context) error {
+	service.wiringMu.RLock()
+	source := service.policies
+	service.wiringMu.RUnlock()
+	service.sessionMu.Lock()
+	current := service.current
+	service.sessionMu.Unlock()
+	if source == nil || current == nil {
+		return nil
+	}
+	policies, err := source(ctx)
+	if err != nil {
+		return err
+	}
+	inactive := map[string]bool{}
+	for _, policy := range policies {
+		if !policy.Active {
+			inactive[policy.PluginID] = true
+		}
+	}
+	if len(inactive) == 0 {
+		return nil
+	}
+	listed, err := current.client.ContainerList(ctx, current.namespaceLabels())
+	if err != nil {
+		return service.faultFromError(err, "list containers")
+	}
+	running := map[string]bool{}
+	for _, summary := range listed {
+		if inactive[summary.Labels[labelPlugin]] && summary.State == "running" {
+			running[summary.Labels[labelPlugin]] = true
+		}
+	}
+	var failures error
+	for _, pluginID := range sortedKeys(running) {
+		if err := service.stopInactivePlugin(ctx, current, source, pluginID); err != nil {
+			failures = errors.Join(failures, err)
+		}
+	}
+	return failures
+}
+
+// stopInactivePlugin stops the containers of one plugin unless it became
+// active by the time the exclusive plugin lock is held.
+func (service *Service) stopInactivePlugin(ctx context.Context, current *session, source PolicySource, pluginID string) error {
+	unlock := service.lockPlugin(pluginID)
+	defer unlock()
+	policies, err := source(ctx)
+	if err != nil {
+		return err
+	}
+	for _, policy := range policies {
+		if policy.PluginID == pluginID && policy.Active {
+			return nil
+		}
+	}
+	listed, err := current.client.ContainerList(ctx, map[string]string{labelNamespace: current.namespace, labelPlugin: pluginID})
+	if err != nil {
+		return service.faultFromError(err, "list containers")
+	}
+	if err := service.stopContainers(ctx, current, listed); err != nil {
+		return err
+	}
+	service.logInfo("Docker containers of an inactive plugin stopped", "plugin_id", pluginID)
+	return nil
 }
 
 // installedPlugins reads the IDs of the installed Docker plugins.
@@ -260,7 +378,8 @@ func (service *Service) owners(ctx context.Context, current *session) ([]string,
 }
 
 // RunBackground runs the background work until ctx ends: the startup and
-// hourly orphan sweep and the gateway event poll.
+// hourly orphan sweep, and every 30 s the gateway event poll and the stop
+// of inactive plugins' containers.
 func (service *Service) RunBackground(ctx context.Context) {
 	go func() {
 		sweep := time.NewTimer(0)
@@ -281,6 +400,9 @@ func (service *Service) RunBackground(ctx context.Context) {
 			case <-events.C:
 				callContext, cancel := context.WithTimeout(ctx, backgroundCallTimeout)
 				service.pollGatewayEvents(callContext)
+				if err := service.StopInactive(callContext); err != nil {
+					service.logWarn("Docker containers of inactive plugins not stopped", "error", err)
+				}
 				cancel()
 			}
 		}

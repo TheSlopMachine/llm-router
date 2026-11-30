@@ -1,5 +1,13 @@
 # Changelog
 
+## Done (2026-11-30, v0.13.0)
+
+- **Performance tab.** The Metrics page got a Performance tab between Overview and Logs. Gauges show the CPU, memory and storage of this machine, split into the router, Docker and the rest. A Docker host on another machine gets its own row. A table lists the router's containers with their status, CPU, memory and storage. Other containers on the Docker host stay out.
+- **Container images on update.** A plugin update left its running container on the old image until a request or job recreated it, sometimes never. An update now pulls tag-only images again. Once every image is ready, the router removes the containers on an image the new manifest no longer names, and the next call creates them. A tag pushed again under the same name reached the containers too.
+- **Containers of disabled providers.** Disabling a provider left its plugin's containers running. Disabling or deleting the last enabled provider of a plugin now stops them, and the plugin cannot start them until a provider is enabled.
+- **Containers after a Docker restart.** Docker started the containers of a disabled plugin again after its own restart, for example when WSL booted. The router now stops them within 30 seconds.
+- **Plugin API 1.10.** Docker calls `ensure`, `compose` and `start` return the `provider_disabled` fault while every provider of the plugin is disabled.
+
 ## Done (2026-11-29, v0.12.6)
 
 - **Docker plugin delete.** A plugin delete returned before its Docker containers, networks, volumes and images were gone. A failed removal only logged a warning and left the objects on the host. The delete now waits for the removal. A failure fails the delete and keeps the plugin, so a retry removes them.

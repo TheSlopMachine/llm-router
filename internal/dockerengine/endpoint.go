@@ -125,6 +125,13 @@ func (endpoint Endpoint) String() string {
 	}
 }
 
+// OnThisMachine reports whether the daemon runs on this machine: a local
+// socket or loopback TCP, which includes Docker inside WSL. An SSH endpoint
+// counts as another machine.
+func (endpoint Endpoint) OnThisMachine() bool {
+	return endpoint.Kind == EndpointUnix || (endpoint.Kind == EndpointTCP && endpoint.Loopback())
+}
+
 // Loopback reports whether a tcp endpoint targets the local machine.
 func (endpoint Endpoint) Loopback() bool {
 	host, _, err := net.SplitHostPort(endpoint.Address)

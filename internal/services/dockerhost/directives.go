@@ -197,6 +197,10 @@ type Policy struct {
 	PluginID   string     `json:"plugin_id"`
 	Directives Directives `json:"directives"`
 	AllowHosts []string   `json:"allow_hosts"`
+	// Active reports a plugin whose containers may run: enabled, with an
+	// enabled provider when it serves provider types. Only the policy
+	// source sets it.
+	Active bool `json:"-"`
 }
 
 // ImageDeclared reports whether reference is listed in @docker.image.

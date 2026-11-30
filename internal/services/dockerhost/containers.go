@@ -251,11 +251,11 @@ func configHash(config dockerengine.ContainerConfig, files map[string]string) st
 // while the image is being pulled or built.
 func (service *Service) reconcile(ctx context.Context, current *session, policy Policy, place placement, spec ContainerSpec) (Status, error) {
 	request := current.resolveImage(policy, spec)
-	ready, err := service.ensureImage(ctx, current, request)
+	imageID, pending, err := service.ensureImage(ctx, current, request)
 	if err != nil {
 		return Status{}, err
 	}
-	if !ready {
+	if pending != nil {
 		return Status{Key: place.target.key, Service: place.target.service, State: StatePreparing, Health: "none", Image: request.reference}, nil
 	}
 	if spec.GPUs > 0 && !current.info.GPUCapable() {
@@ -273,7 +273,9 @@ func (service *Service) reconcile(ctx context.Context, current *session, policy 
 	if err != nil {
 		return Status{}, err
 	}
-	if existing != nil && existing.Config.Labels[labelSpec] == hash {
+	// A container is current when it runs this spec on the image its
+	// reference resolves to now. A tag pulled again gets a new image ID.
+	if existing != nil && existing.Config.Labels[labelSpec] == hash && existing.Image == imageID {
 		stale, err := service.holdsRemovedNetwork(ctx, current, *existing)
 		if err != nil {
 			return Status{}, err

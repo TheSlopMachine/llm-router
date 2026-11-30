@@ -145,6 +145,9 @@ func (s *Service) handlerCallEx(
 	// diagnostics, and the Docker table stays absent.
 	if dockerPolicy, dockerDeclared, policyError := s.dockerPolicy(record); policyError == nil && dockerDeclared {
 		ctx.docker = &dockerBridge{service: dockerService, policy: dockerPolicy}
+		ctx.docker.idle = func(callContext context.Context) (bool, error) {
+			return s.pluginIdle(callContext, record)
+		}
 		if !configuration.lifecycleHook {
 			pluginID := record.ID
 			ctx.docker.settle = func(callContext context.Context) error {

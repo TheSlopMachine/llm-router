@@ -35,6 +35,9 @@ const (
 	ReasonGPUUnavailable    = "gpu_unavailable"
 	ReasonRegistryAuth      = "registry_auth"
 	ReasonDaemonError       = "daemon_error"
+	// ReasonProviderDisabled refuses a container start while every
+	// provider of the plugin is disabled.
+	ReasonProviderDisabled = "provider_disabled"
 )
 
 // Fault is a runtime failure a plugin handles: the daemon or the container
@@ -57,7 +60,7 @@ func (fault *Fault) Unwrap() error { return fault.Cause }
 // with.
 func (fault *Fault) Status() int {
 	switch fault.Reason {
-	case ReasonUnconfigured, ReasonUnreachable, ReasonPreparing, ReasonNotRunning, ReasonGPUUnavailable:
+	case ReasonUnconfigured, ReasonUnreachable, ReasonPreparing, ReasonNotRunning, ReasonGPUUnavailable, ReasonProviderDisabled:
 		return http.StatusServiceUnavailable
 	case ReasonTimeout:
 		return http.StatusGatewayTimeout

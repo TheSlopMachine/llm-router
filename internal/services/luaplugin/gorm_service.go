@@ -243,6 +243,23 @@ func (service *Service) GetSQLite(ctx context.Context, pluginID string) (*Plugin
 	return result, nil
 }
 
+// PluginNames maps every installed plugin ID to its display name.
+func (service *Service) PluginNames(ctx context.Context) (map[string]string, error) {
+	if err := service.requireHandle(); err != nil {
+		return nil, err
+	}
+	columns := clause.Select{Columns: []clause.Column{{Name: "id"}, {Name: "display_name"}}}
+	rows, err := gorm.G[record.Plugin](service.database.WithContext(ctx), columns).Find(ctx)
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[row.ID] = row.DisplayName
+	}
+	return names, nil
+}
+
 // ListSQLite returns every plugin record ordered by identifier with hosts
 // assembled per row in one transaction.
 func (service *Service) ListSQLite(ctx context.Context) ([]*PluginRecord, error) {

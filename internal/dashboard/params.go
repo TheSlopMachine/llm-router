@@ -14,6 +14,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
+	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -42,7 +43,9 @@ type Params struct {
 	// DockerSvc serves the Docker settings and plugin container routes.
 	// Nil answers those routes with 503.
 	DockerSvc *dockerhost.Service
-	Logger    *slog.Logger
+	// PerformanceSvc serves the Performance tab. Nil answers it with 503.
+	PerformanceSvc *performance.Service
+	Logger         *slog.Logger
 	// RequestShutdown signals graceful shutdown when the admin shutdown
 	// endpoint fires. Required: construction fails when it is missing so
 	// integrator miswiring surfaces at startup, never as a silent no-op.
@@ -121,6 +124,7 @@ func New(parameters Params) (*Handler, error) {
 		maintenanceService:    parameters.MaintSvc,
 		eventsService:         parameters.EventsSvc,
 		dockerService:         parameters.DockerSvc,
+		performanceService:    parameters.PerformanceSvc,
 		dataGormService:       dataGormService,
 		version:               parameters.Version,
 		logger:                parameters.Logger,

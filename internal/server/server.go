@@ -35,6 +35,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
+	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -59,6 +60,7 @@ type Server struct {
 	shutdownRequested  chan struct{}
 	maintenanceService *maintenance.GormService
 	metricsService     *metrics.Service
+	performanceService *performance.Service
 	proxyService       *proxypool.Service
 	luaService         *luaplugin.Service
 	eventsService      *events.Service
@@ -116,6 +118,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 	providerService.SetLogger(logger)
 	providerService.SetLuaService(luaService)
 	luaService.SetOnTypesRemoved(providerService.DeleteByTypes)
+	luaService.SetProvidersEnabled(providerService.AnyEnabled)
 	genericAdapter := &generic.Adapter{}
 	genericAdapter.SetLogger(logger)
 	providerService.RegisterGoAdapter(genericAdapter)
@@ -190,6 +193,16 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 	dockerService.SetLogger(logger)
 	dockerService.SetPolicySource(luaService.DockerPolicies)
 	luaService.SetDocker(dockerService)
+	performanceService, err := performance.New(performance.Options{
+		Docker:        dockerService,
+		DatabasePaths: []string{sqlitePath, cachePath, eventsPath},
+		PluginNames:   luaService.PluginNames,
+		Logger:        logger,
+	})
+	if err != nil {
+		_ = sqliteDatabase.Close()
+		return nil, err
+	}
 	luaService.SetOnChanged(func(_ string) {
 		_ = proxyService.RequestIngest()
 	})
@@ -246,6 +259,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		LuaSvc: luaService, RepoSvc: repositoryService, ProxySvc: proxyService, MaintSvc: maintenanceService,
 		EventsSvc:       eventsService,
 		DockerSvc:       dockerService,
+		PerformanceSvc:  performanceService,
 		Logger:          logger,
 		RequestShutdown: requestShutdown,
 		Version:         applicationConfig.Version,
@@ -305,6 +319,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		shutdownRequested:  shutdownRequested,
 		maintenanceService: maintenanceService,
 		metricsService:     metricsService,
+		performanceService: performanceService,
 		proxyService:       proxyService,
 		luaService:         luaService,
 		eventsService:      eventsService,
@@ -523,6 +538,7 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 		cancelServices()
 		<-startupDone
 		s.runShutdownHooks()
+		s.performanceService.Stop()
 		s.stopContainers()
 		s.metricsService.Stop()
 		shutdown()

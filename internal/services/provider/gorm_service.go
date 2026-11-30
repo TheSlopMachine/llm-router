@@ -317,6 +317,23 @@ func (s *GormService) List(ctx context.Context) ([]*models.ProviderInstance, err
 	return items, nil
 }
 
+// AnyEnabled reports whether any enabled provider serves one of the type
+// keys.
+func (s *GormService) AnyEnabled(ctx context.Context, typeKeys []string) (bool, error) {
+	if _, err := s.requireHandle(); err != nil {
+		return false, err
+	}
+	values := make([]any, 0, len(typeKeys))
+	for _, typeKey := range typeKeys {
+		values = append(values, typeKey)
+	}
+	count, err := gorm.G[record.ProviderInstance](s.database.Handle, clause.IN{Column: "type_key", Values: values}, clause.Eq{Column: "disabled", Value: false}).Count(ctx, "*")
+	if err != nil {
+		return false, db.Translate(err)
+	}
+	return count > 0, nil
+}
+
 // GetByType returns all providers served by a type key, sorted by identifier.
 func (s *GormService) GetByType(ctx context.Context, typeKey string) ([]*models.ProviderInstance, error) {
 	if _, err := s.requireHandle(); err != nil {

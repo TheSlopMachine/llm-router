@@ -316,8 +316,10 @@ type ContainerNetwork struct {
 // ContainerDetails is the subset of a container inspect answer the router
 // reads.
 type ContainerDetails struct {
-	ID     string         `json:"Id"`
-	Name   string         `json:"Name"`
+	ID   string `json:"Id"`
+	Name string `json:"Name"`
+	// Image is the ID of the image the container was created from.
+	Image  string         `json:"Image"`
 	State  ContainerState `json:"State"`
 	Config struct {
 		Image  string            `json:"Image"`

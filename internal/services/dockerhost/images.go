@@ -151,8 +151,9 @@ const (
 	ImageAbsent    = "absent"
 )
 
-// imageStatuses reports every image a policy declares.
-func (service *Service) imageStatuses(ctx context.Context, current *session, policy Policy) ([]ImageStatus, error) {
+// declaredImages lists every image a policy declares: the pulled
+// references, then the build tags in name order.
+func (current *session) declaredImages(policy Policy) []imageRequest {
 	requests := make([]imageRequest, 0, len(policy.Directives.Images)+len(policy.Directives.Builds))
 	for _, image := range policy.Directives.Images {
 		requests = append(requests, imageRequest{reference: image, pluginID: policy.PluginID})
@@ -160,6 +161,12 @@ func (service *Service) imageStatuses(ctx context.Context, current *session, pol
 	for _, name := range sortedKeys(policy.Directives.Builds) {
 		requests = append(requests, current.resolveImage(policy, ContainerSpec{Build: name}))
 	}
+	return requests
+}
+
+// imageStatuses reports every image a policy declares.
+func (service *Service) imageStatuses(ctx context.Context, current *session, policy Policy) ([]ImageStatus, error) {
+	requests := current.declaredImages(policy)
 	statuses := make([]ImageStatus, 0, len(requests))
 	for _, request := range requests {
 		status := ImageStatus{Reference: request.reference, Build: request.build, State: ImageAbsent}
@@ -207,40 +214,48 @@ func (session *session) resolveImage(policy Policy, spec ContainerSpec) imageReq
 	return imageRequest{reference: spec.Image, pluginID: policy.PluginID}
 }
 
-// ensureImage reports whether the image is present. A missing image starts
-// a background pull or build and reports false. A recent failure returns
-// its error until the hold expires.
-func (service *Service) ensureImage(ctx context.Context, current *session, request imageRequest) (bool, error) {
-	if _, err := current.client.ImageInspect(ctx, request.reference); err == nil {
-		return true, nil
+// ensureImage returns the ID of a present image. A missing image starts a
+// background pull or build and returns that task as pending. A recent
+// failure returns its error until the hold expires.
+func (service *Service) ensureImage(ctx context.Context, current *session, request imageRequest) (string, *imageTask, error) {
+	if summary, err := current.client.ImageInspect(ctx, request.reference); err == nil {
+		return summary.ID, nil, nil
 	} else if !errors.Is(err, dockerengine.ErrNotFound) {
-		return false, service.faultFromError(err, "inspect image %s", request.reference)
+		return "", nil, service.faultFromError(err, "inspect image %s", request.reference)
 	}
 	service.imagesMu.Lock()
 	defer service.imagesMu.Unlock()
-	task, exists := service.images[request.reference]
-	if exists {
-		select {
-		case <-task.done:
-			if task.err == nil {
-				// Finished, yet the inspect missed: removed since. Prepare again.
-				break
-			}
-			if time.Since(task.finished) < imageFailureHold {
-				return false, task.err
-			}
-		default:
-			return false, nil
-		}
+	if task, exists := service.images[request.reference]; exists && taskFinished(task) && task.err != nil && time.Since(task.finished) < imageFailureHold {
+		return "", nil, task.err
+	}
+	// A task that finished without error, yet the inspect missed: the image
+	// was removed since. imageTask prepares it again.
+	return "", service.imageTask(current, request), nil
+}
+
+// imageTask returns the task preparing an image: the one in flight, or a
+// new one. The caller holds imagesMu.
+func (service *Service) imageTask(current *session, request imageRequest) *imageTask {
+	if task, exists := service.images[request.reference]; exists && !taskFinished(task) {
+		return task
 	}
 	phase := PhasePull
 	if request.build != "" {
 		phase = PhaseDownloadContext
 	}
-	task = &imageTask{done: make(chan struct{}), progress: ImageProgress{Phase: phase, StartedAt: time.Now().UTC()}}
+	task := &imageTask{done: make(chan struct{}), progress: ImageProgress{Phase: phase, StartedAt: time.Now().UTC()}}
 	service.images[request.reference] = task
 	go service.runImageTask(current, request, task)
-	return false, nil
+	return task
+}
+
+func taskFinished(task *imageTask) bool {
+	select {
+	case <-task.done:
+		return true
+	default:
+		return false
+	}
 }
 
 func (service *Service) runImageTask(current *session, request imageRequest, task *imageTask) {
@@ -268,30 +283,57 @@ func (service *Service) runImageTask(current *session, request imageRequest, tas
 	service.logInfo("Docker image ready", "plugin_id", request.pluginID, "image", request.reference, "latency_ms", time.Since(started).Milliseconds())
 }
 
-// PrepareImages starts preparing every image a policy declares. It runs
-// detached; failures log.
-func (service *Service) PrepareImages(policy Policy) {
+// Refresh prepares every image a policy declares, then removes the
+// containers that run an outdated image (retireOutdated). With pullTags it
+// pulls tag-only references again, so a tag republished under the same
+// name reaches the containers. Digest-pinned references and builds are
+// never pulled again. Old containers keep serving until every image is
+// ready. A failed image keeps them. It runs detached; failures log.
+func (service *Service) Refresh(policy Policy, pullTags bool) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), sessionProbeTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), imageTaskTimeout)
 		defer cancel()
-		current, err := service.session(ctx)
+		probe, cancelProbe := context.WithTimeout(ctx, sessionProbeTimeout)
+		defer cancelProbe()
+		current, err := service.session(probe)
 		if err != nil {
 			service.logDebug("Docker image preparation skipped", "plugin_id", policy.PluginID, "error", err)
 			return
 		}
-		if _, err := service.ensureGatewayImage(ctx, current); err != nil {
+		if _, err := service.ensureGatewayImage(probe, current); err != nil {
 			service.logWarn("Docker gateway image not ready", "plugin_id", policy.PluginID, "error", err)
 		}
-		for _, image := range policy.Directives.Images {
-			if _, err := service.ensureImage(ctx, current, imageRequest{reference: image, pluginID: policy.PluginID}); err != nil {
-				service.logWarn("Docker image preparation failed", "plugin_id", policy.PluginID, "image", image, "error", err)
+		pending := []*imageTask{}
+		for _, request := range current.declaredImages(policy) {
+			if pullTags && request.build == "" && !strings.Contains(request.reference, "@") {
+				service.imagesMu.Lock()
+				pending = append(pending, service.imageTask(current, request))
+				service.imagesMu.Unlock()
+				continue
+			}
+			_, task, err := service.ensureImage(probe, current, request)
+			if err != nil {
+				service.logWarn("Docker image preparation failed", "plugin_id", policy.PluginID, "image", request.reference, "error", err)
+				return
+			}
+			if task != nil {
+				pending = append(pending, task)
 			}
 		}
-		for _, name := range sortedKeys(policy.Directives.Builds) {
-			request := current.resolveImage(policy, ContainerSpec{Build: name})
-			if _, err := service.ensureImage(ctx, current, request); err != nil {
-				service.logWarn("Docker image preparation failed", "plugin_id", policy.PluginID, "image", request.reference, "error", err)
+		for _, task := range pending {
+			select {
+			case <-task.done:
+				if task.err != nil {
+					// runImageTask logged the failure.
+					return
+				}
+			case <-ctx.Done():
+				service.logWarn("Docker image preparation failed", "plugin_id", policy.PluginID, "error", ctx.Err())
+				return
 			}
+		}
+		if err := service.retireOutdated(ctx, current, policy); err != nil {
+			service.logWarn("Docker outdated containers not removed", "plugin_id", policy.PluginID, "error", err)
 		}
 	}()
 }
@@ -586,11 +628,11 @@ func gatewayPayload(architecture string) ([]byte, error) {
 // is pulled instead.
 func (service *Service) ensureGatewayImage(ctx context.Context, current *session) (string, error) {
 	if current.gatewayImage != "" {
-		ready, err := service.ensureImage(ctx, current, imageRequest{reference: current.gatewayImage})
+		_, pending, err := service.ensureImage(ctx, current, imageRequest{reference: current.gatewayImage})
 		if err != nil {
 			return "", err
 		}
-		if !ready {
+		if pending != nil {
 			return "", newFault(ReasonPreparing, nil, "gateway image %s is downloading", current.gatewayImage)
 		}
 		return current.gatewayImage, nil

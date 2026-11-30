@@ -29,20 +29,34 @@ type fakeContainer struct {
 	labels    map[string]string
 	running   bool
 	endpoints map[string]string // network ID to network name
+	reference string
+	imageID   string
 }
 
+// images maps a reference to its image ID. A reference missing from it
+// resolves to fakeImageID.
 type fakeDaemon struct {
 	mu         sync.Mutex
 	counter    int
 	networks   map[string]*fakeNetwork
 	containers map[string]*fakeContainer
+	images     map[string]string
+}
+
+const fakeImageID = "image-1"
+
+func (daemon *fakeDaemon) imageID(reference string) string {
+	if id, ok := daemon.images[reference]; ok {
+		return id
+	}
+	return fakeImageID
 }
 
 // newFakeSession serves a fake daemon over loopback TCP and returns a
 // service holding a session on it.
 func newFakeSession(t *testing.T) (*Service, *session, *fakeDaemon) {
 	t.Helper()
-	daemon := &fakeDaemon{networks: map[string]*fakeNetwork{}, containers: map[string]*fakeContainer{}}
+	daemon := &fakeDaemon{networks: map[string]*fakeNetwork{}, containers: map[string]*fakeContainer{}, images: map[string]string{}}
 	server := httptest.NewServer(daemon)
 	t.Cleanup(server.Close)
 	endpoint, err := dockerengine.ParseEndpoint("tcp://" + strings.TrimPrefix(server.URL, "http://"))
@@ -118,8 +132,9 @@ func (daemon *fakeDaemon) inspectBody(container *fakeContainer) map[string]any {
 	return map[string]any{
 		"Id":              container.id,
 		"Name":            "/" + container.name,
+		"Image":           container.imageID,
 		"State":           map[string]any{"Running": container.running},
-		"Config":          map[string]any{"Labels": container.labels},
+		"Config":          map[string]any{"Image": container.reference, "Labels": container.labels},
 		"NetworkSettings": map[string]any{"Networks": networks},
 	}
 }
@@ -130,8 +145,8 @@ func (daemon *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/v"+dockerengine.APIVersion)
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
-	case r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "images":
-		writeJSON(w, http.StatusOK, map[string]string{"Id": "image-1"})
+	case r.Method == http.MethodGet && len(parts) >= 3 && parts[0] == "images" && parts[len(parts)-1] == "json":
+		writeJSON(w, http.StatusOK, map[string]string{"Id": daemon.imageID(strings.Join(parts[1:len(parts)-1], "/"))})
 	case parts[0] == "networks":
 		daemon.serveNetworks(w, r, parts)
 	case parts[0] == "containers":
@@ -222,6 +237,7 @@ func (daemon *fakeDaemon) serveContainers(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, listed)
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "create":
 		var body struct {
+			Image      string
 			Labels     map[string]string
 			HostConfig struct{ NetworkMode string }
 		}
@@ -231,7 +247,7 @@ func (daemon *fakeDaemon) serveContainers(w http.ResponseWriter, r *http.Request
 			writeDaemonError(w, http.StatusConflict, "container %s exists", name)
 			return
 		}
-		container := &fakeContainer{id: daemon.nextID("container"), name: name, labels: body.Labels, endpoints: map[string]string{}}
+		container := &fakeContainer{id: daemon.nextID("container"), name: name, labels: body.Labels, endpoints: map[string]string{}, reference: body.Image, imageID: daemon.imageID(body.Image)}
 		if network := daemon.network(body.HostConfig.NetworkMode); network != nil {
 			container.endpoints[network.id] = network.name
 		}

@@ -296,6 +296,28 @@ func TestGormListGetByType(t *testing.T) {
 	}
 }
 
+func TestGormAnyEnabled(t *testing.T) {
+	service, _, ctx := setupGormProvider(t)
+	created, err := service.Create(ctx, CreateOptions{Name: "My LLM", TypeKey: TypeCustom, Config: map[string]any{"base_url": "https://api.example.com/v1/"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	check := func(want bool, typeKeys ...string) {
+		t.Helper()
+		enabled, err := service.AnyEnabled(ctx, typeKeys)
+		if err != nil || enabled != want {
+			t.Fatalf("AnyEnabled(%v) = %v, %v, want %v", typeKeys, enabled, err, want)
+		}
+	}
+	check(true, "other", TypeCustom)
+	check(false, "other")
+	disabled := true
+	if _, err := service.Update(ctx, created.ID, UpdateOptions{Name: created.Name, Disabled: &disabled}); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	check(false, TypeCustom)
+}
+
 func TestGormUpdate(t *testing.T) {
 	service, _, ctx := setupGormProvider(t)
 	created, err := service.Create(ctx, CreateOptions{Name: "My LLM", TypeKey: TypeCustom, Config: map[string]any{"base_url": "https://api.example.com/v1/"}})

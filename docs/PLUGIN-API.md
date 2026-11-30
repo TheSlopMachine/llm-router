@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **1.9** (`luaplugin.PluginAPIVersion`).
+Plugin API: **1.10** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.9
+--- @plugin_api 1.10
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -307,7 +307,7 @@ Example:
 --- @plugin Harness Mock
 --- @author llm-router
 --- @version 1.0.1
---- @plugin_api 1.9
+--- @plugin_api 1.10
 --- @allow_host example.com
 --- @description Mock backend for harness runs.
 ```
@@ -1931,6 +1931,7 @@ table plus `docker = true` and `reason`:
 | `preparing` | 503 | The image is still downloading or building. |
 | `not_running` | 503 | The container is stopped, exited or unhealthy. |
 | `gpu_unavailable` | 503 | The spec asks for GPUs the host does not have. |
+| `provider_disabled` | 503 | `ensure`, `compose` or `start` while every provider of the plugin is disabled. |
 | `not_found` | 502 | The target or port does not exist. |
 | `ownership_conflict` | 502 | An object of that name exists and is not owned by this router. |
 | `container_limit` | 502 | `@docker.container_limit` is reached. |
@@ -1952,13 +1953,17 @@ unchanged.
 local status, fault = llm_router.docker.ensure("web", { image = "nginx:1.27-alpine", ports = { 80 } })
 ```
 
-The same spec is a no-op. A changed spec, image or limit recreates the
-container and keeps its volumes. A missing image starts a
-download or build in the background and returns `preparing` without
-waiting: call again later. A failed download or build answers with its
-fault for one minute, then tries again. Installing, updating or enabling
-the plugin starts preparing every declared image. `ensure` creates;
-`start` runs.
+The same spec on the same image is a no-op. A changed spec, limit, image
+reference or image behind the reference recreates the container and keeps
+its volumes. A missing image starts a download or build in the background
+and returns `preparing` without waiting: call again later. A failed
+download or build answers with its fault for one minute, then tries again.
+Installing, updating or enabling the plugin starts preparing every declared
+image. An update also pulls every tag-only reference again. Once the images
+are ready, the router removes the containers that run an image the new
+manifest no longer names, keeping their volumes. The next `ensure` creates
+them again, and a call to a removed container returns `not_found`.
+`ensure` creates; `start` runs.
 
 ### `llm_router.docker.compose`
 
@@ -2017,7 +2022,11 @@ local removed, fault = llm_router.docker.remove("web", { volumes = true })
 ```
 
 Running is a no-op for `start`. The router stops every container when it
-shuts down and when the operator disables the plugin. It removes every
+shuts down, when the operator disables the plugin and when the last enabled
+provider of the plugin is disabled or deleted. A container the daemon
+starts again while the plugin is off stops within 30 seconds. While no provider of a
+plugin that serves provider types is enabled, `ensure`, `compose` and
+`start` return `provider_disabled`. It removes every
 object of the plugin when the plugin is deleted. Bring containers back from
 `initialize` or a job with `run_on_startup`. Docker calls from handlers and
 jobs wait until the plugin's pending lifecycle hooks finish: an `initialize`,
@@ -2088,7 +2097,7 @@ Example:
 --- @plugin Echo Container
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.9
+--- @plugin_api 1.10
 --- @allow_host example.com
 --- @require_api docker
 --- @docker.image hashicorp/http-echo:1.0

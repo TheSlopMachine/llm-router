@@ -121,6 +121,9 @@ type Service struct {
 	// with late wiring.
 	wiringMu  sync.RWMutex
 	onChanged func(typeKey string)
+	// providersEnabled reports whether any provider of the given types is
+	// enabled (nil = no provider subsystem, so no provider gates Docker).
+	providersEnabled func(ctx context.Context, typeKeys []string) (bool, error)
 	// onTypesRemoved deletes the providers of types no plugin serves
 	// any more. A failure fails the plugin change that removed them.
 	onTypesRemoved func(ctx context.Context, typeKeys []string) error
@@ -280,6 +283,32 @@ func (s *Service) SetOnTypesRemoved(callback func(ctx context.Context, typeKeys 
 	s.wiringMu.Lock()
 	defer s.wiringMu.Unlock()
 	s.onTypesRemoved = callback
+}
+
+// SetProvidersEnabled wires the check whether any provider of the given
+// types is enabled. A Docker plugin whose types have no enabled provider
+// starts no container, and the last provider disable stops them.
+func (s *Service) SetProvidersEnabled(check func(ctx context.Context, typeKeys []string) (bool, error)) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.providersEnabled = check
+}
+
+// pluginIdle reports whether a plugin serves provider types and none of
+// their providers is enabled. A plugin without types, or a router without
+// the provider subsystem, is never idle.
+func (s *Service) pluginIdle(ctx context.Context, record *PluginRecord) (bool, error) {
+	s.wiringMu.RLock()
+	check := s.providersEnabled
+	s.wiringMu.RUnlock()
+	if check == nil || len(record.TypeKeys) == 0 {
+		return false, nil
+	}
+	enabled, err := check(ctx, record.TypeKeys)
+	if err != nil {
+		return false, fmt.Errorf("check providers of plugin %q: %w", record.ID, err)
+	}
+	return !enabled, nil
 }
 
 // removeTypes runs the onTypesRemoved callback. Without a callback no

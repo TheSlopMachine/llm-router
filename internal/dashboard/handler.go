@@ -54,6 +54,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
+	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -84,6 +85,7 @@ type Handler struct {
 	maintenanceService    *maintenance.GormService
 	eventsService         *events.Service
 	dockerService         *dockerhost.Service
+	performanceService    *performance.Service
 	// dataGormService is the GORM data service constructed in New from
 	// the GORM set.
 	dataGormService *datamanagement.GormService
@@ -220,6 +222,7 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/timeseries", h.requireAuth(h.apiMetricsTimeSeries))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/models", h.requireAuth(h.apiMetricsModels))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/last-activity", h.requireAuth(h.apiMetricsLastActivity))
+	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/performance", h.requireAuth(h.apiMetricsPerformance))
 	mux.HandleFunc("GET /api/llm-router/dashboard/tokens/usage", h.requireAuth(h.apiTokenUsage))
 
 	// Auth flow endpoints (lua UI-tree wizards)

@@ -568,6 +568,40 @@ export interface DockerContainerStatus {
   image?: string
 }
 
+/** CPU in percent of the host, memory and storage in bytes; total minus the parts is free */
+export interface PerformanceBreakdown {
+  total: number
+  router: number
+  docker: number
+  other: number
+}
+
+export interface PerformanceHost {
+  role: 'router' | 'docker'
+  cpu: PerformanceBreakdown
+  memory: PerformanceBreakdown
+  storage: PerformanceBreakdown
+}
+
+export interface PerformanceContainer extends DockerContainerStatus {
+  plugin_id: string
+  plugin_name: string
+  role: 'container' | 'service' | 'gateway'
+  service: string
+  cpu_percent: number
+  memory_bytes: number
+  storage_bytes: number
+}
+
+export interface PerformanceSnapshot {
+  sampled_at: string
+  hosts: PerformanceHost[]
+  containers: PerformanceContainer[]
+  docker_configured: boolean
+  docker_error: string
+  docker_host_error: string
+}
+
 export interface DockerPluginView {
   policy: {
     plugin_id: string

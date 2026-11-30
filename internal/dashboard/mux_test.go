@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
@@ -123,5 +126,50 @@ func TestDockerConnectionRoutes(t *testing.T) {
 	recorder = serve(h, http.MethodPost, "/api/llm-router/dashboard/docker/local/probe", `{"path":"docker.sock"}`)
 	if recorder.Code != localRoute {
 		t.Fatalf("local probe with a relative path: got %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+// TestPerformanceRoute serves a snapshot of the router host. Without
+// Docker it has one host, no containers and no Docker error.
+func TestPerformanceRoute(t *testing.T) {
+	database := filepath.Join(t.TempDir(), "router.sqlite3")
+	if err := os.WriteFile(database, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service, err := performance.New(performance.Options{DatabasePaths: []string{database}})
+	if err != nil {
+		t.Fatalf("performance service: %v", err)
+	}
+	t.Cleanup(service.Stop)
+	mux := http.NewServeMux()
+	(&Handler{}).Register(mux)
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/metrics/performance", nil)
+	request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("without the service: got %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	mux = http.NewServeMux()
+	(&Handler{performanceService: service}).Register(mux)
+	recorder = httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("snapshot: got %d %s", recorder.Code, recorder.Body.String())
+	}
+	var snapshot performance.Snapshot
+	if err := json.Unmarshal(recorder.Body.Bytes(), &snapshot); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if len(snapshot.Hosts) != 1 || snapshot.Hosts[0].Role != performance.HostRouter || snapshot.DockerConfigured || snapshot.DockerError != "" {
+		t.Fatalf("snapshot %+v", snapshot)
+	}
+	if snapshot.Containers == nil || !strings.Contains(recorder.Body.String(), `"containers":[]`) {
+		t.Fatalf("containers must be an empty array: %s", recorder.Body.String())
+	}
+	host := snapshot.Hosts[0]
+	if host.Storage.Router != 4 || host.Memory.Total <= 0 || host.Storage.Total <= 0 {
+		t.Fatalf("router host %+v", host)
 	}
 }

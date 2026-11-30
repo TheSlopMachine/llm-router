@@ -57,6 +57,10 @@ llm_router.register("docker-type", {
     if text == "ensure-undeclared" then
       docker.ensure("web", { image = "redis:7" })
     end
+    if text == "ensure" then
+      local _, ensure_fault = docker.ensure("web", { image = "node:20-alpine" })
+      return { choices = { { message = { role = "assistant", content = ensure_fault.reason } } } }, nil
+    end
     local _, fault = docker.status("web")
     local client = docker.open_http("web", 80)
     local _, request_fault = client:request({ method = "GET", url = "/health" })
@@ -219,6 +223,44 @@ func TestDeleteFailsWhileDockerObjectsStay(t *testing.T) {
 	}
 	if err := service.DeleteSQLite(ctx, installed.ID); err != nil {
 		t.Fatalf("delete without a Docker host: %v", err)
+	}
+}
+
+// A plugin whose types have no enabled provider starts no container. Calls
+// that only read still reach the daemon.
+func TestDockerStartRefusedWithoutEnabledProvider(t *testing.T) {
+	ctx := context.Background()
+	service := setupService(t)
+	docker := dockerhost.New(testutil.SetupTestSQLite(t))
+	service.SetDocker(docker)
+	if _, err := docker.PutConnection(ctx, dockerhost.ConnectionUpdate{Endpoint: "tcp://127.0.0.1:1"}); err != nil {
+		t.Fatalf("store connection: %v", err)
+	}
+	if _, err := service.InstallSQLite(ctx, []byte(dockerManifest+dockerPluginBody), PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	enabled := false
+	var checked []string
+	service.SetProvidersEnabled(func(ctx context.Context, typeKeys []string) (bool, error) {
+		checked = typeKeys
+		return enabled, nil
+	})
+	for _, test := range []struct {
+		enabled bool
+		ensure  string
+	}{{false, dockerhost.ReasonProviderDisabled}, {true, dockerhost.ReasonUnreachable}} {
+		enabled = test.enabled
+		content, err := callDockerPlugin(t, service, "ensure")
+		if err != nil || content != test.ensure {
+			t.Errorf("ensure with providers enabled=%v = %q, %v, want %q", test.enabled, content, err, test.ensure)
+		}
+		content, err = callDockerPlugin(t, service, "status")
+		if err != nil || content != "unreachable,true,unreachable" {
+			t.Errorf("status with providers enabled=%v = %q, %v", test.enabled, content, err)
+		}
+	}
+	if len(checked) != 1 || checked[0] != "docker-type" {
+		t.Errorf("checked type keys %v, want [docker-type]", checked)
 	}
 }
 

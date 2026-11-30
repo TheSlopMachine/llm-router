@@ -313,7 +313,7 @@ func (s *Service) launchLifecycleHook(record *PluginRecord, handler, reason stri
 		if handler == string(HandlerDeinitialize) {
 			s.afterDeinitialize(record, reason)
 		} else {
-			s.afterInitialize(record)
+			s.afterInitialize(record, reason)
 		}
 	})
 }
@@ -325,6 +325,11 @@ func (s *Service) afterDeinitialize(record *PluginRecord, reason string) {
 	if reason != DeinitializeReasonDisable {
 		return
 	}
+	s.stopDocker(record, reason)
+}
+
+// stopDocker stops the containers of a Docker plugin. Failures log.
+func (s *Service) stopDocker(record *PluginRecord, reason string) {
 	ctx, cancel := context.WithTimeout(context.Background(), dockerCleanupTimeout)
 	defer cancel()
 	dockerService := s.dockerHost()
@@ -366,9 +371,11 @@ func (s *Service) removeDockerObjects(ctx context.Context, record *PluginRecord)
 // types served by one provider snapshot. It is the single entry point for
 // provider-disable lifecycle events: the provider service calls it exactly
 // when a provider transitions from enabled to disabled or is deleted while
-// enabled. Lookup misses (built-in Go backends, uninstalled plugins) and
-// types without the slot skip silently. Execution runs detached in the
-// plugin's lifecycle order and never blocks the caller.
+// enabled, after the change is stored. Lookup misses (built-in Go
+// backends, uninstalled plugins) and types without the slot skip silently.
+// When no provider of the plugin stays enabled, its containers stop after
+// the hook. Execution runs detached in the plugin's lifecycle order and
+// never blocks the caller.
 func (s *Service) NotifyProviderDisabled(instance *models.ProviderInstance) {
 	if instance == nil {
 		return
@@ -388,6 +395,18 @@ func (s *Service) NotifyProviderDisabled(instance *models.ProviderInstance) {
 				logger.Warn("Plugin deinitialize on provider disable failed",
 					"plugin_id", record.ID, "provider_id", providerID, "error", hookErr.Error())
 			}
+		}
+		checkCtx, cancelCheck := context.WithTimeout(context.Background(), lifecycleHookTimeout)
+		defer cancelCheck()
+		idle, err := s.pluginIdle(checkCtx, record)
+		if err != nil {
+			if logger := s.getLogger(); logger != nil {
+				logger.Warn("Plugin Docker cleanup failed", "plugin_id", record.ID, "provider_id", providerID, "error", err.Error())
+			}
+			return
+		}
+		if idle {
+			s.stopDocker(record, DeinitializeReasonDisable)
 		}
 	})
 }

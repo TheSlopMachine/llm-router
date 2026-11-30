@@ -143,6 +143,23 @@ llm_router.register_proxy_source("feed-solo", {
 })
 `
 
+// TestPluginNames reads the display names without loading sources.
+func TestPluginNames(t *testing.T) {
+	service := setupService(t)
+	ctx := context.Background()
+	installed, err := service.InstallSQLite(ctx, []byte(sourceOnlyPluginSource), PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	names, err := service.PluginNames(ctx)
+	if err != nil {
+		t.Fatalf("PluginNames: %v", err)
+	}
+	if len(names) != 1 || names[installed.ID] != installed.DisplayName || installed.DisplayName == "" {
+		t.Fatalf("names %v, want %s: %s", names, installed.ID, installed.DisplayName)
+	}
+}
+
 // TestProxySourceKeysIncludesSourceOnlyPlugins proves proxy sources
 // survive startup: source-only plugins carry no type key, so the
 // type-keyed in-memory registry never holds them. Keys must come from

@@ -13,9 +13,14 @@ export function formatNanoLatency(nanoseconds: number): string {
   return formatLatency(nanoseconds / 1_000_000)
 }
 
-/** byte counts as KB, MB or GB with one decimal */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
+/** a percent with one decimal */
+export function formatPercent(value: number): string {
+  return `${value.toFixed(1)}%`
+}
+
+/** byte counts as KB, MB or GB with `digits` decimals (one by default) */
+export function formatBytes(bytes: number, digits = 1): string {
+  if (bytes < 1024) return `${Math.round(bytes)} B`
   const units = ['KB', 'MB', 'GB', 'TB']
   let value = bytes / 1024
   let unit = 0
@@ -23,5 +28,5 @@ export function formatBytes(bytes: number): string {
     value /= 1024
     unit++
   }
-  return `${value.toFixed(1)} ${units[unit]}`
+  return `${value.toFixed(digits)} ${units[unit]}`
 }

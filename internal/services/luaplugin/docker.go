@@ -26,11 +26,13 @@ const (
 
 // dockerBridge binds the Docker service to one plugin policy for one call.
 // settle, when set, blocks each Docker call until the plugin's pending
-// lifecycle steps finish.
+// lifecycle steps finish. idle, when set, reports that no provider of the
+// plugin is enabled: ensure, compose and start then fail.
 type dockerBridge struct {
 	service *dockerhost.Service
 	policy  dockerhost.Policy
 	settle  func(ctx context.Context) error
+	idle    func(ctx context.Context) (bool, error)
 }
 
 // SetDocker wires the Docker host service for plugins declaring
@@ -90,15 +92,16 @@ func (s *Service) disableDockerPlugins(ctx context.Context) error {
 	return failures
 }
 
-// afterInitialize starts preparing the images of an enabled Docker plugin
-// once its hook has run.
-func (s *Service) afterInitialize(record *PluginRecord) {
+// afterInitialize refreshes the images of an enabled Docker plugin once its
+// hook has run. An update pulls tags again, so containers move to the image
+// the new manifest names even when the tag stayed.
+func (s *Service) afterInitialize(record *PluginRecord, reason string) {
 	dockerService := s.dockerHost()
 	if dockerService == nil || record.Disabled {
 		return
 	}
 	if policy, declared, err := s.dockerPolicy(record); err == nil && declared {
-		dockerService.PrepareImages(policy)
+		dockerService.Refresh(policy, reason == InitializeReasonUpdate)
 	}
 }
 
@@ -138,7 +141,8 @@ func (s *Service) Permissions(record *PluginRecord) (Permissions, error) {
 }
 
 // DockerPolicies lists the Docker policies of every installed plugin that
-// declares @require_api docker, disabled plugins included.
+// declares @require_api docker, disabled plugins included. Active marks
+// the enabled plugins that are not idle (pluginIdle).
 func (s *Service) DockerPolicies(ctx context.Context) ([]dockerhost.Policy, error) {
 	records, err := s.ListSQLite(ctx)
 	if err != nil {
@@ -150,9 +154,17 @@ func (s *Service) DockerPolicies(ctx context.Context) ([]dockerhost.Policy, erro
 		if err != nil {
 			return nil, err
 		}
-		if declared {
-			policies = append(policies, policy)
+		if !declared {
+			continue
 		}
+		if !record.Disabled {
+			idle, err := s.pluginIdle(ctx, record)
+			if err != nil {
+				return nil, err
+			}
+			policy.Active = !idle
+		}
+		policies = append(policies, policy)
 	}
 	return policies, nil
 }
@@ -413,6 +425,23 @@ func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		}
 		return false
 	}
+	// idle pushes nil plus a provider_disabled fault and reports true when
+	// no provider of the plugin is enabled. A failed check raises.
+	idle := func(L *lua.LState) bool {
+		if bridge.idle == nil {
+			return false
+		}
+		disabled, err := bridge.idle(callContext())
+		if err != nil {
+			L.RaiseError("llm_router.docker: %v", err)
+			return true
+		}
+		if disabled {
+			L.Push(lua.LNil)
+			L.Push(dockerFaultTable(L, &dockerhost.Fault{Reason: dockerhost.ReasonProviderDisabled, Message: "every provider of this plugin is disabled"}))
+		}
+		return disabled
+	}
 	set := func(name string, function lua.LGFunction) {
 		table.RawSetString(name, L.NewFunction(function))
 	}
@@ -420,7 +449,7 @@ func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 	set("ensure", func(L *lua.LState) int {
 		key := L.CheckString(1)
 		spec := containerSpecFrom(L, L.Get(2), key)
-		if blocked(L) {
+		if blocked(L) || idle(L) {
 			return 2
 		}
 		status, err := bridge.service.Ensure(callContext(), bridge.policy, key, spec)
@@ -428,7 +457,7 @@ func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 	})
 	set("compose", func(L *lua.LState) int {
 		key := L.CheckString(1)
-		if blocked(L) {
+		if blocked(L) || idle(L) {
 			return 2
 		}
 		project := projectFrom(L, bridge, L.Get(2))
@@ -437,7 +466,7 @@ func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 	})
 	set("start", func(L *lua.LState) int {
 		target := L.CheckString(1)
-		if blocked(L) {
+		if blocked(L) || idle(L) {
 			return 2
 		}
 		status, err := bridge.service.Start(callContext(), bridge.policy, target)
