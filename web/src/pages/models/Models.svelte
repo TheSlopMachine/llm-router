@@ -192,6 +192,16 @@
   <HStack wrap valign="center">
     <Picker
       pickerStyle="segmented"
+      value={kind}
+      options={[
+        { value: 'real', label: t('models.kind.real.label'), badge: kindCounts.real },
+        { value: 'virtual', label: t('models.kind.virtual.label'), badge: kindCounts.virtual },
+      ]}
+      ariaLabel={t('models.kind.title')}
+      onchange={(next) => selectKind(next as ModelKind)}
+    />
+    <Picker
+      pickerStyle="segmented"
       value={status}
       options={[
         { value: 'all', label: t('common.actions.all'), badge: statusCounts.all },
@@ -200,16 +210,6 @@
       ]}
       ariaLabel={t('models.filter.visibility')}
       onchange={(next) => selectStatus(next as ModelStatus)}
-    />
-    <Picker
-      pickerStyle="segmented"
-      value={kind}
-      options={[
-        { value: 'real', label: t('models.kind.real.label'), badge: kindCounts.real },
-        { value: 'virtual', label: t('models.kind.virtual.label'), badge: kindCounts.virtual },
-      ]}
-      ariaLabel={t('models.kind.title')}
-      onchange={(next) => selectKind(next as ModelKind)}
     />
   </HStack>
   <SearchField bind:value={query} placeholder={t('models.search.placeholder')} />

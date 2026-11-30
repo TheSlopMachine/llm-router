@@ -299,6 +299,20 @@ A missing generic part (no llm-router knowledge) goes into FUI. A part that know
 - BAD: a "Delete" `Button` with its own red style and a `modal.confirm` in the middle of the screen.
 - GOOD: `DeleteButton` whose click runs `confirmAt(anchor, { title, run })`.
 
+### 9.1.1 Changing FUI
+
+The router builds from the published FUI, never from a local checkout. A FUI change that exists only on disk or only in `web/node_modules` does not exist for the router: the next install overwrites it.
+
+A FUI change is done only after both steps:
+
+1. Update FUI remotely. In the FUI repository: commit, push `main`, run `./publish.sh` (the `latest` tag moves). This is a standing instruction for every FUI change the router needs, so do not wait to be asked.
+2. Bump FUI in the router in the same task. In `web/`: `bun update @fuckyouryan/fui`. `web/bun.lock` must pin the commit that `latest` points to. Then `make init NO_SKIP=1` and `make check-frontend`.
+
+- Never leave step 2 undone. A router on an old pin silently runs the old FUI.
+- Never edit `web/node_modules/@fuckyouryan/fui` as the fix. An experiment there is allowed, but the same change goes to FUI and step 1 and 2 follow.
+- Order matters: bump the router only after the release is pushed, or the lockfile pins a commit that does not exist remotely.
+- Report the new FUI version and the pinned commit in the final message.
+
 ### 9.2 Motion
 
 Every change of what the screen shows animates, and only through FUI.

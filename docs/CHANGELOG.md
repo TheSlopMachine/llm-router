@@ -16,6 +16,8 @@
 - **Containers of disabled providers.** Disabling a provider left its plugin's containers running. Disabling or deleting the last enabled provider of a plugin now stops them, and the plugin cannot start them until a provider is enabled.
 - **Containers after a Docker restart.** Docker started the containers of a disabled plugin again after its own restart, for example when WSL booted. The router now stops them within 30 seconds.
 - **Plugin API 1.10.** Docker calls `ensure`, `compose` and `start` return the `provider_disabled` fault while every provider of the plugin is disabled.
+- **Dropdown width.** A dropdown menu could be narrower than its field. It is at least as wide as the field now and grows with its longest option.
+- **Models filters.** The Real and Virtual filter moved before the status filter.
 
 ## Done (2026-11-29, v0.12.6)
 
