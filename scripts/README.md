@@ -13,11 +13,11 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 | Script | Env | Called by |
 |--------|-----|-----------|
 | `init` | `HOST`, `PORT`, `NO_SKIP` | `make init`; `make start` / `make build` (via dep) |
-| `start` | `HOST`, `PORT`, `ADMIN_PORT` (default `38082`, empty disables), `SCOPE` (`all`/`backend`, default `all`), `LOG_LEVEL` (default `info`), `DB_PATH` (default dev XDG `~/.local/share/llm-router/llm-router.dev.sqlite3`), `CACHE_PATH` (default dev XDG `~/.cache/llm-router/llm-router.cache.dev.sqlite3`), `EVENTS_PATH` (default dev XDG `~/.local/state/llm-router/llm-router.events.dev.sqlite3`), `EVENTS_RETENTION_DAYS` (default `3`), `LUA_POOL_BUCKET_SIZE` (default `16`), `DEV_UI_REDIRECT`, `ENV_FILE` (default dev XDG `~/.config/llm-router/.env.dev`), `PID_FILE` (default dev XDG `~/.local/state/llm-router/llm-router.dev.pid`) | `make start` / `make restart` |
-| `stop` | `PID_FILE`, `SCOPE` (`all`/`backend`, default `all`) | `make stop` / `make restart` / `make clean` (backend: graceful shutdown via admin API first, kill fallback; frontend: always killed) |
+| `start` | `HOST`, `PORT`, `ADMIN_PORT` (default `38082`, empty disables), `SCOPE` (`all`/`backend`, default `all`), `LOG_LEVEL` (default `info`), `DB_PATH`, `CACHE_PATH`, `EVENTS_PATH`, `EVENTS_RETENTION_DAYS`, `LUA_POOL_BUCKET_SIZE`, `CONFIGURATION_FILE` (each empty by default: the development profile decides), `PID_FILE` (default `~/.local/state/llm-router/llm-router-frontend.dev.pid`) | `make start` / `make restart` (the backend runs through `llm-router daemon start` and is ready when start returns) |
+| `stop` | `PID_FILE`, `SCOPE` (`all`/`backend`, default `all`) | `make stop` / `make restart` / `make clean` (backend: `llm-router daemon stop`, graceful; frontend: always killed) |
 | `clean` | — | `make clean` (human-only: stop processes + clean ignored files except `.env` files and SQLite databases) |
-| `restart` | same as `start` | `make restart` (backend-only when the frontend lives, else full start) |
-| `status` | `PID_FILE` | `make status` |
+| `restart` | same as `start` | `make restart` (builds first, then stop and start with the last start parameters) |
+| `status` | `PID_FILE` | `make status` (backend through `llm-router daemon status`, frontend, ports) |
 | `log` | `EVENTS_SEVERITY`, `EVENTS_ID`, `EVENTS_START`, `EVENTS_END`, `EVENTS_LIMIT` (`LINES` fallback, default `50`), `EVENT_FILTERS` (`"k=v bare-key !k !k=v"`), `FOLLOW` | `make log` |
 | `logfrontend` | `LINES` (default `100`), `FOLLOW` | `make log-frontend` |
 | `browser` | `URL` (default `http://HOST:PORT`) | `make browser` |

@@ -8,17 +8,9 @@ is `docs/PLUGIN-API.md`.
 ## System map
 
 ```
-cmd/root.go              CLI root: command groups, exit codes, version
-cmd/serve.go             foreground server (takes the instance lock)
-cmd/daemon.go            daemon start/stop/restart/status/enable/disable; stop is SIGTERM, or a named stop event on Windows (daemon_unix.go, daemon_windows.go)
-cmd/service.go           daemon commands for the system service of a package install
-cmd/config.go            config menu, init, get, set, unset, list over the .env file
+cmd/program.go           llm-router for the lifecycle framework: serve, hooks (instance lock, database backup before update, dashboard status row)
 cmd/password.go          passwd (the only way to set the first password)
 cmd/logs.go              logs: reads the events database read-only
-cmd/status.go, update.go   status, self-update
-internal/instance/       one process per database: file lock + holder record next to DB_PATH
-internal/updater/        GitHub release lookup, checksum check, binary swap
-internal/systemservice/  systemd, OpenRC and FreeBSD rc.d control of the package service
 internal/cli/            pure CLI helpers (argument parsing, formatting)
 internal/i18n/           ru/en catalogs of CLI text (messages_en.go, messages_ru.go); add a key to both
 internal/server/         HTTP server: public listener (HOST, PORT) + optional loopback admin listener (127.0.0.1, ADMIN_PORT, API only, no auth); route tables in httpapi, source in requestsource
@@ -59,8 +51,7 @@ internal/dashboard/      admin REST API (providers, tokens, credentials, models,
 internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (TokenRules-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
 internal/models/         shared wire types
 internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one source per capability)
-internal/version/        Version struct (Parse/String, short X.Y when fix is 0); router label in main, plugin API contract in luaplugin
-internal/config/         environment + .env loading and Config struct
+internal/config/         settings schema, configuration migrations and the Config the server runs with
 internal/adapters/generic/ built-in custom backend (Go, single pass over gated pool)
 providers/virtual/       built-in virtual-models backend (Go, list-order fall-through + first-byte gate)
 web/                     Svelte SPA (web/openapi.yaml and src/lib/generated/ are generated, never hand-edited)
@@ -281,19 +272,17 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   starts after the old teardown. Docker calls outside lifecycle
   hooks wait for the plugin's pending steps (`dockerBridge.settle`), so a
   request right after startup or install waits for its containers.
-- Shutdown enters one path (SIGINT/SIGTERM, listener error, or
-  `POST /api/llm-router/shutdown` on the admin listener): background
+- Shutdown enters one path (SIGINT/SIGTERM, the Windows stop event of
+  `llm-router daemon stop`, or a listener error): background
   writers stop (startup plugin work, maintenance, proxy flush, events prune, Docker sweep),
   hooks, plugin containers stop (20s), metrics
   flush, then both listeners `Shutdown` (in-flight requests wait only
   until the 10s timeout expires, so the shutdown response is always
   delivered), then the events queue drains.
   `Close` vacuums all three files after checkpointing each write-ahead
-  log; vacuum failures never skip the remaining closes. `make stop` waits
-  up to 30s
-  for the admin listener first, uses the
-  endpoint with a 45s wait and kills past it; the frontend is
-  always killed.
+  log; vacuum failures never skip the remaining closes. `make stop` runs
+  `llm-router daemon stop`, which kills only past 5 minutes; the frontend
+  is always killed.
 - `proxypool.Service.Start(ctx)` starts the proxypool library scheduler and
   the 3s cache flush loop. The library owns check lanes, foreground and
   background modes, adaptive concurrency, suspect handling and the network
@@ -311,12 +300,11 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 | Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches |
 | Events | `EVENTS_PATH` | `~/.local/state/llm-router/llm-router.events.sqlite3` | Operator telemetry, pruned on startup and hourly after `EVENTS_RETENTION_DAYS` (default 3, minimum 1), `auto_vacuum=INCREMENTAL` |
 
-- Dev runs use `.dev` files in the same directories (`llm-router.dev.sqlite3`, `llm-router.cache.dev.sqlite3`, `llm-router.events.dev.sqlite3`, `.env.dev`). `make start` passes them through `DB_PATH`, `CACHE_PATH`, `EVENTS_PATH` and `ENV_FILE` when unset.
-- Paths and `ENV_FILE` expand a leading `~`, `%NAME%`, `$VAR` and `${VAR}`. A tilde elsewhere stays literal. Default parent directories are created on startup. A custom parent must exist (`ErrParentMissing`).
-- `config.ResolveDotenvPath` picks the `.env` file: `ENV_FILE`, then the user's `~/.config/llm-router/.env`, then the system file of a package install (`/etc/llm-router/.env` on Linux, `/usr/local/etc/llm-router/.env` on FreeBSD). The system file sets absolute paths for the service directories.
-- Root runs every command as the owner of the resolved `.env` file (`cmd/owner_unix.go`). A package gives that file to its service user, so files that `sudo llm-router ...` creates stay usable by the service. The system file applies only to users who can read it.
-- With the system `.env` and an installed service, `daemon` commands go to the service manager (`systemservice.Detect`) and keep root. `enable` and `disable` exist only for that service. A service file without a running manager fails the commands.
-- A package install places `../share/llm-router/package-manager` next to the binary. `updater.InstalledBy` reads it and maps its text to an `updater.Manager` (`internal/updater/manager.go`: commands, root, whether the manager upgrades a running program). `update` runs those commands instead of replacing the binary (`cmd/update.go:updateWithManager`): through `sudo` or `doas` when a privileged manager runs without root, with the package repository deciding the latest version, and with the installed service left to the package scripts. Nix has no commands and Scoop skips a running app, so both print what to run. Packages and their service files live in TheSlopMachine/llm-packages.
+- The variables carry the `LLM_ROUTER_` prefix: `LLM_ROUTER_DB_PATH`, and so on. Table rows name them without it.
+- The lifecycle framework (`github.com/TheSlopMachine/lifecycle`) owns `serve`, `daemon`, `config`, `status`, `update` and `version`, the configuration file, installation detection, the service manager and the instance lock. Its `docs/PLAN.md` describes them.
+- A development build runs the development profile: `.dev` files in the same directories (`llm-router.dev.sqlite3`, `llm-router.cache.dev.sqlite3`, `llm-router.events.dev.sqlite3`, `.env.dev`). The credential key file is shared between profiles.
+- The instance lock sits next to the database (`config.LockPath`): one server per database.
+- A change to a setting key, its name or its format adds a migration to `config.Migrations` and a fixture to `cmd/testdata/configuration`. Released migrations are frozen.
 - `internal/db/migrations` owns every table. `internal/db/record/` holds the row shapes.
 - Reads and writes go through `gorm.G` with typed clauses (`make sql-policy-test`). `repository.GormRepository` owns the generic operations: 500-row upsert batches, `Clear` as the only `AllowGlobalUpdate` path. `maintenance.go` owns the only raw statements: checkpoint, vacuum, freelist count, optimize, backup, events prune.
 - The DSN pins foreign keys, WAL, synchronous NORMAL, busy timeout and the immediate lock.
@@ -380,7 +368,8 @@ allowed).
 | Manifest tag | `luaplugin/manifest.go`; a new `@require_api` value joins `knownAPIs` |
 | Event key | the log call, a row in `docs/EVENT-KEYS.md` |
 | Make target or variable | `scripts/`, `Makefile`, `scripts/help.txt`, `scripts/README.md` |
-| CLI command or text | `cmd/`, `internal/i18n/messages_en.go` and `messages_ru.go` |
+| CLI command or text | `cmd/` (a `lifecycle.Command` in `Program`), `internal/i18n/messages_en.go` and `messages_ru.go`; the framework commands change in the lifecycle repository |
+| Setting | `internal/config/config.go` (key, `Config` field, `key.<NAME>` text), plus a migration and a fixture when an existing key changes |
 
 ### `/v1` endpoint
 

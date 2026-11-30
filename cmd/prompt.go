@@ -1,10 +1,8 @@
 package cmd
 
 import (
-	"bufio"
 	"fmt"
 	"os"
-	"strings"
 
 	"golang.org/x/term"
 
@@ -13,17 +11,6 @@ import (
 
 func isTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd()))
-}
-
-// promptLine prints a prompt and reads one line. Any read error aborts
-// the command, including end of input.
-func promptLine(reader *bufio.Reader, prompt string) (string, error) {
-	fmt.Print(prompt)
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		return "", i18n.Wrap(err, "prompt.readInput")
-	}
-	return strings.TrimRight(line, "\r\n"), nil
 }
 
 // promptPasswordOnce reads one hidden password line. The terminal echoes

@@ -130,21 +130,22 @@ func withSource(method, path string, source requestsource.RequestSource) *http.R
 	return request.WithContext(requestsource.ContextWithSource(request.Context(), source))
 }
 
-// TestShutdownRouteLivesOnPrivateOnly verifies the shutdown route is
-// mounted on the private mux (200, nil-safe without a signal func) and
-// hidden on the public mux (404) through the real muxes.
-func TestShutdownRouteLivesOnPrivateOnly(t *testing.T) {
-	privateMux := BuildPrivateMux(&v1.Handler{}, &dashboard.Handler{})
-	recorder := httptest.NewRecorder()
-	privateMux.ServeHTTP(recorder, withSource(http.MethodPost, "/api/llm-router/shutdown", requestsource.RequestSourcePrivate))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("private shutdown: got %d (%s), want 200", recorder.Code, recorder.Body.String())
+// TestShutdownRouteIsGone verifies that neither mux serves the removed
+// shutdown route: `daemon stop` stops the server gracefully instead.
+func TestShutdownRouteIsGone(t *testing.T) {
+	cases := []struct {
+		name   string
+		mux    http.Handler
+		source requestsource.RequestSource
+	}{
+		{"private", BuildPrivateMux(&v1.Handler{}, &dashboard.Handler{}), requestsource.RequestSourcePrivate},
+		{"public", BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}), requestsource.RequestSourcePublic},
 	}
-
-	publicMux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{})
-	recorder = httptest.NewRecorder()
-	publicMux.ServeHTTP(recorder, withSource(http.MethodPost, "/api/llm-router/shutdown", requestsource.RequestSourcePublic))
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("public shutdown: got %d (%s), want 404", recorder.Code, recorder.Body.String())
+	for _, testCase := range cases {
+		recorder := httptest.NewRecorder()
+		testCase.mux.ServeHTTP(recorder, withSource(http.MethodPost, "/api/llm-router/shutdown", testCase.source))
+		if recorder.Code != http.StatusNotFound {
+			t.Errorf("%s shutdown: got %d (%s), want 404", testCase.name, recorder.Code, recorder.Body.String())
+		}
 	}
 }

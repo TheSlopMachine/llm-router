@@ -1,6 +1,15 @@
 # Changelog
 
-## Done (2026-11-30, v0.13.0)
+## Done (2026-11-30, v1.0.0)
+
+- **Settings names.** Every setting carries the `LLM_ROUTER_` prefix: `PORT` became `LLM_ROUTER_PORT`, `DB_PATH` became `LLM_ROUTER_DB_PATH`. Configuration files migrated on their own at the first command and kept a backup as `.env.v0.bak`. Variables set outside the file kept the old name and printed a warning: rename them.
+- **Configuration file variable.** `ENV_FILE` became `LLM_ROUTER_CONFIGURATION_FILE`, and `LLM_ROUTER_LANG` became `LLM_ROUTER_LANGUAGE`.
+- **Admin shutdown route.** `POST /api/llm-router/shutdown` was removed. `llm-router daemon stop` stops the server gracefully on every OS.
+- **Lifecycle framework.** `serve`, `daemon`, `config`, `status`, `update` and `version` moved to the lifecycle library. `status` and `version` show how the binary was installed. `config migrate` migrates the configuration file, and `update` checks that a new binary accepts it before replacing the old one.
+- **Development builds.** A build without a release version used the production configuration and database. It uses the `.dev` files now.
+- **Child processes.** The daemon, the package manager and Docker helpers inherited the values of the configuration file. They no longer see them.
+- **Windows daemon.** A daemon killed after a hung shutdown left its child processes running. They end with it now.
+- **Dev stack.** `make start` runs the backend through `llm-router daemon start` and returns once it is ready, or fails with the end of its log. `make restart` builds first, so a build error leaves the running backend alone.
 
 - **Performance tab.** The Metrics page got a Performance tab between Overview and Logs. Gauges show the CPU, memory and storage of this machine, split into the router, Docker and the rest. A Docker host on another machine gets its own row. A table lists the router's containers with their status, CPU, memory and storage. Other containers on the Docker host stay out.
 - **Container images on update.** A plugin update left its running container on the old image until a request or job recreated it, sometimes never. An update now pulls tag-only images again. Once every image is ready, the router removes the containers on an image the new manifest no longer names, and the next call creates them. A tag pushed again under the same name reached the containers too.

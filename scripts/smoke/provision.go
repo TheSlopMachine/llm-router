@@ -71,15 +71,9 @@ func waitReady(testConfiguration configuration) error {
 
 // requireRunningStack fails fast when no dev stack answers. Without the
 // restart the harness exercises the running build, so a dead stack is a
-// usage error, never a two-minute poll. A live backend PID means startup
-// is still in flight; otherwise one quick probe decides.
+// usage error, never a two-minute poll. `make start` returns once the
+// backend is ready, so one quick probe decides.
 func requireRunningStack(testConfiguration configuration) {
-	pidFile := shared.GetenvPath("PID_FILE", shared.DefaultPidFile())
-	if process, err := shared.ReadPidFile(pidFile); err == nil {
-		if shared.AliveMatches(process.Backend, process.BackendPath) {
-			return
-		}
-	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	response, err := client.Get(testConfiguration.web + "/api/llm-router/status")
 	if err == nil {

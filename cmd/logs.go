@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TheSlopMachine/llm-router/internal/cli"
-	"github.com/TheSlopMachine/llm-router/internal/config"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/i18n"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
@@ -50,9 +49,8 @@ func newLogsCommand() *cobra.Command {
   llm-router logs -f --subsystem providers --severity warn
   llm-router logs --from 2h --filter code=rate_limit --limit 200
   llm-router logs --json | jq .message`,
-		GroupID: groupMaintain,
-		Args:    cobra.NoArgs,
-		RunE:    runLogs,
+		Args: cobra.NoArgs,
+		RunE: runLogs,
 	}
 	flags := command.Flags()
 	flags.StringVar(&logsOptions.subsystem, "subsystem", "", i18n.T("logs.flag.subsystem"))
@@ -76,7 +74,7 @@ func runLogs(command *cobra.Command, _ []string) error {
 	if logsOptions.follow && command.Flags().Changed("id") {
 		return errors.New(i18n.T("logs.followID"))
 	}
-	applicationConfig, _, err := config.Load()
+	applicationConfig, err := routerConfig(command)
 	if err != nil {
 		return err
 	}

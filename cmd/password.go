@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TheSlopMachine/llm-router/internal/cli"
-	"github.com/TheSlopMachine/llm-router/internal/config"
 	"github.com/TheSlopMachine/llm-router/internal/i18n"
 )
 
@@ -27,9 +26,8 @@ func newPasswordCommand() *cobra.Command {
 		Example: `  llm-router passwd
   llm-router passwd --generate
   llm-router passwd --password-stdin --if-absent < /run/secrets/admin_password`,
-		GroupID: groupConfigure,
-		Args:    cobra.NoArgs,
-		RunE:    runSetDashboardPassword,
+		Args: cobra.NoArgs,
+		RunE: runSetDashboardPassword,
 	}
 	flags := command.Flags()
 	flags.BoolVar(&passwordOptions.stdin, "password-stdin", false, i18n.T("password.flag.stdin"))
@@ -44,12 +42,12 @@ func runSetDashboardPassword(command *cobra.Command, _ []string) error {
 	if command.Flags().Changed("password") && passwordOptions.value == "" {
 		return errors.New(i18n.T("password.empty"))
 	}
-	applicationConfig, _, err := config.Load()
+	applicationConfig, err := routerConfig(command)
 	if err != nil {
 		return err
 	}
 	ctx := command.Context()
-	service, closeDatabase, err := openAdminService(ctx, applicationConfig)
+	service, closeDatabase, err := openAdminService(command, applicationConfig)
 	if err != nil {
 		return err
 	}

@@ -6,17 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 )
 
-// Proc is the JSON pidfile written by start and read by stop/status.
-type Proc struct {
-	Backend      int    `json:"backend"`
-	Frontend     int    `json:"frontend"`
-	VitePort     int    `json:"vitePort"`
-	BackendPath  string `json:"backendPath,omitempty"`
-	FrontendPath string `json:"frontendPath,omitempty"`
+// Frontend is the JSON pidfile of the vite server, written by start and
+// read by stop and status. The backend needs none: `llm-router daemon`
+// finds it through its instance lock.
+type Frontend struct {
+	PID      int    `json:"pid"`
+	Path     string `json:"path,omitempty"`
+	VitePort int    `json:"vitePort"`
 }
 
 // RootDir returns the repository root: nearest ancestor of workdir containing go.mod
@@ -43,13 +41,14 @@ func RootDir() (string, error) {
 	return "", fmt.Errorf("repository root not found (no go.mod with internal/ above %s)", workdir)
 }
 
-// DefaultPidFile is the dev pidfile under XDG state
-// (~/.local/state/llm-router/llm-router.dev.pid).
+// DefaultPidFile is the vite pidfile in the dev state directory.
 func DefaultPidFile() string {
-	if directory, err := StateApplicationDirectory(); err == nil {
-		return filepath.Join(directory, DefaultDevPidFileName)
-	}
-	return "~/.local/state/llm-router/llm-router.dev.pid"
+	return filepath.Join(StateDirectory(), "llm-router-frontend.dev.pid")
+}
+
+// DefaultFrontendLog is the vite log in the dev state directory.
+func DefaultFrontendLog() string {
+	return filepath.Join(StateDirectory(), "llm-router-frontend.dev.log")
 }
 
 // DevBackendPort is the fixed dev backend listener. Vite serves the user
@@ -62,13 +61,13 @@ const DevBackendPort = "38081"
 // ADMIN_PORT; empty ADMIN_PORT disables it.
 const DevAdminPort = "38082"
 
-// StartParamsFile lives next to the pidfile and records the parameters of the
-// last start, so restart relaunches with the same configuration.
+// StartParams records the variables of the last start next to the
+// pidfile, so restart relaunches with the same configuration.
 type StartParams struct {
 	DatabasePath        string `json:"database_path"`
 	CachePath           string `json:"cache_path"`
 	EventsPath          string `json:"events_path"`
-	EnvFile             string `json:"env_file"`
+	ConfigurationFile   string `json:"configuration_file"`
 	Host                string `json:"host"`
 	Port                string `json:"port"`
 	AdminPort           string `json:"admin_port"`
@@ -104,31 +103,52 @@ func ReadStartParams(pidFile string) (*StartParams, error) {
 	return &parameters, nil
 }
 
-// DefaultFrontendLog is the dev frontend log under XDG state
-// (~/.local/state/llm-router/llm-router-frontend.dev.log).
-func DefaultFrontendLog() string {
-	if directory, err := StateApplicationDirectory(); err == nil {
-		return filepath.Join(directory, DefaultDevFrontendLogName)
+// StartParamsFromEnvironment reads the start parameters from the make
+// variables. Empty paths leave the defaults of the development profile.
+func StartParamsFromEnvironment() StartParams {
+	return StartParams{
+		DatabasePath:        GetenvPath("DB_PATH", ""),
+		CachePath:           GetenvPath("CACHE_PATH", ""),
+		EventsPath:          GetenvPath("EVENTS_PATH", ""),
+		ConfigurationFile:   GetenvPath("CONFIGURATION_FILE", ""),
+		Host:                Getenv("HOST", "localhost"),
+		Port:                Getenv("PORT", "38080"),
+		AdminPort:           Getenv("ADMIN_PORT", DevAdminPort),
+		LogLevel:            NormalizeLogLevel(Getenv("LOG_LEVEL", "info")),
+		EventsRetentionDays: Getenv("EVENTS_RETENTION_DAYS", ""),
+		LuaPoolBucketSize:   Getenv("LUA_POOL_BUCKET_SIZE", ""),
 	}
-	return "~/.local/state/llm-router/llm-router-frontend.dev.log"
 }
 
-// ReadPidFile parses path as JSON Proc. A legacy single-PID file is
-// accepted as backend-only.
-func ReadPidFile(path string) (*Proc, error) {
+// RecordedStartParams returns the parameters of the last start, else the
+// make variables. Stop and status use them to find the same instance.
+func RecordedStartParams(pidFile string) StartParams {
+	if recorded, err := ReadStartParams(pidFile); err == nil {
+		return *recorded
+	}
+	return StartParamsFromEnvironment()
+}
+
+// ReadPidFile parses the vite pidfile.
+func ReadPidFile(path string) (*Frontend, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var process Proc
-	if err := json.Unmarshal(raw, &process); err == nil && (process.Backend > 0 || process.Frontend > 0) {
-		return &process, nil
+	var frontend Frontend
+	if err := json.Unmarshal(raw, &frontend); err != nil {
+		return nil, fmt.Errorf("parse pidfile %s: %w", path, err)
 	}
-	number, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || number <= 0 {
-		return nil, fmt.Errorf("unrecognized pidfile content in %s", path)
+	return &frontend, nil
+}
+
+// WritePidFile records the vite server.
+func WritePidFile(path string, frontend Frontend) error {
+	raw, err := json.MarshalIndent(frontend, "", "  ")
+	if err != nil {
+		return err
 	}
-	return &Proc{Backend: number}, nil
+	return os.WriteFile(path, append(raw, '\n'), 0644)
 }
 
 // Stepf prints a "[>] ..." progress line.

@@ -46,10 +46,6 @@ type Params struct {
 	// PerformanceSvc serves the Performance tab. Nil answers it with 503.
 	PerformanceSvc *performance.Service
 	Logger         *slog.Logger
-	// RequestShutdown signals graceful shutdown when the admin shutdown
-	// endpoint fires. Required: construction fails when it is missing so
-	// integrator miswiring surfaces at startup, never as a silent no-op.
-	RequestShutdown func()
 	// Version is the build version reported to authenticated status
 	// requests. Empty reports an empty string.
 	Version string
@@ -62,9 +58,6 @@ func New(parameters Params) (*Handler, error) {
 	}
 	if parameters.ProviderSvc == nil {
 		return nil, fmt.Errorf("dashboard provider service is not configured")
-	}
-	if parameters.RequestShutdown == nil {
-		return nil, fmt.Errorf("dashboard shutdown signal is not configured")
 	}
 	if parameters.CredSvc == nil {
 		return nil, fmt.Errorf("dashboard credential service is not configured")
@@ -128,7 +121,6 @@ func New(parameters Params) (*Handler, error) {
 		dataGormService:       dataGormService,
 		version:               parameters.Version,
 		logger:                parameters.Logger,
-		requestShutdown:       parameters.RequestShutdown,
 		loginLimiter:          newLoginLimiter(),
 	}, nil
 }

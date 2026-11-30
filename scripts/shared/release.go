@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheSlopMachine/lifecycle/directories"
 	"github.com/bitfield/script"
 )
 
@@ -113,7 +114,7 @@ func BuildBinary(ctx context.Context, root, targetOS, targetArch, output, ldflag
 func InstallBinDirectory() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		return "", fmt.Errorf("resolve home directory for install: %w", ErrHomeDirectoryUnresolvable)
+		return "", fmt.Errorf("resolve home directory for install: %w", directories.ErrHomeDirectoryUnresolvable)
 	}
 	return filepath.Join(home, InstallBinSuffix), nil
 }

@@ -9,11 +9,11 @@ import (
 
 	stdErrors "errors"
 
+	"github.com/TheSlopMachine/lifecycle/version"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
-	"github.com/TheSlopMachine/llm-router/internal/version"
 	"gorm.io/gorm/clause"
 )
 

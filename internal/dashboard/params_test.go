@@ -75,9 +75,8 @@ func buildWiredParams(test *testing.T) Params {
 		TokenSvc: tokenService, ModelInfoSvc: modelInfoService, MetricsSvc: metricsService,
 		VirtualSvc: virtualService, RouterSvc: routerService, ConfigSvc: configService,
 		LuaSvc: luaService, RepoSvc: repositoryService, ProxySvc: proxyService, MaintSvc: maintenanceService,
-		EventsSvc:       eventsService,
-		Logger:          logger,
-		RequestShutdown: func() {},
+		EventsSvc: eventsService,
+		Logger:    logger,
 	}
 }
 
@@ -109,7 +108,6 @@ func TestNewRejectsMissingWiring(test *testing.T) {
 		"nil model info": func(parameters *Params) { parameters.ModelInfoSvc = nil },
 		"nil virtual":    func(parameters *Params) { parameters.VirtualSvc = nil },
 		"nil events":     func(parameters *Params) { parameters.EventsSvc = nil },
-		"nil shutdown":   func(parameters *Params) { parameters.RequestShutdown = nil },
 	}
 	for name, mutate := range cases {
 		test.Run(name, func(test *testing.T) {

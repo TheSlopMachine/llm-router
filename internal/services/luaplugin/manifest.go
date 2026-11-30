@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheSlopMachine/lifecycle/version"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
-	"github.com/TheSlopMachine/llm-router/internal/version"
 )
 
 // PluginAPIVersion is the plugin API contract served by this router.

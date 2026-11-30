@@ -90,9 +90,6 @@ type Handler struct {
 	// the GORM set.
 	dataGormService *datamanagement.GormService
 	logger          *slog.Logger
-	// requestShutdown signals graceful shutdown when the admin
-	// shutdown endpoint fires. Never called on public requests.
-	requestShutdown func()
 	// loginLimiter throttles repeated failed logins (built in New).
 	loginLimiter *loginLimiter
 
@@ -153,7 +150,6 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	// Auth endpoints
 	mux.HandleFunc("POST /api/llm-router/login", h.apiLogin)
 	mux.HandleFunc("POST /api/llm-router/logout", h.apiLogout)
-	mux.HandleFunc("POST /api/llm-router/shutdown", h.apiShutdown)
 	mux.HandleFunc("POST /api/llm-router/dashboard/admin/password", h.requireAuth(h.apiAdminChangePassword))
 	mux.HandleFunc("GET /api/llm-router/status", h.apiStatus())
 

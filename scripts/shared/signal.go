@@ -12,19 +12,12 @@ var ErrGracefulUnsupported = errors.New("graceful stop unsupported on windows")
 func Terminate(pid int) error { return terminate(pid) }
 
 // RegisterSession groups the processes spawned for pidFile so a later,
-// unrelated ForceKillAll call reaches all of them, including descendants
-// on Windows. Call once from start, right after spawning. Safe to skip:
-// ForceKillAll per-PID paths still work without it, minus the
+// unrelated ForceKillTargets call reaches all of them, including
+// descendants on Windows. Call once from start, right after spawning.
+// Safe to skip: the per-PID paths still work without it, minus the
 // descendant guarantee on Windows.
 func RegisterSession(pidFile string, pids ...int) error {
 	return registerSession(pidFile, pids)
-}
-
-// ForceKillAll terminates pids and, where RegisterSession succeeded, their
-// descendants. Unix callers wait for the Terminate grace period first;
-// Windows callers invoke directly. Treat failure here as fatal.
-func ForceKillAll(pidFile string, pids ...int) error {
-	return forceKillAll(pidFile, pids)
 }
 
 // ProcessPath returns the executable path of pid, best-effort. "unknown"

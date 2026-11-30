@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	"github.com/TheSlopMachine/llm-router/scripts/shared"
 )
@@ -39,7 +38,6 @@ func main() {
 	fmt.Printf("  Target:     %s/%s\n", targetOS, targetArch)
 	fmt.Printf("  Destination: %s\n\n", destination)
 
-	refuseTrackedRunning(destination)
 	refuseLockedDestination(destination)
 
 	// Strict: frontend build must succeed.
@@ -86,26 +84,6 @@ func main() {
 	shared.OKf("Installed %s", destination)
 
 	ensurePath(binDirectory)
-}
-
-// refuseTrackedRunning stops the install when the dev pidfile tracks a
-// live backend running the install destination itself.
-func refuseTrackedRunning(destination string) {
-	pidFile, err := shared.ExpandPath(shared.DefaultPidFile())
-	if err != nil {
-		return
-	}
-	process, err := shared.ReadPidFile(pidFile)
-	if err != nil {
-		return
-	}
-	if process.Backend <= 0 || strings.TrimSpace(process.BackendPath) == "" {
-		return
-	}
-	if shared.AliveMatches(process.Backend, process.BackendPath) &&
-		shared.SameExecutable(process.BackendPath, destination) {
-		shared.Failf("running install found as PID %d; stop it first", process.Backend)
-	}
 }
 
 // refuseLockedDestination stops the install when the destination exists

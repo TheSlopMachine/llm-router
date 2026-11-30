@@ -1,69 +1,59 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/TheSlopMachine/llm-router/scripts/shared"
 )
 
+// status prints the backend state from `llm-router daemon status`, the
+// frontend process and the dev ports.
 func main() {
 	pidFile := shared.GetenvPath("PID_FILE", shared.DefaultPidFile())
-
-	if _, err := os.Stat(pidFile); os.IsNotExist(err) {
-		fmt.Println("llm-router dev server is not running")
-		fmt.Printf("Frontend log: %s\n", shared.DefaultFrontendLog())
-		return
-	}
-	process, err := shared.ReadPidFile(pidFile)
+	root, err := shared.RootDir()
 	if err != nil {
-		shared.Failf("parse pidfile %s: %v", pidFile, err)
+		shared.Failf("%v", err)
+	}
+	params := shared.RecordedStartParams(pidFile)
+
+	fmt.Println("backend:")
+	if _, err := os.Stat(shared.DevelopmentBinary()); errors.Is(err, os.ErrNotExist) {
+		fmt.Println("  never started from this checkout")
+	} else if _, err := shared.RunBackend(root, params.Settings(params.Port), "daemon", "status"); err != nil {
+		shared.Failf("backend status: %v", err)
 	}
 
-	report := func(name string, pid int, expectedPath string) {
-		if pid <= 0 {
-			fmt.Printf("%s: not recorded\n", name)
-			return
-		}
-		actual := shared.ProcessPath(pid)
-		if shared.AliveMatches(pid, expectedPath) {
-			fmt.Printf("%s is running as PID %d (%s)\n", name, pid, actual)
-			return
-		}
-		if shared.Alive(pid) {
-			fmt.Printf("%s PID %d is stale\n", name, pid)
-			return
-		}
-		fmt.Printf("%s PID %d is not running\n", name, pid)
+	frontend, err := shared.ReadPidFile(pidFile)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		fmt.Println("frontend: not running")
+	case err != nil:
+		shared.Failf("%v", err)
+	case shared.AliveMatches(frontend.PID, frontend.Path):
+		fmt.Printf("frontend: running as PID %d (%s)\n", frontend.PID, shared.ProcessPath(frontend.PID))
+	case shared.Alive(frontend.PID):
+		fmt.Printf("frontend: PID %d is stale\n", frontend.PID)
+	default:
+		fmt.Printf("frontend: PID %d is not running\n", frontend.PID)
 	}
-	report("backend", process.Backend, process.BackendPath)
-	report("frontend", process.Frontend, process.FrontendPath)
 
-	reportPort := func(label string, port int) {
-		if port <= 0 {
+	reportPort := func(label, port string) {
+		number, err := strconv.Atoi(port)
+		if err != nil || number <= 0 {
 			return
 		}
-		if free, holder := shared.PortStatus(port); free {
-			fmt.Printf("%s (:%d): free\n", label, port)
+		if free, holder := shared.PortStatus(number); free {
+			fmt.Printf("%s (:%d): free\n", label, number)
 		} else {
-			fmt.Printf("%s (:%d): held by %s\n", label, port, holder)
+			fmt.Printf("%s (:%d): held by %s\n", label, number, holder)
 		}
 	}
-	reportPort("frontend port", process.VitePort)
-	reportPort("backend port", mustAtoiSoft(shared.DevBackendPort))
-	reportPort("admin port (loopback)", mustAtoiSoft(shared.Getenv("ADMIN_PORT", shared.DevAdminPort)))
-
-	fmt.Printf("Events: query with make log\n")
+	reportPort("frontend port", params.Port)
+	reportPort("backend port", shared.DevBackendPort)
+	reportPort("admin port (loopback)", params.AdminPort)
+	fmt.Println("Events: query with make log")
 	fmt.Printf("Frontend log: %s\n", shared.DefaultFrontendLog())
-}
-
-func mustAtoiSoft(portString string) int {
-	number := 0
-	for _, digit := range portString {
-		if digit < '0' || digit > '9' {
-			return 0
-		}
-		number = number*10 + int(digit-'0')
-	}
-	return number
 }

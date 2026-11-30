@@ -30,7 +30,7 @@ make install
 
 ## Configure
 
-Configure via .env file or environment variables.
+Configure with `llm-router config` or `LLM_ROUTER_*` environment variables. Old configuration files update on their own.
 
 ```bash
 llm-router config init

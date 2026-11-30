@@ -3,6 +3,7 @@ package shared
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,43 +59,38 @@ func TestAliveMatchesCurrentProcess(t *testing.T) {
 	}
 }
 
-func TestReadPidFileBackwardCompatible(t *testing.T) {
-	dir := t.TempDir()
+func TestPidFileRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "frontend.pid")
+	want := Frontend{PID: 22, Path: `C:\bun.exe`, VitePort: 38080}
+	if err := WritePidFile(path, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadPidFile(path)
+	if err != nil || *got != want {
+		t.Fatalf("ReadPidFile = %+v, %v, want %+v", got, err, want)
+	}
+	if err := os.WriteFile(path, []byte("1234\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPidFile(path); err == nil {
+		t.Fatal("ReadPidFile accepted a file that is not JSON")
+	}
+}
 
-	legacy := filepath.Join(dir, "legacy.json")
-	if err := os.WriteFile(legacy, []byte("1234\n"), 0644); err != nil {
-		t.Fatal(err)
+func TestBackendEnvironmentDropsPlainSettings(t *testing.T) {
+	t.Setenv("PORT", "38080")
+	t.Setenv("LLM_ROUTER_LOG_LEVEL", "error")
+	environment := BackendEnvironment(map[string]string{"PORT": DevBackendPort})
+	joined := "\n" + strings.Join(environment, "\n") + "\n"
+	for _, entry := range []string{"\nLLM_ROUTER_PORT=" + DevBackendPort + "\n", "\nLLM_ROUTER_PROFILE=development\n"} {
+		if !strings.Contains(joined, entry) {
+			t.Errorf("environment lacks %q", strings.TrimSpace(entry))
+		}
 	}
-	process, err := ReadPidFile(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if process.Backend != 1234 {
-		t.Fatalf("legacy single PID parses as backend, got %+v", process)
-	}
-
-	oldShape := filepath.Join(dir, "old.json")
-	if err := os.WriteFile(oldShape, []byte(`{"backend": 11, "frontend": 22, "vitePort": 8080}`+"\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	process, err = ReadPidFile(oldShape)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if process.Backend != 11 || process.Frontend != 22 || process.BackendPath != "" {
-		t.Fatalf("old shape parses with empty paths, got %+v", process)
-	}
-
-	newShape := filepath.Join(dir, "new.json")
-	if err := os.WriteFile(newShape, []byte(`{"backend": 11, "frontend": 22, "vitePort": 8080, "backendPath": "C:\\Temp\\b.exe", "frontendPath": "C:\\bun.exe"}`+"\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	process, err = ReadPidFile(newShape)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if process.BackendPath == "" || process.FrontendPath == "" {
-		t.Fatalf("new shape keeps recorded paths, got %+v", process)
+	for _, entry := range []string{"\nPORT=", "\nLLM_ROUTER_LOG_LEVEL="} {
+		if strings.Contains(joined, entry) {
+			t.Errorf("environment keeps %q", strings.TrimSpace(entry))
+		}
 	}
 }
 

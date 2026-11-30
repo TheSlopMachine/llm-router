@@ -57,7 +57,6 @@ type Server struct {
 	logger             *slog.Logger
 	httpServer         *http.Server
 	adminServer        *http.Server
-	shutdownRequested  chan struct{}
 	maintenanceService *maintenance.GormService
 	metricsService     *metrics.Service
 	performanceService *performance.Service
@@ -241,28 +240,16 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 
 	wireInvalidation(logger, providerService, modelInfoService, luaService)
 
-	// shutdownRequested fires when the admin shutdown endpoint runs. The
-	// buffered non-blocking send lets the endpoint answer 200 before the
-	// Run loop reacts.
-	shutdownRequested := make(chan struct{}, 1)
-	requestShutdown := func() {
-		select {
-		case shutdownRequested <- struct{}{}:
-		default:
-		}
-	}
-
 	dashboardHandler, err := dashboard.New(dashboard.Params{
 		AdminSvc: adminService, ProviderSvc: providerService, CredSvc: credentialService,
 		TokenSvc: tokenService, ModelInfoSvc: modelInfoService, MetricsSvc: metricsService,
 		VirtualSvc: virtualService, RouterSvc: routerService, ConfigSvc: configService,
 		LuaSvc: luaService, RepoSvc: repositoryService, ProxySvc: proxyService, MaintSvc: maintenanceService,
-		EventsSvc:       eventsService,
-		DockerSvc:       dockerService,
-		PerformanceSvc:  performanceService,
-		Logger:          logger,
-		RequestShutdown: requestShutdown,
-		Version:         applicationConfig.Version,
+		EventsSvc:      eventsService,
+		DockerSvc:      dockerService,
+		PerformanceSvc: performanceService,
+		Logger:         logger,
+		Version:        applicationConfig.Version,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build dashboard handler: %w", err)
@@ -316,7 +303,6 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		logger:             logger,
 		httpServer:         httpServer,
 		adminServer:        adminServer,
-		shutdownRequested:  shutdownRequested,
 		maintenanceService: maintenanceService,
 		metricsService:     metricsService,
 		performanceService: performanceService,
@@ -551,10 +537,6 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 	select {
 	case <-ctx.Done():
 		s.logger.Info("Server shuts down gracefully", "source", "signal")
-		graceful()
-		return nil
-	case <-s.shutdownRequested:
-		s.logger.Info("Server shuts down gracefully", "source", "admin")
 		graceful()
 		return nil
 	case err := <-errorChannel:

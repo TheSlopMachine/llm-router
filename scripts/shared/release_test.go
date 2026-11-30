@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+// setHomeDirectory points HOME and USERPROFILE at directory for the test.
+func setHomeDirectory(t *testing.T, directory string) {
+	t.Helper()
+	t.Setenv("HOME", directory)
+	t.Setenv("USERPROFILE", directory)
+}
+
 func TestReleaseBinaryName(t *testing.T) {
 	if got := BinaryName("windows"); got != "llm-router.exe" {
 		t.Errorf("windows binary = %q, want llm-router.exe", got)

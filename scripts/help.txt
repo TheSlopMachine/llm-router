@@ -4,9 +4,9 @@ Usage: make <target>
 Targets:
   help              Print targets and variables
   init              Initialize project (bun install, openapi.yaml, api-types, embed stub)
-  start             Init, then start backend (go run) + frontend (vite) in dev mode
-  stop              Stop dev processes (backend shuts down gracefully via admin API, frontend is killed)
-  restart           make stop + make start with the last start params (backend and frontend)
+  start             Init, build the backend, start it with `llm-router daemon start` and start the frontend (vite)
+  stop              Stop the backend with `llm-router daemon stop`, then the frontend
+  restart           Build first, then make stop + make start with the last start params
   smoke-test        Run the smoke harness against the running dev stack (no restart; `make start` first)
   upload-plugins    Upload every store .lua plugin via the admin listener (no restart)
   status            Show dev server status
@@ -35,14 +35,13 @@ Variables:
   SCOPE              Start/stop set: "all" or "backend" (frontend kept, hot reload applies it). Default: "all"
   URL                Dashboard URL for browser. Default: "http://$(HOST):$(PORT)"
   LOG_LEVEL          Server log level. Default: "info"
-  DB_PATH            Database file for the server. Default: "~/.local/share/llm-router/llm-router.dev.sqlite3"
-  CACHE_PATH         Cache database file for the server. Default: "~/.cache/llm-router/llm-router.cache.dev.sqlite3"
-  EVENTS_PATH        Events database file for the server. Default: "~/.local/state/llm-router/llm-router.events.dev.sqlite3"
-  EVENTS_RETENTION_DAYS  Event retention in days. Default: "3"
-  LUA_POOL_BUCKET_SIZE  Idle Lua states stored per plugin bucket. Default: "16"
-  DEV_UI_REDIRECT    Dashboard redirect origin for dev. Default: empty
-  ENV_FILE           Dotenv path for the server. Default: "~/.config/llm-router/.env.dev"
-  PID_FILE           Pidfile for dev processes. Default: "~/.local/state/llm-router/llm-router.dev.pid"
+  DB_PATH            Database file for the server. Default: the development profile file
+  CACHE_PATH         Cache database file for the server. Default: the development profile file
+  EVENTS_PATH        Events database file for the server. Default: the development profile file
+  EVENTS_RETENTION_DAYS  Event retention in days. Default: the configuration file, else "3"
+  LUA_POOL_BUCKET_SIZE  Idle Lua states stored per plugin bucket. Default: the configuration file, else "16"
+  CONFIGURATION_FILE Configuration file for the server. Default: "~/.config/llm-router/.env.dev"
+  PID_FILE           Pidfile of the dev frontend. Default: "~/.local/state/llm-router/llm-router-frontend.dev.pid"
   SMOKE_PLUGINS      Comma plugin names for smoke-test (or "all"). Default: "all" (every store plugin)
   SMOKE_TARGETS      Comma targets for smoke-test. Default: "completions,messages"
   UPLOAD_STORE_DIR   Store dir for upload-plugins. Default: "../../llm-router-store/llm-router-plugins"
