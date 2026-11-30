@@ -99,8 +99,17 @@ export interface ProviderModel {
   input_modalities?: string[]
   output_modalities?: string[]
   endpoints?: string[]
+  /** endpoint a model test uses */
+  probe_endpoint: string
   disabled: boolean
   custom: boolean
+}
+
+/** One model import: the merged list, the tests of the new models, and the models it disabled. */
+export interface ModelImport {
+  models: ProviderModel[]
+  checks: Record<string, TestResult>
+  disabled: string[]
 }
 
 export interface ProviderVMGroup {

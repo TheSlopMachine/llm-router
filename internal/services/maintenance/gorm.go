@@ -17,7 +17,6 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
-	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/virtual"
 )
@@ -28,11 +27,6 @@ const defaultCheckInterval = 60 * time.Second
 // provider, but an unbounded fan-out would storm one upstream when many
 // schedules align.
 const maxJobWorkers = 4
-
-// modelInfoRefresher is the slice of modelinfo the maintenance loop needs.
-type modelInfoRefresher interface {
-	MergedView(ctx context.Context, providerID string) ([]modelinfo.ModelView, error)
-}
 
 // PluginJobs is the luaplugin surface the maintenance path needs: job
 // schedules plus one job execution. The luaplugin Service satisfies it; the
@@ -76,7 +70,8 @@ type GormService struct {
 	interval       time.Duration
 	logger         *slog.Logger
 
-	modelInfoRefresher modelInfoRefresher
+	modelCatalog ModelCatalog
+	modelProber  ModelProber
 
 	virtualSyncer VirtualSyncer
 
@@ -85,9 +80,10 @@ type GormService struct {
 	sessionCleanup     func(ctx context.Context) error
 	lastSessionCleanup time.Time
 
-	mutex   sync.Mutex
-	lastRun map[string]time.Time
-	running map[string]bool
+	mutex       sync.Mutex
+	lastRun     map[string]time.Time
+	running     map[string]bool
+	importLocks map[string]*sync.Mutex
 }
 
 // sessionCleanupInterval spaces expired-session removal: sessions expire in
@@ -101,8 +97,7 @@ func (s *GormService) SetSessionCleanup(cleanup func(ctx context.Context) error)
 
 // NewGormService constructs a GORM-backed maintenance service with the
 // default check interval. Construction performs no I/O. SetModelInfoService
-// wires model metadata refresh for providers with
-// config.models_auto_sync enabled.
+// wires model sync and import.
 func NewGormService(jobBackend PluginJobs, providerSource ProviderInventory, logger *slog.Logger) *GormService {
 	return &GormService{
 		jobBackend:     jobBackend,
@@ -111,13 +106,14 @@ func NewGormService(jobBackend PluginJobs, providerSource ProviderInventory, log
 		logger:         logger,
 		lastRun:        map[string]time.Time{},
 		running:        map[string]bool{},
+		importLocks:    map[string]*sync.Mutex{},
 	}
 }
 
-// SetModelInfoService wires model metadata refresh for providers with
-// config.models_auto_sync enabled.
-func (s *GormService) SetModelInfoService(refresher modelInfoRefresher) {
-	s.modelInfoRefresher = refresher
+// SetModelInfoService wires model sync for providers with
+// config.models_auto_sync enabled, and manual model imports.
+func (s *GormService) SetModelInfoService(catalog ModelCatalog) {
+	s.modelCatalog = catalog
 }
 
 // SetVirtualSyncer wires managed virtual model rebuilds after a successful
@@ -337,11 +333,11 @@ func (s *GormService) runOne(ctx context.Context, instance *models.ProviderInsta
 }
 
 // syncProviderModels warms the model metadata cache for providers that opted
-// into automatic sync (config.models_auto_sync). The MergedView TTL (1h)
-// throttles actual upstream calls; disabled providers are skipped. A
-// missing refresher disables the pass; fetch failures log and continue.
+// into automatic sync (config.models_auto_sync), then imports the new models.
+// The MergedView TTL (1h) throttles actual upstream calls; disabled providers
+// are skipped. A missing catalog disables the pass; failures log and continue.
 func (s *GormService) syncProviderModels(ctx context.Context) {
-	if s.modelInfoRefresher == nil || s.providerSource == nil {
+	if s.modelCatalog == nil || s.providerSource == nil {
 		s.logDebug("Maintenance sync dependencies missing, skipping sync")
 		return
 	}
@@ -372,22 +368,18 @@ func (s *GormService) syncProviderModels(ctx context.Context) {
 			s.logDebug("Maintenance automatic sync disabled, skipping", "provider_id", providerInstance.ID)
 			continue
 		}
-		if _, err := s.modelInfoRefresher.MergedView(ctx, providerInstance.ID); err != nil {
+		views, err := s.modelCatalog.MergedView(ctx, providerInstance.ID)
+		if err != nil {
 			s.logWarn("Maintenance model auto-sync failed", "provider_id", providerInstance.ID, "error", err)
 			continue
 		}
 		s.logDebug("Maintenance model auto-sync completed", "provider_id", providerInstance.ID)
+		if _, _, err := s.importNewModels(ctx, providerInstance, views); err != nil {
+			s.logWarn("Maintenance model import failed", "provider_id", providerInstance.ID, "error", err)
+		}
 		// The cache is warm now; rebuild managed virtual models from it so
 		// they never linger missing until a dashboard toggle.
-		if s.virtualSyncer == nil {
-			s.logDebug("Maintenance virtual syncer missing, skipping rebuild", "provider_id", providerInstance.ID)
-			continue
-		}
-		if _, err := s.virtualSyncer.SyncProviderModels(ctx, providerInstance.ID); err != nil {
-			s.logWarn("Maintenance virtual models sync failed", "provider_id", providerInstance.ID, "error", err)
-		} else {
-			s.logDebug("Maintenance virtual models sync completed", "provider_id", providerInstance.ID)
-		}
+		s.syncVirtualModels(ctx, providerInstance.ID)
 	}
 }
 

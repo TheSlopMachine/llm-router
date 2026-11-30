@@ -538,6 +538,59 @@ func (s *GormService) RemoveModel(ctx context.Context, providerID, modelName str
 	return removed, nil
 }
 
+// DisableModel disables one model from routing. An existing override keeps
+// its other fields; a missing one is created.
+func (s *GormService) DisableModel(ctx context.Context, providerID, modelName string) error {
+	if providerID == "" || modelName == "" {
+		return fmt.Errorf("disable requires provider id and model name: %w", apierrors.ErrInvalidInput)
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	rows := []record.ModelOverride{{ProviderID: providerID, ModelName: modelName, Disabled: true}}
+	upsert := clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}, {Name: "model_name"}}, DoUpdates: clause.AssignmentColumns([]string{"disabled"})}
+	if err := gorm.G[record.ModelOverride](s.database.Handle.WithContext(ctx), upsert).CreateInBatches(ctx, &rows, 500); err != nil {
+		return db.Translate(err)
+	}
+	return nil
+}
+
+// ImportedModels returns the names of the provider's models that a model
+// import already handled.
+func (s *GormService) ImportedModels(ctx context.Context, providerID string) (map[string]bool, error) {
+	if _, err := s.requireHandle(); err != nil {
+		return nil, err
+	}
+	rows, err := gorm.G[record.ModelImport](s.database.Cache.WithContext(ctx), clause.Eq{Column: "provider_id", Value: providerID}).Find(ctx)
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	imported := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		imported[row.ModelName] = true
+	}
+	return imported, nil
+}
+
+// RecordImports marks models as handled by a model import. Rows already
+// present stay.
+func (s *GormService) RecordImports(ctx context.Context, providerID string, modelNames []string) error {
+	if len(modelNames) == 0 {
+		return nil
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	rows := make([]record.ModelImport, 0, len(modelNames))
+	for _, name := range modelNames {
+		rows = append(rows, record.ModelImport{ProviderID: providerID, ModelName: name})
+	}
+	if err := gorm.G[record.ModelImport](s.database.Cache.WithContext(ctx), clause.OnConflict{DoNothing: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		return db.Translate(err)
+	}
+	return nil
+}
+
 // deleteOverrideChildren removes the capability and modality rows of one
 // override on the transaction handle. Every delete carries both key
 // columns.

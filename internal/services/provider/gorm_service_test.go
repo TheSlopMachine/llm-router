@@ -108,13 +108,13 @@ func TestComposeShape(t *testing.T) {
 
 func TestComposeModelAutomationDefaults(t *testing.T) {
 	absent := composeProviderConfig(nil, nil, false, map[string]any{})
-	for _, key := range []string{"models_auto_sync", "disable_failed_models"} {
+	for _, key := range ModelAutomationKeys {
 		if absent[key] != true {
 			t.Errorf("%s must read true while absent, got %+v", key, absent[key])
 		}
 	}
-	stored := composeProviderConfig(nil, nil, false, map[string]any{"models_auto_sync": false, "disable_failed_models": false})
-	for _, key := range []string{"models_auto_sync", "disable_failed_models"} {
+	stored := composeProviderConfig(nil, nil, false, map[string]any{"models_auto_sync": false, "disable_failed_models": false, "test_imported_models": false})
+	for _, key := range ModelAutomationKeys {
 		if stored[key] != false {
 			t.Errorf("%s must keep a stored false, got %+v", key, stored[key])
 		}

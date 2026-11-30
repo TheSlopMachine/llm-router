@@ -93,6 +93,7 @@ export const ru: TranslationRecord = {
   'providers.detail.credentials_removed': 'Учётные данные этого провайдера тоже будут удалены.',
   'providers.detail.auto_sync': 'Автосинхронизация моделей',
   'providers.detail.disable_failing': 'Отключать падающие модели',
+  'providers.detail.test_imported': 'Проверять импортированные модели',
   'providers.detail.import_models': 'Импорт из /models',
   'providers.detail.importing': 'Импортирую...',
   'providers.detail.more_actions': 'Ещё действия',

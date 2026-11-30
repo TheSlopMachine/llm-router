@@ -30,11 +30,13 @@ type inflightCall struct {
 	err       error
 }
 
-// ModelView is a model merged with its admin override state.
+// ModelView is a model merged with its admin override state. ProbeEndpoint
+// is the endpoint a model test uses, chosen from the merged modalities.
 type ModelView struct {
 	models.ModelInfo
-	Disabled bool `json:"disabled"`
-	Custom   bool `json:"custom"`
+	Disabled      bool   `json:"disabled"`
+	Custom        bool   `json:"custom"`
+	ProbeEndpoint string `json:"probe_endpoint"`
 }
 
 // wireDiscovery attaches the discovery dependencies of the GORM service:
@@ -490,6 +492,7 @@ func mergeModelViews(modelList []models.ModelInfo, overrides []*models.ModelOver
 			}
 			delete(byName, model.Name)
 		}
+		view.ProbeEndpoint = view.ModelInfo.ProbeEndpoint()
 		views = append(views, view)
 	}
 	for _, override := range byName {
@@ -503,9 +506,10 @@ func mergeModelViews(modelList []models.ModelInfo, overrides []*models.ModelOver
 		}
 		model.DeriveCapabilities()
 		views = append(views, ModelView{
-			ModelInfo: model,
-			Disabled:  override.Disabled,
-			Custom:    true,
+			ModelInfo:     model,
+			Disabled:      override.Disabled,
+			Custom:        true,
+			ProbeEndpoint: model.ProbeEndpoint(),
 		})
 	}
 	return views

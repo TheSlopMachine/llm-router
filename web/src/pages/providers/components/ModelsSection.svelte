@@ -63,14 +63,20 @@
   // the saved config wins again.
   let disableFailedModels = $derived(provider.config?.disable_failed_models === true)
   let autoSyncModels = $derived(provider.config?.models_auto_sync === true)
+  let testImportedModels = $derived(provider.config?.test_imported_models === true)
 
   async function saveAutomation(): Promise<void> {
     error = ''
     try {
-      // Patch only the two automation fields on top of the saved config.
+      // Patch only the automation fields on top of the saved config.
       await api.providers.updateInstance(provider.id, {
         name: provider.name,
-        config: { ...(provider.config ?? {}), disable_failed_models: disableFailedModels, models_auto_sync: autoSyncModels },
+        config: {
+          ...(provider.config ?? {}),
+          disable_failed_models: disableFailedModels,
+          models_auto_sync: autoSyncModels,
+          test_imported_models: testImportedModels,
+        },
       })
       const providers = await api.providers.list()
       provider = (providers as Provider[]).find((p) => p.id === providerId) ?? provider
@@ -146,8 +152,12 @@
     importing = true
     modelsError = ''
     try {
-      await api.models.refresh(providerId)
-      await reloadModels()
+      const result = await api.models.import(providerId)
+      models = result.models
+      void virtualModels?.reload()
+      const checks = Object.entries(result.checks)
+      for (const [name, check] of checks) rememberCheck(name, check)
+      reportCheck(checks.length, checks.filter(([, check]) => !check.ok).length, result.disabled.length)
     } catch (e) {
       // the previous list stays on screen; only the reason is added
       modelsError = `${t('models.discovery_failed')}: ${getErrorMessage(e)}`
@@ -163,18 +173,6 @@
     } catch (e) {
       modelsError = getErrorMessage(e)
     }
-  }
-
-  function probeEndpoint(m: ProviderModel): string {
-    const endpoints = m.endpoints ?? []
-    if (endpoints.length === 0) return 'chat'
-    if (endpoints.includes('chat/completions')) return (m.input_modalities ?? []).includes('image') ? 'vision' : 'chat'
-    if (endpoints.includes('audio/speech')) return 'speech'
-    if (endpoints.includes('embeddings')) return 'embeddings'
-    if (endpoints.includes('images/generations')) return 'image'
-    if (endpoints.includes('audio/transcriptions')) return 'transcription'
-    if (endpoints.includes('videos')) return 'video'
-    return 'chat'
   }
 
   const VERIFIED_MODALITIES: Record<string, { in: string[]; out: string[] }> = {
@@ -214,7 +212,7 @@
     modelTestResults = { ...modelTestResults, [m.name]: 'loading' }
     let result: TestResult
     try {
-      const endpoint = probeEndpoint(m)
+      const endpoint = m.probe_endpoint
       result = await api.models.test(`${providerId}/${m.name}`, endpoint)
       if (result.ok && !hasModalities(m)) {
         // Store verified modalities on the model record. Rows with plugin-declared modalities skip
@@ -313,8 +311,7 @@
           if (m.disabled) continue
           // Test all skips priced media generations: each video job bills on render, each image
           // bills per image. Single model tests probe them.
-          const endpoint = probeEndpoint(m)
-          if (endpoint === 'video' || endpoint === 'image') continue
+          if (m.probe_endpoint === 'video' || m.probe_endpoint === 'image') continue
         }
         const result = await probeModel(m)
         tested++
@@ -443,6 +440,8 @@
       <Toggle checked={disableFailedModels} ariaLabel={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />
       <Text>{t('providers.detail.auto_sync')}</Text>
       <Toggle checked={autoSyncModels} ariaLabel={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
+      <Text>{t('providers.detail.test_imported')}</Text>
+      <Toggle checked={testImportedModels} ariaLabel={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
     </Grid>
   </Section>
 

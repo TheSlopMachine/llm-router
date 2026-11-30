@@ -18,6 +18,7 @@
 - **Plugin API 1.10.** Docker calls `ensure`, `compose` and `start` return the `provider_disabled` fault while every provider of the plugin is disabled.
 - **Dropdown width.** A dropdown menu could be narrower than its field. It is at least as wide as the field now and grows with its longest option.
 - **Models filters.** The Real and Virtual filter moved before the status filter.
+- **Test imported models.** A provider switch, on by default, tests each new model after Import from /models and after an automatic sync. Image and video models are skipped. With Disable failing models on, the router disables the models that fail. Models present before the update count as imported.
 - **Backup restore of removed plugins.** A restore that removed a plugin stopped at the plugin's provider with "not found": the plugin removal had already deleted it. The import now plans against what each step leaves. Providers, virtual models and tokens of such a plugin restore in full.
 - **Store plugins in backups.** A backup holds every plugin store, the built-in one too. A store plugin travels as its store and file, and the import installs it from the store. It refuses a store version that asks for other permissions. A plugin uploaded by hand keeps its source in the file. Older backups still import.
 - **Plugins of imported providers.** An import of only the providers section skipped the providers whose plugin was not installed. It now installs those plugins and the proxy pools the providers need first, and removes no other plugin.

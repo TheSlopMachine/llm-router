@@ -48,6 +48,19 @@ func (ModelOverrideModality) TableName() string {
 	return "model_override_modalities"
 }
 
+// ModelImport marks one model that a provider's model import already
+// handled. An import probes only the listed models that have no row. Rows
+// outlive snapshot invalidation and clear with the provider.
+type ModelImport struct {
+	ProviderID string `gorm:"primaryKey"`
+	ModelName  string `gorm:"primaryKey"`
+}
+
+// TableName pins the model imports table name.
+func (ModelImport) TableName() string {
+	return "model_imports"
+}
+
 // ModelInfoSnapshot is one provider's model metadata cache header.
 type ModelInfoSnapshot struct {
 	ProviderID string           `gorm:"primaryKey"`

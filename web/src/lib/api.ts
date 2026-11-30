@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { CredentialScope } from './types'
-import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsOverview, TimeSeriesPoint, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot } from './types'
+import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsOverview, TimeSeriesPoint, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot } from './types'
 
 const apiCall = _apiCall
 
@@ -72,6 +72,26 @@ function toToken(raw: Record<string, unknown>): Token {
       credential_scopes: (rules.credential_scopes as CredentialScope[] | undefined) ?? [],
     },
     created_at: (r.created_at as string) ?? '',
+  }
+}
+
+function toProviderModel(r: Record<string, unknown>): ProviderModel {
+  return {
+    name: (r.name as string) ?? '',
+    display_name: (r.display_name as string) ?? '',
+    rpm: (r.rpm as number) ?? 0,
+    tpm: (r.tpm as number) ?? 0,
+    rpd: (r.rpd as number) ?? 0,
+    context_window: r.context_window as number | undefined,
+    max_tokens: r.max_tokens as number | undefined,
+    capabilities: (r.capabilities as string[] | undefined) ?? [],
+    reasoning: r.reasoning as ProviderModel['reasoning'],
+    input_modalities: r.input_modalities as string[] | undefined,
+    output_modalities: r.output_modalities as string[] | undefined,
+    endpoints: r.endpoints as string[] | undefined,
+    probe_endpoint: r.probe_endpoint as string,
+    disabled: (r.disabled as boolean) ?? false,
+    custom: (r.custom as boolean) ?? false,
   }
 }
 
@@ -299,22 +319,7 @@ export const api = {
       const response = await fetch(`/api/llm-router/dashboard/providers/${providerId}/models`)
       const raw = (await assertOk(response)) as unknown
       const records = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []
-      return records.map((r) => ({
-        name: (r.name as string) ?? '',
-        display_name: (r.display_name as string) ?? '',
-        rpm: (r.rpm as number) ?? 0,
-        tpm: (r.tpm as number) ?? 0,
-        rpd: (r.rpd as number) ?? 0,
-        context_window: r.context_window as number | undefined,
-        max_tokens: r.max_tokens as number | undefined,
-        capabilities: (r.capabilities as string[] | undefined) ?? [],
-        reasoning: r.reasoning as ProviderModel['reasoning'],
-        input_modalities: r.input_modalities as string[] | undefined,
-        output_modalities: r.output_modalities as string[] | undefined,
-        endpoints: r.endpoints as string[] | undefined,
-        disabled: (r.disabled as boolean) ?? false,
-        custom: (r.custom as boolean) ?? false,
-      }))
+      return records.map(toProviderModel)
     },
 
     setOverride: (providerId: string, model: string, payload: { disabled?: boolean; custom?: boolean; display_name?: string; capabilities?: string[]; input_modalities?: string[]; output_modalities?: string[] }) =>
@@ -323,8 +328,11 @@ export const api = {
     deleteOverride: (providerId: string, model: string) =>
       fetch(`/api/llm-router/dashboard/providers/${providerId}/models/${model}`, { method: 'DELETE' }).then(assertOkVoid),
 
-    refresh: (providerId: string) =>
-      postJson(`/api/llm-router/dashboard/providers/${providerId}/models/refresh`, {}),
+    // Imports the model list again and tests the new models.
+    import: async (providerId: string): Promise<ModelImport> => {
+      const raw = (await postJson(`/api/llm-router/dashboard/providers/${providerId}/models/refresh`, {})) as Omit<ModelImport, 'models'> & { models: Record<string, unknown>[] }
+      return { ...raw, models: raw.models.map(toProviderModel) }
+    },
 
     test: (modelId: string, endpoint?: string): Promise<TestResult> =>
       postJson('/api/llm-router/dashboard/models/test', { model_id: modelId, endpoint }),

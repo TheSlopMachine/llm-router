@@ -168,16 +168,15 @@ func discoveryErrorMessage(err error) string {
 	return err.Error()
 }
 
-// apiProviderModelsRefresh fetches the provider model list again. The
+// apiProviderModelsRefresh imports the provider model list again. The
 // previous list stays live until a new one arrives: a failed fetch keeps
 // the stale list cached instead of wiping it and answers 502 with the reason.
-// Managed virtual models refresh their members on a successful import.
-// @Summary      Refresh provider models
-// @Description  Fetches the model list from the provider again; on failure the previous list stays cached and the reason comes back as 502.
+// @Summary      Import provider models
+// @Description  Fetches the model list from the provider again and tests the new models. On failure the previous list stays cached and the reason comes back as 502.
 // @Tags         Providers
 // @Produce      json
 // @Param        id path string true "Provider ID"
-// @Success      200 {array} modelinfo.ModelView
+// @Success      200 {object} maintenance.ModelImport
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      404 {object} models.ErrorResponse
 // @Failure      502 {object} models.ErrorResponse
@@ -189,23 +188,15 @@ func (h *Handler) apiProviderModelsRefresh(w http.ResponseWriter, r *http.Reques
 		h.jsonErr(w, http.StatusNotFound, "provider not found")
 		return
 	}
-	if _, err := h.gormModelInfoService.Refresh(r.Context(), providerID); err != nil {
-		// The stale list stays in the cache; the caller still learns why the import failed.
-		h.logWarn("Model refresh failed, keeping stale list", "provider_id", providerID, "error", err)
-		h.jsonErr(w, http.StatusBadGateway, discoveryErrorMessage(err))
-		return
-	}
-	if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), providerID); err != nil {
-		h.logWarn("Managed virtual models sync failed", "provider_id", providerID, "error", err)
-	}
-	views, err := h.gormModelInfoService.MergedView(r.Context(), providerID)
+	result, err := h.maintenanceService.ImportModels(r.Context(), providerID)
 	if err != nil {
-		h.logError("Failed to read provider models", "provider_id", providerID, "error", err)
+		// The stale list stays in the cache; the caller still learns why the import failed.
+		h.logWarn("Model import failed, keeping stale list", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusBadGateway, discoveryErrorMessage(err))
 		return
 	}
-	h.logInfo("Provider models refreshed", "provider_id", providerID, "count", len(views))
-	h.json(w, http.StatusOK, views)
+	h.logInfo("Provider models imported", "provider_id", providerID, "count", len(result.Models))
+	h.json(w, http.StatusOK, result)
 }
 
 // apiProviderVirtualModelsSync ensures one managed virtual model per

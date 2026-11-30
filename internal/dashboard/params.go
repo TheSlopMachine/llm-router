@@ -74,6 +74,9 @@ func New(parameters Params) (*Handler, error) {
 	if parameters.EventsSvc == nil {
 		return nil, fmt.Errorf("dashboard events service is not configured")
 	}
+	if parameters.MaintSvc == nil {
+		return nil, fmt.Errorf("dashboard maintenance service is not configured")
+	}
 	dataDependencies := datamanagement.Dependencies{
 		Providers:     parameters.ProviderSvc,
 		Credentials:   parameters.CredSvc,

@@ -91,6 +91,7 @@ export type TranslationKey =
   | 'providers.detail.credentials_removed'
   | 'providers.detail.auto_sync'
   | 'providers.detail.disable_failing'
+  | 'providers.detail.test_imported'
   | 'providers.detail.import_models'
   | 'providers.detail.importing'
   | 'providers.detail.more_actions'

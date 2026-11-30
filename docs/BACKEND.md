@@ -27,7 +27,7 @@ internal/services/
   modelinfo/             model metadata cache (1h TTL)
   metrics/               1m buckets with dimension children, 90d retention
   performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read, stops after 1 min idle
-  maintenance/           plugin job scheduler, model sync, hourly expired-session cleanup
+  maintenance/           plugin job scheduler, model sync and import, hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
   videojobs/             router-side video job rows (local id → upstream job)
   healthcheck/           failure-triggered credential verification (check_health, cooldown, singleflight, disable on unhealthy only with automation on)
@@ -143,8 +143,8 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   identity and never trigger.
 - Provider config composes in `composeProviderConfig`
   (`internal/services/provider/gorm_convert.go`). It owns the defaults:
-  `models_auto_sync` and `disable_failed_models` read on until a value is
-  stored. Readers never apply their own default.
+  the model automation switches (`provider.ModelAutomationKeys`) read on
+  until a value is stored. Readers never apply their own default.
 - Request handlers run `(ctx, request)` (`complete_stream` adds `emit`).
   `check_health` keeps `(ctx, credential)` with the credential's
   `provider_config` inside; `check_model` takes
@@ -155,6 +155,14 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   request, including Go backends), bounded invoke, verdict mapping
   (`healthy`/`quota_exceeded`/`unhealthy`/`unknown`; `unhealthy` surfaces as
   `model_unavailable` for explicit dashboard disables). Probes never mutate.
+  `ModelInfo.ProbeEndpoint` picks the probe endpoint of a model.
+- Model import (`maintenance/model_import.go`) runs after the manual import
+  (`POST .../models/refresh`) and after each automatic sync. Models of the
+  list without a `model_imports` row are new. With `test_imported_models`
+  on, it probes the enabled new models, except image and video ones,
+  4 at a time. With `disable_failed_models` on, it disables the
+  `model_unavailable` ones. Then it records every new model. One import
+  runs per provider at a time.
 - Static schema tables (`credential_schema`, `config_schema`,
   `settings_schema`, `proxy_schema`) validate at install via `parseUINodes`
   and persist in the record; `Service.Schema` serves them without invoking
@@ -244,7 +252,7 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   flush (`flushAll`, no age cutoff). Periodic aggregation persists only
   buckets older than 1h and evicts from memory after durable writes.
 - `maintenance.Start(ctx)`: one goroutine, one 60s tick, independent work
-  (due plugin jobs with overlap-skip and 4-worker bound, model sync).
+  (due plugin jobs with overlap-skip and 4-worker bound, model sync and import).
 - Startup (`server.runStartup`) runs in the background once the listeners
   serve, so the dashboard never waits for Docker or plugins: Docker resume,
   then `RunStartupRefresh` (`run_on_startup` jobs) and the startup
@@ -298,7 +306,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 | File | Variable | Release default | Holds |
 |---|---|---|---|
 | Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins |
-| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches |
+| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches |
 | Events | `EVENTS_PATH` | `~/.local/state/llm-router/llm-router.events.sqlite3` | Operator telemetry, pruned on startup and hourly after `EVENTS_RETENTION_DAYS` (default 3, minimum 1), `auto_vacuum=INCREMENTAL` |
 
 - The variables carry the `LLM_ROUTER_` prefix: `LLM_ROUTER_DB_PATH`, and so on. Table rows name them without it.

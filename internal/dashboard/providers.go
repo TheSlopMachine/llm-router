@@ -221,7 +221,10 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 		// Seeded providers are managed automatically; only operational keys
 		// (proxy pool selection, model automation) and the disabled
 		// toggle may be edited. Other config keys are preserved.
-		allowed := map[string]bool{"proxy": true, "models_auto_sync": true, "disable_failed_models": true, "disable_failed_credentials": true}
+		allowed := map[string]bool{"proxy": true, "disable_failed_credentials": true}
+		for _, key := range provider.ModelAutomationKeys {
+			allowed[key] = true
+		}
 		if body.Name != "" && body.Name != existing.Name {
 			h.jsonErr(w, http.StatusForbidden, "provider is managed automatically")
 			return
@@ -451,11 +454,6 @@ func (h *Handler) apiProviderJobRun(w http.ResponseWriter, r *http.Request) {
 	provider, ok := h.loadVisibleProvider(r.Context(), r.PathValue("id"))
 	if !ok {
 		h.jsonErr(w, http.StatusNotFound, "provider not found")
-		return
-	}
-	if h.maintenanceService == nil {
-		h.logError("Job scheduler unavailable", "provider_id", provider.ID)
-		h.jsonErr(w, http.StatusInternalServerError, "job scheduler not wired")
 		return
 	}
 	if err := h.maintenanceService.RunJob(r.Context(), provider.ID, r.PathValue("job")); err != nil {

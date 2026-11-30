@@ -110,13 +110,54 @@ func (s *stubProviderSource) List(_ context.Context) ([]*models.ProviderInstance
 	return items, nil
 }
 
-// stubModelInfo is a scripted modelInfoRefresher: canned views per provider
-// plus a call log. No modelinfo source is involved.
+// stubModelInfo is a scripted ModelCatalog: canned views per provider, the
+// imported and disabled model names, plus a call log. No modelinfo source is
+// involved.
 type stubModelInfo struct {
 	mutex    sync.Mutex
 	views    map[string][]modelinfo.ModelView
+	imported map[string]map[string]bool
+	disabled []string
 	calls    []string
 	runError error
+}
+
+func (s *stubModelInfo) Refresh(_ context.Context, _ string) ([]models.ModelInfo, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return nil, s.runError
+}
+
+func (s *stubModelInfo) ImportedModels(_ context.Context, providerID string) (map[string]bool, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	imported := map[string]bool{}
+	for name := range s.imported[providerID] {
+		imported[name] = true
+	}
+	return imported, nil
+}
+
+func (s *stubModelInfo) RecordImports(_ context.Context, providerID string, modelNames []string) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if s.imported == nil {
+		s.imported = map[string]map[string]bool{}
+	}
+	if s.imported[providerID] == nil {
+		s.imported[providerID] = map[string]bool{}
+	}
+	for _, name := range modelNames {
+		s.imported[providerID][name] = true
+	}
+	return nil
+}
+
+func (s *stubModelInfo) DisableModel(_ context.Context, _ string, modelName string) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.disabled = append(s.disabled, modelName)
+	return nil
 }
 
 func (s *stubModelInfo) MergedView(_ context.Context, providerID string) ([]modelinfo.ModelView, error) {

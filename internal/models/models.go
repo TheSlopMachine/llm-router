@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -795,6 +796,43 @@ const (
 	// EndpointChatCompletions, exactly like POST /v1/messages.
 	EndpointResponses = "responses"
 )
+
+// Probe endpoints name the capability a check_model probe exercises.
+const (
+	ProbeChat          = "chat"
+	ProbeVision        = "vision"
+	ProbeSpeech        = "speech"
+	ProbeTranscription = "transcription"
+	ProbeImage         = "image"
+	ProbeEmbeddings    = "embeddings"
+	ProbeVideo         = "video"
+)
+
+// ProbeEndpoint picks the probe endpoint that proves the model works: chat
+// first (vision when it takes images), then the model's main media endpoint.
+func (m *ModelInfo) ProbeEndpoint() string {
+	switch {
+	case len(m.Endpoints) == 0:
+		return ProbeChat
+	case m.SupportsEndpoint(EndpointChatCompletions):
+		if slices.Contains(m.InputModalities, "image") {
+			return ProbeVision
+		}
+		return ProbeChat
+	case m.SupportsEndpoint(EndpointAudioSpeech):
+		return ProbeSpeech
+	case m.SupportsEndpoint(EndpointEmbeddings):
+		return ProbeEmbeddings
+	case m.SupportsEndpoint(EndpointImagesGenerations):
+		return ProbeImage
+	case m.SupportsEndpoint(EndpointAudioTranscription):
+		return ProbeTranscription
+	case m.SupportsEndpoint(EndpointVideos):
+		return ProbeVideo
+	default:
+		return ProbeChat
+	}
+}
 
 // SupportsEndpoint reports whether the model serves endpoint. Empty
 // Endpoints implies chat/completions only.

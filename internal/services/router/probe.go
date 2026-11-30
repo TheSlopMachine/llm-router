@@ -28,6 +28,16 @@ type TestResult struct {
 	Proxy         string `json:"proxy,omitempty"`
 }
 
+// codeModelUnavailable is the verdict code of a model its plugin reports
+// unhealthy.
+const codeModelUnavailable = "model_unavailable"
+
+// ModelUnavailable reports a verdict against the model itself. Credential,
+// quota, provider and transport failures never count.
+func (result TestResult) ModelUnavailable() bool {
+	return result.Code == codeModelUnavailable
+}
+
 // TestCredential verifies one credential through the type's check_health
 // handler. Types without the handler report unsupported: no live request
 // runs, so probing never spends quota or triggers traffic side effects. An
@@ -137,8 +147,8 @@ func (s *Service) logProbeResult(model models.ModelId, result TestResult) {
 // resolution, timeout, latency and verdict mapping only. Types without the
 // handler and built-in Go backends report unsupported with no live request.
 // Manually disabled models stay testable. Probes never mutate state and
-// never disable models; the dashboard disables explicitly on
-// model_unavailable verdicts.
+// never disable models; callers disable explicitly on ModelUnavailable
+// verdicts.
 func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoint string) TestResult {
 	if endpoint == "" {
 		endpoint = "chat"
@@ -216,7 +226,7 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 		if reason == "" {
 			reason = "health check reported unhealthy"
 		}
-		result = TestResult{Error: reason, Code: "model_unavailable", Summary: "model unavailable", Latency: latency}
+		result = TestResult{Error: reason, Code: codeModelUnavailable, Summary: "model unavailable", Latency: latency}
 	default:
 		reason := health.Message
 		if reason == "" {

@@ -93,6 +93,7 @@ export const en: TranslationRecord = {
   'providers.detail.credentials_removed': 'Credentials for this provider will be removed as well.',
   'providers.detail.auto_sync': 'Auto-sync models',
   'providers.detail.disable_failing': 'Disable failing models',
+  'providers.detail.test_imported': 'Test imported models',
   'providers.detail.import_models': 'Import from /models',
   'providers.detail.importing': 'Importing...',
   'providers.detail.more_actions': 'More actions',

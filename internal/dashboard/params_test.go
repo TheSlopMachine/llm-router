@@ -65,6 +65,7 @@ func buildWiredParams(test *testing.T) Params {
 	maintenanceService := maintenance.NewGormService(luaService, providerService, logger)
 	maintenanceService.SetModelInfoService(modelInfoService)
 	maintenanceService.SetVirtualSyncer(virtualService)
+	maintenanceService.SetModelProber(routerService)
 	metricsService := metrics.New(sqliteDatabase, logger)
 	eventsService, err := events.New(sqliteDatabase, 3)
 	if err != nil {

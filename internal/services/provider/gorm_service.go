@@ -594,6 +594,9 @@ func (s *GormService) clearProviderCache(ctx context.Context, providerID string,
 	if _, err := gorm.G[record.ModelInfoSnapshot](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("provider cache model snapshot cleanup failed", "provider_id", providerID, "err", err)
 	}
+	if _, err := gorm.G[record.ModelImport](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
+		s.logger.Warn("provider cache model import cleanup failed", "provider_id", providerID, "err", err)
+	}
 	if s.logger != nil {
 		s.logger.Debug("Provider cache cleared", "provider_id", providerID, "count", len(credentialIDs))
 	}

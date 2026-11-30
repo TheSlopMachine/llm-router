@@ -362,3 +362,25 @@ func TestParseProxyPoolRef(t *testing.T) {
 		t.Fatalf("auto pool: got %+v %v", poolReference, err)
 	}
 }
+
+func TestModelInfo_ProbeEndpoint(t *testing.T) {
+	cases := []struct {
+		model ModelInfo
+		want  string
+	}{
+		{ModelInfo{}, ProbeChat},
+		{ModelInfo{Endpoints: []string{EndpointChatCompletions}, InputModalities: []string{"text", "image"}}, ProbeVision},
+		{ModelInfo{Endpoints: []string{EndpointChatCompletions, EndpointAudioSpeech}}, ProbeChat},
+		{ModelInfo{Endpoints: []string{EndpointAudioSpeech}}, ProbeSpeech},
+		{ModelInfo{Endpoints: []string{EndpointEmbeddings}}, ProbeEmbeddings},
+		{ModelInfo{Endpoints: []string{EndpointImagesGenerations}}, ProbeImage},
+		{ModelInfo{Endpoints: []string{EndpointAudioTranscription}}, ProbeTranscription},
+		{ModelInfo{Endpoints: []string{EndpointVideos}}, ProbeVideo},
+		{ModelInfo{Endpoints: []string{EndpointModerations}}, ProbeChat},
+	}
+	for _, testCase := range cases {
+		if got := testCase.model.ProbeEndpoint(); got != testCase.want {
+			t.Errorf("endpoints %v, inputs %v: got %q, want %q", testCase.model.Endpoints, testCase.model.InputModalities, got, testCase.want)
+		}
+	}
+}
