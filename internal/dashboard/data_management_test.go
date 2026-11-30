@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -442,6 +443,157 @@ func TestBackupOfOneProviderCarriesItsPlugin(test *testing.T) {
 	data := string(archiveEntries(test, archive)["data.json"])
 	if strings.Contains(data, "Backup Custom") || !strings.Contains(data, seeded.pluginID) {
 		test.Fatalf("provider backup content: %s", data)
+	}
+}
+
+// TestBackupRestoreRemovesAPluginWithItsProviders restores a file made before
+// a plugin was installed. Removing the plugin deletes its provider, and the
+// import counts that provider as removed instead of failing to delete it again.
+func TestBackupRestoreRemovesAPluginWithItsProviders(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	pluginID := seedConfiguredPluginProvider(test, handler)
+	preview := previewBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportRestore})
+	if removed := countOf(preview.Sections, func(item datamanagement.ItemCounts) int { return item.Removed }); removed != 2 {
+		test.Fatalf("restore preview removes %d items, want the plugin and its provider: %+v", removed, preview.Sections)
+	}
+	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportRestore})
+	if _, err := handler.luaService.GetSQLite(ctx, pluginID); err == nil {
+		test.Fatal("restore kept a plugin the backup lacks")
+	}
+	if _, err := handler.gormProviderService.Get(ctx, "archive-type"); err == nil {
+		test.Fatal("restore kept the provider of a removed plugin")
+	}
+}
+
+// fakeStore serves a plugin store with the archive plugin. source is what the
+// store serves now.
+type fakeStore struct {
+	server *httptest.Server
+	source string
+}
+
+const fakeStorePluginPath = "llm-router-plugins/archive.lua"
+
+func newFakeStore(test *testing.T) *fakeStore {
+	test.Helper()
+	store := &fakeStore{source: archivePluginSource}
+	store.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/index.json":
+			_, _ = writer.Write([]byte(`{"title":"Fake","plugins":["archive.lua"]}`))
+		case "/archive.lua":
+			_, _ = writer.Write([]byte(store.source))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	test.Cleanup(store.server.Close)
+	return store
+}
+
+// installFromStore adds the fake store and installs its plugin with a
+// configured default provider. It returns the repository ID.
+func installFromStore(test *testing.T, handler *Handler, store *fakeStore) string {
+	test.Helper()
+	ctx := context.Background()
+	repository, err := handler.repositoryService.AddRepo(ctx, store.server.URL+"/index.json")
+	if err != nil {
+		test.Fatalf("add repository: %v", err)
+	}
+	source, err := handler.repositoryService.FetchFile(ctx, repository.ID, fakeStorePluginPath)
+	if err != nil {
+		test.Fatalf("fetch plugin: %v", err)
+	}
+	if _, err := handler.luaService.InstallSQLite(ctx, source, luaplugin.PluginOrigin{RepoID: repository.ID, Path: fakeStorePluginPath}); err != nil {
+		test.Fatalf("install: %v", err)
+	}
+	if err := handler.gormProviderService.SyncDefaultProviders(ctx); err != nil {
+		test.Fatalf("seed plugin provider: %v", err)
+	}
+	if _, err := handler.gormProviderService.Update(ctx, "archive-type", provider.UpdateOptions{Name: "Archive Test", Config: map[string]any{"region": "eu"}}); err != nil {
+		test.Fatalf("configure plugin provider: %v", err)
+	}
+	return repository.ID
+}
+
+// TestBackupStorePluginInstallsFromItsStore exports a store plugin: the file
+// names the plugin and its store without the source, and an import into an
+// empty router adds the store and installs the plugin from it.
+func TestBackupStorePluginInstallsFromItsStore(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	store := newFakeStore(test)
+	repositoryID := installFromStore(test, handler, store)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	entries := archiveEntries(test, archive)
+	if len(entries) != 2 {
+		test.Fatalf("a store plugin travels with its source: %d entries", len(entries))
+	}
+	if !strings.Contains(string(entries["data.json"]), store.server.URL) {
+		test.Fatalf("the backup lacks the store: %s", entries["data.json"])
+	}
+
+	clearEverything(test, mux)
+	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+	plugins, err := handler.luaService.ListSQLite(ctx)
+	if err != nil || len(plugins) != 1 || plugins[0].Origin.RepoID != repositoryID || plugins[0].Origin.Path != fakeStorePluginPath {
+		test.Fatalf("plugins after import: %+v, %v", plugins, err)
+	}
+	pluginProvider, err := handler.gormProviderService.Get(ctx, "archive-type")
+	if err != nil || pluginProvider.Config["region"] != "eu" {
+		test.Fatalf("restored plugin provider: %+v, %v", pluginProvider, err)
+	}
+}
+
+// TestBackupStorePluginNeedsItsApprovedPermissions imports a store plugin
+// whose store version asks for another host: the import stops at the plugin
+// and installs nothing.
+func TestBackupStorePluginNeedsItsApprovedPermissions(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	store := newFakeStore(test)
+	installFromStore(test, handler, store)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	clearEverything(test, mux)
+	store.source = strings.Replace(archivePluginSource, "--- @allow_host example.com", "--- @allow_host example.com\n--- @allow_host other.example.com", 1)
+	response := uploadBackup(test, mux, "import", archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
+	var result datamanagement.ImportResult
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Failure == nil || result.Failure.Section != datamanagement.SectionPlugins {
+		test.Fatalf("import with changed permissions: %d %s", response.Code, response.Body.String())
+	}
+	if plugins, err := handler.luaService.ListSQLite(context.Background()); err != nil || len(plugins) != 0 {
+		test.Fatalf("plugins after the refused import: %+v, %v", plugins, err)
+	}
+}
+
+// TestBackupProvidersImportBringsTheirPlugin imports only the providers of a
+// full backup: the plugin a provider needs installs first, and restore mode
+// removes no plugin.
+func TestBackupProvidersImportBringsTheirPlugin(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	seeded := seedRouter(test, handler)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	clearEverything(test, mux)
+	other, err := handler.luaService.InstallSQLite(ctx, []byte(strings.NewReplacer("Archive Test", "Other Test", "archive-type", "other-type").Replace(archivePluginSource)), luaplugin.PluginOrigin{Manual: true})
+	if err != nil {
+		test.Fatalf("install other plugin: %v", err)
+	}
+	options := datamanagement.ImportOptions{Mode: datamanagement.ImportRestore, Sections: []datamanagement.Section{datamanagement.SectionProviders}}
+	preview := previewBackup(test, mux, archive, "", options)
+	if len(preview.Warnings) != 0 || !slices.ContainsFunc(preview.Sections, func(counts datamanagement.SectionCounts) bool { return counts.Section == datamanagement.SectionPlugins }) {
+		test.Fatalf("providers preview: %+v", preview)
+	}
+	importBackup(test, mux, archive, "", options)
+	if _, err := handler.luaService.GetSQLite(ctx, seeded.pluginID); err != nil {
+		test.Fatalf("the plugin of a provider was not installed: %v", err)
+	}
+	if _, err := handler.luaService.GetSQLite(ctx, other.ID); err != nil {
+		test.Fatalf("a providers import removed a plugin: %v", err)
+	}
+	if pluginProvider, err := handler.gormProviderService.Get(ctx, "archive-type"); err != nil || pluginProvider.Config["region"] != "eu" {
+		test.Fatalf("restored plugin provider: %+v, %v", pluginProvider, err)
 	}
 }
 

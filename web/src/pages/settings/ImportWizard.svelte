@@ -5,10 +5,10 @@
   import { api } from '$lib/api'
   import { errorCode, getErrorMessage } from '$lib/errors'
   import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
-  import type { BackupImportMode, BackupImportResult, BackupPreview, BackupSecrets, BackupSection } from '$lib/types'
+  import type { BackupImportMode, BackupImportResult, BackupPreview, BackupSecrets, BackupSection, SectionStats } from '$lib/types'
   import { countsSummary, removedCount, sectionTitle, warningText } from './backup'
 
-  let { onComplete, closeModal }: { onComplete: () => void; closeModal: () => void } = $props()
+  let { stats, onComplete, closeModal }: { stats: SectionStats[]; onComplete: () => void; closeModal: () => void } = $props()
 
   type Step = 'file' | 'review' | 'done'
   const steps: Step[] = ['file', 'review', 'done']
@@ -28,6 +28,14 @@
   let result = $state<BackupImportResult | null>(null)
 
   const removing = $derived(preview && mode === 'restore' ? removedCount(preview.sections) : 0)
+  /** the unchecked sections a checked one requires, each with the section requiring it: the import brings what it needs from them */
+  const requiredBy = $derived(
+    new Map(
+      stats.flatMap((entry) =>
+        selected.includes(entry.section) ? entry.requires.filter((required) => !selected.includes(required)).map((required) => [required, entry.section] as const) : []
+      )
+    )
+  )
 
   const secretsStatus: Record<BackupSecrets, { key: TranslationKey; tint: 'success' | 'warning' | 'info' }> = {
     router_key: { key: 'data.import.secrets_router_key.status', tint: 'success' },
@@ -185,9 +193,19 @@
       <List loading={previewing}>
         {#each preview.backup.sections as section (section)}
           {@const counts = preview.sections.find((entry) => entry.section === section)}
-          <ListRow title={sectionTitle(section)} subtitle={counts && selected.includes(section) ? countsSummary(counts) : undefined}>
+          {@const requiring = requiredBy.get(section)}
+          {@const summary = counts && (selected.includes(section) || requiring) ? countsSummary(counts) : undefined}
+          <ListRow
+            title={sectionTitle(section)}
+            subtitle={requiring ? `${tx('data.backup.required.hint', { section: sectionTitle(requiring) })}. ${summary ?? ''}` : summary}
+          >
             {#snippet trailing()}
-              <Checkbox ariaLabel={sectionTitle(section)} checked={selected.includes(section)} disabled={previewing || importing} onchange={(on) => toggle(section, on)} />
+              <Checkbox
+                ariaLabel={sectionTitle(section)}
+                checked={selected.includes(section) || requiring !== undefined}
+                disabled={requiring !== undefined || previewing || importing}
+                onchange={(on) => toggle(section, on)}
+              />
             {/snippet}
           </ListRow>
         {/each}

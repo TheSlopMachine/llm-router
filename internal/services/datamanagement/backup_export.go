@@ -9,6 +9,7 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 )
 
 // Export builds a backup archive and returns it with its file name.
@@ -191,12 +192,16 @@ func (s *GormService) collectProviders(ctx context.Context, identifiers []string
 	return entries, nil
 }
 
-// collectPlugins reads the plugins with their sources and the repositories
-// they came from. Nil type keys mean every plugin and every repository added
-// by hand; otherwise only the plugins serving those types and their
-// repositories. Built-in repositories are seeded on every router and stay
-// out.
+// collectPlugins reads the plugins and the store repositories. Nil type keys
+// mean every plugin and every repository; otherwise only the plugins serving
+// those types and the repositories they came from. A store plugin travels as
+// a reference to its repository. A plugin uploaded by hand, or one whose
+// repository was removed, travels with its source.
 func (s *GormService) collectPlugins(ctx context.Context, content *backupContent, typeKeys []string) error {
+	repositories, err := s.dependencies.Repositories.List()
+	if err != nil {
+		return err
+	}
 	plugins, err := s.dependencies.Plugins.ListSQLite(ctx)
 	if err != nil {
 		return err
@@ -206,31 +211,42 @@ func (s *GormService) collectPlugins(ctx context.Context, content *backupContent
 		if typeKeys != nil && !slices.ContainsFunc(plugin.TypeKeys, func(typeKey string) bool { return slices.Contains(typeKeys, typeKey) }) {
 			continue
 		}
-		content.plugins = append(content.plugins, backupPluginFromRecord(plugin))
-		repositoryIDs = append(repositoryIDs, plugin.Origin.RepoID)
-	}
-	repositories, err := s.dependencies.Repositories.List()
-	if err != nil {
-		return err
+		stored := slices.ContainsFunc(repositories, func(repository *pluginrepo.RepoRecord) bool { return repository.ID == plugin.Origin.RepoID })
+		entry, err := backupPluginFromRecord(plugin, stored)
+		if err != nil {
+			return err
+		}
+		content.plugins = append(content.plugins, entry)
+		if entry.source == nil {
+			repositoryIDs = append(repositoryIDs, plugin.Origin.RepoID)
+		}
 	}
 	for _, repository := range repositories {
-		if repository.Builtin || (typeKeys != nil && !slices.Contains(repositoryIDs, repository.ID)) {
-			continue
+		if typeKeys == nil || slices.Contains(repositoryIDs, repository.ID) {
+			content.repositories = append(content.repositories, repository)
 		}
-		content.repositories = append(content.repositories, repository)
 	}
 	return nil
 }
 
-func backupPluginFromRecord(plugin *luaplugin.PluginRecord) backupPlugin {
-	return backupPlugin{
-		entry: pluginEntry{
-			ID:       plugin.ID,
-			Version:  plugin.Version,
-			TypeKeys: plugin.TypeKeys,
-			Origin:   plugin.Origin,
-			Disabled: plugin.Disabled,
-		},
-		source: plugin.Source,
+// backupPluginFromRecord builds the backup entry of a plugin. A store plugin
+// whose repository is stored becomes a reference with the digest of the
+// permissions it was approved with.
+func backupPluginFromRecord(plugin *luaplugin.PluginRecord, repositoryStored bool) (backupPlugin, error) {
+	entry := pluginEntry{
+		ID:       plugin.ID,
+		Version:  plugin.Version,
+		TypeKeys: plugin.TypeKeys,
+		Origin:   plugin.Origin,
+		Disabled: plugin.Disabled,
 	}
+	if !entry.fromStore() || !repositoryStored {
+		return backupPlugin{entry: entry, source: plugin.Source}, nil
+	}
+	manifest, err := luaplugin.ParseManifest(plugin.Source)
+	if err != nil {
+		return backupPlugin{}, fmt.Errorf("plugin %q manifest: %w", plugin.ID, err)
+	}
+	entry.PermissionsDigest = manifest.Permissions().Digest
+	return backupPlugin{entry: entry}, nil
 }

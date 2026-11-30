@@ -68,11 +68,12 @@ type PluginBackend interface {
 }
 
 // RepositoryBackend is the plugin store repository surface backups and
-// clears need.
+// clears need. FetchFile downloads a store plugin an import installs.
 type RepositoryBackend interface {
 	List() ([]*pluginrepo.RepoRecord, error)
 	Restore(repository *pluginrepo.RepoRecord) error
 	Remove(identifier string) error
+	FetchFile(ctx context.Context, identifier, path string) ([]byte, error)
 }
 
 // ModelInfoBackend is the model override surface backups need.

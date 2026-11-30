@@ -42,6 +42,7 @@ func buildWiredParams(test *testing.T) Params {
 	providerService := provider.NewGorm(sqliteDatabase)
 	providerService.SetLogger(logger)
 	providerService.SetLuaService(luaService)
+	luaService.SetOnTypesRemoved(providerService.DeleteByTypes)
 	genericAdapter := &generic.Adapter{}
 	genericAdapter.SetLogger(logger)
 	providerService.RegisterGoAdapter(genericAdapter)

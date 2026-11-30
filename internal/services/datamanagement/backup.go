@@ -39,9 +39,10 @@ var sectionOrder = []Section{
 	SectionDiscoveredProxies,
 }
 
-// sectionRequirements lists the sections an export of a section always
-// carries: a provider needs the plugin serving its type and the proxy pool
-// it routes through.
+// sectionRequirements lists the sections a section needs: a provider needs
+// the plugin serving its type and the proxy pool it routes through. An export
+// of a section carries them. An import of a section brings from them what it
+// needs.
 var sectionRequirements = map[Section][]Section{
 	SectionProviders: {SectionPlugins, SectionProxy},
 }
@@ -119,8 +120,9 @@ type KeyDerivation struct {
 // backup, a sealed JSON string in an encrypted one.
 type SecretValue = json.RawMessage
 
-// archiveData is data.json of a backup archive. Plugin sources travel as
-// separate archive entries.
+// archiveData is data.json of a backup archive. The source of a plugin
+// uploaded by hand travels as a separate archive entry. A store plugin
+// travels as a reference and installs from its repository.
 type archiveData struct {
 	Settings          *models.RouterConfiguration     `json:"settings,omitempty"`
 	Docker            *dockerEntry                    `json:"docker,omitempty"`
@@ -159,12 +161,20 @@ type dockerSecrets struct {
 	SSHPassphrase  string `json:"ssh_passphrase"`
 }
 
+// pluginEntry is one plugin in data.json. A store plugin installs from
+// Origin only when it requests the permissions of PermissionsDigest.
 type pluginEntry struct {
-	ID       string                 `json:"id"`
-	Version  string                 `json:"version"`
-	TypeKeys []string               `json:"type_keys"`
-	Origin   luaplugin.PluginOrigin `json:"origin"`
-	Disabled bool                   `json:"disabled"`
+	ID                string                 `json:"id"`
+	Version           string                 `json:"version"`
+	TypeKeys          []string               `json:"type_keys"`
+	Origin            luaplugin.PluginOrigin `json:"origin"`
+	Disabled          bool                   `json:"disabled"`
+	PermissionsDigest string                 `json:"permissions_digest,omitempty"`
+}
+
+// fromStore reports whether the plugin came from a store repository.
+func (entry pluginEntry) fromStore() bool {
+	return !entry.Origin.Manual && entry.Origin.RepoID != "" && entry.Origin.Path != ""
 }
 
 type providerEntry struct {
@@ -205,7 +215,8 @@ type ExportOptions struct {
 }
 
 // ImportOptions selects what an import applies. Empty Sections means every
-// section of the backup.
+// section of the backup. A chosen section brings from the sections it
+// requires only the items it needs, and those are never removed.
 type ImportOptions struct {
 	Mode     ImportMode `json:"mode"`
 	Sections []Section  `json:"sections,omitempty"`
@@ -264,6 +275,9 @@ const (
 	// WarningOlderPlugin: the stored plugin is newer than the backup's; a
 	// merge keeps the stored one.
 	WarningOlderPlugin WarningCode = "older_plugin"
+	// WarningPluginTypeTaken: another stored plugin serves a type of the
+	// backup plugin; the backup plugin is skipped.
+	WarningPluginTypeTaken WarningCode = "plugin_type_taken"
 )
 
 // ImportWarning is one item the import changes or skips. Item names the

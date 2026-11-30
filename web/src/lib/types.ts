@@ -692,7 +692,7 @@ export type BackupSection = 'settings' | 'docker' | 'plugins' | 'proxy' | 'provi
 export type BackupSecrets = 'router_key' | 'password' | 'plain' | 'none'
 export type BackupImportMode = 'merge' | 'restore'
 export type BackupItemKind = 'settings' | 'docker_connection' | 'registries' | 'repositories' | 'plugins' | 'proxy_settings' | 'proxy_pools' | 'providers' | 'credentials' | 'virtual_models' | 'tokens' | 'discovered_proxies'
-export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin'
+export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin' | 'plugin_type_taken'
 
 export interface SectionStats {
   section: BackupSection

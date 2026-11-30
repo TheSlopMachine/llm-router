@@ -117,7 +117,7 @@
               {@const required = requiring !== undefined && !checked.includes(entry.section)}
               <ListRow
                 title={sectionTitle(entry.section)}
-                subtitle={requiring !== undefined ? tx('data.export.required.hint', { section: sectionTitle(requiring) }) : undefined}
+                subtitle={requiring !== undefined ? tx('data.backup.required.hint', { section: sectionTitle(requiring) }) : undefined}
               >
                 {#snippet accessories()}<Chip text={String(entry.count)} />{/snippet}
                 {#snippet trailing()}

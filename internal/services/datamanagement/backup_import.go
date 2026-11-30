@@ -59,6 +59,8 @@ func (s *GormService) Import(ctx context.Context, archive []byte, password strin
 	return result, nil
 }
 
+// prepareImport reads the backup and plans the chosen sections with the
+// sections they require.
 func (s *GormService) prepareImport(ctx context.Context, archive []byte, password string, options ImportOptions) (*backupContent, *importPlan, error) {
 	content, err := readBackupArchive(archive, password)
 	if err != nil {
@@ -67,19 +69,28 @@ func (s *GormService) prepareImport(ctx context.Context, archive []byte, passwor
 	if options.Mode != ImportMerge && options.Mode != ImportRestore {
 		return nil, nil, fmt.Errorf("unknown import mode %q: %w", options.Mode, apierrors.ErrInvalidInput)
 	}
-	sections := content.sections
+	chosen := content.sections
 	if len(options.Sections) > 0 {
 		for _, section := range options.Sections {
 			if !content.has(section) {
 				return nil, nil, fmt.Errorf("the backup has no section %q: %w", section, apierrors.ErrInvalidInput)
 			}
 		}
-		sections = orderedSections(options.Sections)
+		chosen = orderedSections(options.Sections)
 	}
+	sections := append([]Section{}, chosen...)
+	for _, section := range chosen {
+		for _, required := range sectionRequirements[section] {
+			if content.has(required) {
+				sections = append(sections, required)
+			}
+		}
+	}
+	sections = orderedSections(sections)
 	if err := s.requireSections(sections); err != nil {
 		return nil, nil, err
 	}
-	planner := &importPlanner{service: s, content: content, restore: options.Mode == ImportRestore, plan: &importPlan{sections: sections, warnings: []ImportWarning{}}}
+	planner := &importPlanner{service: s, content: content, restore: options.Mode == ImportRestore, chosen: chosen, plan: &importPlan{sections: sections, warnings: []ImportWarning{}}}
 	if err := planner.build(ctx); err != nil {
 		s.log().Error("Backup import plan failed", "error", err)
 		return nil, nil, err
@@ -96,8 +107,9 @@ const (
 	actionRemove
 )
 
-// importStep is one change of an import. run is nil when nothing changes.
-// count is the number of items the step covers.
+// importStep is one change of an import. run is nil when nothing changes or
+// when an earlier step makes the change. count is the number of items the
+// step covers.
 type importStep struct {
 	section Section
 	kind    ItemKind
@@ -156,6 +168,9 @@ type importPlanner struct {
 	content *backupContent
 	restore bool
 	plan    *importPlan
+	// chosen are the sections the operator picked. The other planned
+	// sections are required by them and bring only what they need.
+	chosen []Section
 
 	servedTypes   []string
 	poolIDs       []string
@@ -163,6 +178,13 @@ type importPlanner struct {
 	credentialIDs []string
 	// credentialMap maps a backup credential ID to the stored one it lands on.
 	credentialMap map[string]string
+	// removedTypes are the provider types whose stored providers a plugin
+	// step deletes: the types of a removed plugin and the types an updated
+	// plugin drops. goneProviders and goneCredentials are the stored rows
+	// those deletes take.
+	removedTypes    []string
+	goneProviders   []*models.ProviderInstance
+	goneCredentials []string
 }
 
 func (planner *importPlanner) dependencies() Dependencies {
@@ -173,11 +195,33 @@ func (planner *importPlanner) includes(section Section) bool {
 	return slices.Contains(planner.plan.sections, section)
 }
 
-func (planner *importPlanner) step(section Section, kind ItemKind, action stepAction, item string, run func(ctx context.Context) error) {
+// partial reports a section the import brings only for what the chosen
+// sections need from it. Such a section adds missing items and changes and
+// removes nothing.
+func (planner *importPlanner) partial(section Section) bool {
+	return !slices.Contains(planner.chosen, section)
+}
+
+// removes reports whether the import removes the stored items of a section
+// that the backup lacks.
+func (planner *importPlanner) removes(section Section) bool {
+	return planner.restore && !planner.partial(section)
+}
+
+// gone reports a stored provider that a plugin step deletes.
+func (planner *importPlanner) gone(providerID string) bool {
+	return slices.ContainsFunc(planner.goneProviders, func(instance *models.ProviderInstance) bool { return instance.ID == providerID })
+}
+
+func newStep(section Section, kind ItemKind, action stepAction, item string, run func(ctx context.Context) error) importStep {
 	if action == actionUnchanged {
 		run = nil
 	}
-	planner.plan.steps = append(planner.plan.steps, importStep{section: section, kind: kind, action: action, item: item, count: 1, run: run})
+	return importStep{section: section, kind: kind, action: action, item: item, count: 1, run: run}
+}
+
+func (planner *importPlanner) step(section Section, kind ItemKind, action stepAction, item string, run func(ctx context.Context) error) {
+	planner.plan.steps = append(planner.plan.steps, newStep(section, kind, action, item, run))
 }
 
 func (planner *importPlanner) warn(section Section, code WarningCode, item, target string) {
@@ -284,7 +328,7 @@ func (planner *importPlanner) planDocker(ctx context.Context) error {
 			return err
 		})
 	}
-	if planner.restore {
+	if planner.removes(SectionDocker) {
 		for _, stored := range current.Registries {
 			if !slices.ContainsFunc(backup.Registries, func(registry dockerhost.RegistryBackup) bool { return registry.Host == stored.Host }) {
 				planner.step(SectionDocker, KindRegistries, actionRemove, stored.Host, func(ctx context.Context) error {
@@ -316,72 +360,140 @@ func (planner *importPlanner) keepPlugins(ctx context.Context) error {
 	return nil
 }
 
+// planPlugins plans the store repositories and the plugins. Steps run in this
+// order: repositories a plugin installs from, plugin removals, plugin
+// installs, repository removals. A removal goes before the installs, so a
+// backup plugin can take over the types of a removed one.
 func (planner *importPlanner) planPlugins(ctx context.Context) error {
+	partial := planner.partial(SectionPlugins)
+	removes := planner.removes(SectionPlugins)
 	repositories, err := planner.dependencies().Repositories.List()
 	if err != nil {
 		return err
 	}
+	stored, err := planner.dependencies().Plugins.ListSQLite(ctx)
+	if err != nil {
+		return err
+	}
+	// needed reports a plugin the import installs: every plugin of a chosen
+	// section, else one serving the type of a backup provider.
+	needed := func(plugin backupPlugin) bool {
+		return !partial || slices.ContainsFunc(planner.content.providers, func(entry backupProvider) bool {
+			return slices.Contains(plugin.entry.TypeKeys, entry.instance.TypeKey)
+		})
+	}
+	// takenBy names the stored plugin that stays and already serves a type
+	// of the backup plugin: a type has one plugin.
+	takenBy := func(plugin backupPlugin) string {
+		for _, current := range stored {
+			staying := !removes || slices.ContainsFunc(planner.content.plugins, func(entry backupPlugin) bool { return entry.entry.ID == current.ID })
+			if current.ID != plugin.entry.ID && staying && slices.ContainsFunc(plugin.entry.TypeKeys, func(typeKey string) bool { return slices.Contains(current.TypeKeys, typeKey) }) {
+				return current.ID
+			}
+		}
+		return ""
+	}
+	var installs, removals []importStep
+	handled := []string{}
+	storeRepositories := []string{}
+	for _, plugin := range planner.content.plugins {
+		if !needed(plugin) {
+			continue
+		}
+		index := slices.IndexFunc(stored, func(current *luaplugin.PluginRecord) bool { return current.ID == plugin.entry.ID })
+		if index < 0 {
+			if owner := takenBy(plugin); owner != "" {
+				planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, owner)
+				continue
+			}
+			planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
+			if plugin.source == nil {
+				storeRepositories = append(storeRepositories, plugin.entry.Origin.RepoID)
+			}
+			installs = append(installs, newStep(SectionPlugins, KindPlugins, actionCreate, plugin.entry.ID, planner.installPlugin(plugin, true)))
+			continue
+		}
+		current := stored[index]
+		handled = append(handled, current.ID)
+		// A partial section keeps an installed plugin as it is. A store
+		// plugin updates from the store page, never from a backup.
+		if partial || plugin.source == nil {
+			planner.servedTypes = append(planner.servedTypes, current.TypeKeys...)
+			action := actionUnchanged
+			if !partial {
+				action = changeAction(true, current.Disabled == plugin.entry.Disabled)
+			}
+			installs = append(installs, newStep(SectionPlugins, KindPlugins, action, plugin.entry.ID, planner.installPlugin(plugin, false)))
+			continue
+		}
+		sameSource := bytes.Equal(current.Source, plugin.source)
+		if !sameSource && !removes {
+			if order, err := luaplugin.CompareVersions(plugin.entry.Version, current.Version); err == nil && order < 0 {
+				planner.warn(SectionPlugins, WarningOlderPlugin, plugin.entry.ID, current.Version)
+				planner.servedTypes = append(planner.servedTypes, current.TypeKeys...)
+				installs = append(installs, newStep(SectionPlugins, KindPlugins, actionUnchanged, plugin.entry.ID, nil))
+				continue
+			}
+		}
+		planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
+		if !sameSource {
+			// Installing a source that drops a type deletes its providers.
+			for _, typeKey := range current.TypeKeys {
+				if !slices.Contains(plugin.entry.TypeKeys, typeKey) {
+					planner.removedTypes = append(planner.removedTypes, typeKey)
+				}
+			}
+		}
+		action := changeAction(true, sameSource && current.Disabled == plugin.entry.Disabled)
+		installs = append(installs, newStep(SectionPlugins, KindPlugins, action, plugin.entry.ID, planner.installPlugin(plugin, !sameSource)))
+	}
+	for _, current := range stored {
+		switch {
+		case slices.Contains(handled, current.ID):
+		case removes:
+			// Removing a plugin deletes the providers of its types.
+			planner.removedTypes = append(planner.removedTypes, current.TypeKeys...)
+			removals = append(removals, newStep(SectionPlugins, KindPlugins, actionRemove, current.ID, func(ctx context.Context) error {
+				return planner.dependencies().Plugins.DeleteSQLite(ctx, current.ID)
+			}))
+		default:
+			planner.servedTypes = append(planner.servedTypes, current.TypeKeys...)
+		}
+	}
 	for _, repository := range planner.content.repositories {
-		exists := slices.ContainsFunc(repositories, func(stored *pluginrepo.RepoRecord) bool { return stored.IndexURL == repository.IndexURL })
+		if partial && !slices.Contains(storeRepositories, repository.ID) {
+			continue
+		}
+		exists := slices.ContainsFunc(repositories, func(current *pluginrepo.RepoRecord) bool { return current.IndexURL == repository.IndexURL })
 		planner.step(SectionPlugins, KindRepositories, changeAction(exists, true), repository.IndexURL, func(context.Context) error {
 			return planner.dependencies().Repositories.Restore(repository)
 		})
 	}
-	plugins, err := planner.dependencies().Plugins.ListSQLite(ctx)
-	if err != nil {
-		return err
-	}
-	for _, plugin := range planner.content.plugins {
-		planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
-		index := slices.IndexFunc(plugins, func(stored *luaplugin.PluginRecord) bool { return stored.ID == plugin.entry.ID })
-		if index < 0 {
-			planner.step(SectionPlugins, KindPlugins, actionCreate, plugin.entry.ID, planner.installPlugin(plugin, false))
-			continue
-		}
-		stored := plugins[index]
-		sameSource := bytes.Equal(stored.Source, plugin.source)
-		if !sameSource && !planner.restore {
-			if order, err := luaplugin.CompareVersions(plugin.entry.Version, stored.Version); err == nil && order < 0 {
-				planner.warn(SectionPlugins, WarningOlderPlugin, plugin.entry.ID, stored.Version)
-				planner.servedTypes = append(planner.servedTypes, stored.TypeKeys...)
-				planner.step(SectionPlugins, KindPlugins, actionUnchanged, plugin.entry.ID, nil)
+	planner.plan.steps = append(planner.plan.steps, removals...)
+	planner.plan.steps = append(planner.plan.steps, installs...)
+	if removes {
+		for _, current := range repositories {
+			if current.Builtin || slices.ContainsFunc(planner.content.repositories, func(repository *pluginrepo.RepoRecord) bool { return repository.IndexURL == current.IndexURL }) {
 				continue
 			}
-		}
-		action := changeAction(true, sameSource && stored.Disabled == plugin.entry.Disabled)
-		planner.step(SectionPlugins, KindPlugins, action, plugin.entry.ID, planner.installPlugin(plugin, sameSource))
-	}
-	for _, stored := range plugins {
-		inBackup := slices.ContainsFunc(planner.content.plugins, func(plugin backupPlugin) bool { return plugin.entry.ID == stored.ID })
-		switch {
-		case inBackup:
-		case planner.restore:
-			planner.step(SectionPlugins, KindPlugins, actionRemove, stored.ID, func(ctx context.Context) error {
-				return planner.dependencies().Plugins.DeleteSQLite(ctx, stored.ID)
-			})
-		default:
-			planner.servedTypes = append(planner.servedTypes, stored.TypeKeys...)
-		}
-	}
-	if planner.restore {
-		for _, stored := range repositories {
-			if stored.Builtin || slices.ContainsFunc(planner.content.repositories, func(repository *pluginrepo.RepoRecord) bool { return repository.IndexURL == stored.IndexURL }) {
-				continue
-			}
-			planner.step(SectionPlugins, KindRepositories, actionRemove, stored.IndexURL, func(context.Context) error {
-				return planner.dependencies().Repositories.Remove(stored.ID)
+			planner.step(SectionPlugins, KindRepositories, actionRemove, current.IndexURL, func(context.Context) error {
+				return planner.dependencies().Repositories.Remove(current.ID)
 			})
 		}
 	}
 	return nil
 }
 
-// installPlugin installs the backup source unless the stored one is the
-// same, then sets the backup's disabled state.
-func (planner *importPlanner) installPlugin(plugin backupPlugin, sameSource bool) func(ctx context.Context) error {
+// installPlugin installs the plugin when install is set, then sets the
+// backup's disabled state.
+func (planner *importPlanner) installPlugin(plugin backupPlugin, install bool) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		if !sameSource {
-			installed, err := planner.dependencies().Plugins.InstallSQLite(ctx, plugin.source, plugin.entry.Origin)
+		if install {
+			source, err := planner.pluginSource(ctx, plugin)
+			if err != nil {
+				return err
+			}
+			installed, err := planner.dependencies().Plugins.InstallSQLite(ctx, source, plugin.entry.Origin)
 			if err != nil {
 				return err
 			}
@@ -392,6 +504,35 @@ func (planner *importPlanner) installPlugin(plugin backupPlugin, sameSource bool
 		_, err := planner.dependencies().Plugins.SetDisabled(ctx, plugin.entry.ID, plugin.entry.Disabled)
 		return err
 	}
+}
+
+// pluginSource returns the backup source of a plugin, or downloads a store
+// plugin from its repository. The download must hold the same plugin and
+// request the permissions the plugin was approved with.
+func (planner *importPlanner) pluginSource(ctx context.Context, plugin backupPlugin) ([]byte, error) {
+	if plugin.source != nil {
+		return plugin.source, nil
+	}
+	origin := plugin.entry.Origin
+	source, err := planner.dependencies().Repositories.FetchFile(ctx, origin.RepoID, origin.Path)
+	if err != nil {
+		return nil, fmt.Errorf("download plugin %q from its store: %w", plugin.entry.ID, err)
+	}
+	manifest, err := luaplugin.ParseManifest(source)
+	if err != nil {
+		return nil, fmt.Errorf("plugin %q in the store: manifest: %w", plugin.entry.ID, err)
+	}
+	identifier, err := luaplugin.BuildID(origin, manifest)
+	if err != nil {
+		return nil, fmt.Errorf("plugin %q in the store: %w", plugin.entry.ID, err)
+	}
+	if identifier != plugin.entry.ID {
+		return nil, fmt.Errorf("the store file %s holds plugin %q, not %q: %w", origin.Path, identifier, plugin.entry.ID, apierrors.ErrInvalidInput)
+	}
+	if err := luaplugin.CheckApproval(source, plugin.entry.PermissionsDigest); err != nil {
+		return nil, fmt.Errorf("plugin %q in the store: %w", plugin.entry.ID, err)
+	}
+	return source, nil
 }
 
 // ─────────────────────────────────────────────
@@ -422,26 +563,43 @@ func (planner *importPlanner) planProxy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	partial := planner.partial(SectionProxy)
+	// needed reports a pool the import restores: every pool of a chosen
+	// section, else one a backup provider routes through.
+	needed := func(poolID string) bool {
+		return !partial || slices.ContainsFunc(planner.content.providers, func(entry backupProvider) bool {
+			reference, err := models.ParseProxyPoolRef(entry.instance.Config)
+			return err == nil && reference.Pool == poolID
+		})
+	}
 	planner.poolIDs = []string{proxypool.BuiltinFreePoolID}
-	if backup.Settings != nil {
+	if backup.Settings != nil && !partial {
 		settings := *backup.Settings
 		planner.step(SectionProxy, KindProxySettings, changeAction(true, sameJSON(current.Settings, &settings)), "proxy", func(ctx context.Context) error {
 			return planner.dependencies().Proxy.ImportPools(ctx, &models.ProxyPoolsBundle{Version: models.ProxyDataVersion, Settings: &settings, Pools: []models.CustomProxyPool{}})
 		})
 	}
+	handled := []string{}
 	for _, pool := range backup.Pools {
+		if !needed(pool.ID) {
+			continue
+		}
 		planner.poolIDs = append(planner.poolIDs, pool.ID)
 		index := slices.IndexFunc(current.Pools, func(stored models.CustomProxyPool) bool { return stored.ID == pool.ID })
-		same := index >= 0 && current.Pools[index].Name == pool.Name && slices.Equal(current.Pools[index].Entries, pool.Entries)
+		if index >= 0 {
+			handled = append(handled, pool.ID)
+		}
+		same := index >= 0 && (partial || current.Pools[index].Name == pool.Name && slices.Equal(current.Pools[index].Entries, pool.Entries))
 		planner.step(SectionProxy, KindProxyPools, changeAction(index >= 0, same), pool.Name, func(ctx context.Context) error {
 			return planner.dependencies().Proxy.ImportPools(ctx, &models.ProxyPoolsBundle{Version: models.ProxyDataVersion, Pools: []models.CustomProxyPool{pool}})
 		})
 	}
 	for _, stored := range current.Pools {
-		if slices.ContainsFunc(backup.Pools, func(pool models.CustomProxyPool) bool { return pool.ID == stored.ID }) {
+		if slices.Contains(handled, stored.ID) {
 			continue
 		}
-		if !planner.restore {
+		inBackup := slices.ContainsFunc(backup.Pools, func(pool models.CustomProxyPool) bool { return pool.ID == stored.ID })
+		if inBackup || !planner.removes(SectionProxy) {
 			planner.poolIDs = append(planner.poolIDs, stored.ID)
 			continue
 		}
@@ -456,22 +614,49 @@ func (planner *importPlanner) planProxy(ctx context.Context) error {
 // Providers
 // ─────────────────────────────────────────────
 
+// storedProviders lists the stored providers and credentials that are still
+// in place when the providers section runs. The ones a plugin step deletes
+// go to goneProviders and goneCredentials.
+func (planner *importPlanner) storedProviders(ctx context.Context) ([]*models.ProviderInstance, []*models.Credential, error) {
+	providers, err := planner.dependencies().Providers.List(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	credentials, err := planner.dependencies().Credentials.ListAll(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	kept := []*models.ProviderInstance{}
+	for _, instance := range providers {
+		if slices.Contains(planner.removedTypes, instance.TypeKey) {
+			planner.goneProviders = append(planner.goneProviders, instance)
+			continue
+		}
+		kept = append(kept, instance)
+	}
+	keptCredentials := []*models.Credential{}
+	for _, credential := range credentials {
+		if planner.gone(credential.ProviderID) {
+			planner.goneCredentials = append(planner.goneCredentials, credential.ID)
+			continue
+		}
+		keptCredentials = append(keptCredentials, credential)
+	}
+	return kept, keptCredentials, nil
+}
+
 // keepProviders records the stored providers and credentials when the
 // providers section is not imported.
 func (planner *importPlanner) keepProviders(ctx context.Context) error {
 	if !planner.includes(SectionVirtualModels) && !planner.includes(SectionTokens) {
 		return nil
 	}
-	providers, err := planner.dependencies().Providers.List(ctx)
+	providers, credentials, err := planner.storedProviders(ctx)
 	if err != nil {
 		return err
 	}
 	for _, instance := range providers {
 		planner.providerIDs = append(planner.providerIDs, instance.ID)
-	}
-	credentials, err := planner.dependencies().Credentials.ListAll(ctx)
-	if err != nil {
-		return err
 	}
 	for _, credential := range credentials {
 		planner.credentialIDs = append(planner.credentialIDs, credential.ID)
@@ -480,13 +665,12 @@ func (planner *importPlanner) keepProviders(ctx context.Context) error {
 }
 
 func (planner *importPlanner) planProviders(ctx context.Context) error {
-	providers, err := planner.dependencies().Providers.List(ctx)
+	providers, credentials, err := planner.storedProviders(ctx)
 	if err != nil {
 		return err
 	}
-	credentials, err := planner.dependencies().Credentials.ListAll(ctx)
-	if err != nil {
-		return err
+	inBackup := func(providerID string) bool {
+		return slices.ContainsFunc(planner.content.providers, func(entry backupProvider) bool { return entry.instance.ID == providerID })
 	}
 	planner.providerIDs = []string{provider.TypeVirtual}
 	for _, entry := range planner.content.providers {
@@ -520,11 +704,17 @@ func (planner *importPlanner) planProviders(ctx context.Context) error {
 			}
 		}
 	}
+	for _, stored := range planner.goneProviders {
+		if !inBackup(stored.ID) {
+			// The plugin step that removes its type deletes it.
+			planner.plan.steps = append(planner.plan.steps, newStep(SectionProviders, KindProviders, actionRemove, stored.Name, nil))
+		}
+	}
 	for _, stored := range providers {
-		if stored.TypeKey == provider.TypeVirtual || slices.ContainsFunc(planner.content.providers, func(entry backupProvider) bool { return entry.instance.ID == stored.ID }) {
+		if stored.TypeKey == provider.TypeVirtual || inBackup(stored.ID) {
 			continue
 		}
-		if planner.restore {
+		if planner.removes(SectionProviders) {
 			planner.step(SectionProviders, KindProviders, actionRemove, stored.Name, func(ctx context.Context) error {
 				return planner.service.deleteProviderData(ctx, stored.ID)
 			})
@@ -566,7 +756,7 @@ func (planner *importPlanner) planProvider(ctx context.Context, instance, stored
 		}
 	}
 	var removedOverrides []string
-	if planner.restore {
+	if planner.removes(SectionProviders) {
 		for _, current := range storedOverrides {
 			if !slices.ContainsFunc(entry.overrides, func(override *models.ModelOverride) bool { return override.Name == current.Name }) {
 				removedOverrides = append(removedOverrides, current.Name)
@@ -646,7 +836,7 @@ func (planner *importPlanner) planCredentials(backup []*models.Credential, provi
 		if current.ProviderID != providerID || slices.Contains(matched, current.ID) {
 			continue
 		}
-		if !planner.restore {
+		if !planner.removes(SectionProviders) {
 			planner.credentialIDs = append(planner.credentialIDs, current.ID)
 			continue
 		}
@@ -667,6 +857,9 @@ func sortedCopy(values []string) []string {
 // Virtual models and tokens
 // ─────────────────────────────────────────────
 
+// planVirtualModels plans the manual virtual models. A stored model is
+// compared without the members of providers a plugin step deletes: those
+// member rows go with their provider.
 func (planner *importPlanner) planVirtualModels(ctx context.Context) error {
 	stored, err := planner.service.manualVirtualModels(ctx)
 	if err != nil {
@@ -687,13 +880,21 @@ func (planner *importPlanner) planVirtualModels(ctx context.Context) error {
 			restored.Models = append(restored.Models, member)
 		}
 		index := slices.IndexFunc(stored, func(current *models.VirtualModel) bool { return current.ID == backup.ID })
-		same := index >= 0 && stored[index].Name == restored.Name && stored[index].Description == restored.Description &&
-			stored[index].Instruction == restored.Instruction && stored[index].Disabled == restored.Disabled && slices.Equal(stored[index].Models, restored.Models)
+		same := false
+		if index >= 0 {
+			current := stored[index]
+			members := slices.DeleteFunc(slices.Clone(current.Models), func(member models.VirtualModelEntry) bool {
+				providerID, _, err := member.ModelID.Parse()
+				return err == nil && planner.gone(providerID)
+			})
+			same = current.Name == restored.Name && current.Description == restored.Description &&
+				current.Instruction == restored.Instruction && current.Disabled == restored.Disabled && slices.Equal(members, restored.Models)
+		}
 		planner.step(SectionVirtualModels, KindVirtualModels, changeAction(index >= 0, same), restored.Name, func(ctx context.Context) error {
 			return planner.dependencies().Virtual.Restore(ctx, &restored)
 		})
 	}
-	if planner.restore {
+	if planner.removes(SectionVirtualModels) {
 		for _, current := range stored {
 			if !slices.ContainsFunc(planner.content.virtualModels, func(backup *models.VirtualModel) bool { return backup.ID == current.ID }) {
 				planner.step(SectionVirtualModels, KindVirtualModels, actionRemove, current.Name, func(ctx context.Context) error {
@@ -723,12 +924,12 @@ func (planner *importPlanner) planTokens(ctx context.Context) error {
 		}
 		matched = append(matched, restored.ID)
 		same := index >= 0 && stored[index].Name == restored.Name && stored[index].TokenHash == restored.TokenHash &&
-			sameJSON(normalizedRules(stored[index].Rules), normalizedRules(restored.Rules))
+			sameJSON(normalizedRules(planner.withoutGone(stored[index].Rules)), normalizedRules(restored.Rules))
 		planner.step(SectionTokens, KindTokens, changeAction(index >= 0, same), restored.Name, func(ctx context.Context) error {
 			return planner.dependencies().Tokens.Restore(ctx, &restored)
 		})
 	}
-	if planner.restore {
+	if planner.removes(SectionTokens) {
 		for _, current := range stored {
 			if !slices.Contains(matched, current.ID) {
 				planner.step(SectionTokens, KindTokens, actionRemove, current.Name, func(ctx context.Context) error {
@@ -738,6 +939,31 @@ func (planner *importPlanner) planTokens(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// withoutGone drops from stored token rules the providers and credentials a
+// plugin step deletes: their rule rows go with them.
+func (planner *importPlanner) withoutGone(rules models.TokenRules) models.TokenRules {
+	goneCredential := func(credentialID string) bool { return slices.Contains(planner.goneCredentials, credentialID) }
+	kept := rules
+	kept.AllowedProviders = slices.DeleteFunc(slices.Clone(rules.AllowedProviders), planner.gone)
+	kept.AllowedModels = slices.DeleteFunc(slices.Clone(rules.AllowedModels), func(modelID models.ModelId) bool {
+		providerID, _, err := modelID.Parse()
+		return err == nil && planner.gone(providerID)
+	})
+	kept.AllowedCredentials = slices.DeleteFunc(slices.Clone(rules.AllowedCredentials), goneCredential)
+	kept.CredentialScopes = []models.CredentialScope{}
+	for _, scope := range rules.CredentialScopes {
+		if planner.gone(scope.ProviderID) {
+			continue
+		}
+		kept.CredentialScopes = append(kept.CredentialScopes, models.CredentialScope{
+			ProviderID:    scope.ProviderID,
+			All:           scope.All,
+			CredentialIDs: slices.DeleteFunc(slices.Clone(scope.CredentialIDs), goneCredential),
+		})
+	}
+	return kept
 }
 
 // tokenRules maps backup credential IDs to the stored ones and drops the
@@ -859,7 +1085,7 @@ func (planner *importPlanner) planDiscoveredProxies(ctx context.Context) error {
 		planner.plan.steps = append(planner.plan.steps, importStep{section: SectionDiscoveredProxies, kind: KindDiscoveredProxies, action: action, item: "proxies", count: count, run: run})
 	}
 	createRun := queue(&fresh)
-	if planner.restore && removed > 0 {
+	if planner.removes(SectionDiscoveredProxies) && removed > 0 {
 		// Clearing drops the healthy proxies the backup holds too, so the
 		// whole backup list goes back into the queue.
 		add(actionRemove, removed, func(ctx context.Context) error {

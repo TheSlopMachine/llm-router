@@ -34,6 +34,7 @@ const warningKeys: Record<BackupWarning['code'], TranslationKey> = {
   missing_provider: 'data.import.warning.missing_provider.desc',
   missing_credential: 'data.import.warning.missing_credential.desc',
   older_plugin: 'data.import.warning.older_plugin.desc',
+  plugin_type_taken: 'data.import.warning.plugin_type_taken.desc',
 }
 
 export function sectionTitle(section: BackupSection): string {

@@ -17,7 +17,7 @@
   }
 
   function openImport(): void {
-    modal.open({ title: t('data.import.title'), size: 'md', content: ImportWizard, props: { onComplete: () => void onchanged() } })
+    modal.open({ title: t('data.import.title'), size: 'md', content: ImportWizard, props: { stats, onComplete: () => void onchanged() } })
   }
 
   async function clear(section: BackupSection, anchor: HTMLElement): Promise<void> {

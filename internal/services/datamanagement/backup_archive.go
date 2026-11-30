@@ -16,10 +16,11 @@ import (
 )
 
 // A backup is a zip archive: manifest.json, data.json and one
-// plugins/<plugin id>.lua per plugin.
+// plugins/<plugin id>.lua per plugin uploaded by hand. Format version 1
+// carried the source of every plugin; it still imports.
 const (
 	backupFormat        = "llm-router-backup"
-	backupFormatVersion = 1
+	backupFormatVersion = 2
 	manifestFileName    = "manifest.json"
 	dataFileName        = "data.json"
 	pluginSourcePrefix  = "plugins/"
@@ -56,6 +57,8 @@ type backupContent struct {
 	discoveredProxies *models.DiscoveredProxiesBundle
 }
 
+// backupPlugin is a plugin with its source. A store plugin of format version
+// 2 has no source: it installs from its repository.
 type backupPlugin struct {
 	entry  pluginEntry
 	source []byte
@@ -106,6 +109,9 @@ func writeBackupArchive(content *backupContent, codec secretCodec, secrets Secre
 		return nil, err
 	}
 	for _, plugin := range content.plugins {
+		if plugin.source == nil {
+			continue
+		}
 		entry, err := archive.Create(pluginSourcePrefix + PluginSourceFileName(plugin.entry.ID))
 		if err != nil {
 			return nil, err
@@ -227,8 +233,8 @@ func readBackupArchive(archiveBytes []byte, password string) (*backupContent, er
 	if err := readJSONEntry(entries, manifestFileName, &manifest); err != nil {
 		return nil, err
 	}
-	if manifest.Format != backupFormat || manifest.Version != backupFormatVersion {
-		return nil, fmt.Errorf("%w: not an llm-router backup of format version %d", ErrBackupInvalid, backupFormatVersion)
+	if manifest.Format != backupFormat || manifest.Version < 1 || manifest.Version > backupFormatVersion {
+		return nil, fmt.Errorf("%w: not an llm-router backup of format version 1 to %d", ErrBackupInvalid, backupFormatVersion)
 	}
 	for _, section := range manifest.Sections {
 		if !slices.Contains(sectionOrder, section) {
@@ -264,7 +270,13 @@ func readBackupArchive(archiveBytes []byte, password string) (*backupContent, er
 	for _, plugin := range data.Plugins {
 		file, ok := entries[pluginSourcePrefix+PluginSourceFileName(plugin.ID)]
 		if !ok {
-			return nil, fmt.Errorf("%w: the source of plugin %q is missing", ErrBackupInvalid, plugin.ID)
+			// Without its source a plugin installs from the store repository
+			// the backup carries.
+			if !plugin.fromStore() || !slices.ContainsFunc(data.Repositories, func(repository *pluginrepo.RepoRecord) bool { return repository.ID == plugin.Origin.RepoID }) {
+				return nil, fmt.Errorf("%w: plugin %q has neither its source nor its store repository", ErrBackupInvalid, plugin.ID)
+			}
+			content.plugins = append(content.plugins, backupPlugin{entry: plugin})
+			continue
 		}
 		source, err := readArchiveEntry(file)
 		if err != nil {
