@@ -2,6 +2,7 @@
   import { Button, Field, HStack, Picker, SearchField, TextField, VStack } from '@fuckyouryan/fui'
   import { SEVERITY_LEVELS, TIME_RANGES } from '$lib/events'
   import { t } from '$lib/i18n.svelte'
+  import LiveToggle from '../../../components/LiveToggle.svelte'
 
   const CUSTOM = 'custom'
 
@@ -56,15 +57,7 @@
 </script>
 
 {#snippet liveButton(iconOnly: boolean)}
-  <Button
-    buttonStyle={live && liveAvailable ? 'prominent' : 'neutral'}
-    icon={{ name: live && liveAvailable ? 'sensors' : 'pause' }}
-    text={iconOnly ? undefined : t('metrics.logs.live.action')}
-    title={iconOnly ? t('metrics.logs.live.action') : undefined}
-    ariaLabel={iconOnly ? t('metrics.logs.live.action') : undefined}
-    disabled={!liveAvailable}
-    onclick={() => onlive(!live)}
-  />
+  <LiveToggle live={live && liveAvailable} disabled={!liveAvailable} {iconOnly} onchange={onlive} />
 {/snippet}
 
 {#if part === 'bar'}

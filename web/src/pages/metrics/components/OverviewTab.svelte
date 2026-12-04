@@ -4,7 +4,8 @@
   import { getErrorMessage } from '$lib/errors'
   import type { MetricsFilters, MetricsOverview, TimeSeriesPoint, Provider } from '$lib/types'
   import { t, type TranslationKey } from '$lib/i18n.svelte'
-  import { Banner, Button, Card, Grid, HStack, Section, Stat, VStack } from '@fuckyouryan/fui'
+  import { Banner, Card, Grid, HStack, Section, Stat, VStack } from '@fuckyouryan/fui'
+  import LiveToggle from '../../../components/LiveToggle.svelte'
   import MetricsFiltersCmp from './MetricsFilters.svelte'
   import PeakUsageChart from './PeakUsageChart.svelte'
 
@@ -200,15 +201,13 @@
   <VStack grow>
     <MetricsFiltersCmp bind:filters {providers} {models} onchange={(changed, field) => void handleFilterChange(changed, field)} />
   </VStack>
-  <Button
-      buttonStyle={live ? 'prominent' : 'neutral'}
-      icon={{ name: live ? 'sensors' : 'pause' }}
-      text={t('metrics.live.action')}
-      onclick={() => {
-        live = !live
-        if (live) void loadMetrics()
-      }}
-    />
+  <LiveToggle
+    {live}
+    onchange={(next) => {
+      live = next
+      if (live) void loadMetrics()
+    }}
+  />
 </HStack>
 
 <Section title={t('metrics.peak_trends')}>
