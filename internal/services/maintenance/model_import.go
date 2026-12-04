@@ -185,7 +185,7 @@ func (s *GormService) syncVirtualModels(ctx context.Context, providerID string) 
 		return
 	}
 	if _, err := s.virtualSyncer.SyncProviderModels(ctx, providerID); err != nil {
-		s.logWarn("Maintenance virtual models sync failed", "provider_id", providerID, "error", err)
+		s.logWarn("Maintenance virtual models sync fails", "provider_id", providerID, "error", err)
 		return
 	}
 	s.logDebug("Maintenance virtual models sync completed", "provider_id", providerID)

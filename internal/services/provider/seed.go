@@ -58,7 +58,7 @@ func (s *GormService) EnsureSeeded(ctx context.Context) error {
 	records, err := s.luaService.ListSQLite(ctx)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider seed list failed", "error", err)
+			s.logger.Error("Provider seed list fails", "error", err)
 		}
 		return err
 	}
@@ -109,7 +109,7 @@ func (s *GormService) createSeedRow(ctx context.Context, instance *models.Provid
 	row := providerRecordFromModel(instance)
 	if err := gorm.G[record.ProviderInstance](s.database.Handle).Create(ctx, &row); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider seed create failed", "provider_id", instance.ID, "type", instance.TypeKey, "error", err)
+			s.logger.Error("Provider seed create fails", "provider_id", instance.ID, "type", instance.TypeKey, "error", err)
 		}
 		return db.Translate(err)
 	}

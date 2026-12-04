@@ -29,7 +29,7 @@ const (
 func (h *Handler) apiDataStats(w http.ResponseWriter, r *http.Request) {
 	statistics, err := h.dataGormService.Stats(r.Context())
 	if err != nil {
-		h.logError("Failed to read section statistics", "error", err)
+		h.logError("Section statistics read fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -54,15 +54,14 @@ func (h *Handler) apiBackupExport(w http.ResponseWriter, r *http.Request) {
 	}
 	archive, fileName, err := h.dataGormService.Export(r.Context(), options)
 	if err != nil {
-		h.logError("Failed to export backup", "error", err)
-		h.serviceErr(w, http.StatusBadRequest, err)
+		h.failService(w, http.StatusBadRequest, "Backup export fails", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName+`"`)
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(archive); err != nil {
-		h.logError("Failed to write backup archive", "error", err)
+		h.logError("Backup archive write fails", "error", err)
 	}
 }
 
@@ -118,8 +117,7 @@ func (h *Handler) backupErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, datamanagement.ErrBackupInvalid):
 		h.jsonErrCode(w, http.StatusUnprocessableEntity, errorCodeBackupInvalid, err.Error())
 	default:
-		h.logError("Failed to read backup", "error", err)
-		h.serviceErr(w, http.StatusBadRequest, err)
+		h.failService(w, http.StatusBadRequest, "Backup read fails", err)
 	}
 }
 
@@ -186,11 +184,11 @@ func (h *Handler) apiBackupImport(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) apiDataClear(w http.ResponseWriter, r *http.Request) {
 	section := datamanagement.Section(r.PathValue("section"))
 	if err := h.dataGormService.Clear(r.Context(), section); err != nil {
-		h.logError("Failed to clear section", "subsystem", string(section), "error", err)
 		status := http.StatusInternalServerError
 		if errors.Is(err, apierrors.ErrInvalidInput) {
 			status = http.StatusBadRequest
 		}
+		h.logFailure(status, "Section clear fails", "subsystem", string(section), "error", err)
 		h.jsonErr(w, status, err.Error())
 		return
 	}
@@ -211,7 +209,7 @@ func (h *Handler) apiDataClear(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) apiProviderPurge(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.dataGormService.PurgeProvider(r.Context(), id); err != nil {
-		h.logError("Failed to purge provider", "provider_id", id, "error", err)
+		h.logError("Provider purge fails", "provider_id", id, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

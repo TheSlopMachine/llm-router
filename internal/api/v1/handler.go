@@ -793,7 +793,7 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *mode
 				modelViews, err := h.modelInfoSvc.MergedView(r.Context(), providerInstance.ID)
 				if err != nil {
 					if h.logger != nil {
-						h.logger.Warn("List models discovery failed",
+						h.logger.Warn("List models discovery fails",
 							"endpoint", endpointFromRequest(r),
 							"provider_id", providerInstance.ID,
 							"error", err)
@@ -1301,7 +1301,7 @@ func isAnthropicStyle(r *http.Request) bool {
 }
 
 func (h *Handler) handleRouterError(w http.ResponseWriter, err error) {
-	// Wire only: callers record "Request failed" via logRouterFailure with
+	// Wire only: callers record "Request fails" via logRouterFailure with
 	// model context before calling. Shapes stay OpenAI; see compatErrors
 	// for the Anthropic translation.
 	routerError := h.classifyError(err)

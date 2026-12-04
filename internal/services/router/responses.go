@@ -25,7 +25,7 @@ func compatNotFound(resource, id string) error {
 func (s *Service) mustResponseStore() error {
 	if s.responseService == nil {
 		err := errors.New("responses store is not wired")
-		s.logError("Rejecting request without response store",
+		s.debugFailure("Rejecting request without response store",
 			"operation", "compat_record", "reason", "store_not_wired", "error", err)
 		return err
 	}
@@ -94,7 +94,7 @@ func (s *Service) CreateResponse(
 					"model", request.Model.String(), "token_id", tokenIdentifier(token), "error", err)
 				return nil, compatNotFound("response", request.PreviousResponseID)
 			}
-			s.logError("Loading stored response fails",
+			s.debugFailure("Loading stored response fails",
 				"operation", "create_response", "detail", request.PreviousResponseID,
 				"model", request.Model.String(), "token_id", tokenIdentifier(token), "error", err)
 			return nil, err
@@ -115,7 +115,7 @@ func (s *Service) CreateResponse(
 			Input:   request.Input,
 			Payload: mustPayload(output),
 		}); err != nil {
-			s.logError("Persisting response fails",
+			s.debugFailure("Persisting response fails",
 				"operation", "create_response", "detail", output.ID,
 				"model", request.Model.String(), "token_id", tokenIdentifier(token), "error", err)
 			return nil, err
@@ -142,7 +142,7 @@ func (s *Service) GetResponse(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("response", id)
 		}
-		s.logError("Loading stored response fails",
+		s.debugFailure("Loading stored response fails",
 			"operation", "get_response", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -152,7 +152,7 @@ func (s *Service) GetResponse(
 	}
 	var output models.ResponseObject
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored response fails",
+		s.debugFailure("Decoding stored response fails",
 			"operation", "get_response", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -179,7 +179,7 @@ func (s *Service) CancelResponse(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("response", id)
 		}
-		s.logError("Loading stored response fails",
+		s.debugFailure("Loading stored response fails",
 			"operation", "cancel_response", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -192,7 +192,7 @@ func (s *Service) CancelResponse(
 	}
 	var output models.ResponseObject
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored response fails",
+		s.debugFailure("Decoding stored response fails",
 			"operation", "cancel_response", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -201,7 +201,7 @@ func (s *Service) CancelResponse(
 	record.Status = "canceled"
 	record.Payload = mustPayload(&output)
 	if err := s.responseService.Update(ctx, record); err != nil {
-		s.logError("Updating stored response fails",
+		s.debugFailure("Updating stored response fails",
 			"operation", "cancel_response", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -227,7 +227,7 @@ func (s *Service) ListResponseInputItems(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("response", id)
 		}
-		s.logError("Loading stored response fails",
+		s.debugFailure("Loading stored response fails",
 			"operation", "list_response_input_items", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -305,7 +305,7 @@ func (s *Service) CreateConversation(
 		Input:   mustPayload(items),
 		Payload: mustPayload(output),
 	}); err != nil {
-		s.logError("Persisting conversation fails",
+		s.debugFailure("Persisting conversation fails",
 			"operation", "create_conversation", "detail", output.ID,
 			"model", model.String(), "error", err)
 		return nil, err
@@ -330,7 +330,7 @@ func (s *Service) GetConversation(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("conversation", id)
 		}
-		s.logError("Loading stored conversation fails",
+		s.debugFailure("Loading stored conversation fails",
 			"operation", "get_conversation", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -340,7 +340,7 @@ func (s *Service) GetConversation(
 	}
 	var output models.ConversationObject
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored conversation fails",
+		s.debugFailure("Decoding stored conversation fails",
 			"operation", "get_conversation", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -360,12 +360,12 @@ func (s *Service) DeleteConversation(ctx context.Context, id string) error {
 				"operation", "delete_conversation", "detail", id, "error", err)
 			return compatNotFound("conversation", id)
 		}
-		s.logError("Loading stored conversation fails",
+		s.debugFailure("Loading stored conversation fails",
 			"operation", "delete_conversation", "detail", id, "error", err)
 		return err
 	}
 	if err := s.responseService.Delete(ctx, id); err != nil {
-		s.logError("Deleting stored conversation fails",
+		s.debugFailure("Deleting stored conversation fails",
 			"operation", "delete_conversation", "detail", id, "error", err)
 		return err
 	}
@@ -389,7 +389,7 @@ func (s *Service) ListConversationItems(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("conversation", id)
 		}
-		s.logError("Loading stored conversation fails",
+		s.debugFailure("Loading stored conversation fails",
 			"operation", "list_conversation_items", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -418,7 +418,7 @@ func (s *Service) AppendConversationItems(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("conversation", id)
 		}
-		s.logError("Loading stored conversation fails",
+		s.debugFailure("Loading stored conversation fails",
 			"operation", "append_conversation_items", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -430,7 +430,7 @@ func (s *Service) AppendConversationItems(
 	current = append(current, items...)
 	record.Input = mustPayload(current)
 	if err := s.responseService.Update(ctx, record); err != nil {
-		s.logError("Updating stored conversation fails",
+		s.debugFailure("Updating stored conversation fails",
 			"operation", "append_conversation_items", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -476,7 +476,7 @@ func (s *Service) CreateAssistant(
 		Status:  "active",
 		Payload: mustPayload(output),
 	}); err != nil {
-		s.logError("Persisting assistant fails",
+		s.debugFailure("Persisting assistant fails",
 			"operation", "create_assistant", "detail", output.ID,
 			"model", request.Model.String(), "error", err)
 		return nil, err
@@ -501,7 +501,7 @@ func (s *Service) GetAssistant(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("assistant", id)
 		}
-		s.logError("Loading stored assistant fails",
+		s.debugFailure("Loading stored assistant fails",
 			"operation", "get_assistant", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -511,7 +511,7 @@ func (s *Service) GetAssistant(
 	}
 	var output models.Assistant
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored assistant fails",
+		s.debugFailure("Decoding stored assistant fails",
 			"operation", "get_assistant", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -538,7 +538,7 @@ func (s *Service) UpdateAssistant(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("assistant", id)
 		}
-		s.logError("Loading stored assistant fails",
+		s.debugFailure("Loading stored assistant fails",
 			"operation", "update_assistant", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -548,7 +548,7 @@ func (s *Service) UpdateAssistant(
 	}
 	var output models.Assistant
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored assistant fails",
+		s.debugFailure("Decoding stored assistant fails",
 			"operation", "update_assistant", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -580,7 +580,7 @@ func (s *Service) UpdateAssistant(
 	}
 	record.Payload = mustPayload(&output)
 	if err := s.responseService.Update(ctx, record); err != nil {
-		s.logError("Updating stored assistant fails",
+		s.debugFailure("Updating stored assistant fails",
 			"operation", "update_assistant", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -600,12 +600,12 @@ func (s *Service) DeleteAssistant(ctx context.Context, id string) error {
 				"operation", "delete_assistant", "detail", id, "error", err)
 			return compatNotFound("assistant", id)
 		}
-		s.logError("Loading stored assistant fails",
+		s.debugFailure("Loading stored assistant fails",
 			"operation", "delete_assistant", "detail", id, "error", err)
 		return err
 	}
 	if err := s.responseService.Delete(ctx, id); err != nil {
-		s.logError("Deleting stored assistant fails",
+		s.debugFailure("Deleting stored assistant fails",
 			"operation", "delete_assistant", "detail", id, "error", err)
 		return err
 	}
@@ -619,7 +619,7 @@ func (s *Service) ListAssistants(ctx context.Context) ([]*models.Assistant, erro
 	}
 	records, err := s.responseService.List(ctx, []models.ResponseRecordKind{models.ResponseRecordAssistant}, "")
 	if err != nil {
-		s.logError("Listing stored assistants fails",
+		s.debugFailure("Listing stored assistants fails",
 			"operation", "list_assistants", "error", err)
 		return nil, err
 	}
@@ -627,7 +627,7 @@ func (s *Service) ListAssistants(ctx context.Context) ([]*models.Assistant, erro
 	for _, record := range records {
 		var assistant models.Assistant
 		if err := decodePayload(record, &assistant); err != nil {
-			s.logError("Decoding stored assistant fails",
+			s.debugFailure("Decoding stored assistant fails",
 				"operation", "list_assistants", "detail", record.ID,
 				"model", record.Model.String(), "error", err)
 			return nil, err
@@ -661,7 +661,7 @@ func (s *Service) CreateThread(
 		Status:  "active",
 		Payload: mustPayload(output),
 	}); err != nil {
-		s.logError("Persisting thread fails",
+		s.debugFailure("Persisting thread fails",
 			"operation", "create_thread", "detail", output.ID, "error", err)
 		return nil, err
 	}
@@ -685,7 +685,7 @@ func (s *Service) GetThread(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("thread", id)
 		}
-		s.logError("Loading stored thread fails",
+		s.debugFailure("Loading stored thread fails",
 			"operation", "get_thread", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -695,7 +695,7 @@ func (s *Service) GetThread(
 	}
 	var output models.Thread
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored thread fails",
+		s.debugFailure("Decoding stored thread fails",
 			"operation", "get_thread", "detail", id, "error", err)
 		return nil, err
 	}
@@ -718,13 +718,13 @@ func (s *Service) UpdateThread(
 				"operation", "update_thread", "detail", id, "error", err)
 			return nil, compatNotFound("thread", id)
 		}
-		s.logError("Loading stored thread fails",
+		s.debugFailure("Loading stored thread fails",
 			"operation", "update_thread", "detail", id, "error", err)
 		return nil, err
 	}
 	var output models.Thread
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored thread fails",
+		s.debugFailure("Decoding stored thread fails",
 			"operation", "update_thread", "detail", id, "error", err)
 		return nil, err
 	}
@@ -733,7 +733,7 @@ func (s *Service) UpdateThread(
 	}
 	record.Payload = mustPayload(&output)
 	if err := s.responseService.Update(ctx, record); err != nil {
-		s.logError("Updating stored thread fails",
+		s.debugFailure("Updating stored thread fails",
 			"operation", "update_thread", "detail", id, "error", err)
 		return nil, err
 	}
@@ -752,12 +752,12 @@ func (s *Service) DeleteThread(ctx context.Context, id string) error {
 				"operation", "delete_thread", "detail", id, "error", err)
 			return compatNotFound("thread", id)
 		}
-		s.logError("Loading stored thread fails",
+		s.debugFailure("Loading stored thread fails",
 			"operation", "delete_thread", "detail", id, "error", err)
 		return err
 	}
 	if err := s.responseService.Delete(ctx, id); err != nil {
-		s.logError("Deleting stored thread fails",
+		s.debugFailure("Deleting stored thread fails",
 			"operation", "delete_thread", "detail", id, "error", err)
 		return err
 	}
@@ -779,7 +779,7 @@ func (s *Service) CreateThreadMessage(
 				"operation", "create_thread_message", "detail", threadID, "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
-		s.logError("Loading stored thread fails",
+		s.debugFailure("Loading stored thread fails",
 			"operation", "create_thread_message", "detail", threadID, "error", err)
 		return nil, err
 	}
@@ -808,7 +808,7 @@ func (s *Service) CreateThreadMessage(
 		ParentID: threadID,
 		Payload:  mustPayload(output),
 	}); err != nil {
-		s.logError("Persisting thread message fails",
+		s.debugFailure("Persisting thread message fails",
 			"operation", "create_thread_message", "detail", output.ID, "error", err)
 		return nil, err
 	}
@@ -830,7 +830,7 @@ func (s *Service) GetThreadMessage(
 				"operation", "get_thread_message", "detail", messageID, "error", err)
 			return nil, compatNotFound("message", messageID)
 		}
-		s.logError("Loading stored thread message fails",
+		s.debugFailure("Loading stored thread message fails",
 			"operation", "get_thread_message", "detail", messageID, "error", err)
 		return nil, err
 	}
@@ -842,7 +842,7 @@ func (s *Service) GetThreadMessage(
 	}
 	var output models.ThreadMessage
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored thread message fails",
+		s.debugFailure("Decoding stored thread message fails",
 			"operation", "get_thread_message", "detail", messageID, "error", err)
 		return nil, err
 	}
@@ -863,13 +863,13 @@ func (s *Service) ListThreadMessages(
 				"operation", "list_thread_messages", "detail", threadID, "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
-		s.logError("Loading stored thread fails",
+		s.debugFailure("Loading stored thread fails",
 			"operation", "list_thread_messages", "detail", threadID, "error", err)
 		return nil, err
 	}
 	records, err := s.responseService.List(ctx, []models.ResponseRecordKind{models.ResponseRecordThreadMessage}, threadID)
 	if err != nil {
-		s.logError("Listing stored thread messages fails",
+		s.debugFailure("Listing stored thread messages fails",
 			"operation", "list_thread_messages", "detail", threadID, "error", err)
 		return nil, err
 	}
@@ -877,7 +877,7 @@ func (s *Service) ListThreadMessages(
 	for _, record := range records {
 		var message models.ThreadMessage
 		if err := decodePayload(record, &message); err != nil {
-			s.logError("Decoding stored thread message fails",
+			s.debugFailure("Decoding stored thread message fails",
 				"operation", "list_thread_messages", "detail", record.ID, "error", err)
 			return nil, err
 		}
@@ -967,7 +967,7 @@ func (s *Service) CreateRun(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
-		s.logError("Loading stored thread fails",
+		s.debugFailure("Loading stored thread fails",
 			"operation", "create_run", "detail", threadID,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -983,14 +983,14 @@ func (s *Service) CreateRun(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("assistant", request.AssistantID)
 		}
-		s.logError("Loading stored assistant fails",
+		s.debugFailure("Loading stored assistant fails",
 			"operation", "create_run", "detail", request.AssistantID,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
 	}
 	var assistant models.Assistant
 	if err := decodePayload(assistantRecord, &assistant); err != nil {
-		s.logError("Decoding stored assistant fails",
+		s.debugFailure("Decoding stored assistant fails",
 			"operation", "create_run", "detail", request.AssistantID,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -1062,7 +1062,7 @@ func (s *Service) CreateRun(
 			RefID:    request.AssistantID,
 			Payload:  mustPayload(run),
 		}); createError != nil {
-			s.logError("Persisting failed run fails",
+			s.debugFailure("Run failure persistence fails",
 				"operation", "create_run", "detail", run.ID,
 				"model", model.String(), "token_id", tokenIdentifier(token),
 				"reason", err.Error(), "error", createError)
@@ -1085,7 +1085,7 @@ func (s *Service) CreateRun(
 		record.Input = mustPayload(turns)
 	}
 	if err := s.responseService.Create(ctx, record); err != nil {
-		s.logError("Persisting run fails",
+		s.debugFailure("Persisting run fails",
 			"operation", "create_run", "detail", run.ID,
 			"model", model.String(), "token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -1116,7 +1116,7 @@ func (s *Service) GetRun(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("run", runID)
 		}
-		s.logError("Loading stored run fails",
+		s.debugFailure("Loading stored run fails",
 			"operation", "get_run", "detail", runID,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -1131,7 +1131,7 @@ func (s *Service) GetRun(
 	}
 	var output models.Run
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored run fails",
+		s.debugFailure("Decoding stored run fails",
 			"operation", "get_run", "detail", runID,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -1153,13 +1153,13 @@ func (s *Service) ListRuns(
 				"operation", "list_runs", "detail", threadID, "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
-		s.logError("Loading stored thread fails",
+		s.debugFailure("Loading stored thread fails",
 			"operation", "list_runs", "detail", threadID, "error", err)
 		return nil, err
 	}
 	records, err := s.responseService.List(ctx, []models.ResponseRecordKind{models.ResponseRecordRun}, threadID)
 	if err != nil {
-		s.logError("Listing stored runs fails",
+		s.debugFailure("Listing stored runs fails",
 			"operation", "list_runs", "detail", threadID, "error", err)
 		return nil, err
 	}
@@ -1167,7 +1167,7 @@ func (s *Service) ListRuns(
 	for _, record := range records {
 		var run models.Run
 		if err := decodePayload(record, &run); err != nil {
-			s.logError("Decoding stored run fails",
+			s.debugFailure("Decoding stored run fails",
 				"operation", "list_runs", "detail", record.ID,
 				"model", record.Model.String(), "error", err)
 			return nil, err
@@ -1194,7 +1194,7 @@ func (s *Service) CancelRun(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("run", runID)
 		}
-		s.logError("Loading stored run fails",
+		s.debugFailure("Loading stored run fails",
 			"operation", "cancel_run", "detail", runID,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -1209,7 +1209,7 @@ func (s *Service) CancelRun(
 	}
 	var output models.Run
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored run fails",
+		s.debugFailure("Decoding stored run fails",
 			"operation", "cancel_run", "detail", runID,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -1223,7 +1223,7 @@ func (s *Service) CancelRun(
 	record.Status = "canceled"
 	record.Payload = mustPayload(&output)
 	if err := s.responseService.Update(ctx, record); err != nil {
-		s.logError("Updating stored run fails",
+		s.debugFailure("Updating stored run fails",
 			"operation", "cancel_run", "detail", runID,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -1251,7 +1251,7 @@ func (s *Service) SubmitToolOutputs(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("run", runID)
 		}
-		s.logError("Loading stored run fails",
+		s.debugFailure("Loading stored run fails",
 			"operation", "submit_tool_outputs", "detail", runID,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -1266,7 +1266,7 @@ func (s *Service) SubmitToolOutputs(
 	}
 	var output models.Run
 	if err := decodePayload(record, &output); err != nil {
-		s.logError("Decoding stored run fails",
+		s.debugFailure("Decoding stored run fails",
 			"operation", "submit_tool_outputs", "detail", runID,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -1311,7 +1311,7 @@ func (s *Service) SubmitToolOutputs(
 		record.Input = mustPayload(turns)
 	}
 	if err := s.responseService.Update(ctx, record); err != nil {
-		s.logError("Updating stored run fails",
+		s.debugFailure("Updating stored run fails",
 			"operation", "submit_tool_outputs", "detail", runID,
 			"model", record.Model.String(), "token_id", tokenIdentifier(token), "error", err)
 		return nil, err

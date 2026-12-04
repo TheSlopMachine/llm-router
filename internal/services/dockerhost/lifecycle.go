@@ -444,7 +444,7 @@ func (service *Service) RunBackground(ctx context.Context) {
 			case <-sweep.C:
 				callContext, cancel := context.WithTimeout(ctx, backgroundCallTimeout)
 				if err := service.Sweep(callContext); err != nil {
-					service.logWarn("Docker sweep failed", "error", err)
+					service.logWarn("Docker sweep fails", "error", err)
 				}
 				cancel()
 				sweep.Reset(sweepInterval)
@@ -473,7 +473,7 @@ func (service *Service) pollGatewayEvents(ctx context.Context) {
 	labels[labelRole] = roleGateway
 	gateways, err := current.client.ContainerList(ctx, labels)
 	if err != nil {
-		service.logDebug("Docker gateway poll failed", "error", err)
+		service.logDebug("Docker gateway poll fails", "error", err)
 		return
 	}
 	now := time.Now().Unix()
@@ -489,7 +489,7 @@ func (service *Service) pollGatewayEvents(ctx context.Context) {
 		}
 		stdout, _, err := current.client.ContainerLogs(ctx, summary.ID, 0, since, false, maximumLogBytes)
 		if err != nil && !errors.Is(err, dockerengine.ErrOutputLimit) {
-			service.logDebug("Docker gateway log read failed", "plugin_id", summary.Labels[labelPlugin], "error", err)
+			service.logDebug("Docker gateway log read fails", "plugin_id", summary.Labels[labelPlugin], "error", err)
 			continue
 		}
 		service.gatewayLogMu.Lock()

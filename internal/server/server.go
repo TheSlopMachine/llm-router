@@ -110,7 +110,6 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 	if err != nil {
 		return nil, fmt.Errorf("init plugin service: %w", err)
 	}
-	luaService.SetMinimumLevel(applicationConfig.LogLevel.SlogLevel())
 	statepool.SetBucketSize(applicationConfig.LuaPoolBucketSize)
 
 	providerService := provider.NewGorm(sqliteDatabase)

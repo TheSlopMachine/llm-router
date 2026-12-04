@@ -42,7 +42,7 @@ func batchErrorResult(customID string, err error) models.BatchResultLine {
 func (s *Service) mustBatchStore(operation string) error {
 	if s.batchService == nil {
 		err := errors.New("message batch store is not wired")
-		s.logError("Rejecting request without batch store",
+		s.debugFailure("Rejecting request without batch store",
 			"operation", operation, "reason", "store_not_wired", "error", err)
 		return err
 	}
@@ -116,7 +116,7 @@ func (s *Service) CreateBatch(
 	record.Status = batches.StatusEnded
 	record.EndedAt = &now
 	if err := s.batchService.Create(ctx, record); err != nil {
-		s.logError("Persisting message batch fails",
+		s.debugFailure("Persisting message batch fails",
 			"operation", "create_batch", "detail", record.ID,
 			"model", record.Model.String(), "count", len(record.Results),
 			"token_id", tokenIdentifier(token), "error", err)
@@ -142,7 +142,7 @@ func (s *Service) GetBatch(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("message batch", id)
 		}
-		s.logError("Loading stored message batch fails",
+		s.debugFailure("Loading stored message batch fails",
 			"operation", "get_batch", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -160,7 +160,7 @@ func (s *Service) ListBatches(ctx context.Context) ([]*models.BatchInfo, error) 
 	}
 	records, err := s.batchService.List(ctx)
 	if err != nil {
-		s.logError("Listing stored message batches fails",
+		s.debugFailure("Listing stored message batches fails",
 			"operation", "list_batches", "error", err)
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func (s *Service) CancelBatch(
 				"token_id", tokenIdentifier(token), "error", err)
 			return nil, compatNotFound("message batch", id)
 		}
-		s.logError("Loading stored message batch fails",
+		s.debugFailure("Loading stored message batch fails",
 			"operation", "cancel_batch", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -204,7 +204,7 @@ func (s *Service) CancelBatch(
 	record.Status = batches.StatusCanceled
 	record.EndedAt = &now
 	if err := s.batchService.Update(ctx, record); err != nil {
-		s.logError("Updating stored message batch fails",
+		s.debugFailure("Updating stored message batch fails",
 			"operation", "cancel_batch", "detail", id,
 			"model", record.Model.String(), "error", err)
 		return nil, err
@@ -224,12 +224,12 @@ func (s *Service) DeleteBatch(ctx context.Context, id string) error {
 				"operation", "delete_batch", "detail", id, "error", err)
 			return compatNotFound("message batch", id)
 		}
-		s.logError("Loading stored message batch fails",
+		s.debugFailure("Loading stored message batch fails",
 			"operation", "delete_batch", "detail", id, "error", err)
 		return err
 	}
 	if err := s.batchService.Delete(ctx, id); err != nil {
-		s.logError("Deleting stored message batch fails",
+		s.debugFailure("Deleting stored message batch fails",
 			"operation", "delete_batch", "detail", id, "error", err)
 		return err
 	}
@@ -253,7 +253,7 @@ func (s *Service) GetBatchResults(
 				"token_id", tokenIdentifier(token), "error", err)
 			return "", compatNotFound("message batch", id)
 		}
-		s.logError("Loading stored message batch fails",
+		s.debugFailure("Loading stored message batch fails",
 			"operation", "get_batch_results", "detail", id,
 			"token_id", tokenIdentifier(token), "error", err)
 		return "", err

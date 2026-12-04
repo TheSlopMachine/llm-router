@@ -124,12 +124,12 @@ func (s *GormService) Add(ctx context.Context, options AddOptions) (*models.Cred
 		data = map[string]any{}
 	}
 	if err := s.validateCredentialData(ctx, providerService, options.ProviderID, data); err != nil {
-		s.log().Warn("Credential validation rejects input", "provider_id", options.ProviderID, "error", err)
+		s.log().Debug("Credential validation rejects input", "provider_id", options.ProviderID, "error", err)
 		return nil, err
 	}
 	identifier, err := util.GenerateID()
 	if err != nil {
-		s.log().Error("Credential creation fails", "provider_id", options.ProviderID, "operation", "generate_id", "error", err)
+		s.log().Debug("Credential creation fails", "provider_id", options.ProviderID, "operation", "generate_id", "error", err)
 		return nil, err
 	}
 	now := util.Now()
@@ -148,7 +148,7 @@ func (s *GormService) Add(ctx context.Context, options AddOptions) (*models.Cred
 		}
 		return nil
 	}); err != nil {
-		s.log().Error("Credential creation fails", "provider_id", options.ProviderID, "operation", "create", "error", err)
+		s.log().Debug("Credential creation fails", "provider_id", options.ProviderID, "operation", "create", "error", err)
 		return nil, err
 	}
 	s.log().Info("Credential creation succeeds", "cred_id", identifier, "provider_id", options.ProviderID)
@@ -176,7 +176,7 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 		data = map[string]any{}
 	}
 	if err := s.validateCredentialData(ctx, providerService, credential.ProviderID, data); err != nil {
-		s.log().Warn("Credential validation rejects input", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
+		s.log().Debug("Credential validation rejects input", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
 		return err
 	}
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
@@ -207,7 +207,7 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 		}
 		return nil
 	}); err != nil {
-		s.log().Error("Credential restore fails", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
+		s.log().Debug("Credential restore fails", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
 		return err
 	}
 	s.log().Info("Credential restore succeeds", "cred_id", credential.ID, "provider_id", credential.ProviderID)
@@ -227,7 +227,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Crede
 			s.log().Debug("Credential lookup misses", "cred_id", identifier)
 			return nil, apierrors.NewNotFoundError("credential", identifier)
 		}
-		s.log().Error("Credential lookup fails", "cred_id", identifier, "operation", "get", "error", translated)
+		s.log().Debug("Credential lookup fails", "cred_id", identifier, "operation", "get", "error", translated)
 		return nil, translated
 	}
 	credential := credentialModelFromRecord(row)
@@ -245,7 +245,7 @@ func (s *GormService) ListUsable(ctx context.Context, providerID string) ([]*mod
 	rows, err := gorm.G[record.Credential](s.database.Handle, clause.Eq{Column: "provider_id", Value: providerID}, orderCredentialsByIdentifier()).Find(ctx)
 	if err != nil {
 		translated := db.Translate(err)
-		s.log().Error("Credential listing fails", "provider_id", providerID, "operation", "list_usable", "error", translated)
+		s.log().Debug("Credential listing fails", "provider_id", providerID, "operation", "list_usable", "error", translated)
 		return nil, translated
 	}
 	available := make([]*models.Credential, 0, len(rows))
@@ -290,7 +290,7 @@ func (s *GormService) ListByProvider(ctx context.Context, providerID string) ([]
 	rows, err := gorm.G[record.Credential](s.database.Handle, clause.Eq{Column: "provider_id", Value: providerID}, orderCredentialsByIdentifier()).Find(ctx)
 	if err != nil {
 		translated := db.Translate(err)
-		s.log().Error("Credential listing fails", "provider_id", providerID, "operation", "list_by_provider", "error", translated)
+		s.log().Debug("Credential listing fails", "provider_id", providerID, "operation", "list_by_provider", "error", translated)
 		return nil, translated
 	}
 	items := make([]*models.Credential, 0, len(rows))
@@ -310,7 +310,7 @@ func (s *GormService) ListAll(ctx context.Context) ([]*models.Credential, error)
 	rows, err := gorm.G[record.Credential](s.database.Handle, orderCredentialsByIdentifier()).Find(ctx)
 	if err != nil {
 		translated := db.Translate(err)
-		s.log().Error("Credential listing fails", "operation", "list_all", "error", translated)
+		s.log().Debug("Credential listing fails", "operation", "list_all", "error", translated)
 		return nil, translated
 	}
 	items := make([]*models.Credential, 0, len(rows))
@@ -346,7 +346,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, data map[st
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Credential update misses", "cred_id", identifier)
 		} else {
-			s.log().Error("Credential update fails", "cred_id", identifier, "operation", "update", "error", err)
+			s.log().Debug("Credential update fails", "cred_id", identifier, "operation", "update", "error", err)
 		}
 		return err
 	}
@@ -372,7 +372,7 @@ func (s *GormService) UpdateDetails(ctx context.Context, identifier string, labe
 			return err
 		}
 		if err := s.validateCredentialData(ctx, providerService, current.ProviderID, data); err != nil {
-			s.log().Warn("Credential validation rejects input", "cred_id", identifier, "provider_id", current.ProviderID, "error", err)
+			s.log().Debug("Credential validation rejects input", "cred_id", identifier, "provider_id", current.ProviderID, "error", err)
 			return err
 		}
 	}
@@ -412,7 +412,7 @@ func (s *GormService) UpdateDetails(ctx context.Context, identifier string, labe
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Credential update misses", "cred_id", identifier)
 		} else {
-			s.log().Error("Credential update fails", "cred_id", identifier, "operation", "update_details", "error", err)
+			s.log().Debug("Credential update fails", "cred_id", identifier, "operation", "update_details", "error", err)
 		}
 		return err
 	}
@@ -469,7 +469,7 @@ func (s *GormService) DisableUnhealthy(ctx context.Context, identifier, reason s
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Credential disable misses", "cred_id", identifier, "operation", "disable_unhealthy")
 		} else {
-			s.log().Error("Credential disable fails", "cred_id", identifier, "operation", "disable_unhealthy", "error", err)
+			s.log().Debug("Credential disable fails", "cred_id", identifier, "operation", "disable_unhealthy", "error", err)
 		}
 		return err
 	}
@@ -522,7 +522,7 @@ func (s *GormService) DisableByPlugin(ctx context.Context, identifier, reason st
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Credential disable misses", "cred_id", identifier, "operation", "disable_by_plugin")
 		} else {
-			s.log().Error("Credential disable fails", "cred_id", identifier, "operation", "disable_by_plugin", "error", err)
+			s.log().Debug("Credential disable fails", "cred_id", identifier, "operation", "disable_by_plugin", "error", err)
 		}
 		return err
 	}
@@ -572,7 +572,7 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Credential enable misses", "cred_id", identifier, "operation", "enable_by_plugin")
 		} else {
-			s.log().Error("Credential enable fails", "cred_id", identifier, "operation", "enable_by_plugin", "error", err)
+			s.log().Debug("Credential enable fails", "cred_id", identifier, "operation", "enable_by_plugin", "error", err)
 		}
 		return err
 	}
@@ -618,7 +618,7 @@ func (s *GormService) Park(ctx context.Context, identifier string, ttl time.Dura
 		}
 		return nil
 	}); err != nil {
-		s.log().Error("Credential park fails", "cred_id", identifier, "operation", "park", "error", err)
+		s.log().Debug("Credential park fails", "cred_id", identifier, "operation", "park", "error", err)
 		return err
 	}
 	s.log().Info("Credential park succeeds", "cred_id", identifier, "reason", reason, "until", entry.Until.UTC().Format(time.RFC3339))
@@ -645,7 +645,7 @@ func (s *GormService) Unpark(ctx context.Context, identifier string) error {
 		}
 		return nil
 	}); err != nil {
-		s.log().Error("Credential unpark fails", "cred_id", identifier, "operation", "unpark", "error", err)
+		s.log().Debug("Credential unpark fails", "cred_id", identifier, "operation", "unpark", "error", err)
 		return err
 	}
 	if removed == 0 {
@@ -684,7 +684,7 @@ func (s *GormService) Parked(ctx context.Context, identifier string) (*models.Pa
 		result = entry
 		return nil
 	}); err != nil {
-		s.log().Error("Credential park lookup fails", "cred_id", identifier, "operation", "parked", "error", err)
+		s.log().Debug("Credential park lookup fails", "cred_id", identifier, "operation", "parked", "error", err)
 		return nil, err
 	}
 	if expired {
@@ -715,7 +715,7 @@ func (s *GormService) PurgeExpiredParks(ctx context.Context) (int64, error) {
 		removed = int64(affected)
 		return nil
 	}); err != nil {
-		s.log().Error("Credential park purge fails", "operation", "purge_expired_parks", "error", err)
+		s.log().Debug("Credential park purge fails", "operation", "purge_expired_parks", "error", err)
 		return 0, err
 	}
 	s.log().Debug("Credential park purge succeeds", "count", removed)
@@ -745,7 +745,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Credential deletion misses", "cred_id", identifier)
 		} else {
-			s.log().Error("Credential deletion fails", "cred_id", identifier, "operation", "delete", "error", err)
+			s.log().Debug("Credential deletion fails", "cred_id", identifier, "operation", "delete", "error", err)
 		}
 		return err
 	}
@@ -780,7 +780,7 @@ func (s *GormService) DeleteByProvider(ctx context.Context, providerID string) (
 		removed = tracker.RowsAffected
 		return nil
 	}); err != nil {
-		s.log().Error("Credential provider deletion fails", "provider_id", providerID, "operation", "delete_by_provider", "error", err)
+		s.log().Debug("Credential provider deletion fails", "provider_id", providerID, "operation", "delete_by_provider", "error", err)
 		return 0, err
 	}
 	s.clearCachedCredentialRows(ctx, credentialIDs)

@@ -194,12 +194,12 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 		return nil
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider create failed", "type", typeKey, "error", err)
+			s.logger.Debug("Provider create fails", "type", typeKey, "error", err)
 		}
 		return nil, err
 	}
 	if s.logger != nil {
-		s.logger.Info("provider created", "provider_id", result.ID, "type", typeKey)
+		s.logger.Info("Provider created", "provider_id", result.ID, "type", typeKey)
 	}
 	s.notifyChanged(result.ID)
 	return result, nil
@@ -257,7 +257,7 @@ func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInst
 		return nil
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider restore failed", "provider_id", identifier, "error", err)
+			s.logger.Debug("Provider restore fails", "provider_id", identifier, "error", err)
 		}
 		return err
 	}
@@ -285,7 +285,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Provi
 			return nil, apierrors.NewNotFoundError("provider", identifier)
 		}
 		if s.logger != nil {
-			s.logger.Error("Provider lookup failed", "provider_id", trimmed, "error", err)
+			s.logger.Debug("Provider lookup fails", "provider_id", trimmed, "error", err)
 		}
 		return nil, translated
 	}
@@ -303,7 +303,7 @@ func (s *GormService) List(ctx context.Context) ([]*models.ProviderInstance, err
 	rows, err := gorm.G[record.ProviderInstance](s.database.Handle, orderProvidersByIdentifier()).Find(ctx)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider list failed", "error", err)
+			s.logger.Debug("Provider list fails", "error", err)
 		}
 		return nil, db.Translate(err)
 	}
@@ -342,7 +342,7 @@ func (s *GormService) GetByType(ctx context.Context, typeKey string) ([]*models.
 	rows, err := gorm.G[record.ProviderInstance](s.database.Handle, clause.Eq{Column: "type_key", Value: typeKey}, orderProvidersByIdentifier()).Find(ctx)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider list by type failed", "type", typeKey, "error", err)
+			s.logger.Debug("Provider list by type fails", "type", typeKey, "error", err)
 		}
 		return nil, db.Translate(err)
 	}
@@ -433,12 +433,12 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 		return nil
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider update failed", "provider_id", trimmed, "error", err)
+			s.logger.Debug("Provider update fails", "provider_id", trimmed, "error", err)
 		}
 		return nil, err
 	}
 	if s.logger != nil {
-		s.logger.Info("provider updated", "provider_id", trimmed, "type", result.TypeKey, "disabled", result.Disabled, "disabled_by", result.DisabledBy)
+		s.logger.Info("Provider updated", "provider_id", trimmed, "type", result.TypeKey, "disabled", result.Disabled, "disabled_by", result.DisabledBy)
 	}
 	s.notifyChanged(trimmed)
 	if options.Disabled != nil && *options.Disabled && wasEnabled {
@@ -542,7 +542,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		return nil
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Provider delete failed", "provider_id", trimmed, "error", err)
+			s.logger.Debug("Provider delete fails", "provider_id", trimmed, "error", err)
 		}
 		return err
 	}
@@ -551,7 +551,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		s.logger.Info("Provider cache cleanup succeeded", "provider_id", trimmed, "count", len(credentialIDs))
 	}
 	if s.logger != nil {
-		s.logger.Info("provider deleted", "provider_id", trimmed)
+		s.logger.Info("Provider deleted", "provider_id", trimmed)
 	}
 	s.notifyChanged(trimmed)
 	if deletedSnapshot != nil {
@@ -572,30 +572,30 @@ func (s *GormService) clearProviderCache(ctx context.Context, providerID string,
 		}
 		condition := clause.IN{Column: "credential_id", Values: values}
 		if _, err := gorm.G[record.CredentialPark](s.database.Cache, condition).Delete(ctx); err != nil && s.logger != nil {
-			s.logger.Warn("provider cache park cleanup failed", "provider_id", providerID, "err", err)
+			s.logger.Warn("Provider cache park cleanup fails", "provider_id", providerID, "err", err)
 		}
 		if _, err := gorm.G[record.CredentialHealth](s.database.Cache, condition).Delete(ctx); err != nil && s.logger != nil {
-			s.logger.Warn("provider cache health cleanup failed", "provider_id", providerID, "err", err)
+			s.logger.Warn("Provider cache health cleanup fails", "provider_id", providerID, "err", err)
 		}
 	}
 	provider := clause.Eq{Column: "provider_id", Value: providerID}
 	if _, err := gorm.G[record.ModelInfoCapability](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
-		s.logger.Warn("provider cache model capability cleanup failed", "provider_id", providerID, "err", err)
+		s.logger.Warn("Provider cache model capability cleanup fails", "provider_id", providerID, "err", err)
 	}
 	if _, err := gorm.G[record.ModelInfoModality](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
-		s.logger.Warn("provider cache model modality cleanup failed", "provider_id", providerID, "err", err)
+		s.logger.Warn("Provider cache model modality cleanup fails", "provider_id", providerID, "err", err)
 	}
 	if _, err := gorm.G[record.ModelInfoEndpoint](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
-		s.logger.Warn("provider cache model endpoint cleanup failed", "provider_id", providerID, "err", err)
+		s.logger.Warn("Provider cache model endpoint cleanup fails", "provider_id", providerID, "err", err)
 	}
 	if _, err := gorm.G[record.ModelInfo](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
-		s.logger.Warn("provider cache model cleanup failed", "provider_id", providerID, "err", err)
+		s.logger.Warn("Provider cache model cleanup fails", "provider_id", providerID, "err", err)
 	}
 	if _, err := gorm.G[record.ModelInfoSnapshot](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
-		s.logger.Warn("provider cache model snapshot cleanup failed", "provider_id", providerID, "err", err)
+		s.logger.Warn("Provider cache model snapshot cleanup fails", "provider_id", providerID, "err", err)
 	}
 	if _, err := gorm.G[record.ModelImport](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
-		s.logger.Warn("provider cache model import cleanup failed", "provider_id", providerID, "err", err)
+		s.logger.Warn("Provider cache model import cleanup fails", "provider_id", providerID, "err", err)
 	}
 	if s.logger != nil {
 		s.logger.Debug("Provider cache cleared", "provider_id", providerID, "count", len(credentialIDs))

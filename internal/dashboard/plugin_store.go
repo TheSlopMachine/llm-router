@@ -34,7 +34,7 @@ func toRepositoryView(record *pluginrepo.RepoRecord) repositoryView {
 func (h *Handler) apiReposList(w http.ResponseWriter, r *http.Request) {
 	records, err := h.repositoryService.List()
 	if err != nil {
-		h.logError("Failed to list repositories", "error", err)
+		h.logError("Repository listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -134,7 +134,7 @@ func (h *Handler) apiReposFiles(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) apiStoreSearch(w http.ResponseWriter, r *http.Request) {
 	repositories, err := h.repositoryService.List()
 	if err != nil {
-		h.logError("Failed to search plugin store", "error", err)
+		h.logError("Plugin store search fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -229,7 +229,7 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 				view.Subsystems = description.Subsystems
 				view.IconURL = description.Icon
 			} else {
-				h.logDebug("Plugin description failed", "repository_id", repoID, "path", file.Path, "error", err)
+				h.logDebug("Plugin description fails", "repository_id", repoID, "path", file.Path, "error", err)
 			}
 			if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, manifest); err == nil {
 				if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
@@ -303,7 +303,7 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 	installed, err := h.luaService.ListSQLite(r.Context())
 	if err != nil {
-		h.logError("Failed to check plugin updates", "error", err)
+		h.logError("Plugin update check fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

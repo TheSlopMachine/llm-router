@@ -53,7 +53,7 @@ func EnsureBuiltinFreePool(ctx context.Context, database *db.Database) error {
 func (s *Service) ListCustomPools(ctx context.Context) ([]*models.CustomProxyPool, error) {
 	database, err := s.requireHandle()
 	if err != nil {
-		s.currentLogger().Error("Listing custom proxy pools failed", "error", err)
+		s.currentLogger().Debug("Custom proxy pool listing fails", "error", err)
 		return nil, err
 	}
 	rows, err := gorm.G[record.ProxyPool](database.Handle,
@@ -61,7 +61,7 @@ func (s *Service) ListCustomPools(ctx context.Context) ([]*models.CustomProxyPoo
 		orderProxyPoolsByName()).Find(ctx)
 	if err != nil {
 		translated := db.Translate(err)
-		s.currentLogger().Error("Listing custom proxy pools failed", "error", translated)
+		s.currentLogger().Debug("Custom proxy pool listing fails", "error", translated)
 		return nil, translated
 	}
 	result := make([]*models.CustomProxyPool, 0, len(rows))
@@ -71,7 +71,7 @@ func (s *Service) ListCustomPools(ctx context.Context) ([]*models.CustomProxyPoo
 			clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "position"}}}}).Find(ctx)
 		if err != nil {
 			translated := db.Translate(err)
-			s.currentLogger().Error("Listing custom proxy pools failed", "error", translated)
+			s.currentLogger().Debug("Custom proxy pool listing fails", "error", translated)
 			return nil, translated
 		}
 		restored := recordsToCustomPool(row, entries)
@@ -88,13 +88,13 @@ func (s *Service) ListCustomPools(ctx context.Context) ([]*models.CustomProxyPoo
 func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPool) (*models.CustomProxyPool, error) {
 	if pool == nil {
 		err := fmt.Errorf("custom proxy pool is required")
-		s.currentLogger().Error("Saving custom proxy pool failed", "error", err)
+		s.currentLogger().Debug("Custom proxy pool save fails", "error", err)
 		return nil, err
 	}
 	name := strings.TrimSpace(pool.Name)
 	if name == "" {
 		err := fmt.Errorf("custom proxy pool name is required")
-		s.currentLogger().Error("Saving custom proxy pool failed", "error", err)
+		s.currentLogger().Debug("Custom proxy pool save fails", "error", err)
 		return nil, err
 	}
 	identifier := strings.TrimSpace(pool.ID)
@@ -111,7 +111,7 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 	}
 	database, err := s.requireHandle()
 	if err != nil {
-		s.currentLogger().Error("Saving custom proxy pool failed", "pool", identifier, "error", err)
+		s.currentLogger().Debug("Custom proxy pool save fails", "pool", identifier, "error", err)
 		return nil, err
 	}
 	now := util.Now().UTC()
@@ -121,7 +121,7 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 			saved.CreatedAt = previous.CreatedAt
 		} else if !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 			translated := db.Translate(err)
-			s.currentLogger().Error("Saving custom proxy pool failed", "pool", identifier, "error", translated)
+			s.currentLogger().Debug("Custom proxy pool save fails", "pool", identifier, "error", translated)
 			return nil, translated
 		} else {
 			saved.CreatedAt = now
@@ -135,7 +135,7 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 		stored.CreatedAt = previous.CreatedAt
 	} else if !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		translated := db.Translate(err)
-		s.currentLogger().Error("Saving custom proxy pool failed", "pool", identifier, "error", translated)
+		s.currentLogger().Debug("Custom proxy pool save fails", "pool", identifier, "error", translated)
 		return nil, translated
 	}
 	if err := database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
@@ -154,7 +154,7 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 		}
 		return nil
 	}); err != nil {
-		s.currentLogger().Error("Saving custom proxy pool failed", "pool", identifier, "error", err)
+		s.currentLogger().Debug("Custom proxy pool save fails", "pool", identifier, "error", err)
 		return nil, err
 	}
 	s.currentLogger().Info("Saving custom proxy pool", "pool", identifier, "count", len(entries))
@@ -167,12 +167,12 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error {
 	if strings.TrimSpace(identifier) == "" {
 		err := fmt.Errorf("custom proxy pool id is required")
-		s.currentLogger().Error("Deleting custom proxy pool failed", "error", err)
+		s.currentLogger().Debug("Custom proxy pool deletion fails", "error", err)
 		return err
 	}
 	database, err := s.requireHandle()
 	if err != nil {
-		s.currentLogger().Error("Deleting custom proxy pool failed", "pool", strings.TrimSpace(identifier), "error", err)
+		s.currentLogger().Debug("Custom proxy pool deletion fails", "pool", strings.TrimSpace(identifier), "error", err)
 		return err
 	}
 	trimmed := strings.TrimSpace(identifier)
@@ -199,7 +199,7 @@ func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error
 		return nil
 	})
 	if err != nil {
-		s.currentLogger().Error("Deleting custom proxy pool failed", "pool", trimmed, "error", err)
+		s.currentLogger().Debug("Custom proxy pool deletion fails", "pool", trimmed, "error", err)
 		return err
 	}
 	s.currentLogger().Info("Deleting custom proxy pool", "pool", trimmed)

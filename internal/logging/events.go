@@ -187,7 +187,7 @@ func (h *EventsHandler) run() {
 }
 
 func (h *EventsHandler) render(record slog.Record, timestamp time.Time) error {
-	level := strings.ToUpper(record.Level.String())
+	level := levelName(record.Level)
 	var builder strings.Builder
 	builder.WriteString("[")
 	builder.WriteString(level)
@@ -211,6 +211,17 @@ func (h *EventsHandler) render(record slog.Record, timestamp time.Time) error {
 	return err
 }
 
+// LevelFatal marks a failure the component cannot recover from. Unlike
+// EventsHandler.Fatal it does not exit the process.
+const LevelFatal = slog.LevelError + 4
+
+func levelName(level slog.Level) string {
+	if level >= LevelFatal {
+		return "FATAL"
+	}
+	return strings.ToUpper(level.String())
+}
+
 func severityForLevel(level slog.Level) int {
 	switch {
 	case level < slog.LevelInfo:
@@ -219,7 +230,9 @@ func severityForLevel(level slog.Level) int {
 		return events.SeverityInfo
 	case level < slog.LevelError:
 		return events.SeverityWarn
-	default:
+	case level < LevelFatal:
 		return events.SeverityError
+	default:
+		return events.SeverityFatal
 	}
 }

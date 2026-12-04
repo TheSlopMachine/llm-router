@@ -82,7 +82,7 @@ func (h *Handler) loadVisibleProvider(ctx context.Context, id string) (*models.P
 func (h *Handler) apiProvidersList(w http.ResponseWriter, r *http.Request) {
 	providers, err := h.gormProviderService.List(r.Context())
 	if err != nil {
-		h.logError("Failed to list providers", "error", err)
+		h.logError("Provider listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -107,7 +107,7 @@ func (h *Handler) apiProvidersList(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) apiProvidersStats(w http.ResponseWriter, r *http.Request) {
 	providers, err := h.gormProviderService.List(r.Context())
 	if err != nil {
-		h.logError("Failed to read provider statistics", "error", err)
+		h.logError("Provider statistics read fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -121,7 +121,7 @@ func (h *Handler) apiProvidersStats(w http.ResponseWriter, r *http.Request) {
 		// Cache peek only: a stats read must never fetch from the upstream.
 		views, err := h.gormModelInfoService.PeekMergedView(r.Context(), provider.ID)
 		if err != nil {
-			h.logError("Failed to read provider statistics", "provider_id", provider.ID, "operation", "models", "error", err)
+			h.logError("Provider statistics read fails", "provider_id", provider.ID, "operation", "models", "error", err)
 			h.jsonErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -133,7 +133,7 @@ func (h *Handler) apiProvidersStats(w http.ResponseWriter, r *http.Request) {
 
 		credentials, err := h.gormCredentialService.ListByProvider(r.Context(), provider.ID)
 		if err != nil {
-			h.logError("Failed to read provider statistics", "provider_id", provider.ID, "operation", "credentials", "error", err)
+			h.logError("Provider statistics read fails", "provider_id", provider.ID, "operation", "credentials", "error", err)
 			h.jsonErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -260,7 +260,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 			// Disables drop the provider's managed virtual models; enables
 			// rebuild them from the cache.
 			if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), id); err != nil {
-				h.logWarn("Managed virtual models sync failed", "provider_id", id, "error", err)
+				h.logWarn("Managed virtual model sync fails", "provider_id", id, "error", err)
 			}
 		} else {
 			h.logInfo("Provider updated", "provider_id", id)
@@ -281,7 +281,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 		// Disables drop the provider's managed virtual models; enables
 		// rebuild them from the cache.
 		if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), id); err != nil {
-			h.logWarn("Managed virtual models sync failed", "provider_id", id, "error", err)
+			h.logWarn("Managed virtual model sync fails", "provider_id", id, "error", err)
 		}
 	} else {
 		h.logInfo("Provider updated", "provider_id", id)
@@ -354,7 +354,7 @@ func (h *Handler) apiProviderConfigSchema(w http.ResponseWriter, r *http.Request
 	}
 	nodes, err := h.gormProviderService.ConfigSchema(provider.TypeKey, requestLocale(r))
 	if err != nil {
-		h.logError("Failed to read provider configuration schema", "provider_id", provider.ID, "error", err)
+		h.logError("Provider configuration schema read fails", "provider_id", provider.ID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -384,7 +384,7 @@ func (h *Handler) apiProviderCredentialSchema(w http.ResponseWriter, r *http.Req
 	}
 	nodes, err := h.gormProviderService.CredentialSchema(provider.TypeKey, requestLocale(r))
 	if err != nil {
-		h.logError("Failed to read provider credential schema", "provider_id", provider.ID, "error", err)
+		h.logError("Provider credential schema read fails", "provider_id", provider.ID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -407,7 +407,7 @@ func (h *Handler) apiProviderSettingsSchema(w http.ResponseWriter, r *http.Reque
 	}
 	nodes, err := h.gormProviderService.SettingsSchema(provider.TypeKey, requestLocale(r))
 	if err != nil {
-		h.logError("Failed to read provider settings schema", "provider_id", provider.ID, "error", err)
+		h.logError("Provider settings schema read fails", "provider_id", provider.ID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -428,7 +428,7 @@ func (h *Handler) apiProviderProxySchema(w http.ResponseWriter, r *http.Request)
 	}
 	nodes, err := h.gormProviderService.ProxySchema(provider.TypeKey, requestLocale(r))
 	if err != nil {
-		h.logError("Failed to read provider proxy schema", "provider_id", provider.ID, "error", err)
+		h.logError("Provider proxy schema read fails", "provider_id", provider.ID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

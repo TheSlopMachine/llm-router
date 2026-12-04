@@ -277,7 +277,7 @@ func (service *Service) runImageTask(current *session, request imageRequest, tas
 	close(task.done)
 	service.imagesMu.Unlock()
 	if err != nil {
-		service.logWarn("Docker image preparation failed", "plugin_id", request.pluginID, "image", request.reference, "error", err)
+		service.logWarn("Docker image preparation fails", "plugin_id", request.pluginID, "image", request.reference, "error", err)
 		return
 	}
 	service.logInfo("Docker image ready", "plugin_id", request.pluginID, "image", request.reference, "latency_ms", time.Since(started).Milliseconds())
@@ -313,7 +313,7 @@ func (service *Service) Refresh(policy Policy, pullTags bool) {
 			}
 			_, task, err := service.ensureImage(probe, current, request)
 			if err != nil {
-				service.logWarn("Docker image preparation failed", "plugin_id", policy.PluginID, "image", request.reference, "error", err)
+				service.logWarn("Docker image preparation fails", "plugin_id", policy.PluginID, "image", request.reference, "error", err)
 				return
 			}
 			if task != nil {
@@ -328,7 +328,7 @@ func (service *Service) Refresh(policy Policy, pullTags bool) {
 					return
 				}
 			case <-ctx.Done():
-				service.logWarn("Docker image preparation failed", "plugin_id", policy.PluginID, "error", ctx.Err())
+				service.logWarn("Docker image preparation fails", "plugin_id", policy.PluginID, "error", ctx.Err())
 				return
 			}
 		}

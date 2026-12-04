@@ -31,7 +31,7 @@ func (h *Handler) apiProviderModels(w http.ResponseWriter, r *http.Request) {
 	}
 	views, err := h.gormModelInfoService.MergedView(r.Context(), providerID)
 	if err != nil {
-		h.logError("Failed to read provider models", "provider_id", providerID, "error", err)
+		h.logWarn("Provider model listing fails", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusBadGateway, discoveryErrorMessage(err))
 		return
 	}
@@ -41,7 +41,7 @@ func (h *Handler) apiProviderModels(w http.ResponseWriter, r *http.Request) {
 	// Viewing warms the cache on a miss; rebuild managed virtual models
 	// from the warmed list so they never linger missing until a toggle.
 	if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), providerID); err != nil {
-		h.logWarn("Managed virtual models sync failed", "provider_id", providerID, "error", err)
+		h.logWarn("Managed virtual model sync fails", "provider_id", providerID, "error", err)
 	}
 	h.json(w, http.StatusOK, views)
 }
@@ -117,7 +117,7 @@ func (h *Handler) apiProviderModelSetOverride(w http.ResponseWriter, r *http.Req
 	}
 	// Enable/disable flips reshape managed virtual models.
 	if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), providerID); err != nil {
-		h.logWarn("Managed virtual models sync failed", "provider_id", providerID, "error", err)
+		h.logWarn("Managed virtual model sync fails", "provider_id", providerID, "error", err)
 	}
 	h.logInfo("Model override saved", "provider_id", providerID, "model", modelName)
 	h.json(w, http.StatusOK, override)
@@ -142,12 +142,12 @@ func (h *Handler) apiProviderModelDeleteOverride(w http.ResponseWriter, r *http.
 	}
 	modelName := r.PathValue("model")
 	if err := h.gormModelInfoService.DeleteOverride(r.Context(), providerID, modelName); err != nil {
-		h.logError("Failed to remove model override", "provider_id", providerID, "model", modelName, "error", err)
+		h.logError("Model override removal fails", "provider_id", providerID, "model", modelName, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), providerID); err != nil {
-		h.logWarn("Managed virtual models sync failed", "provider_id", providerID, "error", err)
+		h.logWarn("Managed virtual model sync fails", "provider_id", providerID, "error", err)
 	}
 	h.logInfo("Model override removed", "provider_id", providerID, "model", modelName)
 	w.WriteHeader(http.StatusNoContent)
@@ -191,7 +191,7 @@ func (h *Handler) apiProviderModelsRefresh(w http.ResponseWriter, r *http.Reques
 	result, err := h.maintenanceService.ImportModels(r.Context(), providerID)
 	if err != nil {
 		// The stale list stays in the cache; the caller still learns why the import failed.
-		h.logWarn("Model import failed, keeping stale list", "provider_id", providerID, "error", err)
+		h.logWarn("Model import fails, keeping stale list", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusBadGateway, discoveryErrorMessage(err))
 		return
 	}
@@ -221,7 +221,7 @@ func (h *Handler) apiProviderVirtualModelsSync(w http.ResponseWriter, r *http.Re
 	}
 	groups, err := h.gormVirtualService.SyncProviderModels(r.Context(), providerID)
 	if err != nil {
-		h.logError("Managed virtual models sync failed", "provider_id", providerID, "error", err)
+		h.logError("Managed virtual model sync fails", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -251,7 +251,7 @@ func (h *Handler) apiProviderVirtualModels(w http.ResponseWriter, r *http.Reques
 	}
 	groups, err := h.gormVirtualService.GroupsForProvider(r.Context(), providerID)
 	if err != nil {
-		h.logError("Failed to list provider virtual models", "provider_id", providerID, "error", err)
+		h.logError("Provider virtual model listing fails", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -281,7 +281,7 @@ func (h *Handler) apiProviderVirtualSettings(w http.ResponseWriter, r *http.Requ
 	}
 	settings, err := h.gormVirtualService.ProviderSettings(r.Context(), providerID)
 	if err != nil {
-		h.logError("Failed to read provider virtual settings", "provider_id", providerID, "error", err)
+		h.logError("Provider virtual setting read fails", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -318,7 +318,7 @@ func (h *Handler) apiProviderVirtualSettingsUpdate(w http.ResponseWriter, r *htt
 	}
 	groups, err := h.gormVirtualService.SetProviderVirtualModelsEnabled(r.Context(), providerID, *body.Enabled)
 	if err != nil {
-		h.logError("Failed to switch provider virtual models", "provider_id", providerID, "error", err)
+		h.logError("Provider virtual model switch fails", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -360,7 +360,7 @@ func (h *Handler) apiModelTest(w http.ResponseWriter, r *http.Request) {
 		if result.Proxy != "" {
 			arguments = append(arguments, "proxy_url", result.Proxy)
 		}
-		h.logWarn("Model probe failed", arguments...)
+		h.logWarn("Model probe fails", arguments...)
 	}
 	h.json(w, http.StatusOK, result)
 }

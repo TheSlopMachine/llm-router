@@ -73,7 +73,7 @@ func (h *Handler) apiCredentialsList(w http.ResponseWriter, r *http.Request) {
 	}
 	credentials, err := h.gormCredentialService.ListAll(r.Context())
 	if err != nil {
-		h.logError("Failed to list credentials", "error", err)
+		h.logError("Credential listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -216,7 +216,7 @@ func (h *Handler) apiCredentialsTest(w http.ResponseWriter, r *http.Request) {
 		if result.Proxy != "" {
 			arguments = append(arguments, "proxy_url", result.Proxy)
 		}
-		h.logWarn("Credential probe failed", arguments...)
+		h.logWarn("Credential probe fails", arguments...)
 	}
 	h.json(w, http.StatusOK, result)
 }
@@ -235,7 +235,7 @@ func (h *Handler) apiCredentialsTest(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) apiCredentialsDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.gormCredentialService.Delete(r.Context(), id); err != nil {
-		h.logError("Failed to delete credential", "cred_id", id, "error", err)
+		h.logError("Credential deletion fails", "cred_id", id, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -320,7 +320,7 @@ func (h *Handler) apiModels(w http.ResponseWriter, r *http.Request) {
 
 			modelInfos, err := h.gormModelInfoService.GetModelInfos(ctx, currentProviderID)
 			if err != nil {
-				h.logWarn("Model discovery failed", "provider_id", currentProviderID, "error", err)
+				h.logWarn("Model discovery fails", "provider_id", currentProviderID, "error", err)
 				providerModels.Error = err.Error()
 			} else {
 				providerModels.ModelInfo = modelInfos

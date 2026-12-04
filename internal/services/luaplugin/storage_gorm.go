@@ -369,7 +369,7 @@ func (service *Service) logStorageStoreFailed(pluginID, scope, key string, store
 		return
 	}
 	arguments := append(storageLogKeys(pluginID, scope, key, "set"), "error", storeError.Error())
-	logger.Error("Plugin storage entry store failed", arguments...)
+	logger.Error("Plugin storage entry store fails", arguments...)
 }
 
 func (service *Service) logStorageLoaded(pluginID, scope, key string) {
@@ -397,7 +397,7 @@ func (service *Service) logStorageLoadFailed(pluginID, scope, key string, loadEr
 		return
 	}
 	arguments := append(storageLogKeys(pluginID, scope, key, "get"), "error", loadError.Error())
-	logger.Error("Plugin storage entry load failed", arguments...)
+	logger.Error("Plugin storage entry load fails", arguments...)
 }
 
 func (service *Service) logStorageRemoved(pluginID, scope, key string) {
@@ -417,5 +417,5 @@ func (service *Service) logStorageRemoveFailed(pluginID, scope, key string, remo
 		return
 	}
 	arguments := append(storageLogKeys(pluginID, scope, key, "delete"), "error", removeError.Error())
-	logger.Error("Plugin storage entry remove failed", arguments...)
+	logger.Error("Plugin storage entry remove fails", arguments...)
 }

@@ -48,7 +48,7 @@ func (s *Service) GetSettings(ctx context.Context) (models.RouterConfiguration, 
 	settings, err := s.requireSettings()
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Get settings failed", "error", err)
+			s.logger.Debug("Get settings fails", "error", err)
 		}
 		return models.RouterConfiguration{}, err
 	}
@@ -61,7 +61,7 @@ func (s *Service) GetSettings(ctx context.Context) (models.RouterConfiguration, 
 			return models.RouterConfiguration{}, nil
 		}
 		if s.logger != nil {
-			s.logger.Error("Get settings failed", "error", err)
+			s.logger.Debug("Get settings fails", "error", err)
 		}
 		return models.RouterConfiguration{}, fmt.Errorf("get instance settings: %w", err)
 	}
@@ -78,14 +78,14 @@ func (s *Service) GetSettings(ctx context.Context) (models.RouterConfiguration, 
 func (s *Service) PutSettings(ctx context.Context, configuration models.RouterConfiguration) error {
 	if err := configuration.Validate(); err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Validate router configuration failed", "error", err)
+			s.logger.Debug("Validate router configuration fails", "error", err)
 		}
 		return fmt.Errorf("validate router configuration: %w", err)
 	}
 	sqlite, err := s.requireDatabase()
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Put settings failed", "error", err)
+			s.logger.Debug("Put settings fails", "error", err)
 		}
 		return err
 	}
@@ -109,7 +109,7 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 	}); err != nil {
 		translated := db.Translate(err)
 		if s.logger != nil {
-			s.logger.Error("Put settings failed", "models_filter", configuration.ModelsFilter, "error", translated)
+			s.logger.Debug("Put settings fails", "models_filter", configuration.ModelsFilter, "error", translated)
 		}
 		return translated
 	}

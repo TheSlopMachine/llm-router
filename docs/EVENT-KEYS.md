@@ -25,16 +25,15 @@ so filtering always targets keys, never substrings.
   (`internal/services/events/service.go:38-43`,
   `internal/dashboard/events.go:97-130`). There is no substring or pattern
   match: `filter.code=rate_limit` works, `filter.reason=quota` never matches
-  `quota_exhausted`, and `filter.msg=` needs the full exact message.
+  `quota_exhausted`. Message text is not filterable.
 - `exclude.<key>[=<value>]` predicates drop matching rows; a bare
   `exclude.<key>` drops presence only. Multiple exclusions unite: one match
   drops the row. Exclusions apply after inclusions.
 - `EVENT_FILTERS` splits on whitespace, so values with spaces cannot pass
   through `make log`: query `/api/events` directly with URL-encoded values
-  instead (`/api/events?filter.msg=rate%20limited&limit=50`). A leading `!`
-  marks exclusion (`!event`, `!event=stream`).
-- Entries below the configured `LOG_LEVEL` never persist
-  (`internal/services/luaplugin/service.go:667-669`). Missing `debug` lines
+  instead. A leading `!` marks exclusion (`!event`, `!event=stream`).
+- Entries below the configured `LOG_LEVEL` never persist, plugin lines
+  included. Missing `debug` lines
   on an `info` stack are not evidence the path never ran.
 - Retention is `EVENTS_RETENTION_DAYS` (default 3); older rows are pruned and
   cannot be queried back.
@@ -55,8 +54,10 @@ plugin messages.
 
 Emitted by `internal/services/router/service.go` (`Routing request to ...`,
 `... request fails`) and `internal/api/v1/compat_errors.go`
-(`Request failed`, `Request validation failed`, `Request denied by token
-rules`, `Request decode failed`, `Authentication failed`).
+(`Request fails`, `Request validation fails`, `Request denied by token
+rules`, `Request decode fails`, `Authentication fails`). `Request fails` logs
+at error for server-side faults and at warn for limits and client-side
+failures (`APIError.LogLevel`).
 
 | Key | Meaning | Example filter |
 |---|---|---|
@@ -114,8 +115,8 @@ park succeeds`, `Credential creation succeeds`, `Credential disables by
 
 Emitted by `internal/services/dockerhost` (`Docker daemon connected`,
 `Docker container created`, `Docker image ready`, `Docker egress blocked`,
-`Docker sweep failed`, ...) and the plugin lifecycle (`Plugin Docker cleanup
-failed`). Every line carries `subsystem=docker` except the lifecycle line.
+`Docker sweep fails`, ...) and the plugin lifecycle (`Plugin Docker cleanup
+fails`). Every line carries `subsystem=docker` except the lifecycle line.
 
 | Key | Meaning | Example filter |
 |---|---|---|
@@ -143,7 +144,7 @@ failed`). Every line carries `subsystem=docker` except the lifecycle line.
 Emitted by `internal/services/proxypool/reporter.go` (`Proxy pool event`,
 `Proxy pool stats`, `Proxy lane stats`, `Proxy source stats`, `Proxy demand
 stats`, `Proxy check`) and `pool.go`/`source.go` (`Querying proxies`,
-`Requiring proxies ...`, `Fetching proxy feed ...`, `Marking proxy`).
+`Requiring proxies ...`, `Proxy feed fetch fails`, `Marking proxy`).
 
 | Key | Meaning | Example filter |
 |---|---|---|
@@ -165,20 +166,16 @@ stats`, `Proxy check`) and `pool.go`/`source.go` (`Querying proxies`,
 
 ## Plugin bridge
 
-Persisted Lua `llm_router.log` lines carry the Lua-supplied keys plus
-sandbox-attached `plugin_id` and `msg`
-(`internal/services/luaplugin/sandbox.go:195`). Router-side plugin-service
-lines (terminal errors, lifecycle) carry `plugin` (record id) and `type`
-instead (`internal/services/luaplugin/service.go:663-683`). `plugin` and
-`plugin_id` hold the same record id; filter whichever the line carries.
-`plugin` and `type` are reserved and rejected in Lua keys.
+Each Lua `llm_router.log` call is one event. It carries the Lua-supplied keys
+plus `plugin` and `type`, added by the router
+(`internal/services/luaplugin/sandbox.go`). Router-side plugin-service lines
+(terminal errors, lifecycle) carry the same two keys. `plugin` and `type`
+are reserved and rejected in Lua keys.
 
 | Key | Meaning | Example filter |
 |---|---|---|
-| `plugin` | Plugin record id on router-side lines | `EVENT_FILTERS="plugin=TheSlopMachine/Google-AI-Studio"` |
-| `plugin_id` | Same record id on Lua bridge lines | `EVENT_FILTERS="plugin_id=TheSlopMachine/Google-AI-Studio"` |
+| `plugin` | Plugin record id | `EVENT_FILTERS="plugin=TheSlopMachine/Google-AI-Studio"` |
 | `type` | Plugin type key | `EVENT_FILTERS="type=google"` |
-| `msg` | Exact Lua log message on bridge lines; exact match only, URL-encoded through `/api/events` | `/api/events?filter.msg=rate%20limited&limit=50` |
 | `event` | High-volume debug category (`exits`, `rate_limit`, `forbidden`, `request_dump`, `response_dump`, `reasoning_replay`, `payload`, `cache`, `request_start`, `http`, `http_error`, `stream`, `stream_response`, `stream_error`, `stream_done`, `sse`) | `EVENT_FILTERS="event=stream_error"` |
 
 Remaining Lua keys follow the `docs/PLUGIN-API.md` vocabulary (`status`,

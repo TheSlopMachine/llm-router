@@ -310,7 +310,7 @@ func (c *pluginHTTPClient) logRequestFailed(request *http.Request, proxyURL stri
 	if proxyURL != "" {
 		arguments = append(arguments, "proxy_url", redactProxyURL(proxyURL))
 	}
-	c.ctx.logger.Debug("Plugin HTTP request failed", arguments...)
+	c.ctx.logger.Debug("Plugin HTTP request fails", arguments...)
 }
 
 func (c *pluginHTTPClient) logRequestCanceled(request *http.Request, proxyURL string, requestError error) {

@@ -15,7 +15,7 @@ import (
 func TransportFor(proxyURL string, timeout time.Duration) (*http.Transport, error) {
 	transport, err := proxypoollib.TransportFor(proxyURL, timeout)
 	if err != nil {
-		slog.Default().Error("Building proxy transport failed", "proxy_url", redactProxyURL(proxyURL), "error", err)
+		slog.Default().Error("Proxy transport build fails", "proxy_url", redactProxyURL(proxyURL), "error", err)
 		return nil, err
 	}
 	return transport, nil

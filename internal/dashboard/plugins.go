@@ -55,7 +55,7 @@ func (h *Handler) pluginView(record *luaplugin.PluginRecord) (pluginView, error)
 func (h *Handler) writePluginView(w http.ResponseWriter, record *luaplugin.PluginRecord) {
 	view, err := h.pluginView(record)
 	if err != nil {
-		h.logError("Failed to read plugin manifest", "plugin_id", record.ID, "error", err)
+		h.logError("Plugin manifest read fails", "plugin_id", record.ID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -74,7 +74,7 @@ func (h *Handler) writePluginView(w http.ResponseWriter, record *luaplugin.Plugi
 func (h *Handler) apiPluginsList(w http.ResponseWriter, r *http.Request) {
 	records, err := h.luaService.ListSQLite(r.Context())
 	if err != nil {
-		h.logError("Failed to list plugins", "error", err)
+		h.logError("Plugin listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -82,7 +82,7 @@ func (h *Handler) apiPluginsList(w http.ResponseWriter, r *http.Request) {
 	for _, record := range records {
 		view, err := h.pluginView(record)
 		if err != nil {
-			h.logError("Failed to read plugin manifest", "plugin_id", record.ID, "error", err)
+			h.logError("Plugin manifest read fails", "plugin_id", record.ID, "error", err)
 			h.jsonErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -134,7 +134,7 @@ func (h *Handler) apiPluginsSource(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(record.Source); err != nil {
-		h.logError("Failed to write plugin source", "plugin_id", record.ID, "error", err)
+		h.logError("Plugin source write fails", "plugin_id", record.ID, "error", err)
 	}
 }
 
@@ -322,7 +322,7 @@ func (h *Handler) apiPluginsLogs(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	entries, err := h.luaService.Logs(r.Context(), id)
 	if err != nil {
-		h.logError("Failed to read plugin logs", "plugin_id", id, "error", err)
+		h.logError("Plugin log read fails", "plugin_id", id, "error", err)
 		h.jsonErr(w, http.StatusServiceUnavailable, "plugin logs unavailable")
 		return
 	}

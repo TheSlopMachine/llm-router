@@ -36,7 +36,7 @@ func (source *pluginSource) FetchTagged() []proxypoollib.TaggedURL {
 	}
 	list, err := keys()
 	if err != nil {
-		service.currentLogger().Error("Fetching proxy source keys failed", "error", err)
+		service.currentLogger().Error("Proxy source key fetch fails", "error", err)
 		return output
 	}
 	active := make(map[string]struct{}, len(list))
@@ -56,7 +56,7 @@ func (source *pluginSource) FetchTagged() []proxypoollib.TaggedURL {
 		if fetchError != nil {
 			sourceInfo.LastError = fetchError.Error()
 			service.recordSource(sourceInfo)
-			service.currentLogger().Warn("Fetching proxy feed failed", "source", sourceInfo.Name, "error", fetchError)
+			service.currentLogger().Warn("Proxy feed fetch fails", "source", sourceInfo.Name, "error", fetchError)
 			continue
 		}
 		for _, candidate := range candidates {

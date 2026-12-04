@@ -56,7 +56,7 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 
 // Handle renders one record in bracket format.
 func (h *Handler) Handle(_ context.Context, record slog.Record) error {
-	level := strings.ToUpper(record.Level.String())
+	level := levelName(record.Level)
 	timestamp := record.Time
 	if timestamp.IsZero() {
 		timestamp = time.Now()

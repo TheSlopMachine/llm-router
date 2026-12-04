@@ -208,7 +208,7 @@ func New(database *db.Database) (*Service, error) {
 	s.pool = pool
 	s.pool.SetLimits(limitsForMaxChecks(0))
 	if stored, err := loadStoredSettings(context.Background(), database); err != nil {
-		s.logger.Warn("Reading proxy settings failed, using defaults", "error", err)
+		s.logger.Warn("Proxy settings read fails, using defaults", "error", err)
 	} else {
 		s.disabled = stored.disabled
 		s.poolDisabled = stored.poolDisabled
@@ -451,7 +451,7 @@ func (s *Service) flushCache() {
 	}
 	logger := s.currentLogger()
 	if err := s.cache.takeError(); err != nil && logger != nil {
-		logger.Error("Proxy cache persistence failed", "error", err)
+		logger.Error("Proxy cache persistence fails", "error", err)
 	}
 }
 
@@ -465,7 +465,7 @@ func (s *Service) Query(pool, country string, limit int) ([]models.ProxyView, er
 		return []models.ProxyView{}, nil
 	}
 	if err := s.cache.peekError(); err != nil {
-		s.currentLogger().Error("Querying proxies failed", "pool", pool, "country", country, "limit", limit, "error", err)
+		s.currentLogger().Debug("Proxy query fails", "pool", pool, "country", country, "limit", limit, "error", err)
 		return nil, err
 	}
 	if pool == "" {
@@ -499,7 +499,7 @@ func (s *Service) queryAuto(country string, limit int) []models.ProxyView {
 func (s *Service) queryCustom(ctx context.Context, pool, country string, limit int) ([]models.ProxyView, error) {
 	custom, err := s.findCustomPool(ctx, pool)
 	if err != nil {
-		s.currentLogger().Error("Querying proxies failed", "pool", pool, "country", country, "limit", limit, "error", err)
+		s.currentLogger().Debug("Proxy query fails", "pool", pool, "country", country, "limit", limit, "error", err)
 		return nil, err
 	}
 	output := make([]models.ProxyView, 0, len(custom.Entries))
@@ -531,7 +531,7 @@ func (s *Service) Require(ctx context.Context, request models.ProxyRequire) (mod
 		return models.ProxyRequireResult{Disabled: true}, nil
 	}
 	if err := s.cache.peekError(); err != nil {
-		s.currentLogger().Error("Requiring proxies failed", "pool", request.Pool, "limit", request.Limit, "error", err)
+		s.currentLogger().Debug("Proxy require fails", "pool", request.Pool, "limit", request.Limit, "error", err)
 		return models.ProxyRequireResult{}, err
 	}
 	switch request.Pool {
@@ -548,7 +548,7 @@ func (s *Service) Require(ctx context.Context, request models.ProxyRequire) (mod
 			Timeout:   request.Timeout,
 		})
 		if err != nil {
-			s.currentLogger().Error("Requiring proxies failed", "pool", request.Pool, "limit", request.Limit, "error", err)
+			s.currentLogger().Debug("Proxy require fails", "pool", request.Pool, "limit", request.Limit, "error", err)
 			return models.ProxyRequireResult{}, err
 		}
 		views := make([]models.ProxyView, 0, len(result.Proxies))
@@ -574,7 +574,7 @@ func (s *Service) Require(ctx context.Context, request models.ProxyRequire) (mod
 func (s *Service) requireCustom(ctx context.Context, request models.ProxyRequire) ([]models.ProxyView, error) {
 	custom, err := s.findCustomPool(ctx, request.Pool)
 	if err != nil {
-		s.currentLogger().Error("Requiring custom proxies failed", "pool", request.Pool, "limit", request.Limit, "error", err)
+		s.currentLogger().Debug("Custom proxy require fails", "pool", request.Pool, "limit", request.Limit, "error", err)
 		return nil, err
 	}
 	excluded := make(map[string]struct{}, len(request.Exclude))
@@ -614,7 +614,7 @@ func countryInList(list []string, country string) bool {
 // List returns verified live proxies in library rank order.
 func (s *Service) List() ([]*Proxy, error) {
 	if err := s.cache.peekError(); err != nil {
-		s.currentLogger().Error("Listing proxies failed", "error", err)
+		s.currentLogger().Debug("Proxy listing fails", "error", err)
 		return nil, err
 	}
 	infos := s.healthyProxies()
@@ -633,7 +633,7 @@ func (s *Service) healthyProxies() []proxypoollib.ProxyInfo {
 // Get returns a cached proxy by its stable router ID, including dead entries.
 func (s *Service) Get(id string) (*Proxy, error) {
 	if err := s.cache.peekError(); err != nil {
-		s.currentLogger().Error("Reading proxy failed", "error", err)
+		s.currentLogger().Debug("Proxy read fails", "error", err)
 		return nil, err
 	}
 	for _, state := range s.cache.All() {
@@ -642,14 +642,14 @@ func (s *Service) Get(id string) (*Proxy, error) {
 		}
 	}
 	err := fmt.Errorf("proxy %q not found", id)
-	s.currentLogger().Debug("Reading proxy failed", "reason", err.Error())
+	s.currentLogger().Debug("Proxy read fails", "reason", err.Error())
 	return nil, err
 }
 
 // KnownIDs returns IDs for all cached proxies, including dead entries.
 func (s *Service) KnownIDs() ([]string, error) {
 	if err := s.cache.peekError(); err != nil {
-		s.currentLogger().Error("Listing proxy identifiers failed", "error", err)
+		s.currentLogger().Debug("Proxy identifier listing fails", "error", err)
 		return nil, err
 	}
 	states := s.cache.All()
@@ -710,7 +710,7 @@ func (s *Service) RecheckBanned(reason, source string) (int, error) {
 	if reason != "" {
 		failReason := proxypoollib.FailReason(reason)
 		if !failReason.Valid() {
-			s.currentLogger().Error("Rechecking banned proxies failed", "reason", reason, "error", ErrInvalidBanReason)
+			s.currentLogger().Debug("Banned proxy recheck fails", "reason", reason, "error", ErrInvalidBanReason)
 			return 0, ErrInvalidBanReason
 		}
 		checked := s.pool.RecheckBanned(proxypoollib.BanFilter{Reason: failReason, Source: source})
@@ -749,7 +749,7 @@ func (s *Service) Status() (Status, error) {
 	}
 	if err := s.cache.peekError(); err != nil {
 		status.LastError = err.Error()
-		s.currentLogger().Error("Reading proxy status failed", "count", status.Total, "error", err)
+		s.currentLogger().Debug("Proxy status read fails", "count", status.Total, "error", err)
 		return status, err
 	}
 	for _, lane := range snapshot.Lanes {

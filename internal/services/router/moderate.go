@@ -54,7 +54,7 @@ func (s *Service) moderate(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, err := s.moderateOne(ctx, resolved, nil, nil, request)
 		if err != nil {
-			s.logError("Moderation request fails",
+			s.debugFailure("Moderation request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointModerations,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -76,7 +76,7 @@ func (s *Service) moderate(
 	}
 	response, err := s.moderateOne(ctx, resolved, credentials, allowed, request)
 	if err != nil {
-		s.logError("Moderation request fails",
+		s.debugFailure("Moderation request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointModerations,
 			"token_id", tokenIdentifier(token), "error", err)

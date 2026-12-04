@@ -2,10 +2,14 @@ package provider
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/logging"
+	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
@@ -76,6 +80,11 @@ func TestDisableTransitionFiresDeinitializeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new plugin service: %v", err)
 	}
+	eventsService, err := events.New(database, 3)
+	if err != nil {
+		t.Fatalf("new events service: %v", err)
+	}
+	luaService.SetLogger(slog.New(logging.NewEventsHandler(io.Discard, slog.LevelDebug, eventsService)))
 	service := NewGorm(database)
 	service.SetLuaService(luaService)
 	record, err := luaService.InstallSQLite(ctx, []byte(disableHookPluginSource), luaplugin.PluginOrigin{Manual: true})

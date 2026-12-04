@@ -2,6 +2,7 @@ package errors
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -41,6 +42,20 @@ const (
 type APIError struct {
 	Status int
 	Code   string
+}
+
+// LogLevel is the severity of a failed request. A limit or an empty
+// credential pool is an expected state the caller can act on: warn. A
+// server-side status is a fault: error. Every other client-side status warns.
+func (e APIError) LogLevel() slog.Level {
+	switch e.Code {
+	case CodeRateLimit, CodeQuotaExceeded, CodePaymentRequired, CodeOverloaded, CodeNoCredential:
+		return slog.LevelWarn
+	}
+	if e.Status >= http.StatusInternalServerError {
+		return slog.LevelError
+	}
+	return slog.LevelWarn
 }
 
 // wireCodeMetadata consolidates the three code tables below: Anthropic error

@@ -53,7 +53,7 @@ func (h *Handler) dockerError(w http.ResponseWriter, err error) {
 			h.json(w, fault.Status(), dockerErrorBody{Error: fault.Message, Reason: fault.Reason, Stage: fault.Stage})
 			return
 		}
-		h.logError("Docker request failed", "error", err)
+		h.logError("Docker request fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
@@ -56,6 +58,9 @@ func setupService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
+	logger, handler := pluginLogger(service, slog.LevelDebug)
+	service.SetLogger(logger)
+	t.Cleanup(func() { handler.Drain(5 * time.Second) })
 	return service
 }
 

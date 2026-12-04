@@ -200,7 +200,7 @@ func (s *GormService) Stats(ctx context.Context) ([]SectionStats, error) {
 	statistics := []SectionStats{}
 	add := func(section Section, count int, err error) error {
 		if err != nil {
-			s.log().Error("Section count failed", "subsystem", string(section), "error", err)
+			s.log().Error("Section count fails", "subsystem", string(section), "error", err)
 			return fmt.Errorf("count %s: %w", section, err)
 		}
 		statistics = append(statistics, SectionStats{
@@ -329,7 +329,7 @@ func (s *GormService) Clear(ctx context.Context, section Section) error {
 		return fmt.Errorf("section %q cannot be cleared: %w", section, apierrors.ErrInvalidInput)
 	}
 	if err != nil {
-		s.log().Error("Clear section failed", "subsystem", string(section), "error", err)
+		s.log().Error("Clear section fails", "subsystem", string(section), "error", err)
 		return err
 	}
 	s.log().Info("Clear section completed", "subsystem", string(section))
@@ -352,7 +352,7 @@ func (s *GormService) PurgeProvider(ctx context.Context, identifier string) erro
 // removed. Without it they return only on the next startup or plugin change.
 func (s *GormService) restoreDefaultProviders(ctx context.Context) error {
 	if err := s.dependencies.Providers.SyncDefaultProviders(ctx); err != nil {
-		s.log().Error("Default provider restore failed", "subsystem", "providers", "error", err)
+		s.log().Error("Default provider restore fails", "subsystem", "providers", "error", err)
 		return err
 	}
 	return nil
@@ -363,7 +363,7 @@ func (s *GormService) restoreDefaultProviders(ctx context.Context) error {
 // cascade from the provider foreign keys.
 func (s *GormService) deleteProviderData(ctx context.Context, identifier string) error {
 	if err := s.dependencies.Providers.Delete(ctx, identifier); err != nil {
-		s.log().Error("Purge provider failed", "subsystem", "providers", "provider_id", identifier, "error", err)
+		s.log().Error("Purge provider fails", "subsystem", "providers", "provider_id", identifier, "error", err)
 		return err
 	}
 	s.log().Info("Purge provider completed", "subsystem", "providers", "provider_id", identifier)

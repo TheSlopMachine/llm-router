@@ -199,7 +199,7 @@ func (s *Service) AddRepo(ctx context.Context, rawURL string) (*RepoRecord, erro
 		if err != nil {
 			lastErr = err
 			if s != nil && s.logger != nil {
-				s.logger.Debug("Index candidate fetch failed", "index_url", indexURL, "source_url", strings.TrimSpace(rawURL), "error", err)
+				s.logger.Debug("Index candidate fetch fails", "index_url", indexURL, "source_url", strings.TrimSpace(rawURL), "error", err)
 				if position+1 < len(candidates) {
 					s.logger.Debug("Falling back to alternate branch index", "index_url", indexURL, "source_url", strings.TrimSpace(rawURL), "reason", "alternate_branch")
 				}

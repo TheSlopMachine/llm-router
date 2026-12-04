@@ -17,7 +17,7 @@ func (s *Service) requireSQLite() (*repository.GormRepository[record.PluginRepos
 	if s == nil || s.sqlite == nil {
 		configureErr := fmt.Errorf("pluginrepo sqlite handle is not configured")
 		if s != nil && s.logger != nil {
-			s.logger.Error("Repository storage not configured", "reason", "missing_sqlite_handle", "error", configureErr)
+			s.logger.Debug("Repository storage not configured", "reason", "missing_sqlite_handle", "error", configureErr)
 		}
 		return nil, configureErr
 	}
@@ -72,7 +72,7 @@ func (s *Service) getRecord(id string) (*RepoRecord, error) {
 				s.logger.Debug("Repository fetch missed", "repo_id", id)
 			}
 		} else if s != nil && s.logger != nil {
-			s.logger.Error("Repository load failed", "repo_id", id, "error", err)
+			s.logger.Debug("Repository load fails", "repo_id", id, "error", err)
 		}
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (s *Service) listRecords() ([]*RepoRecord, error) {
 	rows, err := sqlite.List(context.Background(), orderRepositoriesByID())
 	if err != nil {
 		if s != nil && s.logger != nil {
-			s.logger.Error("Repository list failed", "error", err)
+			s.logger.Debug("Repository list fails", "error", err)
 		}
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (s *Service) putRecord(value *RepoRecord) error {
 	}
 	if err := sqlite.Upsert(context.Background(), toRepositoryRow(value)); err != nil {
 		if s != nil && s.logger != nil {
-			s.logger.Error("Repository persist failed", "repo_id", value.ID, "index_url", value.IndexURL, "error", err)
+			s.logger.Debug("Repository persist fails", "repo_id", value.ID, "index_url", value.IndexURL, "error", err)
 		}
 		return err
 	}
@@ -126,7 +126,7 @@ func (s *Service) deleteRecord(id string) error {
 	}
 	if _, err := sqlite.Delete(context.Background(), clause.Eq{Column: "id", Value: id}); err != nil {
 		if s != nil && s.logger != nil {
-			s.logger.Error("Repository delete failed", "repo_id", id, "error", err)
+			s.logger.Debug("Repository delete fails", "repo_id", id, "error", err)
 		}
 		return err
 	}

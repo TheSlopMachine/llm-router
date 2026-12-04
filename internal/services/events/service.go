@@ -99,7 +99,7 @@ func (s *Service) Append(ctx context.Context, timestamp time.Time, severity int,
 	if severity < SeverityDebug || severity > SeverityFatal {
 		err := fmt.Errorf("invalid event severity %d", severity)
 		if s.logger != nil {
-			s.logger.Error("Event append failed", "error", err, "severity", severity)
+			s.logger.Error("Event append fails", "error", err, "severity", severity)
 		}
 		return err
 	}
@@ -126,7 +126,7 @@ func (s *Service) Append(ctx context.Context, timestamp time.Time, severity int,
 		return nil
 	})
 	if err != nil && s.logger != nil {
-		s.logger.Error("Event append failed", "error", err)
+		s.logger.Error("Event append fails", "error", err)
 	}
 	return err
 }

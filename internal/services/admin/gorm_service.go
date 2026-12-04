@@ -74,7 +74,7 @@ func (s *GormService) HasPassword(ctx context.Context) (bool, error) {
 	_, found, err := s.loadPassword(ctx)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Check dashboard password failed", "error", err)
+			s.logger.Debug("Check dashboard password fails", "error", err)
 		}
 		return false, err
 	}
@@ -100,7 +100,7 @@ func (s *GormService) SetPassword(ctx context.Context, password string) error {
 	}
 	if err := s.storeHash(ctx, string(hash)); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Set dashboard password failed", "error", err)
+			s.logger.Debug("Set dashboard password fails", "error", err)
 		}
 		return err
 	}
@@ -127,7 +127,7 @@ func (s *GormService) ChangePassword(ctx context.Context, currentPassword, newPa
 	}
 	if err := s.storeHash(ctx, string(hash)); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Change dashboard password failed", "error", err)
+			s.logger.Debug("Change dashboard password fails", "error", err)
 		}
 		return err
 	}
@@ -147,7 +147,7 @@ func (s *GormService) Login(ctx context.Context, password string, rememberMe boo
 	token, err := util.GenerateToken()
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Login failed", "error", err)
+			s.logger.Debug("Login fails", "error", err)
 		}
 		return "", time.Time{}, err
 	}
@@ -158,7 +158,7 @@ func (s *GormService) Login(ctx context.Context, password string, rememberMe boo
 		return db.Translate(gorm.G[record.Session](transaction).Create(ctx, &session))
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Login failed", "error", err)
+			s.logger.Debug("Login fails", "error", err)
 		}
 		return "", time.Time{}, err
 	}
@@ -230,7 +230,7 @@ func (s *GormService) ValidateSession(ctx context.Context, token string) (Sessio
 func (s *GormService) CleanupExpiredSessions(ctx context.Context) error {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Cleanup expired sessions failed", "error", err)
+			s.logger.Debug("Cleanup expired sessions fails", "error", err)
 		}
 		return err
 	}
@@ -245,7 +245,7 @@ func (s *GormService) CleanupExpiredSessions(ctx context.Context) error {
 	})
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Cleanup expired sessions failed", "error", err)
+			s.logger.Debug("Cleanup expired sessions fails", "error", err)
 		}
 		return err
 	}
@@ -264,7 +264,7 @@ func (s *GormService) verifyPassword(ctx context.Context, password string) error
 	hash, found, err := s.loadPassword(ctx)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Password check failed", "error", err)
+			s.logger.Debug("Password check fails", "error", err)
 		}
 		return err
 	}

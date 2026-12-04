@@ -115,7 +115,7 @@ type Service struct {
 	crashes map[string][]CrashEntry
 
 	// wiringMu guards every mutable wiring field below: logger,
-	// minimumLevel, onChanged and all credential, proxy and health
+	// onChanged and all credential, proxy and health
 	// callbacks. Handler paths snapshot them under RLock; Set methods
 	// replace them under Lock so detached lifecycle hooks never race
 	// with late wiring.
@@ -128,7 +128,6 @@ type Service struct {
 	// any more. A failure fails the plugin change that removed them.
 	onTypesRemoved func(ctx context.Context, typeKeys []string) error
 	logger         *slog.Logger
-	minimumLevel   slog.Level
 
 	// healthTrigger receives failed attempt identities for detached
 	// health-check dispatch (nil = disabled).
@@ -260,14 +259,6 @@ func (s *Service) SetLogger(logger *slog.Logger) {
 	s.logger = logger
 }
 
-// SetMinimumLevel bounds plugin log persistence: severities mapping
-// below the level never reach the events database.
-func (s *Service) SetMinimumLevel(level slog.Level) {
-	s.wiringMu.Lock()
-	defer s.wiringMu.Unlock()
-	s.minimumLevel = level
-}
-
 // SetOnChanged registers a callback fired with every affected type key
 // after install/update/delete/enable/disable.
 func (s *Service) SetOnChanged(callback func(typeKey string)) {
@@ -328,13 +319,6 @@ func (s *Service) getLogger() *slog.Logger {
 	s.wiringMu.RLock()
 	defer s.wiringMu.RUnlock()
 	return s.logger
-}
-
-// getMinimumLevel returns the log persistence floor under the wiring lock.
-func (s *Service) getMinimumLevel() slog.Level {
-	s.wiringMu.RLock()
-	defer s.wiringMu.RUnlock()
-	return s.minimumLevel
 }
 
 func (s *Service) notify(keys ...string) {
@@ -583,7 +567,6 @@ func (s *Service) dryRun(pluginID string, source []byte, manifest *Manifest) (*d
 		allowHosts:    manifest.AllowHosts,
 		unsafe:        manifest.Unsafe,
 		logger:        s.getLogger(),
-		logSink:       s.appendLog,
 		storage:       &serviceStorage{service: s, ctx: context.Background()},
 		registrations: map[string]*lua.LTable{},
 		proxySources:  map[string]*lua.LTable{},
@@ -813,28 +796,6 @@ func droppedKeys(previous, current []string) []string {
 	return dropped
 }
 
-// appendLog persists one plugin log line to the events database with the
-// router-owned plugin and type keys attached. All keys are arbitrary
-// otherwise and land in event_keys. Severities below the minimum level
-// are dropped before persistence.
-func (s *Service) appendLog(pluginID, typeKey string, severity int, msg string, keys map[string]string) {
-	if slogLevelForSeverity(severity) < s.getMinimumLevel() {
-		return
-	}
-	merged := make(map[string]string, len(keys)+2)
-	for name, value := range keys {
-		merged[name] = value
-	}
-	merged["plugin"] = pluginID
-	if typeKey != "" {
-		merged["type"] = typeKey
-	}
-	if s.eventsService == nil {
-		return
-	}
-	_ = s.eventsService.Append(context.Background(), time.Now().UTC(), severity, msg, merged)
-}
-
 // recordCrash records a PluginInternalError in the bounded per-plugin buffer.
 func (s *Service) recordCrash(pluginID, typeKey, cause string) {
 	s.logMu.Lock()
@@ -856,7 +817,7 @@ func (s *Service) logLookupFailed(typeKey, handler string, lookupError error) {
 		return
 	}
 	if logger := s.getLogger(); logger != nil {
-		logger.Debug("Plugin lookup failed", "type", typeKey, "endpoint", handler, "error", lookupError.Error())
+		logger.Debug("Plugin lookup fails", "type", typeKey, "endpoint", handler, "error", lookupError.Error())
 	}
 }
 

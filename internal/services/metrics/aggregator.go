@@ -33,7 +33,7 @@ func (s *Service) compressAndPersist() error {
 	for windowStart, buckets := range grouped {
 		compressed := s.compressBuckets(buckets, 30*time.Minute)
 		if err := s.persistBucket(compressed, "30m"); err != nil {
-			s.logger.Error("Metrics bucket persist failed", "operation", "compress", "granularity", "30m", "timestamp", windowStart, "count", len(buckets), "error", err)
+			s.logger.Error("Metrics bucket persist fails", "operation", "compress", "granularity", "30m", "timestamp", windowStart, "count", len(buckets), "error", err)
 			return fmt.Errorf("persist 30m bucket: %w", err)
 		}
 	}
@@ -175,7 +175,7 @@ func (s *Service) compressOldBuckets(cutoff time.Time, fromGranularity, toGranul
 	// Load buckets from SQLite with dimensions so rollups preserve them.
 	buckets, err := s.loadBucketsByGranularitySQLite(context.Background(), cutoff, fromGranularity)
 	if err != nil {
-		s.logger.Error("Metrics bucket load failed", "operation", "compress", "granularity", fromGranularity, "cutoff", cutoff, "error", err)
+		s.logger.Error("Metrics bucket load fails", "operation", "compress", "granularity", fromGranularity, "cutoff", cutoff, "error", err)
 		return fmt.Errorf("load buckets: %w", err)
 	}
 
@@ -189,7 +189,7 @@ func (s *Service) compressOldBuckets(cutoff time.Time, fromGranularity, toGranul
 	for windowStart, group := range grouped {
 		compressed := s.compressBuckets(group, targetInterval)
 		if err := s.persistBucket(compressed, toGranularity); err != nil {
-			s.logger.Error("Metrics bucket persist failed", "operation", "compress", "granularity", toGranularity, "timestamp", windowStart, "count", len(group), "error", err)
+			s.logger.Error("Metrics bucket persist fails", "operation", "compress", "granularity", toGranularity, "timestamp", windowStart, "count", len(group), "error", err)
 			return fmt.Errorf("persist %s bucket: %w", toGranularity, err)
 		}
 	}
@@ -197,7 +197,7 @@ func (s *Service) compressOldBuckets(cutoff time.Time, fromGranularity, toGranul
 	// Delete old buckets; dimension children cascade from the base deletes.
 	for _, bucket := range buckets {
 		if err := s.deleteBucketSQLite(context.Background(), bucket.Timestamp, fromGranularity); err != nil {
-			s.logger.Error("Metrics bucket delete failed", "operation", "compress", "granularity", fromGranularity, "timestamp", bucket.Timestamp, "error", err)
+			s.logger.Error("Metrics bucket delete fails", "operation", "compress", "granularity", fromGranularity, "timestamp", bucket.Timestamp, "error", err)
 			return fmt.Errorf("delete old bucket: %w", err)
 		}
 	}

@@ -241,7 +241,7 @@ func (service *Service) sampleOnce(ctx context.Context) {
 	defer cancel()
 	snapshot, err := service.sample(sampleContext)
 	if err != nil && service.options.Logger != nil {
-		service.options.Logger.Warn("Performance sample failed", "error", err)
+		service.options.Logger.Warn("Performance sample fails", "error", err)
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()

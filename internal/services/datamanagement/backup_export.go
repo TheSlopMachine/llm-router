@@ -28,12 +28,12 @@ func (s *GormService) Export(ctx context.Context, options ExportOptions) ([]byte
 	createdAt := time.Now().UTC()
 	content := &backupContent{createdAt: createdAt, routerVersion: s.dependencies.RouterVersion, sections: sections, secrets: options.Secrets}
 	if err := s.collect(ctx, content, options.ProviderIDs); err != nil {
-		s.log().Error("Backup export failed", "error", err)
+		s.log().Error("Backup export fails", "error", err)
 		return nil, "", err
 	}
 	archive, err := writeBackupArchive(content, codec, secrets)
 	if err != nil {
-		s.log().Error("Backup export failed", "error", err)
+		s.log().Error("Backup export fails", "error", err)
 		return nil, "", err
 	}
 	s.log().Info("Backup exported", "subsystem", "backup", "operation", "export", "detail", string(options.Secrets), "count", len(sections))

@@ -40,7 +40,7 @@ func (h *Handler) apiEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := h.eventsService.Query(r.Context(), query)
 	if err != nil {
-		h.logError("Failed to query events", "error", err)
+		h.logError("Event query fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, "query events failed")
 		return
 	}

@@ -21,7 +21,7 @@ import (
 func (h *Handler) apiTokensList(w http.ResponseWriter, r *http.Request) {
 	tokens, err := h.gormTokenService.List(r.Context())
 	if err != nil {
-		h.logError("Failed to list tokens", "error", err)
+		h.logError("Token listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -54,7 +54,7 @@ func (h *Handler) apiTokensCreate(w http.ResponseWriter, r *http.Request) {
 		Rules: body.Rules,
 	})
 	if err != nil {
-		h.logError("Failed to create token", "error", err)
+		h.logError("Token creation fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -85,7 +85,7 @@ func (h *Handler) apiTokensUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.gormTokenService.UpdateRules(r.Context(), r.PathValue("id"), body.Rules); err != nil {
-		h.logError("Failed to update token", "token_id", r.PathValue("id"), "error", err)
+		h.logError("Token update fails", "token_id", r.PathValue("id"), "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -108,7 +108,7 @@ func (h *Handler) apiTokensRegenerate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	tokenRecord, err := h.gormTokenService.Regenerate(r.Context(), id)
 	if err != nil {
-		h.logError("Failed to regenerate token", "token_id", id, "error", err)
+		h.logError("Token regeneration fails", "token_id", id, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -130,7 +130,7 @@ func (h *Handler) apiTokensRegenerate(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) apiTokensDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.gormTokenService.Delete(r.Context(), id); err != nil {
-		h.logError("Failed to delete token", "token_id", id, "error", err)
+		h.logError("Token deletion fails", "token_id", id, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

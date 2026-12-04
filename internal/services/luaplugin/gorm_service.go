@@ -38,7 +38,6 @@ func New(sqliteDatabase *db.Database, logger *slog.Logger) (*Service, error) {
 		database:      sqliteDatabase.Handle,
 		cache:         sqliteDatabase.Cache,
 		logger:        logger,
-		minimumLevel:  slog.LevelDebug,
 		eventsService: eventsService,
 		registry:      map[string]*PluginRecord{},
 		disabledTypes: map[string]bool{},
@@ -340,7 +339,7 @@ func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error
 	}
 	if _, err := gorm.G[record.PluginStorage](service.cache, clause.Eq{Column: "plugin_id", Value: pluginID}).Delete(ctx); err != nil {
 		if logger := service.getLogger(); logger != nil {
-			logger.Warn("Plugin cache storage cleanup failed", "plugin_id", pluginID, "error", err.Error())
+			logger.Warn("Plugin cache storage cleanup fails", "plugin_id", pluginID, "error", err.Error())
 		}
 	}
 	if err := service.rebuild(ctx); err != nil {
@@ -505,7 +504,7 @@ func (service *Service) logAPIIncompatible(manifest *Manifest, origin PluginOrig
 	}
 	compat, ok := compatError.(*APICompatError)
 	if !ok {
-		logger.Warn("Plugin API check failed", "error", compatError.Error())
+		logger.Warn("Plugin API check fails", "error", compatError.Error())
 		return
 	}
 	_ = manifest

@@ -106,7 +106,6 @@ func (s *Service) handlerCallEx(
 		allowHosts:           record.AllowHosts,
 		unsafe:               record.Unsafe,
 		logger:               logger,
-		logSink:              s.appendLog,
 		storage:              &serviceStorage{service: s, ctx: goCtx},
 		timeoutMs:            configuration.timeoutMs,
 		providerID:           configuration.providerID,
@@ -454,7 +453,7 @@ func (s *Service) logHandlerLoadFailed(pluginID, typeKey, handler, jobName, mode
 	if model != "" {
 		arguments = append(arguments, "model", model)
 	}
-	logger.Warn("Plugin source load failed", arguments...)
+	logger.Warn("Plugin source load fails", arguments...)
 }
 
 // logHandlerMissing records a missing handler registration at debug level:
@@ -497,7 +496,7 @@ func (s *Service) logHandlerCallFailed(pluginID, typeKey, handler, jobName, mode
 		if model != "" {
 			arguments = append(arguments, "model", model)
 		}
-		logger.Debug("Plugin handler failed", arguments...)
+		logger.Debug("Plugin handler fails", arguments...)
 		return
 	}
 	arguments := []any{"plugin_id", pluginID, "type", typeKey, "endpoint", handler, "error", callError.Error()}

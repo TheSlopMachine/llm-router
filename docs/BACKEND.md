@@ -349,6 +349,24 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 - Sessions store the token hash as primary key, never the token.
 - A password change keeps existing sessions. The admin listener needs neither password nor session.
 
+## Logging
+
+One owner logs a failure at its real level: the layer that handles it. A service that returns an error logs it at debug at most. The dashboard handler (`logFailure`: status picks the level), the `/v1` handler (`APIError.LogLevel`), a background job or startup code logs it once, with the failing operation as keys.
+
+| Level | Use | Examples |
+|---|---|---|
+| Debug | Flow, lookups that miss, a choice the operator made | A disabled plugin skipped by discovery, a validation rejection |
+| Info | A state change the operator would audit | Credential created, plugin installed |
+| Warn | A handled failure that degrades service, or a client denied by a rule | A parked credential, a conflict, a token rule denial |
+| Error | A failure the user must act on, or an unhandled one | A failed write answered with 5xx, an upstream outage after every credential failed |
+| Fatal | The process cannot continue | |
+
+- A failure the caller caused (bad input, a rate limit, an exhausted quota, a disabled provider) never logs at Error.
+- Messages are one stable sentence per call site: `Subject verb-phrase`, sentence case, present tense, no values. Failures read `X fails`, beside `X succeeds` and `X misses`. Values go into keys.
+- Every message starts with a capital letter. `TestLogMessagesUsePresentFailureForm` enforces the case and the failure form for Go code.
+- A plugin `llm_router.log` call goes through the router logger once, with `plugin` and `type` keys and its first letter capitalised. The events handler displays and persists it. Severity `fatal` maps to `logging.LevelFatal`.
+- Keys use `snake_case` full words from `docs/EVENT-KEYS.md`. `operation` and `code` carry bounded values. `error` carries variable text and is never a filter.
+
 ## Smoke harness
 
 `scripts/smoke/` drives the request paths black-box against a dev stack

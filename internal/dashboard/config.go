@@ -20,7 +20,7 @@ import (
 func (h *Handler) apiConfigGet(w http.ResponseWriter, r *http.Request) {
 	routerConfig, err := h.configService.GetSettings(r.Context())
 	if err != nil {
-		h.logError("Failed to read router configuration", "error", err)
+		h.logError("Router configuration read fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -56,7 +56,7 @@ func (h *Handler) apiConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.proxyService != nil {
 		if err := h.proxyService.ApplyConfiguration(body); err != nil {
-			h.logError("Failed to apply proxy settings", "error", err)
+			h.logError("Proxy settings apply fails", "error", err)
 		}
 	}
 	h.logInfo("Router configuration updated")

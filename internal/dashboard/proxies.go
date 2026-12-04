@@ -22,7 +22,7 @@ import (
 func (h *Handler) apiProxiesList(w http.ResponseWriter, _ *http.Request) {
 	all, err := h.proxyService.List()
 	if err != nil {
-		h.logError("Failed to list proxies", "error", err)
+		h.logError("Proxy listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -81,7 +81,7 @@ func (h *Handler) apiProxySources(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) apiProxyStatus(w http.ResponseWriter, _ *http.Request) {
 	status, err := h.proxyService.Status()
 	if err != nil {
-		h.logError("Failed to read proxy status", "error", err)
+		h.logError("Proxy status read fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -112,7 +112,7 @@ func (h *Handler) apiProxyRecheckBanned(w http.ResponseWriter, r *http.Request) 
 			h.jsonErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		h.logError("Failed to recheck banned proxies", "error", err)
+		h.logError("Banned proxy recheck fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -147,7 +147,7 @@ func (h *Handler) apiProxyForceForeground(w http.ResponseWriter, _ *http.Request
 func (h *Handler) apiProxyPoolsList(w http.ResponseWriter, r *http.Request) {
 	pools, err := h.proxyService.ListCustomPools(r.Context())
 	if err != nil {
-		h.logError("Failed to list proxy pools", "error", err)
+		h.logError("Proxy pool listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

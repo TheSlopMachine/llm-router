@@ -100,7 +100,7 @@ func (s *Service) submitVideo(
 ) (*models.VideoGenerationResponse, error) {
 	if s.videoJobsService == nil {
 		err := fmt.Errorf("video generation unavailable: job store not wired")
-		s.logError("Rejecting video request without job store",
+		s.debugFailure("Rejecting video request without job store",
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
 			"reason", "store_not_wired", "token_id", tokenIdentifier(token), "error", err)
 		return nil, err
@@ -135,7 +135,7 @@ func (s *Service) submitVideo(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, _, err := s.submitVideoOne(ctx, resolved, nil, nil, request)
 		if err != nil {
-			s.logError("Video submit request fails",
+			s.debugFailure("Video submit request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointVideos,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -157,7 +157,7 @@ func (s *Service) submitVideo(
 	}
 	response, _, err := s.submitVideoOne(ctx, resolved, credentials, allowed, request)
 	if err != nil {
-		s.logError("Video submit request fails",
+		s.debugFailure("Video submit request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
 			"token_id", tokenIdentifier(token), "error", err)
@@ -176,7 +176,7 @@ func (s *Service) submitVideo(
 		Status:        response.Status,
 	}
 	if err := s.videoJobsService.Create(ctx, job); err != nil {
-		s.logError("Persisting video job fails",
+		s.debugFailure("Persisting video job fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
 			"operation", "submit_video", "job", job.ID, "detail", response.ID, "error", err)
@@ -217,7 +217,7 @@ func (s *Service) PollVideo(
 ) (*models.VideoGenerationResponse, error) {
 	if s.videoJobsService == nil {
 		err := fmt.Errorf("video generation unavailable: job store not wired")
-		s.logError("Rejecting video poll without job store",
+		s.debugFailure("Rejecting video poll without job store",
 			"endpoint", models.EndpointVideos, "operation", "poll_video",
 			"reason", "store_not_wired", "token_id", tokenIdentifier(token),
 			"job", jobID, "error", err)
@@ -230,7 +230,7 @@ func (s *Service) PollVideo(
 				"endpoint", models.EndpointVideos, "operation", "poll_video",
 				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
 		} else {
-			s.logError("Loading stored video job fails",
+			s.debugFailure("Loading stored video job fails",
 				"endpoint", models.EndpointVideos, "operation", "poll_video",
 				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
 		}
@@ -250,7 +250,7 @@ func (s *Service) PollVideo(
 	}
 	response, _, err := s.pollVideoOne(ctx, resolved, credentials, allowed, job.BackendModel, job.UpstreamJobID)
 	if err != nil {
-		s.logError("Video poll request fails",
+		s.debugFailure("Video poll request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", job.BackendModel.String(), "endpoint", models.EndpointVideos,
 			"token_id", tokenIdentifier(token), "job", job.ID, "error", err)
@@ -261,7 +261,7 @@ func (s *Service) PollVideo(
 	}
 	if response.Status != job.Status {
 		if statusError := s.videoJobsService.SetStatus(ctx, job.ID, response.Status); statusError != nil {
-			s.logError("Persisting video job status fails",
+			s.debugFailure("Persisting video job status fails",
 				"endpoint", models.EndpointVideos, "operation", "poll_video",
 				"model", job.BackendModel.String(), "job", job.ID, "error", statusError)
 		}
@@ -300,7 +300,7 @@ func (s *Service) VideoContent(
 ) (*models.VideoContentResponse, error) {
 	if s.videoJobsService == nil {
 		err := fmt.Errorf("video generation unavailable: job store not wired")
-		s.logError("Rejecting video content without job store",
+		s.debugFailure("Rejecting video content without job store",
 			"endpoint", models.EndpointVideos, "operation", "video_content",
 			"reason", "store_not_wired", "token_id", tokenIdentifier(token),
 			"job", jobID, "error", err)
@@ -313,7 +313,7 @@ func (s *Service) VideoContent(
 				"endpoint", models.EndpointVideos, "operation", "video_content",
 				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
 		} else {
-			s.logError("Loading stored video job fails",
+			s.debugFailure("Loading stored video job fails",
 				"endpoint", models.EndpointVideos, "operation", "video_content",
 				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
 		}
@@ -333,7 +333,7 @@ func (s *Service) VideoContent(
 	}
 	response, _, err := s.videoContentOne(ctx, resolved, credentials, allowed, job.BackendModel, job.UpstreamJobID, index)
 	if err != nil {
-		s.logError("Video content request fails",
+		s.debugFailure("Video content request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", job.BackendModel.String(), "endpoint", models.EndpointVideos,
 			"token_id", tokenIdentifier(token), "job", job.ID, "error", err)

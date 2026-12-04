@@ -99,7 +99,7 @@ llm_router.register("example", {
       if response.status == 200 then return json.decode(response.body), nil end
       if response.status == 429 then
         llm_router.credentials.park(credential_entry.id, 60, "rate_limit")
-        llm_router.log("warn", "rate limited", { code = "rate_limit", cred_id = credential_entry.id })
+        llm_router.log("info", "rate limited", { code = "rate_limit", cred_id = credential_entry.id })
       elseif rejected(response.status) then
         llm_router.log("warn", "rejected key", { status = response.status, cred_id = credential_entry.id })
       else
@@ -2156,7 +2156,7 @@ API signature:
 -- @param severity string: debug, info, warn, warning alias, error, fatal, critical alias to fatal.
 -- @param message any: required message, tables encode as JSON, truncated to 2048 bytes.
 -- @param keys table|nil: optional string keys to string, number, boolean, or JSON-encoded table. Maximum 32 keys. Reserved plugin and type rejected.
-llm_router.log("warn", "rate limited", { code = "rate_limit", cred_id = id })
+llm_router.log("info", "rate limited", { code = "rate_limit", cred_id = id })
 ```
 
 Parameters:
@@ -2173,7 +2173,7 @@ router attaches `plugin` (record identifier) and `type` (type key) itself.
 Example:
 
 ```lua
-llm_router.log("warn", "rate limited", { code = "rate_limit", status = 429, wait = 30 })
+llm_router.log("info", "rate limited", { code = "rate_limit", status = 429, wait = 30 })
 ```
 
 ### `print`
@@ -2195,18 +2195,27 @@ Return values: none.
 ## Logging convention
 
 Messages carry one stable human sentence per code site: the same site always
-emits identical text, so lines group. Sentence case, present tense, no
-trailing period, no embedded values, no provider or plugin name (the `type`
-key and the display line already identify the source).
+emits identical text, so lines group. Sentence case (the router capitalises
+the first letter), present tense, no trailing period, no embedded values, no
+provider or plugin name (the `plugin` and `type` keys identify the source).
+A failing operation
+reads `<operation> fails`, never `<operation> failed`. An outcome reads as
+its state: `api key rejected`, `rate limited`.
 
-Severity tiers: `debug` for verbose flow and troubleshooting (attempts,
-payloads, dumps, completions); `info` for concise lifecycle progress
-(selection results, completions, background runs); `warn` for handled
-failures with failover (bench, park, next credential or exit); `error`
-for terminal failures (the request fails); `fatal` for unrecoverable
-states (the plugin cannot continue). `critical` aliases `fatal`.
-`info` marks expected progress, `debug` marks diagnostic detail;
-`error` marks a failed request, `fatal` marks a dead plugin.
+Severity follows the effect on the user. The router logs the final outcome of
+a request once, so a plugin line adds what only the plugin knows: the
+upstream status, body and credential.
+
+| Severity | Use for |
+|---|---|
+| `debug` | Attempts, probes, payloads, dumps, completions, timings. |
+| `info` | Expected progress and handled failover: a credential parked or cooling down, an exit retried, sign-in succeeded, selection results, background runs. |
+| `warn` | The user must act, or loses a capability: key rejected, no balance, credential disabled, catalog unavailable, sign-in fails. Also the terminal failure of a request the client caused (a 4xx the upstream refuses). |
+| `error` | The request fails for a reason the user cannot fix: an upstream 5xx, a transport failure with no retry left, a stream that breaks after output. |
+| `fatal` | The plugin cannot continue. `critical` aliases `fatal`. |
+
+Exhausting every credential on a rate limit, quota or payment code is `warn`.
+Exhausting them on a server error is `error`.
 
 Keys use `snake_case` with full words. Standard vocabulary, required
 whenever the data exists. Use `cred_id` (never `credential_id`),
@@ -2220,7 +2229,6 @@ whenever the data exists. Use `cred_id` (never `credential_id`),
 | `cred_id` | credential attempting the call |
 | `provider_id` | provider instance serving the call |
 | `token_id` | router token authorizing the call |
-| `plugin_id` | plugin record emitting the line |
 | `model` | router model identifier |
 | `endpoint` | request path |
 | `event` | category for high-volume debug sites (see below) |

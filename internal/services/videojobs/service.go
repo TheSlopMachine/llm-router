@@ -87,7 +87,7 @@ func fromRecord(row record.VideoJob) *models.VideoJob {
 func (s *Service) requireStore() error {
 	if s == nil || s.sqlStore == nil || s.sqlite == nil {
 		err := errors.New("videojobs: sqlite store not wired")
-		s.log().Error("Video job store not wired", "error", err)
+		s.log().Debug("Video job store not wired", "error", err)
 		return err
 	}
 	return nil
@@ -99,11 +99,11 @@ func (s *Service) Create(ctx context.Context, job *models.VideoJob) error {
 		return err
 	}
 	if job == nil {
-		s.log().Debug("Video job create validation failed", "reason", "job required")
+		s.log().Debug("Video job create validation fails", "reason", "job required")
 		return errors.New("video job is required")
 	}
 	if job.ID == "" {
-		s.log().Debug("Video job create validation failed", "reason", "job id required")
+		s.log().Debug("Video job create validation fails", "reason", "job id required")
 		return errors.New("video job id is required")
 	}
 	now := time.Now().UTC()
@@ -119,7 +119,7 @@ func (s *Service) Create(ctx context.Context, job *models.VideoJob) error {
 		return txStore.Upsert(ctx, row)
 	})
 	if err != nil {
-		s.log().Error("Video job create failed", "job_id", job.ID, "error", err)
+		s.log().Debug("Video job create fails", "job_id", job.ID, "error", err)
 		return err
 	}
 	if replaced {
@@ -141,7 +141,7 @@ func (s *Service) Get(ctx context.Context, id string) (*models.VideoJob, error) 
 			s.log().Debug("Video job not found", "job_id", id)
 			return nil, apierrors.NewNotFoundError("video job", id)
 		}
-		s.log().Error("Video job fetch failed", "job_id", id, "error", err)
+		s.log().Debug("Video job fetch fails", "job_id", id, "error", err)
 		return nil, err
 	}
 	job := fromRecord(row)
@@ -163,13 +163,13 @@ func (s *Service) SetStatus(ctx context.Context, id, status string) error {
 				s.log().Debug("Video job not found", "job_id", id)
 				return apierrors.NewNotFoundError("video job", id)
 			}
-			s.log().Error("Video job status update failed", "job_id", id, "status", status, "error", err)
+			s.log().Debug("Video job status update fails", "job_id", id, "status", status, "error", err)
 			return err
 		}
 		row.Status = status
 		row.UpdatedAt = time.Now().UTC()
 		if err := txStore.Upsert(ctx, row); err != nil {
-			s.log().Error("Video job status update failed", "job_id", id, "status", status, "error", err)
+			s.log().Debug("Video job status update fails", "job_id", id, "status", status, "error", err)
 			return err
 		}
 		return nil

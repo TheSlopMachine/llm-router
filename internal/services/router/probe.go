@@ -103,7 +103,7 @@ func (s *Service) TestCredential(ctx context.Context, providerID, credentialID s
 			return TestResult{Error: reason, Code: "unhealthy", Summary: "credential unhealthy", Latency: latency}
 		}
 		if disableError := s.credentialService.DisableUnhealthy(ctx, credentialID, reason); disableError != nil {
-			s.logError("Disabling unhealthy credential fails",
+			s.warn("Disabling unhealthy credential fails",
 				"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
 				"operation", "test_credential", "reason", reason, "error", disableError)
 			return TestResult{Error: disableError.Error(), Code: "upstream_error", Summary: "disable failed", Latency: latency}

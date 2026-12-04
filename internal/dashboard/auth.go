@@ -83,7 +83,7 @@ func (h *Handler) apiLogin(w http.ResponseWriter, r *http.Request) {
 	sessionToken, expiresAt, err := h.gormAdminService.Login(r.Context(), body.Password, body.RememberMe)
 	if err != nil {
 		if !errors.Is(err, admin.ErrInvalidCredentials) {
-			h.logError("Login failed", "error", err)
+			h.logError("Login fails", "error", err)
 			h.jsonErr(w, http.StatusInternalServerError, "login failed")
 			return
 		}

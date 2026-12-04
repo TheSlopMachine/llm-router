@@ -186,12 +186,12 @@ func (s *Service) logJobFailed(pluginID, typeKey, name, reason string, timeoutMs
 	}
 	var providerError *models.ProviderError
 	if isTerminalProviderError(jobError, &providerError) {
-		logger.Debug("Plugin job failed",
+		logger.Debug("Plugin job fails",
 			"plugin_id", pluginID, "type", typeKey, "job", name, "reason", reason,
 			"code", providerError.Code, "status", providerError.StatusCode, "error", providerError.Message)
 		return
 	}
-	logger.Warn("Plugin job failed",
+	logger.Warn("Plugin job fails",
 		"plugin_id", pluginID, "type", typeKey, "job", name, "reason", reason, "error", jobError.Error())
 }
 

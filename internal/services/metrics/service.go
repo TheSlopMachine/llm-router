@@ -147,7 +147,7 @@ func (s *Service) Stop() {
 		s.waitGroup.Wait()
 		s.drainEvents()
 		if err := s.flushAll(); err != nil {
-			s.logger.Error("Metrics final flush failed", "operation", "flush", "error", err)
+			s.logger.Error("Metrics final flush fails", "operation", "flush", "error", err)
 		}
 		s.logger.Info("Metrics service stopped")
 	})
@@ -184,7 +184,7 @@ func (s *Service) flushAll() error {
 	s.mutex.Unlock()
 	for index, bucket := range pending {
 		if err := s.persistBucket(bucket, "1m"); err != nil {
-			s.logger.Error("Metrics flush failed", "operation", "flush", "granularity", "1m", "timestamp", stamps[index], "count", total, "error", err)
+			s.logger.Error("Metrics flush fails", "operation", "flush", "granularity", "1m", "timestamp", stamps[index], "count", total, "error", err)
 			return err
 		}
 		s.mutex.Lock()
@@ -348,7 +348,7 @@ func (s *Service) startAggregator() {
 		select {
 		case <-s.aggregatorTicker.C:
 			if err := s.compressAndPersist(); err != nil {
-				s.logger.Error("Metrics aggregation failed", "operation", "aggregate", "error", err)
+				s.logger.Error("Metrics aggregation fails", "operation", "aggregate", "error", err)
 			}
 		case <-s.stopChannel:
 			return
@@ -366,7 +366,7 @@ func (s *Service) startCleanup() {
 		select {
 		case <-s.cleanupTicker.C:
 			if err := s.cleanup(); err != nil {
-				s.logger.Error("Metrics cleanup failed", "operation", "cleanup", "error", err)
+				s.logger.Error("Metrics cleanup fails", "operation", "cleanup", "error", err)
 			}
 		case <-s.stopChannel:
 			return

@@ -59,11 +59,11 @@ func isTerminalBatchStatus(status string) bool {
 // transaction.
 func (s *SQLiteService) Create(ctx context.Context, batch *models.BatchRecord) error {
 	if batch == nil {
-		s.log().Debug("Message batch create validation failed", "reason", "batch required")
+		s.log().Debug("Message batch create validation fails", "reason", "batch required")
 		return errors.New("message batch is required")
 	}
 	if batch.ID == "" {
-		s.log().Debug("Message batch create validation failed", "reason", "batch id required")
+		s.log().Debug("Message batch create validation fails", "reason", "batch id required")
 		return errors.New("message batch id is required")
 	}
 	now := time.Now()
@@ -74,15 +74,15 @@ func (s *SQLiteService) Create(ctx context.Context, batch *models.BatchRecord) e
 		entries := repository.NewGormRepository[record.MessageBatchEntry](transaction, "batch_id", "position")
 		results := repository.NewGormRepository[record.MessageBatchResult](transaction, "batch_id", "position")
 		if err := headers.Upsert(ctx, toBatchHeader(batch)); err != nil {
-			s.log().Error("Message batch create failed", "batch_id", batch.ID, "event", "header", "error", err)
+			s.log().Debug("Message batch create fails", "batch_id", batch.ID, "event", "header", "error", err)
 			return err
 		}
 		if err := entries.Upsert(ctx, toBatchEntries(batch)...); err != nil {
-			s.log().Error("Message batch create failed", "batch_id", batch.ID, "event", "entries", "error", err)
+			s.log().Debug("Message batch create fails", "batch_id", batch.ID, "event", "entries", "error", err)
 			return err
 		}
 		if err := results.Upsert(ctx, toBatchResults(batch)...); err != nil {
-			s.log().Error("Message batch create failed", "batch_id", batch.ID, "event", "results", "error", err)
+			s.log().Debug("Message batch create fails", "batch_id", batch.ID, "event", "results", "error", err)
 			return err
 		}
 		return nil
@@ -105,17 +105,17 @@ func (s *SQLiteService) Get(ctx context.Context, id string) (*models.BatchRecord
 			s.log().Debug("Message batch not found", "batch_id", id)
 			return nil, apierrors.NewNotFoundError("message batch", id)
 		}
-		s.log().Error("Message batch fetch failed", "batch_id", id, "event", "header", "error", err)
+		s.log().Debug("Message batch fetch fails", "batch_id", id, "event", "header", "error", err)
 		return nil, err
 	}
 	entryRows, err := entries.List(ctx, clause.Eq{Column: "batch_id", Value: id})
 	if err != nil {
-		s.log().Error("Message batch fetch failed", "batch_id", id, "event", "entries", "error", err)
+		s.log().Debug("Message batch fetch fails", "batch_id", id, "event", "entries", "error", err)
 		return nil, err
 	}
 	resultRows, err := results.List(ctx, clause.Eq{Column: "batch_id", Value: id})
 	if err != nil {
-		s.log().Error("Message batch fetch failed", "batch_id", id, "event", "results", "error", err)
+		s.log().Debug("Message batch fetch fails", "batch_id", id, "event", "results", "error", err)
 		return nil, err
 	}
 	assembled := assembleBatchRecord(header, entryRows, resultRows)
@@ -127,7 +127,7 @@ func (s *SQLiteService) Get(ctx context.Context, id string) (*models.BatchRecord
 // transaction. Missing rows return not found.
 func (s *SQLiteService) Update(ctx context.Context, batch *models.BatchRecord) error {
 	if batch == nil || batch.ID == "" {
-		s.log().Debug("Message batch update validation failed", "reason", "batch id required")
+		s.log().Debug("Message batch update validation fails", "reason", "batch id required")
 		return errors.New("message batch id is required")
 	}
 	var previousStatus string
@@ -141,30 +141,30 @@ func (s *SQLiteService) Update(ctx context.Context, batch *models.BatchRecord) e
 				s.log().Debug("Message batch not found", "batch_id", batch.ID)
 				return apierrors.NewNotFoundError("message batch", batch.ID)
 			}
-			s.log().Error("Message batch update failed", "batch_id", batch.ID, "event", "header_fetch", "error", err)
+			s.log().Debug("Message batch update fails", "batch_id", batch.ID, "event", "header_fetch", "error", err)
 			return err
 		}
 		previousStatus = existing.Status
 		batch.CreatedAt = existing.CreatedAt
 		batch.UpdatedAt = time.Now()
 		if _, err := entries.Delete(ctx, clause.Eq{Column: "batch_id", Value: batch.ID}); err != nil {
-			s.log().Error("Message batch update failed", "batch_id", batch.ID, "event", "entries_delete", "error", err)
+			s.log().Debug("Message batch update fails", "batch_id", batch.ID, "event", "entries_delete", "error", err)
 			return err
 		}
 		if _, err := results.Delete(ctx, clause.Eq{Column: "batch_id", Value: batch.ID}); err != nil {
-			s.log().Error("Message batch update failed", "batch_id", batch.ID, "event", "results_delete", "error", err)
+			s.log().Debug("Message batch update fails", "batch_id", batch.ID, "event", "results_delete", "error", err)
 			return err
 		}
 		if err := headers.Upsert(ctx, toBatchHeader(batch)); err != nil {
-			s.log().Error("Message batch update failed", "batch_id", batch.ID, "event", "header", "error", err)
+			s.log().Debug("Message batch update fails", "batch_id", batch.ID, "event", "header", "error", err)
 			return err
 		}
 		if err := entries.Upsert(ctx, toBatchEntries(batch)...); err != nil {
-			s.log().Error("Message batch update failed", "batch_id", batch.ID, "event", "entries", "error", err)
+			s.log().Debug("Message batch update fails", "batch_id", batch.ID, "event", "entries", "error", err)
 			return err
 		}
 		if err := results.Upsert(ctx, toBatchResults(batch)...); err != nil {
-			s.log().Error("Message batch update failed", "batch_id", batch.ID, "event", "results", "error", err)
+			s.log().Debug("Message batch update fails", "batch_id", batch.ID, "event", "results", "error", err)
 			return err
 		}
 		return nil
@@ -185,7 +185,7 @@ func (s *SQLiteService) Delete(ctx context.Context, id string) error {
 	err := s.database.Cache.Transaction(func(transaction *gorm.DB) error {
 		headers := repository.NewGormRepository[record.MessageBatch](transaction, "id")
 		if _, err := headers.Delete(ctx, clause.Eq{Column: "id", Value: id}); err != nil {
-			s.log().Error("Message batch delete failed", "batch_id", id, "error", err)
+			s.log().Debug("Message batch delete fails", "batch_id", id, "error", err)
 			return err
 		}
 		return nil
@@ -205,17 +205,17 @@ func (s *SQLiteService) List(ctx context.Context) ([]*models.BatchRecord, error)
 	results := repository.NewGormRepository[record.MessageBatchResult](s.database.Cache, "batch_id", "position")
 	headerRows, err := headers.List(ctx)
 	if err != nil {
-		s.log().Error("Message batches list failed", "event", "header", "error", err)
+		s.log().Debug("Message batches list fails", "event", "header", "error", err)
 		return nil, err
 	}
 	entryRows, err := entries.List(ctx)
 	if err != nil {
-		s.log().Error("Message batches list failed", "event", "entries", "error", err)
+		s.log().Debug("Message batches list fails", "event", "entries", "error", err)
 		return nil, err
 	}
 	resultRows, err := results.List(ctx)
 	if err != nil {
-		s.log().Error("Message batches list failed", "event", "results", "error", err)
+		s.log().Debug("Message batches list fails", "event", "results", "error", err)
 		return nil, err
 	}
 	entriesByBatch := groupBatchEntries(entryRows)

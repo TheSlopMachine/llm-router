@@ -93,11 +93,11 @@ func fromStoredRecord(row record.ResponseRecord) *models.ResponseRecord {
 // Existing IDs are overwritten, matching the previous Put behavior.
 func (s *GormService) Create(ctx context.Context, current *models.ResponseRecord) error {
 	if current == nil {
-		s.log().Debug("Compat record create validation failed", "reason", "record required")
+		s.log().Debug("Compat record create validation fails", "reason", "record required")
 		return errors.New("compat record is required")
 	}
 	if current.ID == "" {
-		s.log().Debug("Compat record create validation failed", "reason", "record id required")
+		s.log().Debug("Compat record create validation fails", "reason", "record id required")
 		return errors.New("compat record id is required")
 	}
 	now := time.Now().UTC()
@@ -113,7 +113,7 @@ func (s *GormService) Create(ctx context.Context, current *models.ResponseRecord
 		return store.Upsert(ctx, row)
 	})
 	if err != nil {
-		s.log().Error("Compat record create failed", "record_id", current.ID, "error", err)
+		s.log().Debug("Compat record create fails", "record_id", current.ID, "error", err)
 		return err
 	}
 	if replaced {
@@ -132,7 +132,7 @@ func (s *GormService) Get(ctx context.Context, id string, kinds ...models.Respon
 			s.log().Debug("Compat record not found", "record_id", id)
 			return nil, apierrors.NewNotFoundError("compat record", id)
 		}
-		s.log().Error("Compat record fetch failed", "record_id", id, "error", err)
+		s.log().Debug("Compat record fetch fails", "record_id", id, "error", err)
 		return nil, err
 	}
 	current := fromStoredRecord(row)
@@ -154,7 +154,7 @@ func (s *GormService) Get(ctx context.Context, id string, kinds ...models.Respon
 // Missing rows return the not-found sentinel.
 func (s *GormService) Update(ctx context.Context, current *models.ResponseRecord) error {
 	if current == nil || current.ID == "" {
-		s.log().Debug("Compat record update validation failed", "reason", "record id required")
+		s.log().Debug("Compat record update validation fails", "reason", "record id required")
 		return errors.New("compat record id is required")
 	}
 	err := s.handle.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -164,7 +164,7 @@ func (s *GormService) Update(ctx context.Context, current *models.ResponseRecord
 			if errors.Is(err, apierrors.ErrNotFound) {
 				s.log().Debug("Compat record not found", "record_id", current.ID)
 			} else {
-				s.log().Error("Compat record update failed", "record_id", current.ID, "error", err)
+				s.log().Debug("Compat record update fails", "record_id", current.ID, "error", err)
 			}
 			return err
 		}
@@ -174,7 +174,7 @@ func (s *GormService) Update(ctx context.Context, current *models.ResponseRecord
 		current.CreatedAt = existing.CreatedAt
 		current.UpdatedAt = row.UpdatedAt
 		if err := store.Upsert(ctx, row); err != nil {
-			s.log().Error("Compat record update failed", "record_id", current.ID, "error", err)
+			s.log().Debug("Compat record update fails", "record_id", current.ID, "error", err)
 			return err
 		}
 		return nil
@@ -191,7 +191,7 @@ func (s *GormService) Delete(ctx context.Context, id string) error {
 	err := s.handle.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		store := repository.NewGormRepository[record.ResponseRecord](tx, "id")
 		if _, err := store.Delete(ctx, clause.Eq{Column: clause.Column{Name: "id"}, Value: id}); err != nil {
-			s.log().Error("Compat record delete failed", "record_id", id, "error", err)
+			s.log().Debug("Compat record delete fails", "record_id", id, "error", err)
 			return err
 		}
 		return nil
@@ -224,9 +224,9 @@ func (s *GormService) List(ctx context.Context, kinds []models.ResponseRecordKin
 	rows, err := s.store.List(ctx, conditions...)
 	if err != nil {
 		if parentID != "" {
-			s.log().Error("Compat records list failed", "parent_id", parentID, "error", err)
+			s.log().Debug("Compat records list fails", "parent_id", parentID, "error", err)
 		} else {
-			s.log().Error("Compat records list failed", "error", err)
+			s.log().Debug("Compat records list fails", "error", err)
 		}
 		return nil, err
 	}

@@ -196,14 +196,14 @@ func (s *GormService) automationOn(credential *models.Credential) bool {
 	instance, err := s.providerConfigs.Get(context.Background(), credential.ProviderID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Healthcheck automation lookup failed, keeping credential",
+			s.logger.Warn("Healthcheck automation lookup fails, keeping credential",
 				"cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
 		}
 		return false
 	}
 	if instance == nil {
 		if s.logger != nil {
-			s.logger.Warn("Healthcheck automation lookup failed, keeping credential",
+			s.logger.Warn("Healthcheck automation lookup fails, keeping credential",
 				"cred_id", credential.ID, "provider_id", credential.ProviderID, "reason", "missing_provider")
 		}
 		return false
@@ -219,7 +219,7 @@ func (s *GormService) run(typeKey, credentialID string) {
 	credential, err := s.credentialStore.Get(context.Background(), credentialID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Debug("Healthcheck credential lookup failed, skipping check",
+			s.logger.Debug("Healthcheck credential lookup fails, skipping check",
 				"cred_id", credentialID, "type", typeKey, "error", err)
 		}
 		return
@@ -237,7 +237,7 @@ func (s *GormService) run(typeKey, credentialID string) {
 	if checkError != nil {
 		s.stamp(credentialID, string(luaplugin.HealthUnknown))
 		if s.logger != nil {
-			s.logger.Warn("Healthcheck handler failed, keeping credential",
+			s.logger.Warn("Healthcheck handler fails, keeping credential",
 				"cred_id", credentialID, "type", typeKey, "error", checkError)
 		}
 		return
@@ -269,7 +269,7 @@ func (s *GormService) run(typeKey, credentialID string) {
 	}
 	if disableError := s.credentialStore.DisableUnhealthy(context.Background(), credentialID, reason); disableError != nil {
 		if s.logger != nil {
-			s.logger.Error("Healthcheck disable failed", "cred_id", credentialID, "type", typeKey, "reason", reason, "error", disableError)
+			s.logger.Error("Healthcheck disable fails", "cred_id", credentialID, "type", typeKey, "reason", reason, "error", disableError)
 		}
 	} else if s.logger != nil {
 		s.logger.Info("Healthcheck disabled unhealthy credential", "cred_id", credentialID, "type", typeKey)
@@ -279,7 +279,7 @@ func (s *GormService) run(typeKey, credentialID string) {
 func (s *GormService) stamp(credentialID, status string) {
 	if err := s.Stamp(context.Background(), credentialID, status); err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Healthcheck stamp failed",
+			s.logger.Warn("Healthcheck stamp fails",
 				"cred_id", credentialID, "status", status, "error", err)
 		}
 	}

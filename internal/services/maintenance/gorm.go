@@ -9,6 +9,7 @@ package maintenance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -185,7 +186,7 @@ func (s *GormService) cleanupSessions(ctx context.Context, now time.Time) {
 	}
 	s.lastSessionCleanup = now
 	if err := s.sessionCleanup(ctx); err != nil {
-		s.logError("Expired session cleanup failed", "operation", "session_cleanup", "error", err)
+		s.logError("Expired session cleanup fails", "operation", "session_cleanup", "error", err)
 		return
 	}
 	s.logDebug("Expired session cleanup completes", "operation", "session_cleanup")
@@ -208,7 +209,7 @@ func (s *GormService) runDueJobs(ctx context.Context, startup bool) {
 	}
 	providers, err := s.providerSource.List(ctx)
 	if err != nil {
-		s.logError("Maintenance list providers failed", "error", err)
+		s.logError("Maintenance list providers fails", "error", err)
 		return
 	}
 	type work struct {
@@ -324,7 +325,7 @@ func (s *GormService) launch(ctx context.Context, instance *models.ProviderInsta
 
 func (s *GormService) runOne(ctx context.Context, instance *models.ProviderInstance, jobName, reason string) {
 	if err := s.jobBackend.RunJob(ctx, instance.TypeKey, jobName, reason, instance.ID, instance.Config); err != nil {
-		s.logError("Maintenance job failed",
+		s.logError("Maintenance job fails",
 			"provider_id", instance.ID, "type", instance.TypeKey, "job", jobName, "reason", reason, "error", err)
 		return
 	}
@@ -343,7 +344,7 @@ func (s *GormService) syncProviderModels(ctx context.Context) {
 	}
 	providers, err := s.providerSource.List(ctx)
 	if err != nil {
-		s.logWarn("Maintenance list providers for model sync failed", "error", err)
+		s.logWarn("Maintenance list providers for model sync fails", "error", err)
 		return
 	}
 	if len(providers) == 0 {
@@ -369,13 +370,17 @@ func (s *GormService) syncProviderModels(ctx context.Context) {
 			continue
 		}
 		views, err := s.modelCatalog.MergedView(ctx, providerInstance.ID)
+		if errors.Is(err, luaplugin.ErrPluginDisabled) {
+			s.logDebug("Maintenance plugin disabled, skipping sync", "provider_id", providerInstance.ID)
+			continue
+		}
 		if err != nil {
-			s.logWarn("Maintenance model auto-sync failed", "provider_id", providerInstance.ID, "error", err)
+			s.logWarn("Maintenance model auto-sync fails", "provider_id", providerInstance.ID, "error", err)
 			continue
 		}
 		s.logDebug("Maintenance model auto-sync completed", "provider_id", providerInstance.ID)
 		if _, _, err := s.importNewModels(ctx, providerInstance, views); err != nil {
-			s.logWarn("Maintenance model import failed", "provider_id", providerInstance.ID, "error", err)
+			s.logWarn("Maintenance model import fails", "provider_id", providerInstance.ID, "error", err)
 		}
 		// The cache is warm now; rebuild managed virtual models from it so
 		// they never linger missing until a dashboard toggle.

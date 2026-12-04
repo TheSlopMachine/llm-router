@@ -28,7 +28,7 @@ func (s *Service) loadBucket(timestamp time.Time, granularity string) (*MetricBu
 		return bucket, nil
 	}
 	if !errors.Is(err, apierrors.ErrNotFound) {
-		s.logger.Warn("Metrics load failed", "operation", "load", "granularity", granularity, "timestamp", timestamp, "error", err)
+		s.logger.Warn("Metrics load fails", "operation", "load", "granularity", granularity, "timestamp", timestamp, "error", err)
 		return nil, err
 	}
 	s.logger.Debug("Metrics load miss", "operation", "load", "granularity", granularity, "timestamp", timestamp)
@@ -46,7 +46,7 @@ func (s *Service) loadBucketsInRange(start, end time.Time) ([]*MetricBucket, err
 func (s *Service) deleteBucketsOlderThan(cutoff time.Time) error {
 	removed, err := s.deleteBucketsOlderThanSQLite(context.Background(), cutoff)
 	if err != nil {
-		s.logger.Error("Metrics retention failed", "operation", "retention", "cutoff", cutoff, "error", err)
+		s.logger.Error("Metrics retention fails", "operation", "retention", "cutoff", cutoff, "error", err)
 		return err
 	}
 	if removed > 0 {

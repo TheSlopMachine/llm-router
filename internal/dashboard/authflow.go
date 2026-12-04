@@ -51,7 +51,7 @@ func (h *Handler) authInitiate(w http.ResponseWriter, r *http.Request) {
 
 	flowID, err := util.GenerateID()
 	if err != nil {
-		h.logError("Failed to generate flow identifier", "provider_id", body.ProviderID, "error", err)
+		h.logError("Authentication flow identifier generation fails", "provider_id", body.ProviderID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, "failed to generate flow id")
 		return
 	}
@@ -63,7 +63,7 @@ func (h *Handler) authInitiate(w http.ResponseWriter, r *http.Request) {
 			h.jsonErrCode(w, http.StatusConflict, errorCodeAuthFlowUnsupported, "provider does not support stepped auth flows")
 			return
 		}
-		h.logError("Failed to initiate authentication", "provider_id", body.ProviderID, "error", err)
+		h.logError("Authentication initiation fails", "provider_id", body.ProviderID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -119,7 +119,7 @@ func (h *Handler) authStep(w http.ResponseWriter, r *http.Request) {
 			h.jsonErr(w, http.StatusBadRequest, "auth flow step is not supported by this provider")
 			return
 		}
-		h.logError("Failed to advance authentication", "provider_id", body.ProviderID, "error", err)
+		h.logError("Authentication advance fails", "provider_id", body.ProviderID, "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -155,7 +155,7 @@ func (h *Handler) renderAuthResult(w http.ResponseWriter, ctx context.Context, r
 			Data:       result.Credentials,
 		})
 		if err != nil {
-			h.logError("Failed to save credentials", "provider_id", providerID, "error", err)
+			h.logError("Credential save fails", "provider_id", providerID, "error", err)
 			h.jsonErr(w, http.StatusInternalServerError, "save credentials: "+err.Error())
 			return
 		}

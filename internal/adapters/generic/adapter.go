@@ -34,12 +34,12 @@ func (a *Adapter) ValidateCredentials(data map[string]any) error {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		err := fmt.Errorf("custom provider: api_key is required")
-		a.currentLogger().Error("Validating credentials failed", "endpoint", "/models", "error", err)
+		a.currentLogger().Debug("Credential validation fails", "endpoint", "/models", "error", err)
 		return err
 	}
 	if len(apiKey) < 8 {
 		err := fmt.Errorf("custom provider: api_key appears invalid (too short)")
-		a.currentLogger().Error("Validating credentials failed", "endpoint", "/models", "error", err)
+		a.currentLogger().Debug("Credential validation fails", "endpoint", "/models", "error", err)
 		return err
 	}
 	a.currentLogger().Debug("Validating credentials", "endpoint", "/models")
@@ -101,13 +101,13 @@ func withCredentialFailoverLogged[Response any](
 		}
 		lastErr = err
 		if attemptIndex < len(credentials)-1 {
-			logger.Warn("Credential attempt failed, trying next", "model", model, "endpoint", endpoint, "attempt", attemptIndex, "error", err)
+			logger.Warn("Credential attempt fails, trying next", "model", model, "endpoint", endpoint, "attempt", attemptIndex, "error", err)
 		}
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no credentials available")
 	}
-	logger.Error("All credentials failed", "model", model, "endpoint", endpoint, "count", len(credentials), "error", lastErr)
+	logger.Debug("All credentials fail", "model", model, "endpoint", endpoint, "count", len(credentials), "error", lastErr)
 	return empty, lastErr
 }
 
@@ -125,22 +125,22 @@ func (a *Adapter) Complete(
 ) (*models.ChatCompletionResponse, error) {
 	adapterType, _, modelName, err := request.Model.ParseFull()
 	if err != nil {
-		a.currentLogger().Error("Validating model failed", "endpoint", "/chat/completions", "error", err)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/chat/completions", "error", err)
 		return nil, fmt.Errorf("invalid model id: %w", err)
 	}
 	if adapterType != provider.TypeCustom {
 		err := fmt.Errorf("generic adapter called for non-custom model %q", request.Model)
-		a.currentLogger().Error("Validating model failed", "endpoint", "/chat/completions", "model", request.Model.String(), "error", err)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/chat/completions", "model", request.Model.String(), "error", err)
 		return nil, err
 	}
 	baseURL, err := baseURLFromConfig(providerConfig)
 	if err != nil {
-		a.currentLogger().Error("Reading provider configuration failed", "endpoint", "/chat/completions", "model", request.Model.String(), "error", err)
+		a.currentLogger().Debug("Provider configuration read fails", "endpoint", "/chat/completions", "model", request.Model.String(), "error", err)
 		return nil, err
 	}
 	if len(credentials) == 0 {
 		err := fmt.Errorf("no credentials available")
-		a.currentLogger().Error("All credentials failed", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", err)
+		a.currentLogger().Debug("All credentials fail", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", err)
 		return nil, err
 	}
 	client := a.clientFor(baseURL)
@@ -158,22 +158,22 @@ func (a *Adapter) CompleteStream(
 ) error {
 	adapterType, _, modelName, err := request.Model.ParseFull()
 	if err != nil {
-		a.currentLogger().Error("Validating model failed", "endpoint", "/chat/completions", "error", err)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/chat/completions", "error", err)
 		return fmt.Errorf("invalid model id: %w", err)
 	}
 	if adapterType != provider.TypeCustom {
 		fault := fmt.Errorf("generic adapter called for non-custom model %q", request.Model)
-		a.currentLogger().Error("Validating model failed", "endpoint", "/chat/completions", "model", request.Model.String(), "error", fault)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/chat/completions", "model", request.Model.String(), "error", fault)
 		return fault
 	}
 	baseURL, err := baseURLFromConfig(providerConfig)
 	if err != nil {
-		a.currentLogger().Error("Reading provider configuration failed", "endpoint", "/chat/completions", "model", request.Model.String(), "error", err)
+		a.currentLogger().Debug("Provider configuration read fails", "endpoint", "/chat/completions", "model", request.Model.String(), "error", err)
 		return err
 	}
 	if len(credentials) == 0 {
 		fault := fmt.Errorf("no credentials available")
-		a.currentLogger().Error("All credentials failed", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", fault)
+		a.currentLogger().Debug("All credentials fail", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", fault)
 		return fault
 	}
 	client := a.clientFor(baseURL)
@@ -196,7 +196,7 @@ func (a *Adapter) GetModelInfos(
 ) ([]models.ModelInfo, error) {
 	baseURL, err := baseURLFromConfig(providerConfig)
 	if err != nil {
-		a.currentLogger().Error("Reading provider configuration failed", "endpoint", "/models", "error", err)
+		a.currentLogger().Debug("Provider configuration read fails", "endpoint", "/models", "error", err)
 		return nil, err
 	}
 	apiKey := ""
@@ -206,7 +206,7 @@ func (a *Adapter) GetModelInfos(
 	client := a.clientFor(baseURL)
 	infos, err := client.ListModels(ctx, apiKey)
 	if err != nil {
-		a.currentLogger().Error("Listing models failed", "endpoint", "/models", "error", err)
+		a.currentLogger().Debug("Model listing fails", "endpoint", "/models", "error", err)
 		return nil, err
 	}
 	a.currentLogger().Debug("Listing models", "endpoint", "/models", "count", len(infos))
@@ -222,22 +222,22 @@ func (a *Adapter) SubmitVideo(
 ) (*models.VideoGenerationResponse, error) {
 	adapterType, _, modelName, err := request.Model.ParseFull()
 	if err != nil {
-		a.currentLogger().Error("Validating model failed", "endpoint", "/videos", "error", err)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/videos", "error", err)
 		return nil, fmt.Errorf("invalid model id: %w", err)
 	}
 	if adapterType != provider.TypeCustom {
 		fault := fmt.Errorf("generic adapter called for non-custom model %q", request.Model)
-		a.currentLogger().Error("Validating model failed", "endpoint", "/videos", "model", request.Model.String(), "error", fault)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/videos", "model", request.Model.String(), "error", fault)
 		return nil, fault
 	}
 	baseURL, err := baseURLFromConfig(providerConfig)
 	if err != nil {
-		a.currentLogger().Error("Reading provider configuration failed", "endpoint", "/videos", "model", request.Model.String(), "error", err)
+		a.currentLogger().Debug("Provider configuration read fails", "endpoint", "/videos", "model", request.Model.String(), "error", err)
 		return nil, err
 	}
 	if len(credentials) == 0 {
 		fault := fmt.Errorf("no credentials available")
-		a.currentLogger().Error("All credentials failed", "endpoint", "/videos", "model", request.Model.String(), "count", 0, "error", fault)
+		a.currentLogger().Debug("All credentials fail", "endpoint", "/videos", "model", request.Model.String(), "count", 0, "error", fault)
 		return nil, fault
 	}
 	client := a.clientFor(baseURL)
@@ -256,22 +256,22 @@ func (a *Adapter) PollVideo(
 ) (*models.VideoGenerationResponse, error) {
 	adapterType, _, _, err := model.ParseFull()
 	if err != nil {
-		a.currentLogger().Error("Validating model failed", "endpoint", "/videos", "error", err)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/videos", "error", err)
 		return nil, fmt.Errorf("invalid model id: %w", err)
 	}
 	if adapterType != provider.TypeCustom {
 		fault := fmt.Errorf("generic adapter called for non-custom model %q", model)
-		a.currentLogger().Error("Validating model failed", "endpoint", "/videos", "model", model.String(), "error", fault)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/videos", "model", model.String(), "error", fault)
 		return nil, fault
 	}
 	baseURL, err := baseURLFromConfig(providerConfig)
 	if err != nil {
-		a.currentLogger().Error("Reading provider configuration failed", "endpoint", "/videos", "model", model.String(), "error", err)
+		a.currentLogger().Debug("Provider configuration read fails", "endpoint", "/videos", "model", model.String(), "error", err)
 		return nil, err
 	}
 	if len(credentials) == 0 {
 		fault := fmt.Errorf("no credentials available")
-		a.currentLogger().Error("All credentials failed", "endpoint", "/videos", "model", model.String(), "count", 0, "error", fault)
+		a.currentLogger().Debug("All credentials fail", "endpoint", "/videos", "model", model.String(), "count", 0, "error", fault)
 		return nil, fault
 	}
 	client := a.clientFor(baseURL)
@@ -291,22 +291,22 @@ func (a *Adapter) VideoContent(
 ) (*models.VideoContentResponse, error) {
 	adapterType, _, _, err := model.ParseFull()
 	if err != nil {
-		a.currentLogger().Error("Validating model failed", "endpoint", "/videos/content", "error", err)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/videos/content", "error", err)
 		return nil, fmt.Errorf("invalid model id: %w", err)
 	}
 	if adapterType != provider.TypeCustom {
 		fault := fmt.Errorf("generic adapter called for non-custom model %q", model)
-		a.currentLogger().Error("Validating model failed", "endpoint", "/videos/content", "model", model.String(), "error", fault)
+		a.currentLogger().Debug("Model validation fails", "endpoint", "/videos/content", "model", model.String(), "error", fault)
 		return nil, fault
 	}
 	baseURL, err := baseURLFromConfig(providerConfig)
 	if err != nil {
-		a.currentLogger().Error("Reading provider configuration failed", "endpoint", "/videos/content", "model", model.String(), "error", err)
+		a.currentLogger().Debug("Provider configuration read fails", "endpoint", "/videos/content", "model", model.String(), "error", err)
 		return nil, err
 	}
 	if len(credentials) == 0 {
 		fault := fmt.Errorf("no credentials available")
-		a.currentLogger().Error("All credentials failed", "endpoint", "/videos/content", "model", model.String(), "count", 0, "error", fault)
+		a.currentLogger().Debug("All credentials fail", "endpoint", "/videos/content", "model", model.String(), "count", 0, "error", fault)
 		return nil, fault
 	}
 	client := a.clientFor(baseURL)

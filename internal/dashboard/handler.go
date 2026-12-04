@@ -32,6 +32,7 @@
 package dashboard
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -396,35 +397,55 @@ func (h *Handler) serviceErr(w http.ResponseWriter, status int, err error) {
 	}
 }
 
-// logDebug records flow and troubleshooting events. Nil-safe: handlers run
-// without a configured logger in tests.
+// logAt records one event. Nil-safe: handlers run without a configured
+// logger in tests.
+func (h *Handler) logAt(level slog.Level, message string, keysAndValues ...any) {
+	if h == nil || h.logger == nil {
+		return
+	}
+	h.logger.Log(context.Background(), level, message, keysAndValues...)
+}
+
+// logDebug records flow and troubleshooting events.
 func (h *Handler) logDebug(message string, keysAndValues ...any) {
-	if h == nil || h.logger == nil {
-		return
-	}
-	h.logger.Debug(message, keysAndValues...)
+	h.logAt(slog.LevelDebug, message, keysAndValues...)
 }
 
-// logInfo records successful mutations. Nil-safe.
+// logInfo records successful mutations.
 func (h *Handler) logInfo(message string, keysAndValues ...any) {
-	if h == nil || h.logger == nil {
-		return
-	}
-	h.logger.Info(message, keysAndValues...)
+	h.logAt(slog.LevelInfo, message, keysAndValues...)
 }
 
-// logWarn records handled failover. Nil-safe.
+// logWarn records handled failover.
 func (h *Handler) logWarn(message string, keysAndValues ...any) {
-	if h == nil || h.logger == nil {
-		return
-	}
-	h.logger.Warn(message, keysAndValues...)
+	h.logAt(slog.LevelWarn, message, keysAndValues...)
 }
 
-// logError records terminal failures. Nil-safe.
+// logError records terminal failures.
 func (h *Handler) logError(message string, keysAndValues ...any) {
-	if h == nil || h.logger == nil {
-		return
+	h.logAt(slog.LevelError, message, keysAndValues...)
+}
+
+// logFailure records a failed request at the level its status implies: a
+// server fault is an error, a conflict or a denial a warning, any other
+// client-side failure debug.
+func (h *Handler) logFailure(status int, message string, keysAndValues ...any) {
+	switch {
+	case status >= http.StatusInternalServerError:
+		h.logError(message, keysAndValues...)
+	case status == http.StatusConflict, status == http.StatusUnauthorized, status == http.StatusForbidden:
+		h.logWarn(message, keysAndValues...)
+	default:
+		h.logDebug(message, keysAndValues...)
 	}
-	h.logger.Error(message, keysAndValues...)
+}
+
+// failService logs and answers a failed service call. The log level follows
+// the status the client receives, conflicts included.
+func (h *Handler) failService(w http.ResponseWriter, status int, message string, err error, keysAndValues ...any) {
+	if errors.Is(err, apierrors.ErrAlreadyExists) || errors.Is(err, apierrors.ErrConcurrentUpdate) {
+		status = http.StatusConflict
+	}
+	h.logFailure(status, message, append(keysAndValues, "error", err)...)
+	h.serviceErr(w, status, err)
 }

@@ -53,7 +53,7 @@ func (h *Handler) apiAvailableModels(w http.ResponseWriter, r *http.Request) {
 
 	items, err := h.availableModels(r.Context(), includeDisabled)
 	if err != nil {
-		h.logError("Failed to list available models", "error", err)
+		h.logError("Available model listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

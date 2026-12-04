@@ -15,7 +15,7 @@ func (s *Service) QueryOverview(filters models.MetricsFilters) (*models.MetricsO
 	// Fetch buckets from memory and database
 	buckets, err := s.fetchBuckets(start, end)
 	if err != nil {
-		s.logger.Error("Metrics query failed", "operation", "overview", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
+		s.logger.Error("Metrics query fails", "operation", "overview", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
 		return nil, fmt.Errorf("fetch buckets: %w", err)
 	}
 
@@ -41,7 +41,7 @@ func (s *Service) QueryTimeSeries(metric string, filters models.MetricsFilters) 
 	// Fetch buckets
 	buckets, err := s.fetchBuckets(start, end)
 	if err != nil {
-		s.logger.Error("Metrics query failed", "operation", "timeseries", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
+		s.logger.Error("Metrics query fails", "operation", "timeseries", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
 		return nil, fmt.Errorf("fetch buckets: %w", err)
 	}
 
@@ -74,7 +74,7 @@ func (s *Service) QueryTimeSeries(metric string, filters models.MetricsFilters) 
 			value = bucket.TokensOutput
 		default:
 			metricErr := fmt.Errorf("unknown metric: %s", metric)
-			s.logger.Error("Metrics query failed", "operation", "timeseries", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", metricErr)
+			s.logger.Error("Metrics query fails", "operation", "timeseries", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", metricErr)
 			return nil, metricErr
 		}
 
@@ -94,7 +94,7 @@ func (s *Service) QueryLastActivity(filters models.MetricsFilters) (*time.Time, 
 	end := time.Now()
 	buckets, err := s.fetchBuckets(end.Add(-RetentionPeriod), end)
 	if err != nil {
-		s.logger.Error("Metrics query failed", "operation", "last_activity", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
+		s.logger.Error("Metrics query fails", "operation", "last_activity", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
 		return nil, fmt.Errorf("fetch buckets: %w", err)
 	}
 	var latest *time.Time
@@ -127,7 +127,7 @@ func (s *Service) GetDistinctModels() ([]string, error) {
 	// Check SQLite for historical models
 	stored, err := s.loadDistinctModelsFromDB()
 	if err != nil {
-		s.logger.Error("Metrics query failed", "operation", "distinct models", "error", err)
+		s.logger.Error("Metrics query fails", "operation", "distinct models", "error", err)
 		return nil, err
 	}
 	for _, model := range stored {
@@ -324,7 +324,7 @@ func (s *Service) GetTokenUsage() (map[string]*TokenUsageInfo, error) {
 	// Aggregate from database (all historical data)
 	databaseUsage, err := s.loadTokenUsageFromDB()
 	if err != nil {
-		s.logger.Error("Metrics query failed", "operation", "token usage", "error", err)
+		s.logger.Error("Metrics query fails", "operation", "token usage", "error", err)
 		return nil, err
 	}
 

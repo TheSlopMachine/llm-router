@@ -92,7 +92,7 @@ func (s *GormService) prepareImport(ctx context.Context, archive []byte, passwor
 	}
 	planner := &importPlanner{service: s, content: content, restore: options.Mode == ImportRestore, chosen: chosen, plan: &importPlan{sections: sections, warnings: []ImportWarning{}}}
 	if err := planner.build(ctx); err != nil {
-		s.log().Error("Backup import plan failed", "error", err)
+		s.log().Error("Backup import plan fails", "error", err)
 		return nil, nil, err
 	}
 	return content, planner.plan, nil

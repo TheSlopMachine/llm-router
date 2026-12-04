@@ -306,7 +306,7 @@ func (s *Service) launchLifecycleHook(record *PluginRecord, handler, reason stri
 		}
 		if err != nil {
 			if logger := s.getLogger(); logger != nil {
-				logger.Warn("Plugin lifecycle hook failed",
+				logger.Warn("Plugin lifecycle hook fails",
 					"plugin_id", record.ID, "endpoint", handler, "reason", reason, "error", err.Error())
 			}
 		}
@@ -342,7 +342,7 @@ func (s *Service) stopDocker(record *PluginRecord, reason string) {
 	}
 	if err := dockerService.StopPlugin(ctx, record.ID); err != nil {
 		if logger := s.getLogger(); logger != nil {
-			logger.Warn("Plugin Docker cleanup failed", "plugin_id", record.ID, "reason", reason, "error", err.Error())
+			logger.Warn("Plugin Docker cleanup fails", "plugin_id", record.ID, "reason", reason, "error", err.Error())
 		}
 	}
 }
@@ -392,7 +392,7 @@ func (s *Service) NotifyProviderDisabled(instance *models.ProviderInstance) {
 		defer cancel()
 		if hookErr := s.RunDeinitialize(hookCtx, record, DeinitializeReasonDisable, providerID, providerConfig); hookErr != nil {
 			if logger := s.getLogger(); logger != nil {
-				logger.Warn("Plugin deinitialize on provider disable failed",
+				logger.Warn("Plugin deinitialize on provider disable fails",
 					"plugin_id", record.ID, "provider_id", providerID, "error", hookErr.Error())
 			}
 		}
@@ -401,7 +401,7 @@ func (s *Service) NotifyProviderDisabled(instance *models.ProviderInstance) {
 		idle, err := s.pluginIdle(checkCtx, record)
 		if err != nil {
 			if logger := s.getLogger(); logger != nil {
-				logger.Warn("Plugin Docker cleanup failed", "plugin_id", record.ID, "provider_id", providerID, "error", err.Error())
+				logger.Warn("Plugin Docker cleanup fails", "plugin_id", record.ID, "provider_id", providerID, "error", err.Error())
 			}
 			return
 		}

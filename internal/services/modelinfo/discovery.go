@@ -12,6 +12,7 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
@@ -77,7 +78,7 @@ func (s *GormService) PeekModelInfos(ctx context.Context, providerID string) []m
 			if stdErrors.Is(err, apierrors.ErrNotFound) {
 				s.logger.Debug("Model cache peek miss", "provider_id", providerID, "operation", "snapshot")
 			} else {
-				s.logger.Warn("Model cache peek failed", "provider_id", providerID, "operation", "snapshot", "error", err)
+				s.logger.Warn("Model cache peek fails", "provider_id", providerID, "operation", "snapshot", "error", err)
 			}
 		}
 		return nil
@@ -127,7 +128,7 @@ func (s *GormService) WarmMissing(ctx context.Context) {
 	providers, err := s.providerService.List(ctx)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model cache warm list failed", "operation", "list providers", "error", err)
+			s.logger.Warn("Model cache warm list fails", "operation", "list providers", "error", err)
 		}
 		return
 	}
@@ -151,8 +152,8 @@ func (s *GormService) WarmMissing(ctx context.Context) {
 			}
 			continue
 		}
-		if _, err := s.GetModelInfos(ctx, provider.ID); err != nil && s.logger != nil {
-			s.logger.Warn("Model cache warm failed", "provider_id", provider.ID, "operation", "warm", "error", err)
+		if _, err := s.GetModelInfos(ctx, provider.ID); err != nil {
+			s.logProviderFailure(ctx, "Model cache warm fails", err, "provider_id", provider.ID, "operation", "warm")
 		}
 	}
 }
@@ -196,12 +197,12 @@ func (s *GormService) GetModelInfos(ctx context.Context, providerID string) ([]m
 		}
 		if call.err != nil {
 			if s.logger != nil {
-				s.logger.Debug("Model discovery waiter failed", "provider_id", providerID, "operation", "wait", "error", call.err)
+				s.logger.Debug("Model discovery waiter fails", "provider_id", providerID, "operation", "wait", "error", call.err)
 			}
 			return nil, call.err
 		}
 		if s.logger != nil {
-			s.logger.Warn("Model discovery waiter failed", "provider_id", providerID, "operation", "wait", "error", "missing cache entry")
+			s.logger.Warn("Model discovery waiter fails", "provider_id", providerID, "operation", "wait", "error", "missing cache entry")
 		}
 		return nil, fmt.Errorf("fetch failed for provider %s", providerID)
 	}
@@ -280,13 +281,25 @@ func (s *GormService) awaitingCredentials(ctx context.Context, providerID string
 	return err == nil && len(credentials) == 0
 }
 
+// logProviderFailure records a failed provider lookup during discovery. A
+// disabled plugin is the operator's choice and logs at debug. Any other cause
+// warns.
+func (s *GormService) logProviderFailure(ctx context.Context, message string, err error, arguments ...any) {
+	if s.logger == nil {
+		return
+	}
+	level := slog.LevelWarn
+	if stdErrors.Is(err, luaplugin.ErrPluginDisabled) {
+		level = slog.LevelDebug
+	}
+	s.logger.Log(ctx, level, message, append(arguments, "error", err)...)
+}
+
 // fetchAndCache fetches model metadata from the provider backend and caches it.
 func (s *GormService) fetchAndCache(ctx context.Context, providerID string) ([]models.ModelInfo, error) {
 	resolved, err := provider.Resolve(s.providerService, ctx, providerID)
 	if err != nil {
-		if s.logger != nil {
-			s.logger.Warn("Model discovery provider lookup failed", "provider_id", providerID, "operation", "resolve", "error", err)
-		}
+		s.logProviderFailure(ctx, "Model discovery provider lookup fails", err, "provider_id", providerID, "operation", "resolve")
 		return nil, fmt.Errorf("provider lookup failed: %w", err)
 	}
 	instance := resolved.Instance
@@ -295,7 +308,7 @@ func (s *GormService) fetchAndCache(ctx context.Context, providerID string) ([]m
 	credentials, err := s.credentialService.ListByProvider(ctx, providerID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model discovery credential list failed", "provider_id", providerID, "operation", "list credentials", "error", err)
+			s.logger.Warn("Model discovery credential list fails", "provider_id", providerID, "operation", "list credentials", "error", err)
 		}
 		return nil, fmt.Errorf("list credentials for provider %s: %w", instance.Name, err)
 	}
@@ -312,7 +325,7 @@ func (s *GormService) fetchAndCache(ctx context.Context, providerID string) ([]m
 		modelInfos, err := s.providerService.LuaService().GetModelInfos(ctx, providerID, instance.TypeKey, config)
 		if err != nil {
 			if s.logger != nil {
-				s.logger.Warn("Model discovery failed", "provider_id", providerID, "operation", "lua", "error", err)
+				s.logger.Warn("Model discovery fails", "provider_id", providerID, "operation", "lua", "error", err)
 			}
 			return nil, fmt.Errorf("provider %q discovery: %w", providerID, err)
 		}
@@ -339,7 +352,7 @@ func (s *GormService) fetchAndCache(ctx context.Context, providerID string) ([]m
 			return s.store(ctx, providerID, modelInfos), nil
 		}
 		if s.logger != nil {
-			s.logger.Warn("Model discovery failed", "provider_id", providerID, "operation", "no credential", "count", 1, "error", lastErr)
+			s.logger.Warn("Model discovery fails", "provider_id", providerID, "operation", "no credential", "count", 1, "error", lastErr)
 		}
 		return nil, fmt.Errorf("no credentials available for provider %s: %w", instance.Name, lastErr)
 	}
@@ -353,12 +366,12 @@ func (s *GormService) fetchAndCache(ctx context.Context, providerID string) ([]m
 			return s.store(ctx, providerID, modelInfos), nil
 		}
 		if s.logger != nil {
-			s.logger.Debug("Model discovery attempt failed", "provider_id", providerID, "operation", "fetch", "count", index+1, "error", lastErr)
+			s.logger.Debug("Model discovery attempt fails", "provider_id", providerID, "operation", "fetch", "count", index+1, "error", lastErr)
 		}
 	}
 
 	if s.logger != nil {
-		s.logger.Warn("Model discovery failed", "provider_id", providerID, "operation", "fetch", "count", len(credentials), "error", lastErr)
+		s.logger.Warn("Model discovery fails", "provider_id", providerID, "operation", "fetch", "count", len(credentials), "error", lastErr)
 	}
 	return nil, fmt.Errorf("provider %q discovery: %w", providerID, lastErr)
 }
@@ -388,7 +401,7 @@ func (s *GormService) Refresh(ctx context.Context, providerID string) ([]models.
 	modelInfos, err := s.fetchAndCache(ctx, providerID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model refresh failed", "provider_id", providerID, "operation", "refresh", "error", err)
+			s.logger.Warn("Model refresh fails", "provider_id", providerID, "operation", "refresh", "error", err)
 		}
 		return nil, err
 	}
@@ -533,7 +546,7 @@ func (s *GormService) store(ctx context.Context, providerID string, fresh []mode
 
 	if err := s.PutSnapshot(ctx, providerID, modelInfos, now); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model cache persist failed", "provider_id", providerID, "operation", "snapshot", "error", err)
+			s.logger.Error("Model cache persist fails", "provider_id", providerID, "operation", "snapshot", "error", err)
 		}
 	} else if s.logger != nil {
 		s.logger.Debug("Model cache stored", "provider_id", providerID, "operation", "snapshot", "count", len(modelInfos))
@@ -556,7 +569,7 @@ func (s *GormService) InvalidateProvider(ctx context.Context, providerID string)
 			return nil
 		}
 		if s.logger != nil {
-			s.logger.Warn("Model cache invalidate failed", "provider_id", providerID, "operation", "invalidate", "error", err)
+			s.logger.Warn("Model cache invalidate fails", "provider_id", providerID, "operation", "invalidate", "error", err)
 		}
 		return err
 	}
@@ -577,14 +590,14 @@ func (s *GormService) InvalidateAll(ctx context.Context) error {
 	providers, err := s.providerService.List(ctx)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model cache invalidate failed", "operation", "list providers", "error", err)
+			s.logger.Warn("Model cache invalidate fails", "operation", "list providers", "error", err)
 		}
 		return err
 	}
 	for _, provider := range providers {
 		if err := s.InvalidateProvider(ctx, provider.ID); err != nil {
 			if s.logger != nil {
-				s.logger.Warn("Model cache invalidate failed", "provider_id", provider.ID, "operation", "invalidate", "error", err)
+				s.logger.Warn("Model cache invalidate fails", "provider_id", provider.ID, "operation", "invalidate", "error", err)
 			}
 			return err
 		}

@@ -76,13 +76,10 @@ func (s *Service) warn(message string, arguments ...any) {
 	s.logger.Warn(message, arguments...)
 }
 
-// logError logs a terminal or persistence failure. A nil logger stays
-// silent. The name avoids the error keyword while the key stays error.
-func (s *Service) logError(message string, arguments ...any) {
-	if s == nil || s.logger == nil {
-		return
-	}
-	s.logger.Error(message, arguments...)
+// debugFailure logs a failure the method returns to its caller. The caller
+// logs it at the level its handling implies. A nil logger stays silent.
+func (s *Service) debugFailure(message string, arguments ...any) {
+	s.debug(message, arguments...)
 }
 
 // tokenIdentifier reports the token id for log keys. Empty means
@@ -251,7 +248,7 @@ func (s *Service) gateCredentials(ctx context.Context, resolved *provider.Resolv
 	if err != nil && !errors.Is(err, apierrors.ErrNoCredential) {
 		// A storage failure is not an empty pool: surface it instead of
 		// telling the client the provider has no keys.
-		s.logError("Loading credentials failed",
+		s.debugFailure("Loading credentials fails",
 			"provider_id", instance.ID, "model", model.String(),
 			"reason", "credential_load_failed", "error", err,
 			"token_id", tokenIdentifier(token))
@@ -453,7 +450,7 @@ func (s *Service) complete(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, err := s.completeOne(ctx, BackendAttempt{Resolved: resolved}, request)
 		if err != nil {
-			s.logError("Chat completion request fails",
+			s.debugFailure("Chat completion request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -466,7 +463,7 @@ func (s *Service) complete(
 	}
 	response, err := s.completeOne(ctx, BackendAttempt{Resolved: resolved, Creds: credentials, Allowed: allowed}, request)
 	if err != nil {
-		s.logError("Chat completion request fails",
+		s.debugFailure("Chat completion request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
 			"token_id", tokenIdentifier(token), "error", err)
@@ -497,7 +494,7 @@ func (s *Service) CompleteStream(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		err := s.completeStreamOne(ctx, BackendAttempt{Resolved: resolved}, request, w)
 		if err != nil {
-			s.logError("Chat stream request fails",
+			s.debugFailure("Chat stream request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -512,7 +509,7 @@ func (s *Service) CompleteStream(
 	err = s.completeStreamOne(ctx, BackendAttempt{Resolved: resolved, Creds: credentials, Allowed: allowed}, request, stamped)
 	stamped.Flush()
 	if err != nil {
-		s.logError("Chat stream request fails",
+		s.debugFailure("Chat stream request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
 			"token_id", tokenIdentifier(token), "error", err)
@@ -576,7 +573,7 @@ func (s *Service) transcribe(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, err := s.transcribeOne(ctx, resolved, nil, nil, request)
 		if err != nil {
-			s.logError("Audio request fails",
+			s.debugFailure("Audio request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", endpoint,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -598,7 +595,7 @@ func (s *Service) transcribe(
 	}
 	response, err := s.transcribeOne(ctx, resolved, credentials, allowed, request)
 	if err != nil {
-		s.logError("Audio request fails",
+		s.debugFailure("Audio request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", endpoint,
 			"token_id", tokenIdentifier(token), "error", err)
@@ -650,7 +647,7 @@ func (s *Service) speech(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, err := s.speechOne(ctx, resolved, nil, nil, request)
 		if err != nil {
-			s.logError("Audio speech request fails",
+			s.debugFailure("Audio speech request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointAudioSpeech,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -672,7 +669,7 @@ func (s *Service) speech(
 	}
 	response, err := s.speechOne(ctx, resolved, credentials, allowed, request)
 	if err != nil {
-		s.logError("Audio speech request fails",
+		s.debugFailure("Audio speech request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointAudioSpeech,
 			"token_id", tokenIdentifier(token), "error", err)
@@ -724,7 +721,7 @@ func (s *Service) generateImage(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, err := s.generateImageOne(ctx, resolved, nil, nil, request)
 		if err != nil {
-			s.logError("Image generation request fails",
+			s.debugFailure("Image generation request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointImagesGenerations,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -746,7 +743,7 @@ func (s *Service) generateImage(
 	}
 	response, err := s.generateImageOne(ctx, resolved, credentials, allowed, request)
 	if err != nil {
-		s.logError("Image generation request fails",
+		s.debugFailure("Image generation request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointImagesGenerations,
 			"token_id", tokenIdentifier(token), "error", err)
@@ -799,7 +796,7 @@ func (s *Service) embed(
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, err := s.embedOne(ctx, resolved, nil, nil, request)
 		if err != nil {
-			s.logError("Embeddings request fails",
+			s.debugFailure("Embeddings request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointEmbeddings,
 				"token_id", tokenIdentifier(token), "error", err)
@@ -821,7 +818,7 @@ func (s *Service) embed(
 	}
 	response, err := s.embedOne(ctx, resolved, credentials, allowed, request)
 	if err != nil {
-		s.logError("Embeddings request fails",
+		s.debugFailure("Embeddings request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointEmbeddings,
 			"token_id", tokenIdentifier(token), "error", err)

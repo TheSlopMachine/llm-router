@@ -57,7 +57,7 @@ func (s *GormService) log() *slog.Logger {
 // list without an error.
 func (s *GormService) LiveMembers(ctx context.Context, agent *models.VirtualModel) ([]models.ModelId, error) {
 	if agent == nil {
-		s.log().Warn("Virtual model member lookup rejects invalid input", "reason", "nil_virtual_model")
+		s.log().Debug("Virtual model member lookup rejects invalid input", "reason", "nil_virtual_model")
 		return nil, fmt.Errorf("nil virtual model")
 	}
 	if !strings.HasPrefix(agent.ManagedBy, "provider:") {
@@ -70,12 +70,12 @@ func (s *GormService) LiveMembers(ctx context.Context, agent *models.VirtualMode
 	}
 	providerID, slug, err := ParseMarker(agent.ManagedBy)
 	if err != nil {
-		s.log().Error("Virtual model member lookup fails", "model", agent.ID, "operation", "parse_marker", "error", err)
+		s.log().Debug("Virtual model member lookup fails", "model", agent.ID, "operation", "parse_marker", "error", err)
 		return nil, err
 	}
 	groups, err := s.GroupsForProvider(ctx, providerID)
 	if err != nil {
-		s.log().Error("Virtual model member lookup fails", "model", agent.ID, "provider_id", providerID, "endpoint", slug, "operation", "groups", "error", err)
+		s.log().Debug("Virtual model member lookup fails", "model", agent.ID, "provider_id", providerID, "endpoint", slug, "operation", "groups", "error", err)
 		return nil, err
 	}
 	for _, group := range groups {
@@ -209,11 +209,11 @@ func uniqueVirtualSlugInTransaction(ctx context.Context, transaction *gorm.DB, n
 // only.
 func (s *GormService) Create(ctx context.Context, virtualModel *models.VirtualModel) error {
 	if virtualModel == nil {
-		s.log().Warn("Virtual model validation rejects invalid input", "reason", "nil_virtual_model")
+		s.log().Debug("Virtual model validation rejects invalid input", "reason", "nil_virtual_model")
 		return fmt.Errorf("virtual model is required: %w", apierrors.ErrInvalidInput)
 	}
 	if err := validateVirtualModel(virtualModel); err != nil {
-		s.log().Warn("Virtual model validation rejects invalid input", "error", err)
+		s.log().Debug("Virtual model validation rejects invalid input", "error", err)
 		return err
 	}
 	if _, err := s.requireHandle(); err != nil {
@@ -258,9 +258,9 @@ func (s *GormService) Create(ctx context.Context, virtualModel *models.VirtualMo
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrAlreadyExists) {
-			s.log().Warn("Virtual model creation rejects duplicate name", "model", name, "error", err)
+			s.log().Debug("Virtual model creation rejects duplicate name", "model", name, "error", err)
 		} else {
-			s.log().Error("Virtual model creation fails", "model", name, "operation", "create", "error", err)
+			s.log().Debug("Virtual model creation fails", "model", name, "operation", "create", "error", err)
 		}
 		return err
 	}
@@ -297,7 +297,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Virtu
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Virtual model lookup misses", "model", trimmed)
 		} else {
-			s.log().Error("Virtual model lookup fails", "model", trimmed, "operation", "get", "error", err)
+			s.log().Debug("Virtual model lookup fails", "model", trimmed, "operation", "get", "error", err)
 		}
 		return nil, err
 	}
@@ -334,7 +334,7 @@ func (s *GormService) List(ctx context.Context) ([]*models.VirtualModel, error) 
 		result = items
 		return nil
 	}); err != nil {
-		s.log().Error("Virtual model listing fails", "operation", "list", "error", err)
+		s.log().Debug("Virtual model listing fails", "operation", "list", "error", err)
 		return nil, err
 	}
 	s.log().Debug("Virtual model listing succeeds", "count", len(result))
@@ -350,12 +350,12 @@ func (s *GormService) List(ctx context.Context) ([]*models.VirtualModel, error) 
 // on the transaction handle only.
 func (s *GormService) Update(ctx context.Context, identifier string, virtualModel *models.VirtualModel) error {
 	if virtualModel == nil {
-		s.log().Warn("Virtual model validation rejects invalid input", "model", identifier, "reason", "nil_virtual_model")
+		s.log().Debug("Virtual model validation rejects invalid input", "model", identifier, "reason", "nil_virtual_model")
 		return fmt.Errorf("virtual model is required: %w", apierrors.ErrInvalidInput)
 	}
 	virtualModel.ID = identifier
 	if err := validateVirtualModel(virtualModel); err != nil {
-		s.log().Warn("Virtual model validation rejects invalid input", "model", identifier, "error", err)
+		s.log().Debug("Virtual model validation rejects invalid input", "model", identifier, "error", err)
 		return err
 	}
 	if _, err := s.requireHandle(); err != nil {
@@ -411,9 +411,9 @@ func (s *GormService) Update(ctx context.Context, identifier string, virtualMode
 		case stdErrors.Is(err, apierrors.ErrNotFound):
 			s.log().Debug("Virtual model update misses", "model", trimmed)
 		case stdErrors.Is(err, apierrors.ErrAlreadyExists):
-			s.log().Warn("Virtual model update rejects duplicate name", "model", trimmed, "error", err)
+			s.log().Debug("Virtual model update rejects duplicate name", "model", trimmed, "error", err)
 		default:
-			s.log().Error("Virtual model update fails", "model", trimmed, "operation", "update", "error", err)
+			s.log().Debug("Virtual model update fails", "model", trimmed, "operation", "update", "error", err)
 		}
 		return err
 	}
@@ -431,7 +431,7 @@ func (s *GormService) Restore(ctx context.Context, virtualModel *models.VirtualM
 		return fmt.Errorf("virtual model needs an identifier and no provider marker: %w", apierrors.ErrInvalidInput)
 	}
 	if err := validateVirtualModel(virtualModel); err != nil {
-		s.log().Warn("Virtual model validation rejects invalid input", "model", virtualModel.ID, "error", err)
+		s.log().Debug("Virtual model validation rejects invalid input", "model", virtualModel.ID, "error", err)
 		return err
 	}
 	if _, err := s.requireHandle(); err != nil {
@@ -478,7 +478,7 @@ func (s *GormService) Restore(ctx context.Context, virtualModel *models.VirtualM
 		}
 		return nil
 	}); err != nil {
-		s.log().Error("Virtual model restore fails", "model", identifier, "error", err)
+		s.log().Debug("Virtual model restore fails", "model", identifier, "error", err)
 		return err
 	}
 	s.log().Info("Virtual model restore succeeds", "model", identifier)
@@ -508,7 +508,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			s.log().Debug("Virtual model deletion misses", "model", trimmed)
 		} else {
-			s.log().Error("Virtual model deletion fails", "model", trimmed, "operation", "delete", "error", err)
+			s.log().Debug("Virtual model deletion fails", "model", trimmed, "operation", "delete", "error", err)
 		}
 		return err
 	}

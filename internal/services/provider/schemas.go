@@ -54,7 +54,7 @@ func (s *GormService) ConfigSchema(typeKey, locale string) ([]*models.UINode, er
 	if err != nil {
 		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Provider schema fallback", "type", typeKey, "reason", "config_schema")
+				s.logger.Debug("Provider schema falls back", "type", typeKey, "reason", "config_schema")
 			}
 			return nil, nil
 		}
@@ -86,7 +86,7 @@ func (s *GormService) CredentialSchema(typeKey, locale string) ([]*models.UINode
 	if err != nil {
 		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Provider schema fallback", "type", typeKey, "reason", "credential_schema")
+				s.logger.Debug("Provider schema falls back", "type", typeKey, "reason", "credential_schema")
 			}
 			return nil, nil
 		}
@@ -108,7 +108,7 @@ func (s *GormService) SettingsSchema(typeKey, locale string) ([]*models.UINode, 
 	if err != nil {
 		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Provider schema fallback", "type", typeKey, "reason", "settings_schema")
+				s.logger.Debug("Provider schema falls back", "type", typeKey, "reason", "settings_schema")
 			}
 			return nil, nil
 		}
@@ -130,7 +130,7 @@ func (s *GormService) ProxySchema(typeKey, locale string) ([]*models.UINode, err
 	if err != nil {
 		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Provider schema fallback", "type", typeKey, "reason", "proxy_schema")
+				s.logger.Debug("Provider schema falls back", "type", typeKey, "reason", "proxy_schema")
 			}
 			return nil, nil
 		}

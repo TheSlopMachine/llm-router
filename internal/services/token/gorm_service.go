@@ -46,14 +46,14 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 	raw, err := util.GenerateToken()
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Create token failed", "name", options.Name, "error", err)
+			s.logger.Debug("Create token fails", "name", options.Name, "error", err)
 		}
 		return nil, fmt.Errorf("generate token secret: %w", err)
 	}
 	identifier, err := util.GenerateID()
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Create token failed", "name", options.Name, "error", err)
+			s.logger.Debug("Create token fails", "name", options.Name, "error", err)
 		}
 		return nil, fmt.Errorf("generate token identifier: %w", err)
 	}
@@ -69,7 +69,7 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 	providers, modelRows, credentials, scopes, scopeCredentials, err := tokenRulesToJoinRows(token.ID, token.Rules)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Create token validation failed", "name", options.Name, "error", err)
+			s.logger.Debug("Create token validation fails", "name", options.Name, "error", err)
 		}
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 		return writeTokenJoinRows(ctx, transaction, providers, modelRows, credentials, scopes, scopeCredentials)
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Create token failed", "name", options.Name, "error", err)
+			s.logger.Debug("Create token fails", "name", options.Name, "error", err)
 		}
 		return nil, err
 	}
@@ -114,12 +114,12 @@ func (s *GormService) Validate(ctx context.Context, raw string) (*models.RouterT
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrUnauthorized) {
 			if s.logger != nil {
-				s.logger.Warn("Token validation failed", "error", err)
+				s.logger.Debug("Token validation fails", "error", err)
 			}
 			return nil, err
 		}
 		if s.logger != nil {
-			s.logger.Error("Validate token failed", "error", err)
+			s.logger.Debug("Validate token fails", "error", err)
 		}
 		return nil, err
 	}
@@ -146,12 +146,12 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Route
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Token not found", "token_id", identifier, "error", err)
+				s.logger.Debug("Token not found", "token_id", identifier, "error", err)
 			}
 			return nil, err
 		}
 		if s.logger != nil {
-			s.logger.Error("Get token failed", "token_id", identifier, "error", err)
+			s.logger.Debug("Get token fails", "token_id", identifier, "error", err)
 		}
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (s *GormService) List(ctx context.Context) ([]*models.RouterToken, error) {
 		return nil
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("List tokens failed", "error", err)
+			s.logger.Debug("List tokens fails", "error", err)
 		}
 		return nil, err
 	}
@@ -208,12 +208,12 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	if err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Token not found", "token_id", identifier, "error", err)
+				s.logger.Debug("Token not found", "token_id", identifier, "error", err)
 			}
 			return err
 		}
 		if s.logger != nil {
-			s.logger.Error("Delete token failed", "token_id", identifier, "error", err)
+			s.logger.Debug("Delete token fails", "token_id", identifier, "error", err)
 		}
 		return err
 	}
@@ -234,7 +234,7 @@ func (s *GormService) Restore(ctx context.Context, token *models.RouterToken) er
 	providers, modelRows, credentials, scopes, scopeCredentials, err := tokenRulesToJoinRows(token.ID, token.Rules)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Restore token validation failed", "token_id", token.ID, "error", err)
+			s.logger.Debug("Restore token validation fails", "token_id", token.ID, "error", err)
 		}
 		return err
 	}
@@ -254,7 +254,7 @@ func (s *GormService) Restore(ctx context.Context, token *models.RouterToken) er
 		return writeTokenJoinRows(ctx, transaction, providers, modelRows, credentials, scopes, scopeCredentials)
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Restore token failed", "token_id", token.ID, "error", err)
+			s.logger.Debug("Restore token fails", "token_id", token.ID, "error", err)
 		}
 		return err
 	}
@@ -269,7 +269,7 @@ func (s *GormService) UpdateRules(ctx context.Context, identifier string, rules 
 	providers, modelRows, credentials, scopes, scopeCredentials, err := tokenRulesToJoinRows(identifier, rules)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Update token rules validation failed", "token_id", identifier, "error", err)
+			s.logger.Debug("Update token rules validation fails", "token_id", identifier, "error", err)
 		}
 		return err
 	}
@@ -293,12 +293,12 @@ func (s *GormService) UpdateRules(ctx context.Context, identifier string, rules 
 	if err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Token not found", "token_id", identifier, "error", err)
+				s.logger.Debug("Token not found", "token_id", identifier, "error", err)
 			}
 			return err
 		}
 		if s.logger != nil {
-			s.logger.Error("Update token rules failed", "token_id", identifier, "error", err)
+			s.logger.Debug("Update token rules fails", "token_id", identifier, "error", err)
 		}
 		return err
 	}
@@ -314,7 +314,7 @@ func (s *GormService) Regenerate(ctx context.Context, identifier string) (*model
 	raw, err := util.GenerateToken()
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Error("Regenerate token failed", "token_id", identifier, "error", err)
+			s.logger.Debug("Regenerate token fails", "token_id", identifier, "error", err)
 		}
 		return nil, fmt.Errorf("generate token secret: %w", err)
 	}
@@ -344,12 +344,12 @@ func (s *GormService) Regenerate(ctx context.Context, identifier string) (*model
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
 			if s.logger != nil {
-				s.logger.Warn("Token not found", "token_id", identifier, "error", err)
+				s.logger.Debug("Token not found", "token_id", identifier, "error", err)
 			}
 			return nil, err
 		}
 		if s.logger != nil {
-			s.logger.Error("Regenerate token failed", "token_id", identifier, "error", err)
+			s.logger.Debug("Regenerate token fails", "token_id", identifier, "error", err)
 		}
 		return nil, err
 	}

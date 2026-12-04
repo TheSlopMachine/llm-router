@@ -47,7 +47,7 @@ func (h *Handler) writeCompatError(w http.ResponseWriter, r *http.Request, statu
 // handleCompatRouterError renders a router error in the negotiated
 // envelope. The plugin already produced the terminal OpenAI-shaped error,
 // so the layer only translates the envelope, never reclassifies. Wire only:
-// callers record "Request failed" via logRouterFailure with endpoint, code,
+// callers record "Request fails" via logRouterFailure with endpoint, code,
 // model, provider_id and error before calling.
 func (h *Handler) handleCompatRouterError(w http.ResponseWriter, r *http.Request, err error) {
 	routerError := h.classifyError(err)
@@ -129,7 +129,7 @@ func (h *Handler) logValidationFailure(request *http.Request, model models.Model
 	}
 	fields := []any{"endpoint", endpointFromRequest(request), "code", code}
 	fields = appendModelFields(fields, model)
-	h.logger.Warn("Request validation failed", fields...)
+	h.logger.Warn("Request validation fails", fields...)
 }
 
 // logDenyFailure records a handled 403 token-rules denial.
@@ -147,7 +147,7 @@ func (h *Handler) logDecodeFailure(request *http.Request, decodeErr error) {
 	if h == nil || h.logger == nil || decodeErr == nil {
 		return
 	}
-	h.logger.Warn("Request decode failed",
+	h.logger.Warn("Request decode fails",
 		"endpoint", endpointFromRequest(request),
 		"code", apierrors.CodeInvalidRequest,
 		"error", decodeErr)
@@ -161,7 +161,7 @@ func (h *Handler) logRouterFailure(request *http.Request, model models.ModelId, 
 	classified := apierrors.ToAPIError(routerErr)
 	fields := []any{"endpoint", endpointFromRequest(request), "code", classified.Code, "error", routerErr}
 	fields = appendModelFields(fields, model)
-	h.logger.Error("Request failed", fields...)
+	h.logger.Log(request.Context(), classified.LogLevel(), "Request fails", fields...)
 }
 
 // logAuthenticationFailure records a handled 401 rejection.
@@ -169,7 +169,7 @@ func (h *Handler) logAuthenticationFailure(request *http.Request, code string) {
 	if h == nil || h.logger == nil {
 		return
 	}
-	h.logger.Warn("Authentication failed",
+	h.logger.Warn("Authentication fails",
 		"endpoint", endpointFromRequest(request),
 		"code", code)
 }
@@ -179,7 +179,7 @@ func (h *Handler) logTokenValidationFailure(request *http.Request, validationErr
 	if h == nil || h.logger == nil || validationErr == nil {
 		return
 	}
-	h.logger.Error("Token validation failed",
+	h.logger.Error("Token validation fails",
 		"endpoint", endpointFromRequest(request),
 		"code", apierrors.CodeServerError,
 		"error", validationErr)

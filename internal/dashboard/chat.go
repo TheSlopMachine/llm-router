@@ -84,7 +84,7 @@ func (h *Handler) apiChatCompletions(w http.ResponseWriter, r *http.Request) {
 	h.metricsService.RecordRequest(event)
 
 	if err != nil {
-		h.logError("Chat completion failed", "model", string(request.Model), "provider_id", providerID, "error", err)
+		h.logAt(apierrors.ToAPIError(err).LogLevel(), "Chat completion fails", "model", string(request.Model), "provider_id", providerID, "error", err)
 		handleChatRouterError(w, err, h)
 		return
 	}
@@ -104,7 +104,7 @@ func (h *Handler) handleChatStream(w http.ResponseWriter, r *http.Request, reque
 	duration := time.Since(start)
 	providerID, _ := h.routerService.GetProviderIDForModel(r.Context(), request.Model)
 	if err != nil {
-		h.logError("Chat stream failed", "model", string(request.Model), "provider_id", providerID, "error", err)
+		h.logAt(apierrors.ToAPIError(err).LogLevel(), "Chat stream fails", "model", string(request.Model), "provider_id", providerID, "error", err)
 	}
 	if err != nil && !stream.Started() {
 		event := v1.BuildStreamMetricEvent(start, request.Model, providerID, "dashboard", duration, err, nil)

@@ -90,13 +90,13 @@ func (s *GormService) requireHandle() (*db.Database, error) {
 func (s *GormService) SetOverride(ctx context.Context, override models.ModelOverride) error {
 	if override.ProviderID == "" || override.Name == "" {
 		if s.logger != nil {
-			s.logger.Warn("Model override rejected", "operation", "set override", "error", "missing provider id or model name")
+			s.logger.Debug("Model override rejected", "operation", "set override", "error", "missing provider id or model name")
 		}
 		return fmt.Errorf("override requires provider id and model name: %w", apierrors.ErrInvalidInput)
 	}
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model override rejected", "provider_id", override.ProviderID, "model", override.Name, "operation", "set override", "error", err)
+			s.logger.Debug("Model override rejected", "provider_id", override.ProviderID, "model", override.Name, "operation", "set override", "error", err)
 		}
 		return err
 	}
@@ -125,7 +125,7 @@ func (s *GormService) SetOverride(ctx context.Context, override models.ModelOver
 	})
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model override store failed", "provider_id", override.ProviderID, "model", override.Name, "operation", "set override", "error", err)
+			s.logger.Debug("Model override store fails", "provider_id", override.ProviderID, "model", override.Name, "operation", "set override", "error", err)
 		}
 		return err
 	}
@@ -140,7 +140,7 @@ func (s *GormService) SetOverride(ctx context.Context, override models.ModelOver
 func (s *GormService) GetOverride(ctx context.Context, providerID, modelName string) (*models.ModelOverride, error) {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model override load failed", "provider_id", providerID, "model", modelName, "operation", "get override", "error", err)
+			s.logger.Debug("Model override load fails", "provider_id", providerID, "model", modelName, "operation", "get override", "error", err)
 		}
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func (s *GormService) GetOverride(ctx context.Context, providerID, modelName str
 			if stdErrors.Is(err, apierrors.ErrNotFound) {
 				s.logger.Debug("Model override miss", "provider_id", providerID, "model", modelName, "operation", "get override")
 			} else {
-				s.logger.Warn("Model override load failed", "provider_id", providerID, "model", modelName, "operation", "get override", "error", err)
+				s.logger.Debug("Model override load fails", "provider_id", providerID, "model", modelName, "operation", "get override", "error", err)
 			}
 		}
 		return nil, err
@@ -183,7 +183,7 @@ func (s *GormService) GetOverride(ctx context.Context, providerID, modelName str
 func (s *GormService) DeleteOverride(ctx context.Context, providerID, modelName string) error {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model override delete failed", "provider_id", providerID, "model", modelName, "operation", "delete override", "error", err)
+			s.logger.Debug("Model override delete fails", "provider_id", providerID, "model", modelName, "operation", "delete override", "error", err)
 		}
 		return err
 	}
@@ -203,7 +203,7 @@ func (s *GormService) DeleteOverride(ctx context.Context, providerID, modelName 
 			if stdErrors.Is(err, apierrors.ErrNotFound) {
 				s.logger.Debug("Model override delete miss", "provider_id", providerID, "model", modelName, "operation", "delete override")
 			} else {
-				s.logger.Warn("Model override delete failed", "provider_id", providerID, "model", modelName, "operation", "delete override", "error", err)
+				s.logger.Debug("Model override delete fails", "provider_id", providerID, "model", modelName, "operation", "delete override", "error", err)
 			}
 		}
 		return err
@@ -220,7 +220,7 @@ func (s *GormService) DeleteOverride(ctx context.Context, providerID, modelName 
 func (s *GormService) ListOverrides(ctx context.Context, providerID string) ([]*models.ModelOverride, error) {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model override list failed", "provider_id", providerID, "operation", "list overrides", "error", err)
+			s.logger.Debug("Model override list fails", "provider_id", providerID, "operation", "list overrides", "error", err)
 		}
 		return nil, err
 	}
@@ -262,7 +262,7 @@ func (s *GormService) ListOverrides(ctx context.Context, providerID string) ([]*
 		return nil
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model override list failed", "provider_id", providerID, "operation", "list overrides", "error", err)
+			s.logger.Debug("Model override list fails", "provider_id", providerID, "operation", "list overrides", "error", err)
 		}
 		return nil, err
 	}
@@ -297,13 +297,13 @@ func (s *GormService) IsModelEnabled(ctx context.Context, providerID, modelName 
 func (s *GormService) PutSnapshot(ctx context.Context, providerID string, modelList []models.ModelInfo, cachedAt time.Time) error {
 	if providerID == "" {
 		if s.logger != nil {
-			s.logger.Warn("Model snapshot rejected", "operation", "put snapshot", "error", "missing provider id")
+			s.logger.Debug("Model snapshot rejected", "operation", "put snapshot", "error", "missing provider id")
 		}
 		return fmt.Errorf("snapshot requires provider id: %w", apierrors.ErrInvalidInput)
 	}
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model snapshot store failed", "provider_id", providerID, "operation", "put snapshot", "error", err)
+			s.logger.Debug("Model snapshot store fails", "provider_id", providerID, "operation", "put snapshot", "error", err)
 		}
 		return err
 	}
@@ -316,7 +316,7 @@ func (s *GormService) PutSnapshot(ctx context.Context, providerID string, modelL
 		row, capabilities, modalities, endpoints, err := modelInfoRecordFromModel(providerID, model)
 		if err != nil {
 			if s.logger != nil {
-				s.logger.Warn("Model snapshot store failed", "provider_id", providerID, "model", model.Name, "operation", "put snapshot", "error", err)
+				s.logger.Debug("Model snapshot store fails", "provider_id", providerID, "model", model.Name, "operation", "put snapshot", "error", err)
 			}
 			return err
 		}
@@ -357,7 +357,7 @@ func (s *GormService) PutSnapshot(ctx context.Context, providerID string, modelL
 	})
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model snapshot store failed", "provider_id", providerID, "operation", "put snapshot", "count", len(modelList), "error", err)
+			s.logger.Debug("Model snapshot store fails", "provider_id", providerID, "operation", "put snapshot", "count", len(modelList), "error", err)
 		}
 		return err
 	}
@@ -374,7 +374,7 @@ func (s *GormService) PutSnapshot(ctx context.Context, providerID string, modelL
 func (s *GormService) GetSnapshot(ctx context.Context, providerID string) ([]models.ModelInfo, time.Time, error) {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model snapshot load failed", "provider_id", providerID, "operation", "get snapshot", "error", err)
+			s.logger.Debug("Model snapshot load fails", "provider_id", providerID, "operation", "get snapshot", "error", err)
 		}
 		return nil, time.Time{}, err
 	}
@@ -441,7 +441,7 @@ func (s *GormService) GetSnapshot(ctx context.Context, providerID string) ([]mod
 			if stdErrors.Is(err, apierrors.ErrNotFound) {
 				s.logger.Debug("Model snapshot miss", "provider_id", providerID, "operation", "get snapshot")
 			} else {
-				s.logger.Warn("Model snapshot load failed", "provider_id", providerID, "operation", "get snapshot", "error", err)
+				s.logger.Debug("Model snapshot load fails", "provider_id", providerID, "operation", "get snapshot", "error", err)
 			}
 		}
 		return nil, time.Time{}, err
@@ -459,7 +459,7 @@ func (s *GormService) GetSnapshot(ctx context.Context, providerID string) ([]mod
 func (s *GormService) DeleteSnapshot(ctx context.Context, providerID string) error {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model snapshot delete failed", "provider_id", providerID, "operation", "delete snapshot", "error", err)
+			s.logger.Debug("Model snapshot delete fails", "provider_id", providerID, "operation", "delete snapshot", "error", err)
 		}
 		return err
 	}
@@ -479,7 +479,7 @@ func (s *GormService) DeleteSnapshot(ctx context.Context, providerID string) err
 			if stdErrors.Is(err, apierrors.ErrNotFound) {
 				s.logger.Debug("Model snapshot delete miss", "provider_id", providerID, "operation", "delete snapshot")
 			} else {
-				s.logger.Warn("Model snapshot delete failed", "provider_id", providerID, "operation", "delete snapshot", "error", err)
+				s.logger.Debug("Model snapshot delete fails", "provider_id", providerID, "operation", "delete snapshot", "error", err)
 			}
 		}
 		return err
@@ -497,7 +497,7 @@ func (s *GormService) DeleteSnapshot(ctx context.Context, providerID string) err
 func (s *GormService) RemoveModel(ctx context.Context, providerID, modelName string) (bool, error) {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
-			s.logger.Error("Model remove failed", "provider_id", providerID, "model", modelName, "operation", "remove model", "error", err)
+			s.logger.Debug("Model remove fails", "provider_id", providerID, "model", modelName, "operation", "remove model", "error", err)
 		}
 		return false, err
 	}
@@ -512,7 +512,7 @@ func (s *GormService) RemoveModel(ctx context.Context, providerID, modelName str
 		return nil
 	}); err != nil {
 		if s.logger != nil {
-			s.logger.Warn("Model remove failed", "provider_id", providerID, "model", modelName, "operation", "remove model", "error", err)
+			s.logger.Debug("Model remove fails", "provider_id", providerID, "model", modelName, "operation", "remove model", "error", err)
 		}
 		return false, err
 	}

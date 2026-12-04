@@ -23,7 +23,7 @@ func (h *Handler) apiMetricsPerformance(w http.ResponseWriter, r *http.Request) 
 	}
 	snapshot, err := h.performanceService.Snapshot(r.Context())
 	if err != nil {
-		h.logError("Failed to sample performance", "error", err)
+		h.logError("Performance sampling fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

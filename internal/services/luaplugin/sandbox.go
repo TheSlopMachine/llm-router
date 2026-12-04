@@ -13,7 +13,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/TheSlopMachine/llm-router/internal/logging"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	lua "github.com/yuin/gopher-lua"
@@ -42,7 +45,6 @@ type executionContext struct {
 	allowHosts []string
 	unsafe     bool
 	logger     *slog.Logger
-	logSink    func(pluginID, typeKey string, severity int, msg string, keys map[string]string)
 	storage    storageBridge
 	timeoutMs  int
 
@@ -190,23 +192,20 @@ func installPrint(L *lua.LState, ctx *executionContext) {
 	}))
 }
 
-// emitPluginLog routes one plugin log line to the sink and the display
-// logger. The sink persists; the display logs at the matching level so
-// LOG_LEVEL filtering applies per severity.
+// emitPluginLog writes one plugin log line through the router logger. The
+// events handler displays and persists it once, at the level LOG_LEVEL
+// filters. The router owns the plugin and type keys.
 func emitPluginLog(L *lua.LState, ctx *executionContext, caller string, severity int, msg string, keys map[string]string) {
 	if len(msg) > maxLogValueLength {
 		msg = msg[:maxLogValueLength] + "…[truncated]"
 	}
-	if ctx == nil {
+	if ctx == nil || ctx.logger == nil {
 		return
 	}
-	if ctx.logSink != nil {
-		ctx.logSink(ctx.pluginID, ctx.typeKey, severity, msg, keys)
+	arguments := []any{"plugin", ctx.pluginID}
+	if ctx.typeKey != "" {
+		arguments = append(arguments, "type", ctx.typeKey)
 	}
-	if ctx.logger == nil {
-		return
-	}
-	arguments := []any{"plugin_id", ctx.pluginID, "type", ctx.typeKey, "msg", msg}
 	names := make([]string, 0, len(keys))
 	for name := range keys {
 		names = append(names, name)
@@ -215,7 +214,17 @@ func emitPluginLog(L *lua.LState, ctx *executionContext, caller string, severity
 	for _, name := range names {
 		arguments = append(arguments, name, keys[name])
 	}
-	ctx.logger.Log(context.Background(), slogLevelForSeverity(severity), "plugin log", arguments...)
+	ctx.logger.Log(context.Background(), slogLevelForSeverity(severity), msg, arguments...)
+}
+
+// capitalizeFirst starts a message with a capital letter, like every router
+// message, so a plugin cannot break the convention.
+func capitalizeFirst(text string) string {
+	first, size := utf8.DecodeRuneInString(text)
+	if size == 0 || !unicode.IsLower(first) {
+		return text
+	}
+	return string(unicode.ToUpper(first)) + text[size:]
 }
 
 func slogLevelForSeverity(severity int) slog.Level {
@@ -224,8 +233,10 @@ func slogLevelForSeverity(severity int) slog.Level {
 		return slog.LevelDebug
 	case events.SeverityWarn:
 		return slog.LevelWarn
-	case events.SeverityError, events.SeverityFatal:
+	case events.SeverityError:
 		return slog.LevelError
+	case events.SeverityFatal:
+		return logging.LevelFatal
 	default:
 		return slog.LevelInfo
 	}
@@ -523,7 +534,7 @@ func installRouterTable(L *lua.LState, ctx *executionContext) {
 		if L.GetTop() >= 3 && L.Get(3) != lua.LNil {
 			keys = parseLogKeys("llm_router.log", L, L.Get(3))
 		}
-		emitPluginLog(L, ctx, "llm_router.log", severity, message, keys)
+		emitPluginLog(L, ctx, "llm_router.log", severity, capitalizeFirst(message), keys)
 		return 0
 	}))
 

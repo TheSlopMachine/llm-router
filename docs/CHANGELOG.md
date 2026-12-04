@@ -3,6 +3,11 @@
 ## Done (2026-12-04, v1.0.1)
 
 - **Performance tab loading.** The tab waited for a fresh sample on every visit after a minute away from it, and on the first visit after the router started. It shows the latest sample at once now, and the router takes one sample at start.
+- **Log noise from disabled plugins.** Each disabled plugin logged four warnings and errors per minute. Discovery and automatic sync skip it at debug level now. A failed provider lookup is logged once, by the caller that handles it.
+- **Request failure levels.** A rate limit, an exhausted quota or an empty credential pool logged `Request fails` as an error. It is a warning now. Only server-side faults stay errors. Failure messages follow one form: `Request fails`, `Authentication fails`.
+- **Duplicate failure logs.** A failed call logged an error in the service, again in the router and a third time in the handler. Services return the error and log it at debug. The handler logs it once at the level its status implies: a server fault is an error, a conflict or a denial a warning, a client mistake debug. A missing virtual model answers 404 only when it is missing, and 500 on a storage failure.
+- **Plugin log levels.** A plugin logged a rate limit or a rejected request as an error, and a parked credential as a warning. Handled failover logs at info now. A request the client caused logs a warning. Only a server fault is an error. The store plugins follow the new tiers in `docs/PLUGIN-API.md`.
+- **Plugin log lines.** Each `llm_router.log` call wrote two events: the plugin's own line and a second `plugin log` line. It writes one event now, with the `plugin` and `type` keys. The `plugin_id` and `msg` keys are gone: filter by `plugin` and `type`. Plugin messages start with a capital letter like every router message, and a failure message in Go code reads `X fails`.
 
 ## Done (2026-11-30, v1.0.0)
 
