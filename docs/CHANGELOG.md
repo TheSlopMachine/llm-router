@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-04, v1.0.1)
+
+- **Performance tab loading.** The tab waited for a fresh sample on every visit after a minute away from it, and on the first visit after the router started. It shows the latest sample at once now, and the router takes one sample at start.
+
 ## Done (2026-11-30, v1.0.0)
 
 - **Settings names.** Every setting carries the `LLM_ROUTER_` prefix: `PORT` became `LLM_ROUTER_PORT`, `DB_PATH` became `LLM_ROUTER_DB_PATH`. Configuration files migrated on their own at the first command and kept a backup as `.env.v0.bak`. Variables set outside the file kept the old name and printed a warning: rename them.

@@ -8,7 +8,7 @@
   import { t, type TranslationKey } from '$lib/i18n.svelte'
   import type { PerformanceBreakdown, PerformanceContainer, PerformanceHost, PerformanceSnapshot } from '$lib/types'
 
-  // The backend samples only while this tab reads: one read per interval, skipped while hidden.
+  // One read per interval, skipped while hidden. The backend answers with its latest sample.
   const LIVE_INTERVAL = 5000
 
   let snapshot = $state<PerformanceSnapshot | null>(null)

@@ -1,7 +1,7 @@
 // Package performance samples the resource use of the router and of its
-// Docker containers for the dashboard. It samples only while the dashboard
-// reads: the first read starts the sampler, and it stops after
-// idleTimeout without reads.
+// Docker containers for the dashboard. It samples once at start and while
+// the dashboard reads. A read returns the latest sample at once; the sampler
+// stops after idleTimeout without reads.
 package performance
 
 import (
@@ -137,8 +137,9 @@ func New(options Options) (*Service, error) {
 	return &Service{options: options, process: handle}, nil
 }
 
-// Snapshot returns the latest sample. The first read after an idle period
-// starts the sampler and waits for its first sample.
+// Snapshot returns the latest sample at once. Only the first read ever waits,
+// for the first sample. A read after an idle period restarts the sampler and
+// returns the sample from before the idle period; the next sample replaces it.
 func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	service.mu.Lock()
 	service.lastRead = time.Now()
@@ -146,11 +147,14 @@ func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		service.start()
 	}
 	ready := service.ready
+	sampled := !service.snapshot.SampledAt.IsZero()
 	service.mu.Unlock()
-	select {
-	case <-ready:
-	case <-ctx.Done():
-		return Snapshot{}, ctx.Err()
+	if !sampled {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return Snapshot{}, ctx.Err()
+		}
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
@@ -158,6 +162,16 @@ func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, service.failure
 	}
 	return service.snapshot, nil
+}
+
+// Prewarm starts the sampler so the first read finds a sample. With no reads
+// after it, the sampler stops after that sample.
+func (service *Service) Prewarm() {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if !service.running {
+		service.start()
+	}
 }
 
 // Stop ends a running sampler.

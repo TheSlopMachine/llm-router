@@ -202,6 +202,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		_ = sqliteDatabase.Close()
 		return nil, err
 	}
+	performanceService.Prewarm()
 	luaService.SetOnChanged(func(_ string) {
 		_ = proxyService.RequestIngest()
 	})

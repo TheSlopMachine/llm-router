@@ -1,8 +1,11 @@
 package performance
 
 import (
+	"context"
+	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/dockergateway"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
@@ -75,5 +78,48 @@ func TestContainerRows(t *testing.T) {
 	}
 	if rows[0].StorageBytes != 15 {
 		t.Fatalf("storage %v, want 15", rows[0].StorageBytes)
+	}
+}
+
+// The first read waits for a sample. A read after the sampler stopped
+// returns the last sample at once, even with a canceled context.
+func TestSnapshotReturnsLastSampleWithoutWaiting(t *testing.T) {
+	service, err := New(Options{DatabasePaths: []string{filepath.Join(t.TempDir(), "router.db")}})
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+	first, err := service.Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+	service.Stop()
+	waitUntilStopped(t, service)
+	defer service.Stop()
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	again, err := service.Snapshot(canceled)
+	if err != nil {
+		t.Fatalf("read after idle: %v", err)
+	}
+	if again.SampledAt.IsZero() || again.SampledAt.Before(first.SampledAt) {
+		t.Fatalf("read after idle sampled at %v, first sample at %v", again.SampledAt, first.SampledAt)
+	}
+}
+
+func waitUntilStopped(t *testing.T, service *Service) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		service.mu.Lock()
+		running := service.running
+		service.mu.Unlock()
+		if !running {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sampler still running after Stop")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
