@@ -1,5 +1,5 @@
-github.com/TheSlopMachine/lifecycle v0.1.1 h1:5tth/fypAH7W0VQaif8wgT0gsZSiJLb907dcVS5Ns34=
-github.com/TheSlopMachine/lifecycle v0.1.1/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
+github.com/TheSlopMachine/lifecycle v0.1.2 h1:8kYS/3WMU9hUuz8JqySqNnhcvFVtFUSueik7b69m30E=
+github.com/TheSlopMachine/lifecycle v0.1.2/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
 github.com/TheSlopMachine/proxypool v1.4.0 h1:wJhpeyxxHi+BD51jkoMmhMIqT1jju+djTevheJri7l4=
 github.com/TheSlopMachine/proxypool v1.4.0/go.mod h1:KroQ1Rxu8trN+mBWgWeV/Lm7SD+zBWDaxLAfi3ngvDM=
 github.com/cpuguy83/go-md2man/v2 v2.0.3/go.mod h1:tgQtvFlXSQOSOSIRvRPT7W67SCa46tRHOmNcaadrF8o=
