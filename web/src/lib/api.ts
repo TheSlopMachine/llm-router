@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { CredentialScope } from './types'
-import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsOverview, TimeSeriesPoint, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus } from './types'
+import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus } from './types'
 
 const apiCall = _apiCall
 
@@ -430,25 +430,9 @@ export const api = {
 
   // Metrics
   metrics: {
-    overview: async (filters: { provider_id?: string; model?: string; time_range?: TimeRange | string }): Promise<MetricsOverview> => {
-      const raw = (await apiCall('get', '/api/llm-router/dashboard/metrics/overview', { query: filters as unknown as never })) as unknown as Record<string, unknown>
-      return {
-        total_requests: (raw?.total_requests as number) ?? 0,
-        total_errors: (raw?.total_errors as number) ?? 0,
-        peak_requests: (raw?.peak_requests as number) ?? 0,
-        peak_input_tokens: (raw?.peak_input_tokens as number) ?? 0,
-        peak_output_tokens: (raw?.peak_output_tokens as number) ?? 0,
-      }
-    },
-
-    timeSeries: async (metric: string, filters: { provider_id?: string; model?: string; time_range?: TimeRange | string }): Promise<TimeSeriesPoint[]> => {
-      const raw = (await apiCall('get', '/api/llm-router/dashboard/metrics/timeseries', { query: { metric, ...filters } as unknown as never })) as unknown
-      const records = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []
-      return records.map((r) => ({
-        timestamp: (r.timestamp as string) ?? '',
-        value: (r.value as number) ?? 0,
-      }))
-    },
+    /** per-model usage over the time range, in bins of equal width */
+    usage: (filters: { provider_id?: string; model?: string; time_range?: TimeRange | string }) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/usage', { query: filters as unknown as never }) as unknown as Promise<MetricsUsage>,
 
     models: () =>
       apiCall('get', '/api/llm-router/dashboard/metrics/models') as Promise<string[]>,

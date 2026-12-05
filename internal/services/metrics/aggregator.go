@@ -9,7 +9,7 @@ import (
 // compressAndPersist compresses old in-memory buckets and persists them to SQLite.
 func (s *Service) compressAndPersist() error {
 	now := time.Now()
-	cutoff := now.Add(-1 * time.Hour)
+	cutoff := now.Add(-memoryWindow)
 
 	s.mutex.Lock()
 	var toCompress []*MetricBucket

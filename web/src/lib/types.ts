@@ -260,17 +260,25 @@ export interface EventsQuery {
   filters: EventKeyFilter[]
 }
 
-export interface MetricsOverview {
-  total_requests: number
-  total_errors: number
-  peak_requests: number
-  peak_input_tokens: number
-  peak_output_tokens: number
+export interface MetricsModelUsage {
+  model: string
+  requests: number
+  errors: number
+  tokens_input: number
+  tokens_output: number
 }
 
-export interface TimeSeriesPoint {
-  timestamp: string
-  value: number
+export interface MetricsUsageBin {
+  start: string
+  models: MetricsModelUsage[]
+}
+
+/** per-model usage over a range, in bins of equal width covering the whole range */
+export interface MetricsUsage {
+  from: string
+  to: string
+  bin_seconds: number
+  bins: MetricsUsageBin[]
 }
 
 export type MetricsFilters = Record<string, unknown>

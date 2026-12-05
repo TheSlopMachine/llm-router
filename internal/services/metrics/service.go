@@ -22,6 +22,29 @@ const (
 // RetentionPeriod is how long metric buckets are kept.
 const RetentionPeriod = 90 * 24 * time.Hour
 
+// Stored bucket widths grow with age. Buckets in memory are one minute wide.
+// Older than memoryWindow they persist 30 minutes wide, older than
+// halfHourWindow 2 hours wide and older than twoHourWindow 6 hours wide.
+const (
+	memoryWindow   = time.Hour
+	halfHourWindow = 24 * time.Hour
+	twoHourWindow  = 7 * 24 * time.Hour
+)
+
+// bucketWidthAt is the widest stored bucket that holds data of the given age.
+func bucketWidthAt(age time.Duration) time.Duration {
+	switch {
+	case age <= memoryWindow:
+		return time.Minute
+	case age <= halfHourWindow:
+		return 30 * time.Minute
+	case age <= twoHourWindow:
+		return 2 * time.Hour
+	default:
+		return 6 * time.Hour
+	}
+}
+
 // Service manages metrics collection, aggregation, and querying on the
 // cache SQLite handle.
 type Service struct {
@@ -379,12 +402,12 @@ func (s *Service) cleanup() error {
 	now := time.Now()
 
 	// Compress 30-minute buckets older than 1 day into 2-hour buckets
-	if err := s.compressOldBuckets(now.Add(-24*time.Hour), "30m", "2h", 2*time.Hour); err != nil {
+	if err := s.compressOldBuckets(now.Add(-halfHourWindow), "30m", "2h", 2*time.Hour); err != nil {
 		return err
 	}
 
 	// Compress 2-hour buckets older than 7 days into 6-hour buckets
-	if err := s.compressOldBuckets(now.Add(-7*24*time.Hour), "2h", "6h", 6*time.Hour); err != nil {
+	if err := s.compressOldBuckets(now.Add(-twoHourWindow), "2h", "6h", 6*time.Hour); err != nil {
 		return err
 	}
 

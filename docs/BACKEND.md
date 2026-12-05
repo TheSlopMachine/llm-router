@@ -329,6 +329,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 - `virtual_models.name_key` is UNIQUE and signals duplicate names.
 - `plugin_storage.expires_at` routes a row: TTL rows live in the cache, durable rows in the database.
 - Metrics persist one `metric_buckets` row plus dimension rows (`metric_bucket_providers`, `metric_bucket_models`, `metric_bucket_tokens`, `metric_bucket_error_types`). Provider dimensions carry no duration columns.
+- Metric buckets widen with age: 1 minute in memory, 30 minutes after an hour, 2 hours after a day, 6 hours after a week (`bucketWidthAt`). `metrics.QueryUsage` sums the model dimensions into bins whose width is a multiple of the widest bucket in the range, at most 90 bins.
 - `proxypool.gormCache` buffers proxy states in memory. `Set` stages a state. `Flush` writes 500-row upserts, one transaction per 20000 states. The 3s `flushLoop` calls it.
 - `GET /api/events` filters the events file by `severity` (minimum), `id`, `start`/`end` (RFC3339), `filter.<key>[=<value>]` and `exclude.<key>[=<value>]`. Default limit 50.
 

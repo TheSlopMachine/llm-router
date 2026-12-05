@@ -1862,13 +1862,28 @@ func (tr TimeRange) Bounds() (start, end time.Time) {
 	}
 }
 
-// MetricsOverview for dashboard display.
-type MetricsOverview struct {
-	TotalRequests    int64 `json:"total_requests" example:"1500"`
-	TotalErrors      int64 `json:"total_errors" example:"23"`
-	PeakRequests     int64 `json:"peak_requests" example:"45"`
-	PeakInputTokens  int64 `json:"peak_input_tokens" example:"12000"`
-	PeakOutputTokens int64 `json:"peak_output_tokens" example:"3500"`
+// MetricsUsage is per-model usage over a time range, split into bins of
+// equal width. Bins cover the whole range in time order, empty ones included.
+type MetricsUsage struct {
+	From       time.Time         `json:"from" example:"2026-05-04T18:00:00Z"`
+	To         time.Time         `json:"to" example:"2026-05-04T19:00:00Z"`
+	BinSeconds int64             `json:"bin_seconds" example:"60"`
+	Bins       []MetricsUsageBin `json:"bins"`
+}
+
+// MetricsUsageBin is the usage of each model that served requests in one bin.
+type MetricsUsageBin struct {
+	Start  time.Time           `json:"start" example:"2026-05-04T18:00:00Z"`
+	Models []MetricsModelUsage `json:"models"`
+}
+
+// MetricsModelUsage is the usage of one model.
+type MetricsModelUsage struct {
+	Model        ModelId `json:"model" example:"opencode-zen/gpt-5"`
+	Requests     int64   `json:"requests" example:"42"`
+	Errors       int64   `json:"errors" example:"1"`
+	TokensInput  int64   `json:"tokens_input" example:"12000"`
+	TokensOutput int64   `json:"tokens_output" example:"3500"`
 }
 
 // MetricsLastActivity reports when the newest request happened.
@@ -1876,12 +1891,6 @@ type MetricsLastActivity struct {
 	// At is the start of the newest bucket with requests; null when the
 	// retention period holds none.
 	At *time.Time `json:"at" example:"2026-05-04T19:00:00Z"`
-}
-
-// TimeSeriesPoint for chart data.
-type TimeSeriesPoint struct {
-	Timestamp time.Time `json:"timestamp" example:"2026-05-04T19:00:00Z"`
-	Value     int64     `json:"value" example:"42"`
 }
 
 // ─────────────────────────────────────────────

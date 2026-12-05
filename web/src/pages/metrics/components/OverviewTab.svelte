@@ -2,12 +2,14 @@
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
-  import type { MetricsFilters, MetricsOverview, TimeSeriesPoint, Provider } from '$lib/types'
+  import type { MetricsFilters, MetricsUsage, Provider } from '$lib/types'
   import { t, type TranslationKey } from '$lib/i18n.svelte'
-  import { Banner, Card, Grid, HStack, Section, Stat, VStack } from '@fuckyouryan/fui'
+  import { Banner, Button, HStack, Picker, Section, SelectionBar, VStack } from '@fuckyouryan/fui'
   import LiveToggle from '../../../components/LiveToggle.svelte'
   import MetricsFiltersCmp from './MetricsFilters.svelte'
-  import PeakUsageChart from './PeakUsageChart.svelte'
+  import ModelUsageTable from './ModelUsageTable.svelte'
+  import UsageChart from './UsageChart.svelte'
+  import { modelTints, totalUsage, type UsageMetric } from './usage'
 
   let filters = $state<MetricsFilters & { provider_id: string; model: string; time_range: string }>({
     provider_id: '',
@@ -15,10 +17,10 @@
     time_range: 'hour'
   } as unknown as MetricsFilters & { provider_id: string; model: string; time_range: string })
 
-  let overview = $state<MetricsOverview | null>(null)
-  let requestsData = $state<TimeSeriesPoint[]>([])
-  let inputTokensData = $state<TimeSeriesPoint[]>([])
-  let outputTokensData = $state<TimeSeriesPoint[]>([])
+  let usage = $state<MetricsUsage | null>(null)
+  let metric = $state<UsageMetric>('requests')
+  // The picked chart slice as bin start times (ms): a refresh that shifts the bins keeps it.
+  let selection = $state<{ from: number; to: number } | null>(null)
   let loading = $state(true)
   let providers = $state<Provider[]>([])
   let models = $state<string[]>([])
@@ -35,10 +37,16 @@
     loadErrors[source] = failure === null ? '' : `${t(LOAD_ERROR_KEYS[source])}: ${getErrorMessage(failure)}`
   }
 
+  const METRICS: { value: UsageMetric; label: TranslationKey }[] = [
+    { value: 'requests', label: 'metrics.usage.requests.label' },
+    { value: 'tokens_input', label: 'metrics.usage.input_tokens.label' },
+    { value: 'tokens_output', label: 'metrics.usage.output_tokens.label' },
+    { value: 'errors', label: 'metrics.usage.errors.label' },
+  ]
+
   // Live: a refresh every few seconds, skipped while hidden or while the previous one runs.
   const LIVE_INTERVAL = 5000
   let live = $state(true)
-  let clock = $state(Date.now())
   let pendingRequests = 0
   let refreshInterval: number | undefined
   let latestMetricsRequest = 0
@@ -111,35 +119,22 @@
     pendingRequests++
     try {
       // Only the first load shows the loading state; refreshes replace data in place.
-      if (overview === null) loading = true
-
-      const [overviewData, reqSeries, inSeries, outSeries] = await Promise.all([
-        api.metrics.overview(filters),
-        api.metrics.timeSeries('peak_requests', filters),
-        api.metrics.timeSeries('peak_input_tokens', filters),
-        api.metrics.timeSeries('peak_output_tokens', filters)
-      ])
+      if (usage === null) loading = true
+      const result = await api.metrics.usage(filters)
       if (request !== latestMetricsRequest) return
-
-      clock = Date.now()
-      overview = overviewData
-      requestsData = reqSeries || []
-      inputTokensData = inSeries || []
-      outputTokensData = outSeries || []
+      usage = result
       reportLoad('metrics')
     } catch (err) {
       if (request !== latestMetricsRequest) return
       reportLoad('metrics', err)
-      requestsData = []
-      inputTokensData = []
-      outputTokensData = []
+      usage = null
     } finally {
       pendingRequests--
       if (request === latestMetricsRequest) loading = false
     }
   }
 
-  // Start of the charted range; the end is the last refresh.
+  // Start of a range ending now.
   function rangeStart(timeRange: string, now: number): number {
     const day = 86_400_000
     switch (timeRange) {
@@ -147,28 +142,57 @@
       case '7d': return now - 7 * day
       case '28d': return now - 28 * day
       case '90d': return now - 90 * day
-      case 'month': {
-        const date = new Date(now)
-        return new Date(date.getFullYear(), date.getMonth(), 1).getTime()
-      }
       default: return now - 3_600_000
     }
   }
-  const chartFrom = $derived(rangeStart(filters.time_range, clock))
 
-  const placeholder = $derived(loading ? t('common.state.loading') : '—')
-  const totalRequests = $derived(overview === null ? placeholder : overview.total_requests.toLocaleString())
-  const totalErrors = $derived(overview === null ? placeholder : overview.total_errors.toLocaleString())
-  const errorRate = $derived(
-    overview === null || overview.total_requests === 0
-      ? placeholder
-      : `${((overview.total_errors / overview.total_requests) * 100).toFixed(2)}%`,
+  // The range totals rank the models: their tints stay put while a slice is picked.
+  const rangeTotals = $derived(usage === null ? [] : totalUsage(usage.bins))
+
+  // Ticked models narrow the chart to themselves; none ticked charts every model.
+  let pickedModels = $state<string[]>([])
+  const charted = (model: string): boolean => pickedModels.length === 0 || pickedModels.includes(model)
+  const chartUsage = $derived(
+    usage === null || pickedModels.length === 0
+      ? usage
+      : { ...usage, bins: usage.bins.map((bin) => ({ ...bin, models: bin.models.filter((model) => charted(model.model)) })) },
   )
-  const errorTint = $derived(overview !== null && overview.total_errors > 0 ? 'danger' : undefined)
+  const tints = $derived(modelTints(rangeTotals.filter((total) => charted(total.model))))
+
+  function pickModel(model: string, on: boolean): void {
+    pickedModels = on ? [...new Set([...pickedModels, model])] : pickedModels.filter((other) => other !== model)
+  }
+
+  function togglePickAll(): void {
+    const names = tableRows.map((row) => row.model)
+    pickedModels = allRowsPicked ? pickedModels.filter((name) => !names.includes(name)) : [...new Set([...pickedModels, ...names])]
+  }
+
+  const selectedBins = $derived.by(() => {
+    const picked = selection
+    if (usage === null || picked === null) return null
+    const starts = usage.bins.map((bin) => Date.parse(bin.start))
+    const from = starts.findIndex((start) => start >= picked.from)
+    const to = starts.findLastIndex((start) => start <= picked.to)
+    return from < 0 || to < from ? null : { from, to }
+  })
+  const tableRows = $derived(
+    usage === null || selectedBins === null ? rangeTotals : totalUsage(usage.bins.slice(selectedBins.from, selectedBins.to + 1)),
+  )
+  const allRowsPicked = $derived(tableRows.length > 0 && tableRows.every((row) => pickedModels.includes(row.model)))
+
+  function selectBins(range: { from: number; to: number } | null): void {
+    selection = range === null || usage === null
+      ? null
+      : { from: Date.parse(usage.bins[range.from].start), to: Date.parse(usage.bins[range.to].start) }
+  }
 
   async function handleFilterChange(changed: typeof filters, field: 'provider_id' | 'time_range' | 'model') {
     filters = changed
-    overview = null
+    usage = null
+    selection = null
+    // ticked models stay over a range change; another provider or model lists other models
+    if (field !== 'time_range') pickedModels = []
     if (field === 'time_range') rangePickedByUser = true
     else await pickRangeFromActivity()
     await loadMetrics()
@@ -183,20 +207,6 @@
   </VStack>
 {/if}
 
-<Section title={t('metrics.overview')}>
-  <Grid min="md" spacing="group">
-    <Card>
-      <Stat label={t('metrics.total_requests')} value={totalRequests} />
-    </Card>
-    <Card>
-      <Stat label={t('metrics.total_errors')} value={totalErrors} tint={errorTint} />
-    </Card>
-    <Card>
-      <Stat label={t('metrics.error_rate.label')} value={errorRate} tint={errorTint} />
-    </Card>
-  </Grid>
-</Section>
-
 <HStack spacing="group" valign="end" wrap>
   <VStack grow>
     <MetricsFiltersCmp bind:filters {providers} {models} onchange={(changed, field) => void handleFilterChange(changed, field)} />
@@ -210,10 +220,36 @@
   />
 </HStack>
 
-<Section title={t('metrics.peak_trends')}>
-  <Grid min="md" spacing="group">
-    <PeakUsageChart title={t('metrics.peak_requests')} data={requestsData} from={chartFrom} to={clock} {loading} />
-    <PeakUsageChart title={t('metrics.peak_input')} data={inputTokensData} from={chartFrom} to={clock} {loading} />
-    <PeakUsageChart title={t('metrics.peak_output')} data={outputTokensData} from={chartFrom} to={clock} {loading} />
-  </Grid>
+<Section title={t('metrics.usage.title')}>
+  {#snippet actions()}
+    <Picker
+      pickerStyle="segmented"
+      value={metric}
+      onchange={(next) => (metric = next as UsageMetric)}
+      options={METRICS.map((option) => ({ value: option.value, label: t(option.label) }))}
+      ariaLabel={t('metrics.usage.metric.label')}
+    />
+  {/snippet}
+  <UsageChart usage={chartUsage} {loading} {tints} {metric} selected={selectedBins} onselect={selectBins} />
+</Section>
+
+<!-- the section takes the height left in the page: the windowed table scrolls inside it -->
+<Section title={t('metrics.usage.models.title')} count={loading ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h)">
+  {#snippet actions()}
+    {#if selectedBins !== null}
+      <Button text={t('metrics.usage.whole_range.action')} onclick={() => (selection = null)} />
+    {/if}
+  {/snippet}
+  <ModelUsageTable rows={tableRows} {tints} {loading} picked={pickedModels} onpick={pickModel} />
+  {#if pickedModels.length > 0}
+    <SelectionBar text={`${t('models.bulk.count')}: ${pickedModels.length}`} onclear={() => (pickedModels = [])}>
+      {#snippet actions()}
+        <Button
+          icon={{ name: allRowsPicked ? 'deselect' : 'select_all' }}
+          text={allRowsPicked ? t('models.bulk.select_none') : t('common.actions.select_all')}
+          onclick={togglePickAll}
+        />
+      {/snippet}
+    </SelectionBar>
+  {/if}
 </Section>

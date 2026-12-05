@@ -12,6 +12,8 @@
   --app-vmedit-name-min: 220px;
   /* a section that takes the rest of the page (its table scrolls) never gets shorter */
   --app-section-min-h: 480px;
+  /* the metrics usage chart: plot, time axis and one legend line, so loading and empty never shrink it */
+  --app-usage-chart-min-h: 223px;
 }
 
 /* ── Misc helpers still referenced by pages ───────────────────────────── */

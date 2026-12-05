@@ -8,83 +8,103 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
-// QueryOverview returns aggregated metrics for the specified filters.
-func (s *Service) QueryOverview(filters models.MetricsFilters) (*models.MetricsOverview, error) {
-	start, end := filters.TimeRange.Bounds()
+// usageMaxBins caps the bin count of a usage query.
+const usageMaxBins = 90
 
-	// Fetch buckets from memory and database
-	buckets, err := s.fetchBuckets(start, end)
-	if err != nil {
-		s.logger.Error("Metrics query fails", "operation", "overview", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
-		return nil, fmt.Errorf("fetch buckets: %w", err)
-	}
-
-	// Apply filters
-	filtered := s.applyFilters(buckets, filters)
-
-	// Calculate aggregates
-	overview := &models.MetricsOverview{
-		TotalRequests:    s.sumRequests(filtered),
-		TotalErrors:      s.sumErrors(filtered),
-		PeakRequests:     s.calculatePeakRequests(filtered),
-		PeakInputTokens:  s.calculatePeakInputTokens(filtered),
-		PeakOutputTokens: s.calculatePeakOutputTokens(filtered),
-	}
-
-	return overview, nil
+// usageBinWidths are the bin widths a usage query picks from, narrowest first.
+var usageBinWidths = []time.Duration{
+	time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 30 * time.Minute,
+	time.Hour, 2 * time.Hour, 3 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour, 48 * time.Hour,
 }
 
-// QueryTimeSeries returns time-series data for a specific metric.
-func (s *Service) QueryTimeSeries(metric string, filters models.MetricsFilters) ([]models.TimeSeriesPoint, error) {
-	start, end := filters.TimeRange.Bounds()
+// usageBinWidth is the narrowest width that splits the range into at most
+// usageMaxBins bins and is a multiple of the widest stored bucket in it. A
+// bin then always holds whole buckets, so bins of equal width hold equal time.
+func usageBinWidth(start, end time.Time) time.Duration {
+	span := end.Sub(start)
+	floor := bucketWidthAt(span)
+	for _, width := range usageBinWidths {
+		if width >= floor && width%floor == 0 && span <= width*usageMaxBins {
+			return width
+		}
+	}
+	return usageBinWidths[len(usageBinWidths)-1]
+}
 
-	// Fetch buckets
+// QueryUsage returns the usage of each model matching the filters, split into
+// bins of equal width over the time range.
+func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsage, error) {
+	start, end := filters.TimeRange.Bounds()
 	buckets, err := s.fetchBuckets(start, end)
 	if err != nil {
-		s.logger.Error("Metrics query fails", "operation", "timeseries", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
+		s.logger.Error("Metrics query fails", "operation", "usage", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
 		return nil, fmt.Errorf("fetch buckets: %w", err)
 	}
 
-	// Apply filters
-	filtered := s.applyFilters(buckets, filters)
-
-	// Sort chronologically for time-scaled rendering
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].Timestamp.Before(filtered[j].Timestamp)
-	})
-
-	// Extract time series based on metric type
-	var points []models.TimeSeriesPoint
-	for _, bucket := range filtered {
-		var value int64
-		switch metric {
-		case "peak_requests":
-			value = bucket.PeakRequests
-		case "peak_input_tokens":
-			value = bucket.PeakInputTokens
-		case "peak_output_tokens":
-			value = bucket.PeakOutputTokens
-		case "requests":
-			value = bucket.TotalRequests
-		case "errors":
-			value = bucket.TotalErrors
-		case "tokens_input":
-			value = bucket.TokensInput
-		case "tokens_output":
-			value = bucket.TokensOutput
-		default:
-			metricErr := fmt.Errorf("unknown metric: %s", metric)
-			s.logger.Error("Metrics query fails", "operation", "timeseries", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", metricErr)
-			return nil, metricErr
+	width := usageBinWidth(start, end)
+	first := start.Truncate(width)
+	count := int(end.Sub(first)/width) + 1
+	binModels := make([]map[models.ModelId]*models.MetricsModelUsage, count)
+	for _, bucket := range buckets {
+		index := int(bucket.Timestamp.Sub(first) / width)
+		if index < 0 || index >= count {
+			rangeErr := fmt.Errorf("bucket %s outside usage range %s to %s", bucket.Timestamp, start, end)
+			s.logger.Error("Metrics query fails", "operation", "usage", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", rangeErr)
+			return nil, rangeErr
 		}
-
-		points = append(points, models.TimeSeriesPoint{
-			Timestamp: bucket.Timestamp,
-			Value:     value,
-		})
+		for name, metrics := range bucket.ByModel {
+			model := models.ModelId(name)
+			if !usageMatches(model, filters) {
+				continue
+			}
+			if binModels[index] == nil {
+				binModels[index] = make(map[models.ModelId]*models.MetricsModelUsage)
+			}
+			usage := binModels[index][model]
+			if usage == nil {
+				usage = &models.MetricsModelUsage{Model: model}
+				binModels[index][model] = usage
+			}
+			usage.Requests += metrics.Requests
+			usage.Errors += metrics.Errors
+			usage.TokensInput += metrics.TokensInput
+			usage.TokensOutput += metrics.TokensOutput
+		}
 	}
 
-	return points, nil
+	result := &models.MetricsUsage{
+		From:       start,
+		To:         end,
+		BinSeconds: int64(width / time.Second),
+		Bins:       make([]models.MetricsUsageBin, count),
+	}
+	for index := range count {
+		usages := make([]models.MetricsModelUsage, 0, len(binModels[index]))
+		for _, usage := range binModels[index] {
+			usages = append(usages, *usage)
+		}
+		sort.Slice(usages, func(i, j int) bool {
+			if usages[i].Requests != usages[j].Requests {
+				return usages[i].Requests > usages[j].Requests
+			}
+			return usages[i].Model < usages[j].Model
+		})
+		result.Bins[index] = models.MetricsUsageBin{Start: first.Add(time.Duration(index) * width), Models: usages}
+	}
+	return result, nil
+}
+
+// usageMatches reports whether a model passes the provider and model filters.
+// The provider of a model is its ModelId prefix.
+func usageMatches(model models.ModelId, filters models.MetricsFilters) bool {
+	if filters.Model != "" && model != filters.Model {
+		return false
+	}
+	if filters.ProviderID == "" {
+		return true
+	}
+	providerID, _, err := model.Parse()
+	return err == nil && providerID == filters.ProviderID
 }
 
 // QueryLastActivity returns the start of the newest bucket with requests
@@ -239,57 +259,6 @@ func (s *Service) filterBucket(bucket *MetricBucket, filters models.MetricsFilte
 	}
 
 	return filtered
-}
-
-// sumRequests calculates total requests across buckets.
-func (s *Service) sumRequests(buckets []*MetricBucket) int64 {
-	var total int64
-	for _, bucket := range buckets {
-		total += bucket.TotalRequests
-	}
-	return total
-}
-
-// sumErrors calculates total errors across buckets.
-func (s *Service) sumErrors(buckets []*MetricBucket) int64 {
-	var total int64
-	for _, bucket := range buckets {
-		total += bucket.TotalErrors
-	}
-	return total
-}
-
-// calculatePeakRequests calculates true per-minute peak requests (max PeakRequests).
-func (s *Service) calculatePeakRequests(buckets []*MetricBucket) int64 {
-	var peak int64
-	for _, bucket := range buckets {
-		if bucket.PeakRequests > peak {
-			peak = bucket.PeakRequests
-		}
-	}
-	return peak
-}
-
-// calculatePeakInputTokens calculates true per-minute peak input tokens.
-func (s *Service) calculatePeakInputTokens(buckets []*MetricBucket) int64 {
-	var peak int64
-	for _, bucket := range buckets {
-		if bucket.PeakInputTokens > peak {
-			peak = bucket.PeakInputTokens
-		}
-	}
-	return peak
-}
-
-// calculatePeakOutputTokens calculates true per-minute peak output tokens.
-func (s *Service) calculatePeakOutputTokens(buckets []*MetricBucket) int64 {
-	var peak int64
-	for _, bucket := range buckets {
-		if bucket.PeakOutputTokens > peak {
-			peak = bucket.PeakOutputTokens
-		}
-	}
-	return peak
 }
 
 // TokenUsageInfo contains usage statistics for a token.

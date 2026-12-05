@@ -1,4 +1,12 @@
 // Display formatting helpers owned by lib, not by page markup.
+import { locale } from './i18n/index'
+
+/** a count in the UI locale, shortened from ten thousand on: 12345 as 12.3K */
+export function formatCount(value: number): string {
+  const compact = Math.abs(value) >= 10_000
+  return new Intl.NumberFormat(locale(), compact ? { notation: 'compact', maximumFractionDigits: 1 } : {}).format(value)
+}
+
 export function formatDisableReason(reason: string | null | undefined): string {
   return reason ? `: ${reason}` : ''
 }

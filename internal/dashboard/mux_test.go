@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,9 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
@@ -199,5 +202,27 @@ func TestPerformanceRoute(t *testing.T) {
 	host := snapshot.Hosts[0]
 	if host.Storage.Router != 4 || host.Memory.Total <= 0 || host.Storage.Total <= 0 {
 		t.Fatalf("router host %+v", host)
+	}
+}
+
+func TestMetricsUsageRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Handler{metricsService: metrics.New(testutil.SetupTestSQLite(t), slog.Default())}).Register(mux)
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/metrics/usage?time_range=1d", nil)
+	request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("usage: got %d %s", recorder.Code, recorder.Body.String())
+	}
+	var usage models.MetricsUsage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &usage); err != nil {
+		t.Fatalf("decode usage: %v", err)
+	}
+	if usage.BinSeconds != 1800 || len(usage.Bins) == 0 {
+		t.Fatalf("usage %+v", usage)
+	}
+	if !strings.Contains(recorder.Body.String(), `"models":[]`) {
+		t.Fatalf("empty bins must carry an empty models array: %s", recorder.Body.String())
 	}
 }

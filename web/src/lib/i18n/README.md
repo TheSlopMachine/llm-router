@@ -117,7 +117,7 @@ Suffix conventions:
 'data.export': 'Export',
 'data.purge': 'Purge',
 'metrics.range.1day': '1 Day',
-'metrics.total_requests': 'Total API Requests',
+'metrics.usage.title': 'Usage',
 'time.units.minute.one': 'minute',
 'time.units.minute.many': 'minutes',
 'units.provider.one': 'provider',

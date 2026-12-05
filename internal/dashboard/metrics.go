@@ -6,80 +6,37 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
-// apiMetricsOverview returns aggregated metrics
-// @Summary      Get metrics overview
-// @Description  Returns aggregated API usage metrics for the specified time range and filters.
+// apiMetricsUsage returns per-model usage split into time bins
+// @Summary      Get metrics usage
+// @Description  Returns the usage of each model over the time range, split into bins of equal width.
 // @Tags         Metrics
 // @Produce      json
 // @Param        time_range query string false "Time range" Enums(hour, 1d, 7d, 28d, 90d, month) default(hour)
 // @Param        provider_id query string false "Filter by provider ID"
 // @Param        model query string false "Filter by model"
-// @Success      200 {object} models.MetricsOverview
+// @Success      200 {object} models.MetricsUsage
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      500 {object} models.ErrorResponse
 // @Security     SessionAuth
-// @Router       /api/llm-router/dashboard/metrics/overview [get]
-func (h *Handler) apiMetricsOverview(w http.ResponseWriter, r *http.Request) {
+// @Router       /api/llm-router/dashboard/metrics/usage [get]
+func (h *Handler) apiMetricsUsage(w http.ResponseWriter, r *http.Request) {
 	filters := models.MetricsFilters{
 		ProviderID: r.URL.Query().Get("provider_id"),
 		Model:      models.ModelId(r.URL.Query().Get("model")),
 		TimeRange:  models.TimeRange(r.URL.Query().Get("time_range")),
 	}
-
 	if filters.TimeRange == "" {
 		filters.TimeRange = models.TimeRangeHour
 	}
 
-	overview, err := h.metricsService.QueryOverview(filters)
+	usage, err := h.metricsService.QueryUsage(filters)
 	if err != nil {
-		h.logError("Metrics overview query fails", "error", err)
+		h.logError("Metrics usage query fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	h.json(w, http.StatusOK, overview)
-}
-
-// apiMetricsTimeSeries returns time-series data for charts
-// @Summary      Get metrics time series
-// @Description  Returns time-series data for a specific metric.
-// @Tags         Metrics
-// @Produce      json
-// @Param        metric query string true "Metric name" Enums(peak_requests, peak_input_tokens, peak_output_tokens)
-// @Param        time_range query string false "Time range" Enums(hour, 1d, 7d, 28d, 90d, month) default(hour)
-// @Param        provider_id query string false "Filter by provider ID"
-// @Param        model query string false "Filter by model"
-// @Success      200 {array} models.TimeSeriesPoint
-// @Failure      400 {object} models.ErrorResponse
-// @Failure      401 {object} models.ErrorResponse
-// @Failure      500 {object} models.ErrorResponse
-// @Security     SessionAuth
-// @Router       /api/llm-router/dashboard/metrics/timeseries [get]
-func (h *Handler) apiMetricsTimeSeries(w http.ResponseWriter, r *http.Request) {
-	metric := r.URL.Query().Get("metric")
-	if metric == "" {
-		h.jsonErr(w, http.StatusBadRequest, "metric parameter required")
-		return
-	}
-
-	filters := models.MetricsFilters{
-		ProviderID: r.URL.Query().Get("provider_id"),
-		Model:      models.ModelId(r.URL.Query().Get("model")),
-		TimeRange:  models.TimeRange(r.URL.Query().Get("time_range")),
-	}
-
-	if filters.TimeRange == "" {
-		filters.TimeRange = models.TimeRangeHour
-	}
-
-	points, err := h.metricsService.QueryTimeSeries(metric, filters)
-	if err != nil {
-		h.logError("Metrics time series query fails", "error", err)
-		h.jsonErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	h.json(w, http.StatusOK, points)
+	h.json(w, http.StatusOK, usage)
 }
 
 // apiMetricsLastActivity returns when the newest request happened

@@ -90,7 +90,7 @@ func TestDimensionsRoundTripThroughSQLite(t *testing.T) {
 	}
 }
 
-func TestRecordRequestSurfacesInOverview(t *testing.T) {
+func TestRecordRequestSurfacesInUsage(t *testing.T) {
 	database := testutil.SetupTestSQLite(t)
 	service := New(database, slog.Default())
 	service.RecordRequest(models.MetricEvent{
@@ -104,11 +104,16 @@ func TestRecordRequestSurfacesInOverview(t *testing.T) {
 	if err := service.flushAll(); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	overview, err := service.QueryOverview(models.MetricsFilters{})
+	usage, err := service.QueryUsage(models.MetricsFilters{})
 	if err != nil {
-		t.Fatalf("overview: %v", err)
+		t.Fatalf("usage: %v", err)
 	}
-	if overview.TotalRequests != 1 || overview.PeakRequests != 1 {
-		t.Fatalf("overview: %+v", overview)
+	var found []models.MetricsModelUsage
+	for _, bin := range usage.Bins {
+		found = append(found, bin.Models...)
+	}
+	want := models.MetricsModelUsage{Model: "demo/chat-a", Requests: 1, TokensInput: 10}
+	if len(found) != 1 || found[0] != want {
+		t.Fatalf("usage models: %+v, want %+v", found, want)
 	}
 }
