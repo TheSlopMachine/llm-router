@@ -19,12 +19,13 @@ internal/services/
   router/                ModelId → backend, token allow-list gate, single pass, no repeats
   provider/              ProviderInstance CRUD (all types, one path) + schema/capability delegation
   credential/            credential storage + admin mutation + plugin lifecycle writes (no ordering, no usage)
-  virtual/               virtual models (fall-through lists + instruction). Provider-managed ones: one per endpoint, members are the provider's enabled models, resynced on model import and toggles. Per-provider switch (`provider_virtual_settings`, no row = off): off holds no managed rows and keeps which endpoints were switched off; on creates the rest enabled
+  virtual/               virtual models (fall-through lists + instruction). `auto_sort` orders a manual model's members by rank on every read. Provider-managed ones: one per endpoint, members are the provider's enabled models in its list order, resynced on model import, toggles, provider updates and a changed ranking. Per-provider switch (`provider_virtual_settings`, no row = off): off holds no managed rows and keeps which endpoints were switched off; on creates the rest enabled
   responses/             router-side compat records (responses, conversations, assistants, threads, messages, runs)
   batches/               router-side Anthropic message batches (entries + JSONL-ready results)
   luaplugin/             Lua execution core: manifest, author/plugin-name plugin identity, sandbox, pooled states per plugin bucket, HTTP+SSRF, storage+TTL, credentials/proxies tables, jobs, catalog descriptions (`describe.go`: subsystems and icon of an uninstalled source, cached by digest)
   pluginrepo/            plugin store: single-URL index repos (repo URL or direct index.json, files resolved against the index directory); code-defined built-in repos (`BuiltinRepos`, seeded on startup, protected from removal)
-  modelinfo/             model metadata cache (1h TTL)
+  modelinfo/             model metadata cache (1h TTL); merged views carry the model rank and, with the provider `sort_models` switch on (default), list best first
+  ranking/               Veritas model ranking: the last download in the cache file, else the snapshot `make init`/`make build` downloads into `ranking/snapshot` and the binary embeds; downloads daily, keeps the last good file on failure; name matching drops vendor prefixes, dots and release suffixes
   metrics/               1m buckets with dimension children, 90d retention
   performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples at start and while read, returns the latest sample at once, stops after 1 min idle
   maintenance/           plugin job scheduler, model sync and import, hourly expired-session cleanup
@@ -306,7 +307,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 | File | Variable | Release default | Holds |
 |---|---|---|---|
 | Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins |
-| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches |
+| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches |
 | Events | `EVENTS_PATH` | `~/.local/state/llm-router/llm-router.events.sqlite3` | Operator telemetry, pruned on startup and hourly after `EVENTS_RETENTION_DAYS` (default 3, minimum 1), `auto_vacuum=INCREMENTAL` |
 
 - The variables carry the `LLM_ROUTER_` prefix: `LLM_ROUTER_DB_PATH`, and so on. Table rows name them without it.

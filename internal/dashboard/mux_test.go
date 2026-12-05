@@ -15,6 +15,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
+	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
@@ -131,6 +132,33 @@ func TestDockerConnectionRoutes(t *testing.T) {
 
 // TestPerformanceRoute serves a snapshot of the router host. Without
 // Docker it has one host, no containers and no Docker error.
+func TestRankingRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Handler{}).Register(mux)
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/ranking", nil)
+	request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("without the service: got %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	mux = http.NewServeMux()
+	(&Handler{rankingService: ranking.New(testutil.SetupTestSQLite(t))}).Register(mux)
+	recorder = httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status: got %d %s", recorder.Code, recorder.Body.String())
+	}
+	var status ranking.Status
+	if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if status.Source != ranking.SourceNone {
+		t.Fatalf("status %+v, want no ranking before a load", status)
+	}
+}
+
 func TestPerformanceRoute(t *testing.T) {
 	database := filepath.Join(t.TempDir(), "router.sqlite3")
 	if err := os.WriteFile(database, []byte("data"), 0o600); err != nil {

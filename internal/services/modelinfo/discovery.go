@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
 
@@ -33,11 +35,13 @@ type inflightCall struct {
 
 // ModelView is a model merged with its admin override state. ProbeEndpoint
 // is the endpoint a model test uses, chosen from the merged modalities.
+// Rank is the model's place in the model ranking, 0 when unranked.
 type ModelView struct {
 	models.ModelInfo
 	Disabled      bool   `json:"disabled"`
 	Custom        bool   `json:"custom"`
 	ProbeEndpoint string `json:"probe_endpoint"`
+	Rank          int    `json:"rank,omitempty"`
 }
 
 // wireDiscovery attaches the discovery dependencies of the GORM service:
@@ -57,6 +61,32 @@ func (s *GormService) wireDiscovery(providerService *provider.GormService, crede
 
 // SetLogger wires structured logging (called once from server.New).
 func (s *GormService) SetLogger(l *slog.Logger) { s.logger = l }
+
+// SetRanking sets the model ranking the merged views rank and sort by
+// (called once from server.New). Without it views carry no rank.
+func (s *GormService) SetRanking(rankingService *ranking.Service) { s.ranking = rankingService }
+
+// rankViews sets each view's rank. With the provider's sort switch on, it
+// orders the views best first; unranked views follow in their order.
+func (s *GormService) rankViews(ctx context.Context, providerID string, views []ModelView) ([]ModelView, error) {
+	table := s.ranking.Current()
+	if table == nil {
+		return views, nil
+	}
+	for index := range views {
+		views[index].Rank, _ = table.Rank(views[index].Name)
+	}
+	instance, err := s.providerService.Get(ctx, providerID)
+	if err != nil {
+		return nil, err
+	}
+	if sorted, _ := instance.Config[provider.SortModelsKey].(bool); sorted {
+		slices.SortStableFunc(views, func(first, second ModelView) int {
+			return ranking.CompareRanks(first.Rank, second.Rank)
+		})
+	}
+	return views, nil
+}
 
 // PeekModelInfos returns the cached model list without triggering an upstream
 // fetch; stale entries count, and a memory miss hydrates from the persisted
@@ -466,7 +496,7 @@ func (s *GormService) MergedView(ctx context.Context, providerID string) ([]Mode
 	if err != nil {
 		return nil, err
 	}
-	return mergeModelViews(modelList, overrides), nil
+	return s.rankViews(ctx, providerID, mergeModelViews(modelList, overrides))
 }
 
 // PeekMergedView is MergedView over the cache (stale entries count) with no
@@ -477,7 +507,7 @@ func (s *GormService) PeekMergedView(ctx context.Context, providerID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	return mergeModelViews(s.PeekModelInfos(ctx, providerID), overrides), nil
+	return s.rankViews(ctx, providerID, mergeModelViews(s.PeekModelInfos(ctx, providerID), overrides))
 }
 
 func mergeModelViews(modelList []models.ModelInfo, overrides []*models.ModelOverride) []ModelView {

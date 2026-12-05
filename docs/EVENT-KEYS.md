@@ -196,6 +196,21 @@ models switched`, `Provider virtual models switch fails`) and
 | `enabled` | Switch state after the change (boolean) | `EVENT_FILTERS="enabled=false"` |
 | `operation` | Failing step (`switch_off`, `read_setting`, `clear_flag`, `drop_setting`, `load_setting`, `groups`, `create`, `update`, `delete`, ...) | `EVENT_FILTERS="operation=switch_off"` |
 
+## Model ranking
+
+Emitted by `internal/services/ranking/service.go` (`Model ranking load
+succeeds`, `Model ranking load fails`, `Model ranking download succeeds`,
+`Model ranking download fails`) and `internal/server/server.go` (`Managed
+virtual model sync fails` after a changed ranking).
+
+| Key | Meaning | Example filter |
+|---|---|---|
+| `subsystem` | Always `ranking` | `EVENT_FILTERS="subsystem=ranking"` |
+| `source` | Ranking in use after a load (`download`, `snapshot`) | `EVENT_FILTERS="subsystem=ranking source=snapshot"` |
+| `operation` | Failing load step (`parse_stored`, `read_snapshot`) | `EVENT_FILTERS="operation=read_snapshot"` |
+| `count` | Ranked models | read, do not filter |
+| `error` | Variable failure text | read, do not filter |
+
 ## Worked examples
 
 One model exhausts quota; which other models failed right after, and did the

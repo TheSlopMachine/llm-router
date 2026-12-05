@@ -41,9 +41,9 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 
 ## Dev vs publish
 
-- **Init** (`make init`): `bun install`, `swag` (`web/openapi.yaml` from `internal/**/*.go`), `generate:api-types` (`web/src/lib/generated/api-types.ts`), dev embed stub (`internal/dashboard/build/web/index.html`, created only when missing). Safe to re-run and safe for agents.
+- **Init** (`make init`): `bun install`, `swag` (`web/openapi.yaml` from `internal/**/*.go`), `generate:api-types` (`web/src/lib/generated/api-types.ts`), dev embed stub (`internal/dashboard/build/web/index.html`, created only when missing), Veritas model ranking snapshot (`internal/services/ranking/snapshot/models.csv`, gitignored). Safe to re-run and safe for agents.
 - **Dev** (`make start` → `init`, then `start`): refuses to run if the pidfile shows a still-alive backend/frontend (run `make stop` first); a stale pidfile pointing at dead processes clears automatically. Then spawns the backend + `bun run dev` detached with JSON pidfile `{backend,frontend,vitePort}`. Vite serves user `PORT` (dashboard SPA, proxied to the public backend `:38081`); the backend also serves the admin listener on `127.0.0.1:ADMIN_PORT` (default `38082`, same JSON API without authentication, no dashboard) with `DEV_UI_REDIRECT=http://HOST:PORT`, so any navigation hitting the backend directly redirects to vite instead of serving the placeholder stub. Vite proxies `/api` and `/v1` → public backend `:38081`. Legacy `WEB_PORT`/`API_PORT`/`NO_AUTH` are ignored.
-- **Build** (`make build` → `init`, then `build`): `vite build` into `internal/dashboard/build/web`, then multi-platform `go build` embeds it (without `DEV_UI_REDIRECT`, so the redirect never fires), zips with `archive/zip`, hashes with `crypto/sha256`. `BUILD_WORKERS` platforms build at once. The first failure stops the running builds. `VERSION` prefers env, then the latest git tag, then `dev`; missing git degrades to `dev`/`unknown` commit with a warning, never a failure.
+- **Build** (`make build` → `init`, then `build`): `vite build` into `internal/dashboard/build/web`, a fresh model ranking snapshot (a failed download fails the build), then multi-platform `go build` embeds it (without `DEV_UI_REDIRECT`, so the redirect never fires), zips with `archive/zip`, hashes with `crypto/sha256`. `BUILD_WORKERS` platforms build at once. The first failure stops the running builds. `VERSION` prefers env, then the latest git tag, then `dev`; missing git degrades to `dev`/`unknown` commit with a warning, never a failure.
 - **Install** (`make install` → `init`, then `install`, human-only): same frontend and version pipeline as `build` through shared release helpers, but compiles the host platform only and places `llm-router` (`llm-router.exe` on Windows) into `~/.local/bin`, replacing any previous install. Refuses when the installed app is running. Unix installs warn with shell setup steps when the directory misses `PATH` and never edit shell files; Windows registers the per-user `PATH` once when missing.
 - **Publish** (`make publish` → `publish`, no build): verifies a clean tree with `HEAD == origin/main`, bumps the latest tag (`fix`: `Z+1`; `minor`: `Y+1`, short `vX.Y`; `major`: `X+1`, short `vX.0`) or takes forced `VERSION`, then creates and pushes the annotated tag. CI builds the release on tag push. Tags are the source of truth; without git or tags the command fails.
 
@@ -53,12 +53,13 @@ Drives the request paths black-box against the running dev stack through the adm
 
 ## Caching (`NO_SKIP`)
 
-`init` caches two steps and skips them when up to date:
+`init` caches three steps and skips them when up to date:
 
 - `bun install` — skipped when `web/node_modules` is newer than `web/bun.lock` + `web/package.json`.
 - OpenAPI — `swag` (`web/openapi.yaml` from `internal/**/*.go`) skipped when `openapi.yaml` is newer than all `internal/**/*.go`; `generate:api-types` (`web/src/lib/generated/api-types.ts`) skipped when newer than `openapi.yaml`.
+- Model ranking snapshot — skipped when younger than a day.
 
-`NO_SKIP=1` (also `true`/`yes`/`on`, case-insensitive) disables both caches and forces the full generation. Reads from env only. `export NO_SKIP` in `Makefile` makes `make init NO_SKIP=1` and `NO_SKIP=1 make init` equivalent; `NO_SKIP=0`/unset is the default (skipping allowed).
+`NO_SKIP=1` (also `true`/`yes`/`on`, case-insensitive) disables these caches and forces the full generation. Reads from env only. `export NO_SKIP` in `Makefile` makes `make init NO_SKIP=1` and `NO_SKIP=1 make init` equivalent; `NO_SKIP=0`/unset is the default (skipping allowed).
 
 ## Strictness
 

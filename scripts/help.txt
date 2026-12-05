@@ -3,7 +3,7 @@ Usage: make <target>
 
 Targets:
   help              Print targets and variables
-  init              Initialize project (bun install, openapi.yaml, api-types, embed stub)
+  init              Initialize project (bun install, openapi.yaml, api-types, embed stub, model ranking)
   start             Init, build the backend, start it with `llm-router daemon start` and start the frontend (vite)
   stop              Stop the backend with `llm-router daemon stop`, then the frontend
   restart           Build first, then make stop + make start with the last start params

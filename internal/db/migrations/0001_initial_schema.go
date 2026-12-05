@@ -31,6 +31,7 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 15, Name: "provider_virtual_default_off", Up: upProviderVirtualDefaultOff},
 	{Version: 16, Name: "token_model_provider", Up: upTokenModelProvider},
 	{Version: 17, Name: "lift_provider_system_disable", Up: upLiftProviderSystemDisable},
+	{Version: 18, Name: "virtual_auto_sort", Up: upVirtualAutoSort},
 }
 
 type instanceSettingSnapshot struct {

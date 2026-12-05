@@ -1,6 +1,8 @@
 # Changelog
 
-## Done (2026-12-04, v1.0.1)
+## Done (2026-12-05, v1.1.0)
+
+- **Sort models automatically.** A new switch on the provider page and in the virtual model editor orders models by the [Veritas LLM rank](https://github.com/TheSlopMachine/veritas-llm-rank), best first. Models the rank does not list follow in their old order. The switch is on for every provider and every new virtual model. Virtual models made before the update keep their order until you turn it on. While it is on, the editor shows each model's rank and locks drag-reorder. The provider switch orders the provider's model list and its virtual models. The router downloads the rank every day. A build embeds the rank of its day, so a router without internet still sorts.
 
 - **Performance tab loading.** The tab waited for a fresh sample on every visit after a minute away from it, and on the first visit after the router started. It shows the latest sample at once now, and the router takes one sample at start.
 - **Log noise from disabled plugins.** Each disabled plugin logged four warnings and errors per minute. Discovery and automatic sync skip it at debug level now. A failed provider lookup is logged once, by the caller that handles it.

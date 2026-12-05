@@ -156,6 +156,7 @@
       description: vm.description ?? '',
       instruction: vm.instruction ?? '',
       models: (vm.models ?? []).map((entry) => entry.model_id),
+      autoSort: vm.auto_sort,
     })
     window.location.hash = '#/virtual/new'
   }

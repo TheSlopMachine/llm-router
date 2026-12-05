@@ -27,6 +27,7 @@ var RegistryCache = []migrate.Migration{
 	{Version: 1, Name: "cache_schema", Up: upCacheSchema},
 	{Version: 2, Name: "session_without_username", Up: upCacheSessionWithoutUsername},
 	{Version: 3, Name: "model_imports", Up: upCacheModelImports},
+	{Version: 4, Name: "model_ranking", Up: upCacheModelRanking},
 }
 
 type cacheSession struct {

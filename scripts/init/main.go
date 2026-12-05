@@ -6,7 +6,7 @@ import (
 
 // init prepares the project for `make start` / `make publish`:
 // bun install, web/openapi.yaml, TypeScript API types, embed stub, Docker
-// gateway payload.
+// gateway payload, model ranking snapshot.
 // Steps whose outputs are newer than their inputs are skipped,
 // unless NO_SKIP is truthy. Configuration comes from env only.
 func main() {
@@ -38,6 +38,10 @@ func main() {
 	}
 
 	if err := shared.EnsureGatewayPayload(root, noSkip); err != nil {
+		shared.Failf("%v", err)
+	}
+
+	if err := shared.EnsureRankingSnapshot(root, noSkip); err != nil {
 		shared.Failf("%v", err)
 	}
 

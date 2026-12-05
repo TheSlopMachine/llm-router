@@ -255,16 +255,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 			h.jsonErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if body.Disabled != nil {
-			h.logInfo("Provider admin state changed", "provider_id", id, "disabled", *body.Disabled)
-			// Disables drop the provider's managed virtual models; enables
-			// rebuild them from the cache.
-			if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), id); err != nil {
-				h.logWarn("Managed virtual model sync fails", "provider_id", id, "error", err)
-			}
-		} else {
-			h.logInfo("Provider updated", "provider_id", id)
-		}
+		h.syncUpdatedProvider(r.Context(), id, body.Disabled)
 		h.json(w, http.StatusOK, toProviderView(instance, h.gormProviderService))
 		return
 	}
@@ -276,18 +267,22 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if body.Disabled != nil {
-		h.logInfo("Provider admin state changed", "provider_id", id, "disabled", *body.Disabled)
-		// Disables drop the provider's managed virtual models; enables
-		// rebuild them from the cache.
-		if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), id); err != nil {
-			h.logWarn("Managed virtual model sync fails", "provider_id", id, "error", err)
-		}
+	h.syncUpdatedProvider(r.Context(), id, body.Disabled)
+	h.json(w, http.StatusOK, toProviderView(instance, h.gormProviderService))
+}
+
+// syncUpdatedProvider logs a provider update and rebuilds its managed
+// virtual models: a disable drops them, an enable rebuilds them from the
+// cache, and the sort_models switch reorders their members.
+func (h *Handler) syncUpdatedProvider(ctx context.Context, id string, disabled *bool) {
+	if disabled != nil {
+		h.logInfo("Provider admin state changed", "provider_id", id, "disabled", *disabled)
 	} else {
 		h.logInfo("Provider updated", "provider_id", id)
 	}
-
-	h.json(w, http.StatusOK, toProviderView(instance, h.gormProviderService))
+	if _, err := h.gormVirtualService.SyncProviderModels(ctx, id); err != nil {
+		h.logWarn("Managed virtual model sync fails", "provider_id", id, "error", err)
+	}
 }
 
 // apiProvidersDelete deletes a provider and cascades its credentials.

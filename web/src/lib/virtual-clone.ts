@@ -5,6 +5,7 @@ export interface VirtualCloneData {
   description: string
   instruction: string
   models: string[]
+  autoSort: boolean
 }
 
 let pending: VirtualCloneData | null = null

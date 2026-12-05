@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	stdErrors "errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
 
@@ -30,6 +32,7 @@ type GormService struct {
 	database         *db.Database
 	providerService  *provider.GormService
 	modelInfoService *modelinfo.GormService
+	ranking          *ranking.Service
 	logger           *slog.Logger
 }
 
@@ -41,6 +44,23 @@ func NewGorm(database *db.Database, providerService *provider.GormService, model
 
 // SetLogger wires structured logging (called once from server.New).
 func (s *GormService) SetLogger(l *slog.Logger) { s.logger = l }
+
+// SetRanking sets the model ranking that orders the members of models with
+// AutoSort on (called once from server.New).
+func (s *GormService) SetRanking(rankingService *ranking.Service) { s.ranking = rankingService }
+
+// orderMembers orders the members of a manual model with AutoSort on by the
+// model ranking. Reads apply it, so a new ranking takes effect at once and
+// routing, listing and the editor see one order.
+func (s *GormService) orderMembers(virtualModel *models.VirtualModel) {
+	if !virtualModel.AutoSort || virtualModel.ManagedBy != "" {
+		return
+	}
+	table := s.ranking.Current()
+	slices.SortStableFunc(virtualModel.Models, func(first, second models.VirtualModelEntry) int {
+		return table.Compare(string(first.ModelID), string(second.ModelID))
+	})
+}
 
 func (s *GormService) log() *slog.Logger {
 	if s.logger == nil {
@@ -292,6 +312,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Virtu
 			return db.Translate(err)
 		}
 		result = virtualModelFromRecords(row, members)
+		s.orderMembers(result)
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
@@ -329,7 +350,9 @@ func (s *GormService) List(ctx context.Context) ([]*models.VirtualModel, error) 
 		}
 		items := make([]*models.VirtualModel, 0, len(rows))
 		for _, row := range rows {
-			items = append(items, virtualModelFromRecords(row, membersByModel[row.ID]))
+			item := virtualModelFromRecords(row, membersByModel[row.ID])
+			s.orderMembers(item)
+			items = append(items, item)
 		}
 		result = items
 		return nil

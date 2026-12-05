@@ -1,6 +1,6 @@
 <script lang="ts">
   import ModalitiesFlow from '../../components/domain/ModalitiesFlow.svelte'
-  import { Icon, Button, Chip, HStack, Card, Text, TextField, VStack, Banner, Header, ContentUnavailable, ProgressView, Picker, Field, Form, DeleteButton } from '@fuckyouryan/fui'
+  import { Icon, Button, Chip, HStack, Card, Text, TextField, VStack, Banner, Header, ContentUnavailable, ProgressView, Picker, Field, Form, DeleteButton, Toggle } from '@fuckyouryan/fui'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { errorCode, getErrorMessage } from '$lib/errors'
@@ -9,6 +9,8 @@
   import type { VirtualModel, AvailableModel } from '$lib/types'
   import { takePendingClone } from '$lib/virtual-clone'
   import { intersectMembers, minPositive } from '$lib/model-aggregates'
+  import { orderByRank } from '$lib/model-rank'
+  import RankingNotice from '../../components/domain/RankingNotice.svelte'
 
   let { vmId = null }: { vmId: string | null } = $props()
 
@@ -20,6 +22,8 @@
   let description = $state('')
   let instruction = $state('')
   let models = $state<string[]>([])
+  // On by default: members follow the model ranking and cannot be dragged.
+  let autoSort = $state(true)
 
   let availableModels = $state<AvailableModel[]>([])
   let modelsLoadState = $state<'loading' | 'loaded' | 'empty' | 'error'>('loading')
@@ -65,12 +69,14 @@
       name = clone.name
       description = clone.description
       instruction = clone.instruction
-      models = [...clone.models]
+      autoSort = clone.autoSort
+      models = ranked([...clone.models])
       return
     }
     name = ''
     description = ''
     instruction = ''
+    autoSort = true
     models = []
   }
 
@@ -78,9 +84,20 @@
     name = v.name ?? ''
     description = v.description ?? ''
     instruction = v.instruction ?? ''
+    autoSort = v.auto_sort
     // Dedupe defensively: the keyed list below crashes on duplicate keys,
     // and the backend rejects duplicates on save.
     models = [...new Set((v.models ?? []).map((m: { model_id: string }) => m.model_id))]
+  }
+
+  /** the ids in rank order while automatic sorting is on */
+  function ranked(ids: string[]): string[] {
+    return autoSort ? orderByRank(ids, (id) => byId.get(id)?.rank) : ids
+  }
+
+  function setAutoSort(next: boolean): void {
+    autoSort = next
+    models = ranked(models)
   }
 
   function backToList() {
@@ -91,6 +108,8 @@
     try {
       availableModels = await api.models.available()
       modelsLoadState = availableModels.length === 0 ? 'empty' : 'loaded'
+      // ranks arrive with the available models: a clone loaded before them sorts now
+      models = ranked(models)
     } catch (e: unknown) {
       formError = getErrorMessage(e)
       modelsLoadState = 'error'
@@ -108,6 +127,7 @@
         description: description.trim(),
         instruction,
         models: models.map((model_id) => ({ model_id })),
+        auto_sort: autoSort,
         version: vm?.version || 0,
       }
       if (vm) await api.virtualModels.update(vm.id, payload)
@@ -131,7 +151,7 @@
       return
     }
     formError = ''
-    models = [...models, next]
+    models = ranked([...models, next])
   }
   function removeModel(index: number) {
     models = models.filter((_, i) => i !== index)
@@ -144,7 +164,7 @@
     formError = ''
     const next = [...models]
     next[index] = id
-    models = next
+    models = ranked(next)
   }
 
   // Drag to reorder — same pattern as the credential pool.
@@ -161,6 +181,7 @@
   }
   function onDrop(e: DragEvent, target: number) {
     e.preventDefault()
+    if (!canDrag) return
     const from = dragIndex >= 0 ? dragIndex : Number(e.dataTransfer?.getData('text/plain') ?? -1)
     dragIndex = -1
     if (from < 0 || from === target) return
@@ -195,6 +216,7 @@
   let canSave = $derived(name.trim() !== '' && models.length > 0 && models.every((id) => id !== ''))
   let isManaged = $derived(!!vm?.managed_by)
   let isEditable = $derived(!vm?.managed_by)
+  let canDrag = $derived(isEditable && !autoSort)
   let saveLabel = $derived(saving ? t('common.actions.saving') : vm ? t('common.actions.save') : t('virtual.create.title'))
 </script>
 
@@ -228,6 +250,13 @@
     </Card>
 
     <Card title={t('models.list.title')}>
+      {#if isEditable}
+        <HStack valign="center">
+          <Text>{t('models.sort.auto.label')}</Text>
+          <Toggle checked={autoSort} ariaLabel={t('models.sort.auto.label')} onchange={setAutoSort} />
+        </HStack>
+        <RankingNotice active={autoSort} />
+      {/if}
       {#if modelsLoadState === 'loading'}
         <ProgressView />
       {:else if modelsLoadState === 'error'}
@@ -251,7 +280,7 @@
           {#each models as id, i (id || `empty-${i}`)}
             <div
               class="model-row"
-              draggable={isManaged ? 'false' : 'true'}
+              draggable={canDrag ? 'true' : 'false'}
               ondragstart={(e) => onDragStart(e, i)}
               ondragover={onDragOver}
               ondrop={(e) => onDrop(e, i)}
@@ -259,7 +288,9 @@
             >
               <div class="model-row-top">
                 <HStack spacing="none" valign="center" class="col-priority">
-                  <span class="drag-handle" title={t('models.drag_reorder')}><Icon name="drag_indicator" /></span>
+                  {#if canDrag}
+                    <span class="drag-handle" title={t('models.drag_reorder')}><Icon name="drag_indicator" /></span>
+                  {/if}
                   <Text size="sm" foregroundStyle="secondary" align="center" class="row-num">{i + 1}</Text>
                 </HStack>
                 <div class="model-row-select">
@@ -281,6 +312,9 @@
                       {/if}
                     {/each}
                   </HStack>
+                {/if}
+                {#if modelInfoOf(id)?.rank}
+                  <Text size="sm" foregroundStyle="secondary" title={t('models.ranking.rank.label')}>#{modelInfoOf(id)!.rank}</Text>
                 {/if}
                 <VStack spacing="none" class="row-ctx">
                   {#if modelInfoOf(id)?.context_window}<Text size="sm" foregroundStyle="secondary">{(modelInfoOf(id)!.context_window! / 1000).toFixed(0)}k ctx</Text>{/if}

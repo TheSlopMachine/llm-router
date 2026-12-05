@@ -113,7 +113,11 @@ func TestComposeModelAutomationDefaults(t *testing.T) {
 			t.Errorf("%s must read true while absent, got %+v", key, absent[key])
 		}
 	}
-	stored := composeProviderConfig(nil, nil, false, map[string]any{"models_auto_sync": false, "disable_failed_models": false, "test_imported_models": false})
+	switchedOff := map[string]any{}
+	for _, key := range ModelAutomationKeys {
+		switchedOff[key] = false
+	}
+	stored := composeProviderConfig(nil, nil, false, switchedOff)
 	for _, key := range ModelAutomationKeys {
 		if stored[key] != false {
 			t.Errorf("%s must keep a stored false, got %+v", key, stored[key])

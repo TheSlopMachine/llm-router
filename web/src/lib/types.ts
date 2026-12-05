@@ -103,6 +103,8 @@ export interface ProviderModel {
   probe_endpoint: string
   disabled: boolean
   custom: boolean
+  /** place in the model ranking; absent when unranked */
+  rank?: number
 }
 
 /** One model import: the merged list, the tests of the new models, and the models it disabled. */
@@ -299,6 +301,8 @@ export interface AvailableModel {
   supported_parameters?: string[]
   /** listed only when the request includes disabled models */
   disabled: boolean
+  /** place in the model ranking; absent when unranked */
+  rank?: number
 }
 
 export interface VirtualModel {
@@ -309,6 +313,8 @@ export interface VirtualModel {
   instruction: string
   managed_by?: string
   disabled?: boolean
+  /** members follow the model ranking, best first */
+  auto_sort: boolean
   version: number
   created_at: string
   updated_at: string
@@ -600,6 +606,14 @@ export interface PerformanceContainer extends DockerContainerStatus {
   cpu_percent: number
   memory_bytes: number
   storage_bytes: number
+}
+
+/** The model ranking in use: downloaded, embedded at build, or none. */
+export interface RankingStatus {
+  source: 'download' | 'snapshot' | 'none'
+  models: number
+  downloaded_at?: string
+  error?: string
 }
 
 export interface PerformanceSnapshot {

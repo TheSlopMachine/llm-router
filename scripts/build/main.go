@@ -56,6 +56,11 @@ func main() {
 		shared.Failf("%v", err)
 	}
 
+	// Strict: the router embeds the model ranking of the build day.
+	if err := shared.EnsureRankingSnapshot(root, true); err != nil {
+		shared.Failf("%v", err)
+	}
+
 	gitCommit := shared.GitCommit()
 	buildTime := shared.BuildTime()
 

@@ -1988,7 +1988,11 @@ type VirtualModel struct {
 	// members are ignored. Empty means manually maintained.
 	ManagedBy string `json:"managed_by,omitempty"`
 	// Disabled takes the virtual model out of routing. Probes still run.
-	Disabled  bool      `json:"disabled,omitempty"`
+	Disabled bool `json:"disabled,omitempty"`
+	// AutoSort orders the members by the model ranking, best first, on
+	// every read. Provider-managed models follow their provider's
+	// sort_models switch instead.
+	AutoSort  bool      `json:"auto_sort"`
 	Version   int       `json:"version"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

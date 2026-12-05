@@ -3,6 +3,7 @@
   // provider's virtual models below them.
   import { onMount } from 'svelte'
   import ModelsTable from '../../../components/domain/ModelsTable.svelte'
+  import RankingNotice from '../../../components/domain/RankingNotice.svelte'
   import ProviderVirtualModels from './ProviderVirtualModels.svelte'
   import AddCustomModelModal from './AddCustomModelModal.svelte'
   import { toast, Button, DeleteButton, Grid, Label, Section, SelectionBar, HStack, VStack, Text, Toggle, Checkbox, Picker, SearchField, Toolbar, ToolbarItem, Banner, ContentUnavailable, RelativeTime, Chip, confirmAt, type IconName } from '@fuckyouryan/fui'
@@ -64,6 +65,7 @@
   let disableFailedModels = $derived(provider.config?.disable_failed_models === true)
   let autoSyncModels = $derived(provider.config?.models_auto_sync === true)
   let testImportedModels = $derived(provider.config?.test_imported_models === true)
+  let sortModels = $derived(provider.config?.sort_models === true)
 
   async function saveAutomation(): Promise<void> {
     error = ''
@@ -76,6 +78,7 @@
           disable_failed_models: disableFailedModels,
           models_auto_sync: autoSyncModels,
           test_imported_models: testImportedModels,
+          sort_models: sortModels,
         },
       })
       const providers = await api.providers.list()
@@ -83,6 +86,13 @@
     } catch (e) {
       error = getErrorMessage(e)
     }
+  }
+
+  async function saveSortModels(next: boolean): Promise<void> {
+    sortModels = next
+    await saveAutomation()
+    // the order of the list and of the virtual model members follows the switch
+    await reloadModels()
   }
 
   // Filters: modalities (keys "mod:<name>", input or output; text is everywhere, so it is not
@@ -442,7 +452,10 @@
       <Toggle checked={autoSyncModels} ariaLabel={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
       <Text>{t('providers.detail.test_imported')}</Text>
       <Toggle checked={testImportedModels} ariaLabel={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
+      <Text>{t('models.sort.auto.label')}</Text>
+      <Toggle checked={sortModels} ariaLabel={t('models.sort.auto.label')} onchange={(next) => void saveSortModels(next)} />
     </Grid>
+    <RankingNotice active={sortModels} />
   </Section>
 
   {#if modalityOptions.length > 0 || capabilityOptions.length > 0}

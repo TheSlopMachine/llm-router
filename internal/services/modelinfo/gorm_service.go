@@ -18,6 +18,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
 )
 
 // GormService manages model overrides and the per-provider model metadata
@@ -34,6 +35,7 @@ type GormService struct {
 	credentialService *credential.GormService
 	cacheTTL          time.Duration
 	logger            *slog.Logger
+	ranking           *ranking.Service
 
 	mu       sync.RWMutex
 	cache    map[string]cacheEntry

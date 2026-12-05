@@ -16,6 +16,7 @@ type VirtualModel struct {
 	ManagedProvider     *ProviderInstance `gorm:"foreignKey:ManagedProviderID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
 	ManagedEndpointSlug *string           `gorm:""`
 	Disabled            bool              `gorm:"not null"`
+	AutoSort            bool              `gorm:"not null;default:false"`
 	Version             int               `gorm:"not null"`
 	CreatedAt           time.Time         `gorm:"not null"`
 	UpdatedAt           time.Time         `gorm:"not null"`

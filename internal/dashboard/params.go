@@ -18,6 +18,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
+	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
 	"github.com/TheSlopMachine/llm-router/internal/services/router"
 	"github.com/TheSlopMachine/llm-router/internal/services/token"
 	"github.com/TheSlopMachine/llm-router/internal/services/virtual"
@@ -45,7 +46,9 @@ type Params struct {
 	DockerSvc *dockerhost.Service
 	// PerformanceSvc serves the Performance tab. Nil answers it with 503.
 	PerformanceSvc *performance.Service
-	Logger         *slog.Logger
+	// RankingSvc reports the model ranking. Nil answers it with 503.
+	RankingSvc *ranking.Service
+	Logger     *slog.Logger
 	// Version is the build version reported to authenticated status
 	// requests. Empty reports an empty string.
 	Version string
@@ -121,6 +124,7 @@ func New(parameters Params) (*Handler, error) {
 		eventsService:         parameters.EventsSvc,
 		dockerService:         parameters.DockerSvc,
 		performanceService:    parameters.PerformanceSvc,
+		rankingService:        parameters.RankingSvc,
 		dataGormService:       dataGormService,
 		version:               parameters.Version,
 		logger:                parameters.Logger,

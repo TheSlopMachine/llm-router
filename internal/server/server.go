@@ -39,6 +39,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
+	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
 	"github.com/TheSlopMachine/llm-router/internal/services/responses"
 	"github.com/TheSlopMachine/llm-router/internal/services/router"
 	"github.com/TheSlopMachine/llm-router/internal/services/token"
@@ -64,6 +65,7 @@ type Server struct {
 	luaService         *luaplugin.Service
 	eventsService      *events.Service
 	dockerService      *dockerhost.Service
+	rankingService     *ranking.Service
 }
 
 // New builds the full Server from config. The SQLite file at DBPath owns
@@ -232,6 +234,19 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 	modelInfoService.SetLogger(logger)
 	virtualService.SetLogger(logger)
 
+	rankingService := ranking.New(sqliteDatabase)
+	rankingService.SetLogger(logger)
+	if err := rankingService.Load(context.Background()); err != nil {
+		logger.Warn("Model ranking load fails", "subsystem", "ranking", "error", err)
+	}
+	modelInfoService.SetRanking(rankingService)
+	virtualService.SetRanking(rankingService)
+	rankingService.OnChange(func(ctx context.Context) {
+		if err := virtualService.SyncAllProviders(ctx); err != nil {
+			logger.Warn("Managed virtual model sync fails", "subsystem", "ranking", "error", err)
+		}
+	})
+
 	startupCleanup(logger, credentialService, providerService)
 
 	// Model caches persist in SQLite; warm the missing ones in the background
@@ -249,6 +264,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		EventsSvc:      eventsService,
 		DockerSvc:      dockerService,
 		PerformanceSvc: performanceService,
+		RankingSvc:     rankingService,
 		Logger:         logger,
 		Version:        applicationConfig.Version,
 	})
@@ -311,6 +327,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		luaService:         luaService,
 		eventsService:      eventsService,
 		dockerService:      dockerService,
+		rankingService:     rankingService,
 	}, nil
 }
 
@@ -465,6 +482,7 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 	defer cancelServices()
 	s.proxyService.Start(servicesCtx)
 	s.logger.Debug("Proxy service starts")
+	s.rankingService.Start(servicesCtx)
 	if s.eventsService != nil {
 		s.eventsService.Start(servicesCtx)
 		s.logger.Debug("Events service starts")

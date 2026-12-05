@@ -13,9 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
 )
 
 // testCredentialKey is the fixed credential encryption key for tests.
@@ -52,6 +56,22 @@ func SetupTestSQLite(t *testing.T) *db.Database {
 	})
 
 	return database
+}
+
+// LoadRanking stores body as the downloaded model ranking and returns a
+// ranking service that loaded it.
+func LoadRanking(t *testing.T, database *db.Database, body string) *ranking.Service {
+	t.Helper()
+	ctx := context.Background()
+	row := record.ModelRanking{ID: 1, Body: body, DownloadedAt: time.Now().UTC()}
+	if err := gorm.G[record.ModelRanking](database.Cache).Create(ctx, &row); err != nil {
+		t.Fatalf("store model ranking: %v", err)
+	}
+	service := ranking.New(database)
+	if err := service.Load(ctx); err != nil {
+		t.Fatalf("load model ranking: %v", err)
+	}
+	return service
 }
 
 // MockAdapter is a simple, configurable test adapter using models types.

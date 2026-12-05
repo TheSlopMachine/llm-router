@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
 // syncEndpoint is one managed virtual-model group: one virtual model per endpoint.
@@ -123,9 +124,30 @@ func sameMembers(current []models.VirtualModelEntry, desired []models.VirtualMod
 	return true
 }
 
+// SyncAllProviders runs SyncProviderModels for every provider, so the stored
+// members of managed models follow a new model ranking. Failures
+// accumulate; the other providers still sync.
+func (s *GormService) SyncAllProviders(ctx context.Context) error {
+	instances, err := s.providerService.List(ctx)
+	if err != nil {
+		return err
+	}
+	var syncErrors []error
+	for _, instance := range instances {
+		if instance.TypeKey == provider.TypeVirtual {
+			continue
+		}
+		if _, err := s.SyncProviderModels(ctx, instance.ID); err != nil {
+			syncErrors = append(syncErrors, fmt.Errorf("provider %s: %w", instance.ID, err))
+		}
+	}
+	return errors.Join(syncErrors...)
+}
+
 // SyncProviderModels creates/updates/deletes managed virtual models so each
 // non-empty endpoint group has exactly one. Members are enabled models
-// serving the endpoint, in cache order. Managed VMs whose group emptied are
+// serving the endpoint, in the provider's model order (by rank with its
+// sort_models switch on). Managed VMs whose group emptied are
 // deleted. Disabled providers hold no groups: their managed rows delete so
 // a disabled provider never leaves routable-looking virtual models behind;
 // re-enabling recreates them from the cache. A provider with its virtual
