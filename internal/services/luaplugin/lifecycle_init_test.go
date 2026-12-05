@@ -20,6 +20,25 @@ func pluginLogs(t *testing.T, service *Service, pluginID string) []LogEntry {
 	return entries
 }
 
+// waitForPluginLog polls until a plugin log line contains text. The events
+// handler persists lines through a queue, so a line lands after the hook
+// that wrote it returns.
+func waitForPluginLog(t *testing.T, service *Service, pluginID, text string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		for _, entry := range pluginLogs(t, service, pluginID) {
+			if strings.Contains(entry.Message, text) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("logs miss %q: %+v", text, pluginLogs(t, service, pluginID))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 const hooksPluginSource = `--- @plugin Hooks Plugin
 --- @author tester
 --- @version 1.0.0
@@ -165,15 +184,7 @@ func TestLifecycleRunInitializeStartup(t *testing.T) {
 	if mapped := storageReason(t, service, record.ID, "init"); mapped["reason"] != InitializeReasonStartup {
 		t.Fatalf("init reason: %+v", mapped)
 	}
-	found := false
-	for _, entry := range pluginLogs(t, service, record.ID) {
-		if strings.Contains(entry.Message, "init:startup") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("logs miss init:startup: %+v", pluginLogs(t, service, record.ID))
-	}
+	waitForPluginLog(t, service, record.ID, "init:startup")
 }
 
 func TestLifecycleRunDeinitializeDisableCarriesProvider(t *testing.T) {
@@ -265,22 +276,7 @@ func TestLifecycleDeleteStillDeletesOnHookFailure(t *testing.T) {
 	if err := service.DeleteSQLite(context.Background(), record.ID); err != nil {
 		t.Fatalf("delete must proceed despite hook failure: %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		ran := false
-		for _, entry := range pluginLogs(t, service, record.ID) {
-			if strings.Contains(entry.Message, "deinit-delete-ran") {
-				ran = true
-			}
-		}
-		if ran {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("deinitialize never ran: %+v", pluginLogs(t, service, record.ID))
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitForPluginLog(t, service, record.ID, "deinit-delete-ran")
 	if _, err := service.GetSQLite(context.Background(), record.ID); err == nil {
 		t.Fatal("record must be gone")
 	}
