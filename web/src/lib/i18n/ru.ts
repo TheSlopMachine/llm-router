@@ -334,7 +334,7 @@ export const ru: TranslationRecord = {
   'virtual.loading_single': 'Загрузка виртуальной модели...',
   'virtual.instruction_label': 'Системная инструкция',
   'virtual.capabilities': 'Возможности виртуальной модели',
-  'virtual.smallest_context': 'Наименьшее контекстное окно среди моделей',
+  'virtual.largest_context': 'Наибольшее контекстное окно среди моделей',
   'virtual.smallest_output': 'Наименьший максимум ответа среди моделей',
   'virtual.errors.modified_elsewhere': 'Эту виртуальную модель изменили в другом месте. Обновите страницу и повторите.',
   'virtual.errors.duplicate_name': 'Виртуальная модель с таким именем уже есть.',

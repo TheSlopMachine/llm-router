@@ -2,7 +2,6 @@ package v1
 
 import (
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -11,35 +10,6 @@ import (
 // anthropicCountTokens handles POST /v1/messages/count_tokens: same body as
 // messages minus output controls, answered with the documented token
 // heuristic (4 chars per token). No upstream call runs.
-func countAnthropicTexts(chatRequest *models.ChatCompletionRequest) []string {
-	var output []string
-	for _, message := range chatRequest.Messages {
-		if strings.TrimSpace(message.Content) != "" {
-			output = append(output, message.Content)
-		}
-		for _, part := range message.ContentParts {
-			if text := strings.TrimSpace(part.TextContent()); text != "" {
-				output = append(output, text)
-			}
-		}
-		for _, toolCall := range message.ToolCalls {
-			if toolCall.Function.Name != "" {
-				output = append(output, toolCall.Function.Name)
-			}
-			if strings.TrimSpace(toolCall.Function.Arguments) != "" {
-				output = append(output, toolCall.Function.Arguments)
-			}
-		}
-	}
-	for _, tool := range chatRequest.Tools {
-		if tool.Function != nil && tool.Function.Name != "" {
-			output = append(output, tool.Function.Name)
-		}
-	}
-	return output
-}
-
-// anthropicCountTokens handles POST /v1/messages/count_tokens
 // @Summary      Count message tokens (Anthropic)
 // @Description  Estimates input tokens for a messages request with the documented
 // @Description  4-chars-per-token heuristic. Same body as POST /v1/messages; no
@@ -86,7 +56,7 @@ func (h *Handler) anthropicCountTokens(w http.ResponseWriter, r *http.Request, t
 	}
 	echoAnthropicVersion(w, r)
 	h.writeJSON(w, http.StatusOK, models.AnthropicTokenCount{
-		InputTokens: models.EstimateInputTokens(countAnthropicTexts(chatRequest)),
+		InputTokens: models.EstimateInputTokens(chatRequest.InputTexts()),
 	})
 }
 

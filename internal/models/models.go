@@ -560,6 +560,36 @@ type ReasoningConfig struct {
 	Enabled   *bool  `json:"enabled,omitempty"`
 }
 
+// InputTexts lists the texts EstimateInputTokens counts for the request:
+// message content, text parts, tool call names and arguments, tool names.
+func (r *ChatCompletionRequest) InputTexts() []string {
+	var output []string
+	for _, message := range r.Messages {
+		if strings.TrimSpace(message.Content) != "" {
+			output = append(output, message.Content)
+		}
+		for _, part := range message.ContentParts {
+			if text := strings.TrimSpace(part.TextContent()); text != "" {
+				output = append(output, text)
+			}
+		}
+		for _, toolCall := range message.ToolCalls {
+			if toolCall.Function.Name != "" {
+				output = append(output, toolCall.Function.Name)
+			}
+			if strings.TrimSpace(toolCall.Function.Arguments) != "" {
+				output = append(output, toolCall.Function.Arguments)
+			}
+		}
+	}
+	for _, tool := range r.Tools {
+		if tool.Function != nil && tool.Function.Name != "" {
+			output = append(output, tool.Function.Name)
+		}
+	}
+	return output
+}
+
 // NormalizeAliases folds derivative-client alias fields into their canonical
 // counterparts. Canonical fields win on conflict; unmapped aliases stay
 // accepted and ignored.

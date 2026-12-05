@@ -60,7 +60,7 @@ func (a *Adapter) currentLogger() *slog.Logger {
 // members looks up the virtual model targeted by the request model id
 // (virtual/<agent-id>) and returns it with the member queue snapshotted for
 // this request. A virtual model without members is an error.
-func (a *Adapter) members(ctx context.Context, model models.ModelId, endpoint string) (*models.VirtualModel, []models.ModelId, error) {
+func (a *Adapter) members(ctx context.Context, model models.ModelId, endpoint string) (*models.VirtualModel, []virtual.Member, error) {
 	logger := a.currentLogger()
 	if a.memberRouter == nil {
 		fault := fmt.Errorf("router service not initialized")
@@ -108,15 +108,18 @@ func (a *Adapter) members(ctx context.Context, model models.ModelId, endpoint st
 }
 
 // fallThrough routes one request of a virtual model to its members in list
-// order, each tried at most once. The first success wins; otherwise the last
-// error is returned as-is. committed, when set, reports that the client
-// already received output: the failing member then ends the request instead
-// of the next member taking over.
+// order, each tried at most once. measure, when set, estimates the request
+// tokens: a member whose known context window is smaller is skipped. The
+// first success wins; otherwise the last error is returned as-is. When every
+// member was skipped, the request fails with ErrContextLengthExceeded.
+// committed, when set, reports that the client already received output: the
+// failing member then ends the request instead of the next member taking over.
 func fallThrough[Response any](
 	ctx context.Context,
 	adapter *Adapter,
 	model models.ModelId,
 	endpoint string,
+	measure func(agent *models.VirtualModel) int64,
 	committed func() bool,
 	try func(agent *models.VirtualModel, member models.ModelId) (Response, error),
 ) (Response, error) {
@@ -125,30 +128,66 @@ func fallThrough[Response any](
 	if err != nil {
 		return empty, err
 	}
+	var requiredTokens int64
+	if measure != nil {
+		requiredTokens = measure(agent)
+	}
 	logger := adapter.currentLogger()
 	var lastErr error
 	for i, member := range members {
 		if err := ctx.Err(); err != nil {
-			logger.Warn("Virtual request canceled", "provider_id", agent.ID, "model", member.String(), "endpoint", endpoint, "attempt", i, "error", err)
+			logger.Warn("Virtual request canceled", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "error", err)
 			return empty, err
 		}
-		logger.Debug("Trying member model", "provider_id", agent.ID, "model", member.String(), "endpoint", endpoint, "attempt", i, "count", len(members))
-		response, err := try(agent, member)
+		if member.ContextWindow > 0 && requiredTokens > member.ContextWindow {
+			logger.Debug("Skipping member model", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i,
+				"reason", "context_too_small", "tokens", requiredTokens, "context_window", member.ContextWindow)
+			continue
+		}
+		logger.Debug("Trying member model", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "count", len(members))
+		response, err := try(agent, member.ID)
 		if err == nil {
-			logger.Debug("Member model succeeded", "provider_id", agent.ID, "model", member.String(), "endpoint", endpoint, "attempt", i)
+			logger.Debug("Member model succeeded", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i)
 			return response, nil
 		}
 		lastErr = err
 		if committed != nil && committed() {
-			logger.Warn("Stopping failover after first byte", "provider_id", agent.ID, "model", member.String(), "endpoint", endpoint, "attempt", i, "error", err)
+			logger.Warn("Stopping failover after first byte", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "error", err)
 			return empty, err
 		}
 		if i < len(members)-1 {
-			logger.Warn("Member model failed, trying next", "provider_id", agent.ID, "model", member.String(), "endpoint", endpoint, "attempt", i, "count", len(members), "error", err)
+			logger.Warn("Member model failed, trying next", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "count", len(members), "error", err)
 		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("%w: about %d tokens, no model of virtual model %q fits", apierrors.ErrContextLengthExceeded, requiredTokens, agent.Name)
 	}
 	logger.Warn("All member models failed", "provider_id", agent.ID, "endpoint", endpoint, "count", len(members), "error", lastErr)
 	return empty, lastErr
+}
+
+// measureChat estimates the input tokens of a chat request as one member
+// receives it, the virtual model's instruction included.
+func measureChat(request *models.ChatCompletionRequest) func(agent *models.VirtualModel) int64 {
+	return func(agent *models.VirtualModel) int64 {
+		texts := request.InputTexts()
+		if agent.Instruction != "" {
+			texts = append(texts, agent.Instruction)
+		}
+		return int64(models.EstimateInputTokens(texts))
+	}
+}
+
+// measureEmbeddings estimates the largest input of an embeddings request:
+// each input is embedded on its own, so the largest one must fit.
+func measureEmbeddings(request *models.EmbeddingsRequest) func(agent *models.VirtualModel) int64 {
+	return func(*models.VirtualModel) int64 {
+		largest := 0
+		for _, input := range request.Input {
+			largest = max(largest, models.EstimateInputTokens([]string{input}))
+		}
+		return int64(largest)
+	}
 }
 
 // memberChatRequest addresses a chat request to one member, with the
@@ -203,7 +242,7 @@ func (a *Adapter) Complete(
 	request *models.ChatCompletionRequest,
 	_ map[string]any,
 ) (*models.ChatCompletionResponse, error) {
-	return fallThrough(ctx, a, request.Model, models.EndpointChatCompletions, nil,
+	return fallThrough(ctx, a, request.Model, models.EndpointChatCompletions, measureChat(request), nil,
 		func(agent *models.VirtualModel, member models.ModelId) (*models.ChatCompletionResponse, error) {
 			return a.memberRouter.Complete(ctx, memberChatRequest(request, agent, member), nil)
 		})
@@ -217,7 +256,7 @@ func (a *Adapter) CompleteStream(
 	_ map[string]any,
 ) error {
 	gate := &firstByteGate{writer: writer}
-	_, err := fallThrough(ctx, a, request.Model, models.EndpointChatCompletions, gate.Written,
+	_, err := fallThrough(ctx, a, request.Model, models.EndpointChatCompletions, measureChat(request), gate.Written,
 		func(agent *models.VirtualModel, member models.ModelId) (struct{}, error) {
 			return struct{}{}, a.memberRouter.CompleteStream(ctx, memberChatRequest(request, agent, member), gate, nil)
 		})
@@ -234,7 +273,7 @@ func (a *Adapter) Transcribe(
 	if request.Task == "translate" {
 		endpoint = models.EndpointAudioTranslation
 	}
-	return fallThrough(ctx, a, request.Model, endpoint, nil,
+	return fallThrough(ctx, a, request.Model, endpoint, nil, nil,
 		func(_ *models.VirtualModel, member models.ModelId) (*models.TranscriptionResponse, error) {
 			memberRequest := *request
 			memberRequest.Model = member
@@ -248,7 +287,7 @@ func (a *Adapter) Speech(
 	request *models.SpeechRequest,
 	_ map[string]any,
 ) (*models.SpeechResponse, error) {
-	return fallThrough(ctx, a, request.Model, models.EndpointAudioSpeech, nil,
+	return fallThrough(ctx, a, request.Model, models.EndpointAudioSpeech, nil, nil,
 		func(_ *models.VirtualModel, member models.ModelId) (*models.SpeechResponse, error) {
 			memberRequest := *request
 			memberRequest.Model = member
@@ -262,7 +301,7 @@ func (a *Adapter) GenerateImage(
 	request *models.ImageGenerationRequest,
 	_ map[string]any,
 ) (*models.ImageGenerationResponse, error) {
-	return fallThrough(ctx, a, request.Model, models.EndpointImagesGenerations, nil,
+	return fallThrough(ctx, a, request.Model, models.EndpointImagesGenerations, nil, nil,
 		func(_ *models.VirtualModel, member models.ModelId) (*models.ImageGenerationResponse, error) {
 			memberRequest := *request
 			memberRequest.Model = member
@@ -276,7 +315,7 @@ func (a *Adapter) Embed(
 	request *models.EmbeddingsRequest,
 	_ map[string]any,
 ) (*models.EmbeddingsResponse, error) {
-	return fallThrough(ctx, a, request.Model, models.EndpointEmbeddings, nil,
+	return fallThrough(ctx, a, request.Model, models.EndpointEmbeddings, measureEmbeddings(request), nil,
 		func(_ *models.VirtualModel, member models.ModelId) (*models.EmbeddingsResponse, error) {
 			memberRequest := *request
 			memberRequest.Model = member
@@ -290,7 +329,7 @@ func (a *Adapter) Moderate(
 	request *models.ModerationRequest,
 	_ map[string]any,
 ) (*models.ModerationResponse, error) {
-	return fallThrough(ctx, a, request.Model, models.EndpointModerations, nil,
+	return fallThrough(ctx, a, request.Model, models.EndpointModerations, nil, nil,
 		func(_ *models.VirtualModel, member models.ModelId) (*models.ModerationResponse, error) {
 			memberRequest := *request
 			memberRequest.Model = member
@@ -308,7 +347,7 @@ func (a *Adapter) SubmitVideo(
 	request *models.VideoGenerationRequest,
 	_ map[string]any,
 ) (*models.VideoGenerationResponse, error) {
-	return fallThrough(ctx, a, request.Model, models.EndpointVideos, nil,
+	return fallThrough(ctx, a, request.Model, models.EndpointVideos, nil, nil,
 		func(_ *models.VirtualModel, member models.ModelId) (*models.VideoGenerationResponse, error) {
 			memberRequest := *request
 			memberRequest.Model = member

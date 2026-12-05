@@ -8,7 +8,7 @@
   import { t, tx } from '$lib/i18n.svelte'
   import { Button, ContentUnavailable, DeleteButton, HStack, Picker, SearchField, Section, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
   import { rankModels, matchesVirtualModel } from '$lib/model-search'
-  import { unionMembers as unionIds, minPositive } from '$lib/model-aggregates'
+  import { unionMembers as unionIds, minPositive, maxPositive } from '$lib/model-aggregates'
   import { setPendingClone } from '$lib/virtual-clone'
   import { Persisted, oneOf } from '$lib/persisted.svelte'
 
@@ -66,8 +66,8 @@
 
   const candidateById = $derived(new Map(allModels.map((m) => [m.full_model_id, m])))
 
-  // A virtual model shows the union of its members' modalities and capabilities and the
-  // smallest of their limits.
+  // A virtual model shows the union of its members' modalities and capabilities, the
+  // largest context window and the smallest output limit.
   let virtualRows = $derived.by((): ModelsTableModel[] =>
     virtualModels
       .filter((vm) => matchesVirtualModel(vm, query))
@@ -81,7 +81,7 @@
           id: vm.id,
           fullId: `virtual/${vm.id}`,
           description: vm.description || '—',
-          contextWindow: minPositive(members.map((m) => m?.context_window)) || undefined,
+          contextWindow: maxPositive(members.map((m) => m?.context_window)) || undefined,
           maxTokens: minPositive(members.map((m) => m?.max_tokens)) || undefined,
           inputModalities: union((m) => m?.input_modalities),
           outputModalities: union((m) => m?.output_modalities),

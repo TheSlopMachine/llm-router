@@ -8,7 +8,7 @@
   import { CAPABILITY_META } from '$lib/capabilities'
   import type { VirtualModel, AvailableModel } from '$lib/types'
   import { takePendingClone } from '$lib/virtual-clone'
-  import { intersectMembers, minPositive } from '$lib/model-aggregates'
+  import { intersectMembers, minPositive, maxPositive } from '$lib/model-aggregates'
   import { orderByRank } from '$lib/model-rank'
   import RankingNotice from '../../components/domain/RankingNotice.svelte'
 
@@ -195,8 +195,8 @@
     return byId.get(id)
   }
 
-  // Aggregated preview: capabilities = intersection, limits = minima.
-  // Modalities intersect the same way.
+  // Aggregated preview: capabilities and modalities = intersection,
+  // context = largest window, output = smallest limit.
   let aggregates = $derived.by(() => {
     const found = models.map(modelInfoOf).filter((m): m is AvailableModel => !!m)
     if (found.length === 0) return { caps: [] as string[], inMods: [] as string[], outMods: [] as string[], context: 0, output: 0 }
@@ -207,7 +207,7 @@
       caps,
       inMods: intersectMembers(models, (id) => modalityMap[id]?.input),
       outMods: intersectMembers(models, (id) => modalityMap[id]?.output),
-      context: minPositive(found.map((m) => m.context_window)),
+      context: maxPositive(found.map((m) => m.context_window)),
       output: minPositive(found.map((m) => m.max_tokens))
     }
   })
@@ -349,7 +349,7 @@
           {#if aggregates.context > 0 || aggregates.output > 0}
             <HStack valign="center">
               {#if aggregates.context > 0}
-                <Text size="sm" foregroundStyle="secondary" title={t('virtual.smallest_context')}>{(aggregates.context / 1000).toFixed(0)}k ctx</Text>
+                <Text size="sm" foregroundStyle="secondary" title={t('virtual.largest_context')}>{(aggregates.context / 1000).toFixed(0)}k ctx</Text>
               {/if}
               {#if aggregates.output > 0}
                 <Text size="sm" foregroundStyle="secondary" title={t('virtual.smallest_output')}>{(aggregates.output / 1000).toFixed(0)}k out</Text>

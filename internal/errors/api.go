@@ -16,6 +16,7 @@ const (
 	CodeProviderNotFound    = "provider_not_found"
 	CodeModelNotFound       = "model_not_found"
 	CodeEndpointUnsupported = "endpoint_not_supported"
+	CodeContextLength       = "context_length_exceeded"
 	CodeNoCredential        = "no_credential"
 	CodeProviderDisabled    = "provider_disabled"
 	CodeModelNotAllowed     = "model_not_allowed"
@@ -69,6 +70,7 @@ type wireCodeMetadata struct {
 var wireMetadata = map[string]wireCodeMetadata{
 	CodeInvalidRequest:     {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
 	CodeNotFound:           {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
+	CodeContextLength:      {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
 	CodeModelNotAllowed:    {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
 	CodeProviderNotAllowed: {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
 	CodeCredentialNotAllow: {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
@@ -116,6 +118,8 @@ func ToAPIError(err error) APIError {
 		return APIError{http.StatusBadRequest, CodeEndpointUnsupported}
 	case errors.Is(err, ErrInputNotSupported):
 		return APIError{http.StatusBadRequest, CodeInvalidRequest}
+	case errors.Is(err, ErrContextLengthExceeded):
+		return APIError{http.StatusBadRequest, CodeContextLength}
 	case errors.Is(err, ErrNoCredential):
 		return APIError{http.StatusServiceUnavailable, CodeNoCredential}
 	case errors.Is(err, ErrProviderDisabled):

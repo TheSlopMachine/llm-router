@@ -75,6 +75,7 @@ failures (`APIError.LogLevel`).
 | `count` | Result cardinality or allow-list size | `EVENT_FILTERS="count=0"` |
 | `latency_ms` | Upstream round-trip time (number) | read, do not filter |
 | `status` | Upstream HTTP status (number) | `EVENT_FILTERS="status=429"` |
+| `tokens`, `context_window` | Estimated request tokens and the member window on `Skipping member model` (numbers) | read, do not filter |
 
 ## Probes (model and credential)
 

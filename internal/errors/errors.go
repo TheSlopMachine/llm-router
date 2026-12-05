@@ -53,6 +53,9 @@ var (
 	// ErrInputNotSupported is returned when the request carries an input
 	// modality (a file, for example) the model card does not declare.
 	ErrInputNotSupported = errors.New("input not supported")
+	// ErrContextLengthExceeded is returned when the request is larger than
+	// the context window of every model that could serve it.
+	ErrContextLengthExceeded = errors.New("request exceeds the context window")
 
 	// ErrTimeout marks upstream timeouts outside the ProviderError path
 	// (e.g. transport-level deadlines). Prefer ProviderError with

@@ -32,7 +32,7 @@ func hasAll(haystack []string, want ...string) bool {
 	return len(haystack) == len(want)
 }
 
-func TestFoldMembers_IntersectionAndMinima(t *testing.T) {
+func TestFoldMembers_IntersectionAndLimits(t *testing.T) {
 	reasoning := &models.ModelReasoning{SupportedEfforts: []string{"high", "low"}, DefaultEffort: "low", DefaultEnabled: true}
 	members := []models.ModelInfo{
 		modelWithCapabilities("a", []string{"tools", "json_mode", "vision"}, []string{"tools", "temperature"}, []string{"text", "image"}, []string{"text"}, 100000, 8000, reasoning),
@@ -52,7 +52,7 @@ func TestFoldMembers_IntersectionAndMinima(t *testing.T) {
 	if !hasAll(aggregate.OutputModalities, "text") {
 		t.Fatalf("output: %v", aggregate.OutputModalities)
 	}
-	if aggregate.ContextLength != 50000 || aggregate.MaxCompletionTokens != 8000 {
+	if aggregate.ContextLength != 100000 || aggregate.MaxCompletionTokens != 8000 {
 		t.Fatalf("limits: %d/%d", aggregate.ContextLength, aggregate.MaxCompletionTokens)
 	}
 	if aggregate.Reasoning == nil || !hasAll(aggregate.Reasoning.SupportedEfforts, "low") {

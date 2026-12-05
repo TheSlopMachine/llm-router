@@ -333,7 +333,7 @@ export type TranslationKey =
   | 'virtual.loading_single'
   | 'virtual.instruction_label'
   | 'virtual.capabilities'
-  | 'virtual.smallest_context'
+  | 'virtual.largest_context'
   | 'virtual.smallest_output'
   | 'virtual.errors.modified_elsewhere'
   | 'virtual.errors.duplicate_name'

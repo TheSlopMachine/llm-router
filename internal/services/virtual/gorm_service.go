@@ -69,13 +69,58 @@ func (s *GormService) log() *slog.Logger {
 	return s.logger
 }
 
-// LiveMembers returns the model ids to try for the agent, snapshotted for
-// one request. Managed virtual models resolve their endpoint group live
-// from the provider model list (disabled and removed models drop out on
-// the next call); manual models use the stored list. Storage failures and
-// corrupt markers are errors; a managed group with no models is an empty
-// list without an error.
-func (s *GormService) LiveMembers(ctx context.Context, agent *models.VirtualModel) ([]models.ModelId, error) {
+// Member is one model a virtual model tries, with the context window of its
+// cached merged model view. The window is 0 when the view does not report it.
+type Member struct {
+	ID            models.ModelId
+	ContextWindow int64
+}
+
+// LiveMembers returns the models to try for the agent, snapshotted for one
+// request. Managed virtual models resolve their endpoint group live from the
+// provider model list (disabled and removed models drop out on the next
+// call); manual models use the stored list. Storage failures and corrupt
+// markers are errors; a managed group with no models is an empty list
+// without an error.
+func (s *GormService) LiveMembers(ctx context.Context, agent *models.VirtualModel) ([]Member, error) {
+	memberIDs, err := s.liveMemberIDs(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	return s.describeMembers(ctx, memberIDs)
+}
+
+// describeMembers attaches to each member the context window from the cached
+// merged view of its provider, read once per provider with no upstream fetch.
+func (s *GormService) describeMembers(ctx context.Context, memberIDs []models.ModelId) ([]Member, error) {
+	windowsByProvider := map[string]map[string]int64{}
+	members := make([]Member, 0, len(memberIDs))
+	for _, memberID := range memberIDs {
+		providerID, modelName, err := memberID.Parse()
+		if err != nil {
+			s.log().Error("Virtual model member lookup fails", "model", memberID.String(), "operation", "parse_member", "error", err)
+			return nil, err
+		}
+		windows, ok := windowsByProvider[providerID]
+		if !ok {
+			views, err := s.modelInfoService.PeekMergedView(ctx, providerID)
+			if err != nil {
+				s.log().Error("Virtual model member lookup fails", "provider_id", providerID, "operation", "peek_view", "error", err)
+				return nil, err
+			}
+			windows = make(map[string]int64, len(views))
+			for _, view := range views {
+				windows[view.Name] = view.ContextWindow
+			}
+			windowsByProvider[providerID] = windows
+		}
+		members = append(members, Member{ID: memberID, ContextWindow: windows[modelName]})
+	}
+	return members, nil
+}
+
+// liveMemberIDs resolves the member model ids of the agent for LiveMembers.
+func (s *GormService) liveMemberIDs(ctx context.Context, agent *models.VirtualModel) ([]models.ModelId, error) {
 	if agent == nil {
 		s.log().Debug("Virtual model member lookup rejects invalid input", "reason", "nil_virtual_model")
 		return nil, fmt.Errorf("nil virtual model")

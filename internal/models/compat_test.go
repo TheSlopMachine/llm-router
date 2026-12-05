@@ -272,6 +272,16 @@ func TestEstimateInputTokens(t *testing.T) {
 	}
 }
 
+func TestChatInputTexts(t *testing.T) {
+	chat := &ChatCompletionRequest{Messages: []ChatMessage{
+		{Role: "user", Content: "hi"},
+		{Role: "user", ContentParts: []ChatMessageContentPart{{Type: "text", Text: "there"}}},
+	}}
+	if texts := chat.InputTexts(); len(texts) != 2 {
+		t.Fatalf("texts: %+v", texts)
+	}
+}
+
 func TestIDPrefixes(t *testing.T) {
 	for id, prefix := range map[string]string{
 		NewResponseID(): "resp_", NewAssistantID(): "asst_", NewThreadID(): "thread_",

@@ -10,7 +10,7 @@
   import { type ModalButton, type StepperConfig, ModalChrome, Toggle, Checkbox, SearchField, Text, TextField, Spacer, Swap, VStack, HStack, List, Banner, ContentUnavailable } from '@fuckyouryan/fui'
   import { buildBackendTokenRules } from '$lib/token-rules'
   import { hasFullAccess, resolveWizardSubtitle, resolveStepValidity, resolveModelId } from '$lib/token-scope'
-  import { unionMembers as unionIds, minPositive } from '$lib/model-aggregates'
+  import { unionMembers as unionIds, minPositive, maxPositive } from '$lib/model-aggregates'
   import { filterByFields } from '$lib/filter'
   import TokenSuccessView from './TokenSuccessView.svelte'
 
@@ -216,7 +216,7 @@
           id: vm.id,
           fullId: `virtual/${vm.id}`,
           description: vm.description || '—',
-          contextWindow: minMembers(ids, (m) => m?.context_window),
+          contextWindow: maxPositive(ids.map((id) => candidateById.get(id)?.context_window)) || undefined,
           maxTokens: minMembers(ids, (m) => m?.max_tokens),
           inputModalities: unionMembers(ids, (m) => m?.input_modalities),
           outputModalities: unionMembers(ids, (m) => m?.output_modalities),

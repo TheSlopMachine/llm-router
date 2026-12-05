@@ -100,6 +100,10 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
 - Virtual models fan out through the router re-entrantly in list order, on
   every endpoint (`providers/virtual/adapter.go:fallThrough` over the
   `provider.MemberRouter` port). The outer token rules travel in ctx (`router/service.go:withTokenRules`).
+  A virtual model reports the largest member context window
+  (`virtual.FoldMembers`). Chat and embeddings skip a member whose cached
+  window is below the `models.EstimateInputTokens` estimate; an unknown
+  window is tried. All skipped fails as `ErrContextLengthExceeded`.
   Resolving a virtual model marks ctx with the virtual grant
   (`withVirtualGrant`): member calls under it skip the provider/model rules,
   and the credential gate applies the token's credential rules only to
@@ -211,7 +215,8 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
 ## Error contract
 
 - Domain errors live in `internal/errors`: sentinels (`ErrNotFound`,
-  `ErrTimeout` → status `timeout`, `ErrRateLimited`, …) + simplified
+  `ErrTimeout` → status `timeout`, `ErrRateLimited`,
+  `ErrContextLengthExceeded` → 400 `context_length_exceeded`, …) + simplified
   `models.ProviderError{StatusCode, Message, Code, Param}`. No
   `strings.Contains` matching anywhere.
 - `ToAPIError(err)`: renders `ProviderError` verbatim (status sanitized to

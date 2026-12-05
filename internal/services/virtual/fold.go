@@ -6,7 +6,9 @@ import (
 
 // Metadata is generated virtual-model metadata, folded serve-time from the
 // currently available members. Every set is an intersection (only what all
-// members share); limits are minima over members reporting them.
+// members share). The context length is the largest one reported: requests
+// that exceed a member's window skip that member. The completion limit is
+// the smallest one reported.
 type Metadata struct {
 	Capabilities        []string
 	ContextLength       int64
@@ -56,6 +58,17 @@ func minPositive(values ...int64) int64 {
 	return min
 }
 
+// maxPositive returns the largest positive value, or 0 when none is positive.
+func maxPositive(values ...int64) int64 {
+	max := int64(0)
+	for _, value := range values {
+		if value > max {
+			max = value
+		}
+	}
+	return max
+}
+
 // FoldMembers folds member models into one virtual metadata record.
 // Callers pass only available (known, enabled) members; an empty input
 // yields a zero Metadata.
@@ -89,7 +102,7 @@ func FoldMembers(members []models.ModelInfo) Metadata {
 		parameters = intersectStrings(parameters, member.SupportedParameters)
 		inputs = intersectStrings(inputs, member.InputModalities)
 		outputs = intersectStrings(outputs, member.OutputModalities)
-		contextLength = minPositive(contextLength, member.ContextWindow)
+		contextLength = maxPositive(contextLength, member.ContextWindow)
 		maxTokens = minPositive(maxTokens, member.MaxTokens)
 		if member.Reasoning == nil {
 			allReasoning = false

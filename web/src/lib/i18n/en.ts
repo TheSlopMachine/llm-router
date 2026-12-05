@@ -334,7 +334,7 @@ export const en: TranslationRecord = {
   'virtual.loading_single': 'Loading virtual model...',
   'virtual.instruction_label': 'System instruction',
   'virtual.capabilities': 'Virtual model capabilities',
-  'virtual.smallest_context': 'Smallest context window across the models',
+  'virtual.largest_context': 'Largest context window across the models',
   'virtual.smallest_output': 'Smallest max output across the models',
   'virtual.errors.modified_elsewhere': 'This virtual model changed elsewhere. Reload and try again.',
   'virtual.errors.duplicate_name': 'A virtual model with this name exists.',

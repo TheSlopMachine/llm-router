@@ -267,14 +267,3 @@ func TestTranscriptionDeniedModelNeverDownloads(t *testing.T) {
 		t.Fatalf("want 403 without download, got %d fetched=%v", recorder.Code, fetched)
 	}
 }
-
-func TestCountAnthropicTexts(t *testing.T) {
-	chat := &models.ChatCompletionRequest{Messages: []models.ChatMessage{
-		{Role: "user", Content: "hi"},
-		{Role: "user", ContentParts: []models.ChatMessageContentPart{{Type: "text", Text: "there"}}},
-	}}
-	texts := countAnthropicTexts(chat)
-	if len(texts) != 2 {
-		t.Fatalf("texts: %+v", texts)
-	}
-}

@@ -3,11 +3,15 @@ package virtual
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
@@ -208,6 +212,96 @@ func TestEveryEndpointFallsThroughInListOrder(t *testing.T) {
 				t.Fatalf("attempted = %v, want [demo/model-a demo/model-b]", fake.attempted)
 			}
 		})
+	}
+}
+
+// newSizedVirtualModel creates a virtual model over demo members with known
+// context windows: small (100 tokens), large (1000 tokens) and unlisted
+// (unknown window), in the given order.
+func newSizedVirtualModel(t *testing.T, instruction string, members ...string) (*virtual.GormService, models.ModelId) {
+	t.Helper()
+	database := testutil.SetupTestSQLite(t)
+	ctx := context.Background()
+	providerService := provider.NewGorm(database)
+	providerService.RegisterGoAdapter(testutil.NewMockAdapter("demo").WithModelInfos([]models.ModelInfo{
+		{Name: "small", ContextWindow: 100},
+		{Name: "large", ContextWindow: 1000},
+	}))
+	credentialService := credential.NewGorm(database, providerService)
+	modelInfoService := modelinfo.NewGorm(database, providerService, credentialService, time.Hour)
+	virtualService := virtual.NewGorm(database, providerService, modelInfoService)
+	if _, err := providerService.Create(ctx, provider.CreateOptions{Name: "Demo", TypeKey: "demo"}); err != nil {
+		t.Fatalf("seed demo provider: %v", err)
+	}
+	if _, err := modelInfoService.GetModelInfos(ctx, "demo"); err != nil {
+		t.Fatalf("warm model cache: %v", err)
+	}
+	virtualModel := &models.VirtualModel{Name: "Sized", Instruction: instruction}
+	for _, member := range members {
+		virtualModel.Models = append(virtualModel.Models, models.VirtualModelEntry{ModelID: models.ModelId("demo/" + member)})
+	}
+	if err := virtualService.Create(ctx, virtualModel); err != nil {
+		t.Fatalf("create virtual model: %v", err)
+	}
+	return virtualService, models.ModelId("virtual/" + virtualModel.ID)
+}
+
+// Members whose context window is smaller than the request are skipped.
+func TestComplete_SkipsMembersBelowRequestSize(t *testing.T) {
+	text := func(tokens int) string { return strings.Repeat("abcd", tokens) }
+	cases := []struct {
+		name        string
+		instruction string
+		message     string
+		members     []string
+		succeedAt   string
+		attempted   []string
+	}{
+		{name: "fits first", message: text(50), members: []string{"small", "large"}, succeedAt: "demo/small", attempted: []string{"demo/small"}},
+		{name: "skips small", message: text(500), members: []string{"small", "large"}, succeedAt: "demo/large", attempted: []string{"demo/large"}},
+		{name: "unknown window is tried", message: text(5000), members: []string{"small", "unlisted"}, succeedAt: "demo/unlisted", attempted: []string{"demo/unlisted"}},
+		{name: "instruction counts", instruction: text(500), message: text(1), members: []string{"small", "large"}, succeedAt: "demo/large", attempted: []string{"demo/large"}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			virtualService, model := newSizedVirtualModel(t, testCase.instruction, testCase.members...)
+			fake := &fakeMemberRouter{succeedAt: testCase.succeedAt}
+			request := &models.ChatCompletionRequest{Model: model, Messages: []models.ChatMessage{{Role: "user", Content: testCase.message}}}
+			if _, err := New(fake, virtualService, nil).Complete(context.Background(), nil, request, nil); err != nil {
+				t.Fatalf("complete: %v", err)
+			}
+			if !slices.Equal(fake.attempted, testCase.attempted) {
+				t.Fatalf("attempted = %v, want %v", fake.attempted, testCase.attempted)
+			}
+		})
+	}
+}
+
+// A request larger than every known member window fails without a member call.
+func TestComplete_TooLargeForEveryMember(t *testing.T) {
+	virtualService, model := newSizedVirtualModel(t, "", "small", "large")
+	fake := &fakeMemberRouter{succeedAt: "demo/large"}
+	request := &models.ChatCompletionRequest{Model: model, Messages: []models.ChatMessage{{Role: "user", Content: strings.Repeat("abcd", 5000)}}}
+	var buffer bytes.Buffer
+	err := New(fake, virtualService, nil).CompleteStream(context.Background(), nil, request, &buffer, nil)
+	if !errors.Is(err, apierrors.ErrContextLengthExceeded) {
+		t.Fatalf("error = %v, want ErrContextLengthExceeded", err)
+	}
+	if len(fake.attempted) != 0 {
+		t.Fatalf("attempted = %v, want none", fake.attempted)
+	}
+}
+
+// Embeddings measure the largest single input, not the sum of inputs.
+func TestEmbed_MeasuresLargestInput(t *testing.T) {
+	virtualService, model := newSizedVirtualModel(t, "", "small", "large")
+	fake := &fakeMemberRouter{succeedAt: "demo/small"}
+	request := &models.EmbeddingsRequest{Model: model, Input: []string{strings.Repeat("abcd", 80), strings.Repeat("abcd", 80)}}
+	if _, err := New(fake, virtualService, nil).Embed(context.Background(), nil, request, nil); err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+	if !slices.Equal(fake.attempted, []string{"demo/small"}) {
+		t.Fatalf("attempted = %v, want [demo/small]", fake.attempted)
 	}
 }
 
