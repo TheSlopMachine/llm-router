@@ -1,7 +1,8 @@
 # Changelog
 
-## Done (2026-12-05, v1.1.1)
+## Done (2026-12-06, v1.1.1)
 
+- **GPU label.** The Docker settings said NVIDIA GPUs were available on every Docker 28 or newer host, because the daemon always lists CDI directories. They say it only when the host has an NVIDIA runtime. The same check now stops a `gpus` request on a host without one.
 - **Update all in the catalog.** The Updates available block on the Catalog tab had no way to update every plugin at once. It has an Update all button now.
 
 ## Done (2026-12-05, v1.1.0)

@@ -1890,7 +1890,7 @@ standalone container or a compose project, never both. `start`, `stop`,
 | `health` | table | `{command, interval_seconds, timeout_seconds, start_period_seconds, retries}`. `command` runs directly, without a shell. |
 | `restart` | string | `"no"` (default) or `"on_failure"` (up to 5 restarts). |
 | `memory_limit_mb`, `cpu_limit` | number | Default and ceiling: the directive. |
-| `gpus` | number | At most `@docker.gpu_limit`. Needs an NVIDIA runtime or CDI devices on the host. |
+| `gpus` | number | At most `@docker.gpu_limit`. Needs an NVIDIA runtime on the host. |
 | `shm_size_mb` | number | 64 to `@docker.shm_limit_mb`. |
 | `read_only` | boolean | Read-only root filesystem. |
 | `depends_on` | name array or name to condition | Compose services only. Conditions: `service_started`, `service_healthy` (the dependency needs `health`). |

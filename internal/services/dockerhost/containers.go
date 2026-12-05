@@ -259,7 +259,7 @@ func (service *Service) reconcile(ctx context.Context, current *session, policy 
 		return Status{Key: place.target.key, Service: place.target.service, State: StatePreparing, Health: "none", Image: request.reference}, nil
 	}
 	if spec.GPUs > 0 && !current.info.GPUCapable() {
-		return Status{}, newFault(ReasonGPUUnavailable, nil, "docker host has no NVIDIA runtime or CDI devices for %s", place.target)
+		return Status{}, newFault(ReasonGPUUnavailable, nil, "docker host has no NVIDIA runtime for %s", place.target)
 	}
 	gateway, err := service.ensureGateway(ctx, current, policy, place.networkID)
 	if err != nil {

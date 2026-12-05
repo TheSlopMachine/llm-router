@@ -28,7 +28,6 @@ type SystemInfo struct {
 	Architecture    string                     `json:"Architecture"`
 	SecurityOptions []string                   `json:"SecurityOptions"`
 	Runtimes        map[string]json.RawMessage `json:"Runtimes"`
-	CDISpecDirs     []string                   `json:"CDISpecDirs"`
 	CPUCount        int                        `json:"NCPU"`
 	MemoryTotal     int64                      `json:"MemTotal"`
 }
@@ -43,12 +42,12 @@ func (info SystemInfo) Rootless() bool {
 	return false
 }
 
-// GPUCapable reports an NVIDIA runtime or CDI device specifications.
+// GPUCapable reports a registered NVIDIA runtime, which the router's
+// "nvidia" device request needs. /info lists no GPU devices: its CDISpecDirs
+// holds default directories that exist on every daemon, so it proves nothing.
 func (info SystemInfo) GPUCapable() bool {
-	if _, ok := info.Runtimes["nvidia"]; ok {
-		return true
-	}
-	return len(info.CDISpecDirs) > 0
+	_, ok := info.Runtimes["nvidia"]
+	return ok
 }
 
 // Ping checks the daemon answers.

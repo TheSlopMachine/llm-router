@@ -88,6 +88,26 @@ func TestSplitReference(t *testing.T) {
 	}
 }
 
+func TestGPUCapable(t *testing.T) {
+	cases := map[string]struct {
+		info string
+		want bool
+	}{
+		"default runtimes with CDI directories": {`{"Runtimes":{"runc":{"path":"runc"}},"CDISpecDirs":["/etc/cdi","/var/run/cdi"]}`, false},
+		"no runtimes":                           {`{}`, false},
+		"nvidia runtime":                        {`{"Runtimes":{"runc":{"path":"runc"},"nvidia":{"path":"nvidia-container-runtime"}}}`, true},
+	}
+	for name, test := range cases {
+		var info SystemInfo
+		if err := json.Unmarshal([]byte(test.info), &info); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := info.GPUCapable(); got != test.want {
+			t.Errorf("%s: GPUCapable() = %v, want %v", name, got, test.want)
+		}
+	}
+}
+
 func frame(stream byte, payload string) []byte {
 	header := make([]byte, frameHeaderSize)
 	header[0] = stream
