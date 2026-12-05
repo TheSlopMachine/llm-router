@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-05, v1.1.1)
+
+- **Update all in the catalog.** The Updates available block on the Catalog tab had no way to update every plugin at once. It has an Update all button now.
+
 ## Done (2026-12-05, v1.1.0)
 
 - **Sort models automatically.** A new switch on the provider page and in the virtual model editor orders models by the [Veritas LLM rank](https://github.com/TheSlopMachine/veritas-llm-rank), best first. Models the rank does not list follow in their old order. The switch is on for every provider and every new virtual model. Virtual models made before the update keep their order until you turn it on. While it is on, the editor shows each model's rank and locks drag-reorder. The provider switch orders the provider's model list and its virtual models. The router downloads the rank every day. A build embeds the rank of its day, so a router without internet still sorts.

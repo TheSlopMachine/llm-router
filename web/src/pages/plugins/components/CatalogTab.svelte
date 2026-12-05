@@ -235,7 +235,16 @@
 </Section>
 
 {#if showUpdatesBanner}
-  <Card title={t('plugins.updates_available')}>
+  {#snippet updateAllAction()}
+    <Button
+      buttonStyle="prominent"
+      icon={{ name: 'upgrade' }}
+      text={pluginState.updatingAll ? t('plugins.updating') : `${t('plugins.update_all')} (${availableUpdates.length})`}
+      disabled={pluginState.updatingAll}
+      onclick={() => void pluginState.updateAll(plugins)}
+    />
+  {/snippet}
+  <Card title={t('plugins.updates_available')} footer={updateAllAction}>
     <List>
       {#each availableUpdates as u (u.plugin_id)}
         {@const approved = installedDigest(u)}
