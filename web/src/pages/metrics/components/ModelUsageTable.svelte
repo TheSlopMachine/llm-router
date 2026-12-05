@@ -17,7 +17,7 @@
 
   const columns: TableColumn[] = [
     { key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' },
-    { key: 'tint', title: '', contentWidth: 'var(--fui-ctl-tile-sm)' },
+    { key: 'tint', title: '', contentWidth: 'var(--fui-ctl-tile-sm)', align: 'center' },
     { key: 'model', title: t('metrics.usage.model.label'), width: '2fr', priority: 1 },
     { key: 'share', title: t('metrics.usage.share.label'), align: 'right', priority: 2 },
     { key: 'requests', title: t('metrics.usage.requests.label'), align: 'right', priority: 1 },

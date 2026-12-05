@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
 // usageMaxBins caps the bin count of a usage query.
@@ -95,9 +96,9 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 }
 
 // usageMatches reports whether a model passes the provider and model filters.
-// The provider of a model is its ModelId prefix.
+// The provider of a model is its ModelId prefix. Virtual models never match.
 func usageMatches(model models.ModelId, filters models.MetricsFilters) bool {
-	if filters.Model != "" && model != filters.Model {
+	if isVirtualModel(string(model)) || (filters.Model != "" && model != filters.Model) {
 		return false
 	}
 	if filters.ProviderID == "" {
@@ -105,6 +106,14 @@ func usageMatches(model models.ModelId, filters models.MetricsFilters) bool {
 	}
 	providerID, _, err := model.Parse()
 	return err == nil && providerID == filters.ProviderID
+}
+
+// isVirtualModel reports whether a model id names a virtual model. A virtual
+// request a member answered is recorded under the member, so a virtual model
+// row holds only requests no member answered.
+func isVirtualModel(model string) bool {
+	providerID, _, err := models.ModelId(model).Parse()
+	return err == nil && providerID == provider.TypeVirtual
 }
 
 // QueryLastActivity returns the start of the newest bucket with requests
@@ -131,7 +140,8 @@ func (s *Service) QueryLastActivity(filters models.MetricsFilters) (*time.Time, 
 }
 
 // GetDistinctModels returns a list of unique models from metrics data:
-// in-memory buckets plus the SQLite model dimension rows.
+// in-memory buckets plus the SQLite model dimension rows. Virtual models are
+// left out, as in QueryUsage.
 func (s *Service) GetDistinctModels() ([]string, error) {
 	modelSet := make(map[string]bool)
 
@@ -157,7 +167,9 @@ func (s *Service) GetDistinctModels() ([]string, error) {
 	// Convert to slice
 	models := make([]string, 0, len(modelSet))
 	for model := range modelSet {
-		models = append(models, model)
+		if !isVirtualModel(model) {
+			models = append(models, model)
+		}
 	}
 
 	return models, nil

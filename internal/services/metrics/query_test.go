@@ -39,8 +39,20 @@ func TestQueryUsage(t *testing.T) {
 	service := New(database, slog.Default())
 	stamp := time.Now().UTC().Truncate(30 * time.Minute).Add(-3 * time.Hour)
 	for _, bucketStamp := range []time.Time{stamp, stamp.Add(time.Minute)} {
-		if err := service.persistBucket(buildDimensionBucket(bucketStamp), "1m"); err != nil {
+		bucket := buildDimensionBucket(bucketStamp)
+		// a virtual request no member answered: usage leaves it out
+		bucket.ByModel["virtual/fallback"] = &ModelMetrics{Requests: 1, Errors: 1}
+		if err := service.persistBucket(bucket, "1m"); err != nil {
 			t.Fatalf("persist %v: %v", bucketStamp, err)
+		}
+	}
+	distinct, err := service.GetDistinctModels()
+	if err != nil {
+		t.Fatalf("distinct models: %v", err)
+	}
+	for _, model := range distinct {
+		if model == "virtual/fallback" {
+			t.Fatalf("distinct models %v list a virtual model", distinct)
 		}
 	}
 
@@ -61,6 +73,7 @@ func TestQueryUsage(t *testing.T) {
 			{Model: "demo/chat-b", Requests: 2, Errors: 2, TokensInput: 40, TokensOutput: 20},
 		}},
 		{name: "other provider", filters: models.MetricsFilters{ProviderID: "other"}, want: nil},
+		{name: "virtual model", filters: models.MetricsFilters{Model: "virtual/fallback"}, want: nil},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
