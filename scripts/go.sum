@@ -1,5 +1,5 @@
-github.com/TheSlopMachine/lifecycle v0.1.0 h1:CgN2gzccQOR20yctG0s8li7QClMzPB8IheDZNxDcgVU=
-github.com/TheSlopMachine/lifecycle v0.1.0/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
+github.com/TheSlopMachine/lifecycle v0.1.1 h1:5tth/fypAH7W0VQaif8wgT0gsZSiJLb907dcVS5Ns34=
+github.com/TheSlopMachine/lifecycle v0.1.1/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
 github.com/bitfield/script v0.25.0 h1:Ml/7GM82vzYWKrK2oPIl5/lkZEGhEMCQZm235usJuwc=
 github.com/bitfield/script v0.25.0/go.mod h1:d/ZBty4KX3QZnd4Ee7+rdGdTDrkqPjeMuhc5e0p1jzs=
 github.com/frankban/quicktest v1.14.5 h1:dfYrrRyLtiqT9GyKXgdh+k4inNeTvmGbuSgZ3lx3GhA=

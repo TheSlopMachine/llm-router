@@ -3,7 +3,7 @@ module github.com/TheSlopMachine/llm-router/scripts
 go 1.27.1
 
 require (
-	github.com/TheSlopMachine/lifecycle v0.1.0
+	github.com/TheSlopMachine/lifecycle v0.1.1
 	github.com/bitfield/script v0.25.0
 )
 
