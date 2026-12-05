@@ -59,10 +59,13 @@ func breakdown(total, used, router, docker float64) Breakdown {
 // router and, when Docker runs on the same machine, its containers. A
 // Docker host on another machine carries the containers only.
 type Host struct {
-	Role    string    `json:"role"`
-	CPU     Breakdown `json:"cpu"`
-	Memory  Breakdown `json:"memory"`
-	Storage Breakdown `json:"storage"`
+	Role string `json:"role"`
+	// HasDocker is true when Docker runs on this machine: its part of the
+	// breakdown is real, not zero for lack of containers.
+	HasDocker bool      `json:"has_docker"`
+	CPU       Breakdown `json:"cpu"`
+	Memory    Breakdown `json:"memory"`
+	Storage   Breakdown `json:"storage"`
 }
 
 // Container is the resource use of one container of this router. CPU is
@@ -331,16 +334,18 @@ type share struct {
 }
 
 func (sample routerSample) host(docker *share) Host {
+	hasDocker := docker != nil
 	if docker == nil {
 		docker = &share{}
 	}
 	storage := sample.storage
 	storage = breakdown(storage.Total, storage.Router+storage.Other, storage.Router, docker.storage)
 	return Host{
-		Role:    HostRouter,
-		CPU:     breakdown(100, sample.cpuBusy, sample.routerCPU, docker.cpu),
-		Memory:  breakdown(sample.memoryTotal, sample.memoryUsed, sample.routerMemory, docker.memory),
-		Storage: storage,
+		Role:      HostRouter,
+		HasDocker: hasDocker,
+		CPU:       breakdown(100, sample.cpuBusy, sample.routerCPU, docker.cpu),
+		Memory:    breakdown(sample.memoryTotal, sample.memoryUsed, sample.routerMemory, docker.memory),
+		Storage:   storage,
 	}
 }
 
@@ -448,10 +453,11 @@ func dockerHost(usage dockerhost.Usage, current dockergateway.HostStats, previou
 		storageUse = float64(storage.TotalBytes)
 	}
 	return Host{
-		Role:    HostDocker,
-		CPU:     breakdown(100, busyPercent, 0, cpuUse),
-		Memory:  breakdown(float64(current.MemoryTotal), float64(current.MemoryTotal-current.MemoryAvailable), 0, memoryUse),
-		Storage: breakdown(float64(current.StorageTotal), float64(current.StorageTotal-current.StorageFree), 0, storageUse),
+		Role:      HostDocker,
+		HasDocker: true,
+		CPU:       breakdown(100, busyPercent, 0, cpuUse),
+		Memory:    breakdown(float64(current.MemoryTotal), float64(current.MemoryTotal-current.MemoryAvailable), 0, memoryUse),
+		Storage:   breakdown(float64(current.StorageTotal), float64(current.StorageTotal-current.StorageFree), 0, storageUse),
 	}
 }
 

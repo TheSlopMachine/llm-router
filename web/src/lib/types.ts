@@ -593,6 +593,8 @@ export interface PerformanceBreakdown {
 
 export interface PerformanceHost {
   role: 'router' | 'docker'
+  /** Docker runs on this machine */
+  has_docker: boolean
   cpu: PerformanceBreakdown
   memory: PerformanceBreakdown
   storage: PerformanceBreakdown

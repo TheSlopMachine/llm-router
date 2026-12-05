@@ -38,7 +38,7 @@
 
   const EMPTY: PerformanceBreakdown = { total: 0, router: 0, docker: 0, other: 0 }
   // Until the first sample the gauges keep their place, empty.
-  const hosts = $derived<PerformanceHost[]>(snapshot?.hosts ?? [{ role: 'router', cpu: EMPTY, memory: EMPTY, storage: EMPTY }])
+  const hosts = $derived<PerformanceHost[]>(snapshot?.hosts ?? [{ role: 'router', has_docker: false, cpu: EMPTY, memory: EMPTY, storage: EMPTY }])
 
   type Resource = 'cpu' | 'memory' | 'storage'
   // The legend rounds sizes to whole units: "168.9 MB" in the tip font reads like "1689 MB".
@@ -55,11 +55,11 @@
     { key: 'other', label: 'metrics.performance.other.label', tint: 'neutral' },
   ]
 
-  /** the parts a host has: a Docker host on another machine runs no router */
+  /** the parts a host has: a Docker host on another machine runs no router, the router host lists Docker only when it runs there */
   function segments(host: PerformanceHost, breakdown: PerformanceBreakdown) {
     return PARTS
       .filter((part) => !(host.role === 'docker' && part.key === 'router'))
-      .filter((part) => part.key !== 'docker' || snapshot?.docker_configured)
+      .filter((part) => part.key !== 'docker' || host.has_docker)
       .map((part) => ({ name: t(part.label), value: breakdown[part.key], tint: part.tint }))
   }
 

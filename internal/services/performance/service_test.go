@@ -36,13 +36,22 @@ func TestRouterHostWithLocalDocker(t *testing.T) {
 	}
 	host := sample.host(localShare(usage, &dockerhost.StorageUsage{TotalBytes: 1000}))
 	want := Host{
-		Role:    HostRouter,
-		CPU:     Breakdown{Total: 100, Router: 2, Docker: 5, Other: 33},
-		Memory:  Breakdown{Total: 4000, Router: 100, Docker: 500, Other: 1400},
-		Storage: Breakdown{Total: 10000, Router: 50, Docker: 1000, Other: 4950},
+		Role:      HostRouter,
+		HasDocker: true,
+		CPU:       Breakdown{Total: 100, Router: 2, Docker: 5, Other: 33},
+		Memory:    Breakdown{Total: 4000, Router: 100, Docker: 500, Other: 1400},
+		Storage:   Breakdown{Total: 10000, Router: 50, Docker: 1000, Other: 4950},
 	}
 	if host != want {
 		t.Fatalf("host %+v, want %+v", host, want)
+	}
+}
+
+// With Docker on another machine, or none, the router host lists no Docker part.
+func TestRouterHostWithoutLocalDocker(t *testing.T) {
+	sample := routerSample{cpuBusy: 40, routerCPU: 2, memoryTotal: 4000, memoryUsed: 2000, routerMemory: 100, storage: breakdown(10000, 6000, 50, 0)}
+	if host := sample.host(nil); host.HasDocker {
+		t.Fatalf("host %+v, want HasDocker false", host)
 	}
 }
 
@@ -54,10 +63,11 @@ func TestDockerHostFromCounters(t *testing.T) {
 	current := dockergateway.HostStats{CPUBusy: 150, CPUTotal: 1200, MemoryTotal: 8 << 20, MemoryAvailable: 4 << 20, StorageTotal: 1000, StorageFree: 400}
 	host := dockerHost(usage, current, &previous, &dockerhost.StorageUsage{TotalBytes: 100})
 	want := Host{
-		Role:    HostDocker,
-		CPU:     Breakdown{Total: 100, Docker: 10, Other: 15},
-		Memory:  Breakdown{Total: 8 << 20, Docker: 1 << 20, Other: 3 << 20},
-		Storage: Breakdown{Total: 1000, Docker: 100, Other: 500},
+		Role:      HostDocker,
+		HasDocker: true,
+		CPU:       Breakdown{Total: 100, Docker: 10, Other: 15},
+		Memory:    Breakdown{Total: 8 << 20, Docker: 1 << 20, Other: 3 << 20},
+		Storage:   Breakdown{Total: 1000, Docker: 100, Other: 500},
 	}
 	if host != want {
 		t.Fatalf("host %+v, want %+v", host, want)
