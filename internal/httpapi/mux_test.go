@@ -54,7 +54,7 @@ func TestPublicMuxNeverServesHTMLForAPI(t *testing.T) {
 func TestPublicMuxKeepsDashboardHTMLOutsideAPI(t *testing.T) {
 	mux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{})
 
-	for _, path := range []string{"/", "/v10", "/apix", "/v1models", "/login"} {
+	for _, path := range []string{"/", "/v10", "/apix", "/v1models", "/login", "/update"} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		recorder := httptest.NewRecorder()
 		mux.ServeHTTP(recorder, request)

@@ -89,6 +89,8 @@ type Handler struct {
 	dockerService         *dockerhost.Service
 	performanceService    *performance.Service
 	rankingService        *ranking.Service
+	// updater is nil without a lifecycle server: the update routes answer 503.
+	updater Updater
 	// dataGormService is the GORM data service constructed in New from
 	// the GORM set.
 	dataGormService *datamanagement.GormService
@@ -260,6 +262,10 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/docker", h.requireAuth(h.apiProviderDocker))
 	mux.HandleFunc("POST /api/llm-router/dashboard/plugins/{id}/docker/containers/{action}", h.requireAuth(h.apiPluginDockerAction))
 	mux.HandleFunc("GET /api/llm-router/dashboard/plugins/{id}/docker/logs", h.requireAuth(h.apiPluginDockerLogs))
+
+	// Self-update
+	mux.HandleFunc("GET /api/llm-router/dashboard/update", h.requireAuth(h.apiUpdateStatus))
+	mux.HandleFunc("POST /api/llm-router/dashboard/update", h.requireAuth(h.apiUpdateStart))
 
 	// Router configuration (instance-wide)
 	mux.HandleFunc("GET /api/llm-router/dashboard/config", h.requireAuth(h.apiConfigGet))

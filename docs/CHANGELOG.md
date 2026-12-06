@@ -1,7 +1,9 @@
 # Changelog
 
-## Done (2026-12-06, v1.1.1)
+## Done (2026-12-06, v1.2.0)
 
+- **Update from the dashboard.** Settings has an Update card. It shows the running and the latest version, and updates the router after a confirmation. The dashboard waits on an update page until the router is back. The button is off when the router cannot update itself, and the card says why. A package install updates through its package manager: the packages run a root update service for it.
+- **Backup before an update.** The database backup before an update wrote through a link at the backup path. It replaces the link with a new file now.
 - **GPU label.** The Docker settings said NVIDIA GPUs were available on every Docker 28 or newer host, because the daemon always lists CDI directories. They say it only when the host has an NVIDIA runtime. The same check now stops a `gpus` request on a host without one.
 - **Update all in the catalog.** The Updates available block on the Catalog tab had no way to update every plugin at once. It has an Update all button now.
 - **Update through a package manager.** `llm-router update` stopped at a confirmation prompt of APT, DNF, Zypper and pkg. It passes `-y` now.

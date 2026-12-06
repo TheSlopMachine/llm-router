@@ -105,6 +105,30 @@ func TestBackupDatabaseDropsStaleLogCopy(t *testing.T) {
 	}
 }
 
+func TestBackupDatabaseReplacesALinkAtTheBackupPath(t *testing.T) {
+	directory := t.TempDir()
+	databasePath := filepath.Join(directory, "router.sqlite3")
+	if err := os.WriteFile(databasePath, []byte("main"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(directory, "other")
+	if err := os.WriteFile(other, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, databasePath+backupSuffix); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	if _, err := backupDatabase(databasePath); err != nil {
+		t.Fatalf("backupDatabase: %v", err)
+	}
+	if content, _ := os.ReadFile(other); string(content) != "other" {
+		t.Errorf("the link target changed to %q", content)
+	}
+	if information, err := os.Lstat(databasePath + backupSuffix); err != nil || !information.Mode().IsRegular() {
+		t.Errorf("backup = %v, %v, want a regular file", information, err)
+	}
+}
+
 func TestBackupDatabaseWithoutDatabase(t *testing.T) {
 	backupPath, err := backupDatabase(filepath.Join(t.TempDir(), "absent.sqlite3"))
 	if err != nil || backupPath != "" {

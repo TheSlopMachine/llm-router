@@ -48,7 +48,9 @@ type Params struct {
 	PerformanceSvc *performance.Service
 	// RankingSvc reports the model ranking. Nil answers it with 503.
 	RankingSvc *ranking.Service
-	Logger     *slog.Logger
+	// Updater serves the update routes. Nil answers them with 503.
+	Updater Updater
+	Logger  *slog.Logger
 	// Version is the build version reported to authenticated status
 	// requests. Empty reports an empty string.
 	Version string
@@ -125,6 +127,7 @@ func New(parameters Params) (*Handler, error) {
 		dockerService:         parameters.DockerSvc,
 		performanceService:    parameters.PerformanceSvc,
 		rankingService:        parameters.RankingSvc,
+		updater:               parameters.Updater,
 		dataGormService:       dataGormService,
 		version:               parameters.Version,
 		logger:                parameters.Logger,

@@ -626,6 +626,39 @@ export interface RankingStatus {
   error?: string
 }
 
+/** Why the router cannot update itself. Empty when it can. */
+export type UpdateBlock = '' | 'container' | 'development' | 'no_command' | 'updater_missing' | 'foreground' | 'needs_root'
+
+/** How the last requested update ended. */
+export interface UpdateResult {
+  outcome: 'updated' | 'current' | 'failed'
+  from: string
+  to?: string
+  error?: string
+  finished: string
+}
+
+/** A started update: done once the last result finished at or after `requested`. */
+export interface UpdateStarted {
+  requested: string
+  /** when the dashboard stops waiting for the result */
+  deadline: string
+}
+
+export interface UpdateStatus {
+  current: string
+  /** empty when the check failed */
+  latest: string
+  /** why the check for the latest version failed */
+  latest_error?: string
+  available: boolean
+  /** the package manager of a package install, empty otherwise */
+  manager: string
+  blocked: UpdateBlock
+  pending: boolean
+  last?: UpdateResult
+}
+
 export interface PerformanceSnapshot {
   sampled_at: string
   hosts: PerformanceHost[]

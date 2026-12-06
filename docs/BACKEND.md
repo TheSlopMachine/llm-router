@@ -48,7 +48,7 @@ internal/httpapi/        shared route tables + public/private mux builders
 internal/errors/         domain sentinels + ToAPIError + response header allow-list
 internal/db/             SQLite open (database + cache + events files), DSN, migrations, record shapes, maintenance allowlist
 internal/repository/     typed SQLite operations (generics API)
-internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics and performance, plugins, repos, config, backups and clears, proxy status/refresh/pools, provider jobs, events)
+internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics and performance, plugins, repos, config, backups and clears, proxy status/refresh/pools, provider jobs, events, self-update over the lifecycle `Updater`)
 internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (TokenRules-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
 internal/models/         shared wire types
 internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one source per capability)
@@ -66,7 +66,8 @@ Makefile                 thin launcher for scripts/ (targets: AGENTS.md §4, `ma
 ## Frontend map
 
 ```
-web/src/main.ts, App.svelte    boot: GET /status, then Login or Dashboard
+web/src/main.ts, App.svelte    boot: GET /status, then Login, Update (/update?requested=&deadline=) or Dashboard, switched in place through the history API
+web/src/pages/Update.svelte    waits through a self-update: polls GET /dashboard/update until the result of that update arrives
 web/src/pages/Dashboard.svelte sidebar and hash routing (#/<panel>/<segments>)
 web/src/pages/<panel>/         one folder per sidebar page: metrics, providers, models, plugins, tokens, proxy, settings
 web/src/pages/virtual-models/  virtual model editor (#/virtual/new, #/virtual/<id>); the list is the Models page
@@ -76,7 +77,7 @@ web/src/components/wizards/    CustomProviderWizard
 web/src/lib/api.ts             dashboard API client over api-client.ts and generated/ (OpenAPI types, `make init` regenerates)
 web/src/lib/types.ts           frontend wire types
 web/src/lib/i18n/              UI text keys: types.ts, en.ts, ru.ts
-web/src/lib/<concern>.ts       one helper module per concern: format, model-search, model-aggregates, token-rules, token-scope, capabilities, modalities, download, errors, list-resource
+web/src/lib/<concern>.ts       one helper module per concern: format, model-search, model-aggregates, token-rules, token-scope, capabilities, modalities, download, errors, list-resource, update
 ```
 
 ## Request flow
@@ -317,6 +318,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 
 - The variables carry the `LLM_ROUTER_` prefix: `LLM_ROUTER_DB_PATH`, and so on. Table rows name them without it.
 - The lifecycle framework (`github.com/TheSlopMachine/lifecycle`) owns `serve`, `daemon`, `config`, `status`, `update` and `version`, the configuration file, installation detection, the service manager and the instance lock. Its `docs/PLAN.md` describes them.
+- `GET` and `POST /api/llm-router/dashboard/update` serve `Run.Updater` of the framework (`internal/dashboard/update.go`). The framework decides whether the router can update itself, runs the update and records its result. A package install updates through the package's root update agent.
 - A development build runs the development profile: `.dev` files in the same directories (`llm-router.dev.sqlite3`, `llm-router.cache.dev.sqlite3`, `llm-router.events.dev.sqlite3`, `.env.dev`). The credential key file is shared between profiles.
 - The instance lock sits next to the database (`config.LockPath`): one server per database.
 - A change to a setting key, its name or its format adds a migration to `config.Migrations` and a fixture to `cmd/testdata/configuration`. Released migrations are frozen.

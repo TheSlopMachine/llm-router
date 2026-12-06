@@ -71,8 +71,9 @@ type Server struct {
 // New builds the full Server from config. The SQLite file at DBPath owns
 // durable configuration; the file at CachePath owns rebuildable cache
 // state; the file at EventsPath owns operator telemetry. All start empty
-// on first run; built-in rows seed into the database file.
-func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error) {
+// on first run; built-in rows seed into the database file. The dashboard
+// reports and starts updates through updater.
+func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboard.Updater) (*Server, error) {
 	sqlitePath := applicationConfig.DBPath
 	cachePath := applicationConfig.CachePath
 	eventsPath := applicationConfig.EventsPath
@@ -265,6 +266,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger) (*Server, error)
 		DockerSvc:      dockerService,
 		PerformanceSvc: performanceService,
 		RankingSvc:     rankingService,
+		Updater:        updater,
 		Logger:         logger,
 		Version:        applicationConfig.Version,
 	})

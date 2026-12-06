@@ -79,7 +79,7 @@ func serve(ctx context.Context, run lifecycle.Run) error {
 	logger := slog.New(eventsHandler)
 	logger.Debug("Configuration loads", "database", applicationConfig.DBPath, "cache", applicationConfig.CachePath, "events", applicationConfig.EventsPath)
 
-	applicationServer, err := server.New(applicationConfig, logger)
+	applicationServer, err := server.New(applicationConfig, logger, run.Updater)
 	if errors.Is(err, admin.ErrPasswordNotSet) {
 		logger.Error("Dashboard password is not set", "operation", "run_server", "reason", "password_not_set")
 		return errors.New(i18n.T("serve.passwordNotSet"))
@@ -210,13 +210,18 @@ func backupDatabase(databasePath string) (string, error) {
 	return backupPath, nil
 }
 
+// copyFile replaces target with a copy of source. The old target goes
+// first and the copy is created new, so a link at target is never followed.
 func copyFile(source, target string) error {
 	input, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer input.Close()
-	output, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
