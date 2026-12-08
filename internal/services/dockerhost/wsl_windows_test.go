@@ -3,10 +3,13 @@ package dockerhost
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
@@ -139,5 +142,23 @@ func TestSetUpWSLDocker(t *testing.T) {
 	}
 	if _, err := service.WSLDocker(context.Background(), "bad name"); !errors.Is(err, ErrInvalidSettings) {
 		t.Fatalf("bad name: %v", err)
+	}
+}
+
+func TestNewWSLCommandDetachesConsole(t *testing.T) {
+	wantFlags := uint32(windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP)
+	for _, command := range []*exec.Cmd{
+		newWSLCommand(context.Background(), "--list", "--verbose"),
+		wslKeeperCommand(context.Background(), "Debian"),
+	} {
+		if command.SysProcAttr == nil {
+			t.Fatal("SysProcAttr is nil")
+		}
+		if command.SysProcAttr.CreationFlags&wantFlags != wantFlags {
+			t.Fatalf("CreationFlags = %#x, want %#x", command.SysProcAttr.CreationFlags, wantFlags)
+		}
+		if command.WaitDelay != wslShutdownWaitDelay {
+			t.Fatalf("WaitDelay = %v, want %v", command.WaitDelay, wslShutdownWaitDelay)
+		}
 	}
 }

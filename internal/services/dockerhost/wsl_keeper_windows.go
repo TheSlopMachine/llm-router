@@ -21,7 +21,7 @@ const (
 // wslKeeperCommand builds the process that keeps a distro running. Tests
 // replace it.
 var wslKeeperCommand = func(ctx context.Context, name string) *exec.Cmd {
-	return exec.CommandContext(ctx, "wsl.exe", "--distribution", name, "--exec", "sleep", "infinity")
+	return newWSLCommand(ctx, "--distribution", name, "--exec", "sleep", "infinity")
 }
 
 // wslKeeper keeps one WSL distro running. WSL stops a distro without user

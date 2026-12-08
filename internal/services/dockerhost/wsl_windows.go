@@ -10,8 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 )
@@ -53,6 +56,10 @@ var wslSetupMu sync.Mutex
 // stopped boots it.
 const wslCommandTimeout = 2 * time.Minute
 
+// wslShutdownWaitDelay bounds pipe teardown after wsl.exe is killed on
+// context cancellation so a lingering handle never blocks shutdown.
+const wslShutdownWaitDelay = 5 * time.Second
+
 // The drop-in adds the loopback listener to docker.socket. dockerd runs with
 // -H fd:// and serves every socket systemd passes, so the unix socket stays
 // and no daemon flag changes.
@@ -84,10 +91,21 @@ if [ -f ` + wslDockerDropIn + ` ] && systemctl is-active --quiet docker.socket; 
 
 var wslDistributionNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// newWSLCommand builds a wsl.exe command detached from the parent console so
+// wsl.exe cannot alter console input or output modes.
+func newWSLCommand(ctx context.Context, arguments ...string) *exec.Cmd {
+	command := exec.CommandContext(ctx, "wsl.exe", arguments...)
+	command.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP,
+	}
+	command.WaitDelay = wslShutdownWaitDelay
+	return command
+}
+
 func runWSL(ctx context.Context, stdin string, arguments ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, wslCommandTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, "wsl.exe", arguments...)
+	command := newWSLCommand(ctx, arguments...)
 	command.Stdin = strings.NewReader(stdin)
 	output, err := command.CombinedOutput()
 	text := decodeWSLOutput(output)
