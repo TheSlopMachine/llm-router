@@ -31,8 +31,19 @@ import (
 // both shapes.
 
 // writeCompatError writes one error in the negotiated envelope. Param names
-// the offending field on OpenAI shape only; Anthropic has no param member.
+// the offending field on OpenAI shape only; Anthropic and Google omit param.
 func (h *Handler) writeCompatError(w http.ResponseWriter, r *http.Request, status int, code, message string, parameter *string) {
+	if isGoogleStyle(r) {
+		googleHTTP := apierrors.GoogleStatus(code, status)
+		h.writeJSON(w, googleHTTP, map[string]any{
+			"error": map[string]any{
+				"code":    googleHTTP,
+				"message": message,
+				"status":  apierrors.GoogleErrorStatus(code),
+			},
+		})
+		return
+	}
 	echoAnthropicVersion(w, r)
 	if !isAnthropicStyle(r) {
 		h.writeError(w, status, code, message, parameter)

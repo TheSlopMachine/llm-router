@@ -219,7 +219,7 @@ func TestDriverNamedRejectsUnknownHarness(t *testing.T) {
 	if _, err := driverNamed("cursor"); err == nil {
 		t.Fatalf("unknown harness must fail")
 	}
-	for _, name := range []string{"claude", "codex", "opencode"} {
+	for _, name := range []string{"antigravity", "claude", "codex", "opencode"} {
 		driver, err := driverNamed(name)
 		if err != nil || driver.name() != name {
 			t.Fatalf("%s: %v", name, err)
@@ -353,6 +353,59 @@ func TestCodexArgumentsResumeTheThread(t *testing.T) {
 	resume := strings.Join(codexDriver{}.resumeArguments(turn), " ")
 	if !strings.HasPrefix(resume, "exec resume thread-1") || !strings.Contains(resume, "--skip-git-repo-check") {
 		t.Fatalf("resume arguments: %s", resume)
+	}
+}
+
+func TestAntigravityPrepareWritesGeminiSettings(t *testing.T) {
+	layout := testLayout(t)
+	target := routerTarget{adminURL: "http://127.0.0.1:38082", routerModel: "prov-mock/antigravity-harness"}
+	environment, err := antigravityDriver{}.prepare(layout, target)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(layout.home, ".gemini", "antigravity-cli", "settings.json"))
+	if err != nil {
+		t.Fatalf("settings.json: %v", err)
+	}
+	var parsed struct {
+		ModelProvider      string `json:"modelProvider"`
+		CustomModelsConfig struct {
+			CustomModels map[string]struct {
+				ModelName string `json:"modelName"`
+				Label     string `json:"label"`
+			} `json:"customModels"`
+		} `json:"customModelsConfig"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("decode settings.json: %v", err)
+	}
+	if parsed.ModelProvider != "gemini" {
+		t.Fatalf("modelProvider = %q, want gemini", parsed.ModelProvider)
+	}
+	entry, ok := parsed.CustomModelsConfig.CustomModels["prov-mock/antigravity-harness"]
+	if !ok || entry.ModelName != "prov-mock/antigravity-harness" || entry.Label != "prov-mock/antigravity-harness" {
+		t.Fatalf("customModels = %+v", parsed.CustomModelsConfig.CustomModels)
+	}
+	if !contains(environment, "GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:38082") || !contains(environment, "GEMINI_API_KEY=ci-unused") {
+		t.Fatalf("environment: %v", environment)
+	}
+}
+
+func TestAntigravityArgumentsUseModelAndConversation(t *testing.T) {
+	turn := turnRequest{
+		prompt:      "PHASE 2 run=abc123: go",
+		sessionID:   "055a398f-db14-4c5f-abbb-1bf03f8120a7",
+		routerModel: "prov-mock/antigravity-harness",
+	}
+	initial := strings.Join(antigravityDriver{}.initialArguments(turn), " ")
+	for _, want := range []string{"-p PHASE 2 run=abc123: go", "--output-format json", "--model prov-mock/antigravity-harness", "--dangerously-skip-permissions", "--disable-slash-commands"} {
+		if !strings.Contains(initial, want) {
+			t.Fatalf("initial arguments lack %q: %s", want, initial)
+		}
+	}
+	resume := strings.Join(antigravityDriver{}.resumeArguments(turn), " ")
+	if !strings.Contains(resume, "--conversation 055a398f-db14-4c5f-abbb-1bf03f8120a7") {
+		t.Fatalf("resume arguments lack --conversation: %s", resume)
 	}
 }
 

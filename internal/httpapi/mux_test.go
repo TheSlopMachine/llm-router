@@ -27,6 +27,8 @@ func TestPublicMuxNeverServesHTMLForAPI(t *testing.T) {
 
 	for _, path := range []string{
 		"/v1", "/v1/", "/v1/unknown", "/v1/models",
+		"/v1beta", "/v1beta/", "/v1beta/unknown", "/v1beta/models",
+		"/v1internal:generateContent",
 		"/api", "/api/", "/api/llm-router/unknown",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -78,6 +80,8 @@ func TestPrivateMuxServesNoDashboard(t *testing.T) {
 	for _, path := range []string{
 		"/", "/login", "/bootstrap", "/assets/app.js", "/icons/x",
 		"/v1", "/v1/", "/v1/unknown",
+		"/v1beta", "/v1beta/", "/v1beta/unknown",
+		"/v1internal:generateContent",
 		"/api", "/api/", "/api/llm-router/unknown",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {

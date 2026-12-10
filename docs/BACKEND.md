@@ -425,20 +425,20 @@ one request table.
 
 | Edge routes | Router pipeline | Plugin handler |
 |---|---|---|
-| `chat/completions`, `completions` (`ToChat`), `messages` (`ToChat`), `complete` (wraps as messages) | `Complete` / `CompleteStream` | `complete` / `complete_stream` |
+| `chat/completions`, `completions` (`ToChat`), `messages` (`ToChat`), `complete` (wraps as messages), `/v1beta/models/...` & `/v1/models/...` (`:generateContent`, `:streamGenerateContent`), `/v1internal:` (`generateContent`, `streamGenerateContent`) | `Complete` / `CompleteStream` | `complete` / `complete_stream` |
 | `responses` family, `threads` runs, `messages/batches` entries | chat pipeline + `responses` / `message_batches` rows | `complete` (`CreateResponse`, `CreateRun`, `CreateBatch` convert first) |
 | `audio/transcriptions`, `audio/translations` | `Transcribe` | `transcribe` (edge marks the translation response) |
 | `images/generations`, `images/edits`, `images/variations` | `GenerateImage` | `generate_image` (`image_b64` / `mask_b64`) |
 | `audio/speech` | `Speech` | `speech` (edge serves the native `format` bytes, no transcoding) |
-| `embeddings` | `Embed` | `embed` (edge renders `base64` from float vectors) |
+| `embeddings`, Google `:embedContent` / `:batchEmbedContents` | `Embed` | `embed` (edge renders `base64` from float vectors) |
 | `moderations` | `Moderate` | `moderate` (request gate keys on `chat/completions`) |
 | `videos` submit/poll/content | `SubmitVideo` / `PollVideo` / `VideoContent` | `generate_video` / `poll_video` / `video_content` (`videojobs` maps local ids to upstream ids) |
 
-`messages/count_tokens` and `responses/input_tokens` run a local heuristic,
+`messages/count_tokens`, `responses/input_tokens`, and Google `:countTokens` run a local heuristic,
 no upstream call. `models` list/retrieve read the cached catalog and
-dual-serve the Anthropic shape. New wire shapes that reuse a pipeline skip
+dual-serve the Anthropic shape, while `/v1beta/models` and `/v1internal:fetchAvailableModels` serve Google model shapes. New wire shapes that reuse a pipeline skip
 step 3 and persist async state in `responses` / `message_batches` (see
-`responses/service.go`, `batches/service.go`). Auth accepts `Authorization: Bearer` and the
-`x-api-key` alias on every `/v1` route; the `anthropic-version` header
-selects the Anthropic success/error envelope via `writeCompatError` /
+`responses/service.go`, `batches/service.go`). Auth accepts `Authorization: Bearer`,
+`x-api-key`, `x-goog-api-key`, and `?key=` across API routes; the `anthropic-version` header
+selects the Anthropic success/error envelope, and `/v1beta`, `/v1internal:`, `POST /v1/models/...`, or `x-goog-api-key` select the Google error envelope via `writeCompatError` /
 `handleCompatRouterError`.

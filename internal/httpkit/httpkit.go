@@ -6,32 +6,47 @@ import "net/http"
 // WriteSSEHeaders sets the Server-Sent Events headers shared by every
 // streaming endpoint. Callers still own WriteHeader and Flush.
 func WriteSSEHeaders(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/event-stream")
+	writeStreamHeaders(w, "text/event-stream")
+}
+
+func writeStreamHeaders(w http.ResponseWriter, contentType string) {
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 }
 
 // StreamWriter is the single owner of streaming response commitment. The
-// 200 status and SSE headers go out with the first byte, not before routing:
+// 200 status and stream headers go out with the first byte, not before routing:
 // a failure before any output (unknown provider, no credential, rate limit)
 // still answers with its real HTTP status and headers such as Retry-After.
 // Every write flushes, so each event reaches the client immediately instead
 // of waiting in the server's output buffer.
 type StreamWriter struct {
-	response http.ResponseWriter
-	flusher  http.Flusher
-	started  bool
+	response    http.ResponseWriter
+	flusher     http.Flusher
+	contentType string
+	started     bool
 }
 
-// NewStreamWriter wraps w. ok is false when w cannot flush: the caller then
-// answers with a plain error instead of streaming.
+// NewStreamWriter wraps w for SSE streaming. ok is false when w cannot
+// flush: the caller then answers with a plain error instead of streaming.
 func NewStreamWriter(w http.ResponseWriter) (stream *StreamWriter, ok bool) {
+	return newStreamWriter(w, "text/event-stream")
+}
+
+// NewJSONStreamWriter wraps w for streamed JSON responses (such as Gemini
+// JSON-array streaming without alt=sse).
+func NewJSONStreamWriter(w http.ResponseWriter) (stream *StreamWriter, ok bool) {
+	return newStreamWriter(w, "application/json")
+}
+
+func newStreamWriter(w http.ResponseWriter, contentType string) (*StreamWriter, bool) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		return nil, false
 	}
-	return &StreamWriter{response: w, flusher: flusher}, true
+	return &StreamWriter{response: w, flusher: flusher, contentType: contentType}, true
 }
 
 // Write commits the stream on first use, writes p and flushes.
@@ -61,6 +76,10 @@ func (s *StreamWriter) commit() {
 		return
 	}
 	s.started = true
-	WriteSSEHeaders(s.response)
+	contentType := s.contentType
+	if contentType == "" {
+		contentType = "text/event-stream"
+	}
+	writeStreamHeaders(s.response, contentType)
 	s.response.WriteHeader(http.StatusOK)
 }

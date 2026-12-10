@@ -59,36 +59,43 @@ func (e APIError) LogLevel() slog.Level {
 	return slog.LevelWarn
 }
 
-// wireCodeMetadata consolidates the three code tables below: Anthropic error
-// type, OpenAI error type, and Anthropic status override (0 keeps status).
+// wireCodeMetadata consolidates the wire mapping tables below: Anthropic error
+// type, OpenAI error type, Google gRPC status, and per-protocol HTTP status
+// overrides (0 keeps the router status).
 type wireCodeMetadata struct {
 	anthropicType string
 	openAIType    string
 	anthropicHTTP int
+	googleStatus  string
+	googleHTTP    int
 }
 
 var wireMetadata = map[string]wireCodeMetadata{
-	CodeInvalidRequest:     {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
-	CodeNotFound:           {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
-	CodeContextLength:      {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
-	CodeModelNotAllowed:    {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
-	CodeProviderNotAllowed: {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
-	CodeCredentialNotAllow: {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
-	CodeProviderNotFound:   {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest},
-	CodeAuthError:          {anthropicType: "authentication_error", openAIType: CodeInvalidRequest},
-	CodeMissingToken:       {anthropicType: "authentication_error", openAIType: CodeInvalidRequest},
-	CodeInvalidToken:       {anthropicType: "authentication_error", openAIType: CodeInvalidRequest},
-	CodePaymentRequired:    {anthropicType: "permission_error", openAIType: CodeInvalidRequest},
-	CodeRateLimit:          {anthropicType: "rate_limit_error", openAIType: "rate_limit_error", anthropicHTTP: 429},
-	CodeQuotaExceeded:      {anthropicType: "rate_limit_error", openAIType: "rate_limit_error", anthropicHTTP: 429},
-	CodeOverloaded:         {anthropicType: "overloaded_error", openAIType: CodeServerError, anthropicHTTP: 529},
-	CodeTimeout:            {anthropicType: "api_error", openAIType: "api_error"},
-	CodeTransportError:     {anthropicType: "api_error", openAIType: CodeServerError},
-	CodeUpstreamError:      {anthropicType: "api_error", openAIType: CodeServerError},
-	CodeModelUnavailable:   {anthropicType: "api_error", openAIType: CodeServerError},
-	CodeStructuralFault:    {anthropicType: "api_error", openAIType: CodeServerError},
-	CodeServerError:        {anthropicType: "api_error", openAIType: CodeServerError},
-	CodeInternalError:      {anthropicType: "api_error", openAIType: CodeServerError},
+	CodeInvalidRequest:      {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "INVALID_ARGUMENT", googleHTTP: http.StatusBadRequest},
+	CodeNotFound:            {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "NOT_FOUND", googleHTTP: http.StatusNotFound},
+	CodeModelNotFound:       {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "NOT_FOUND", googleHTTP: http.StatusNotFound},
+	CodeEndpointUnsupported: {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "INVALID_ARGUMENT", googleHTTP: http.StatusBadRequest},
+	CodeContextLength:       {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "INVALID_ARGUMENT", googleHTTP: http.StatusBadRequest},
+	CodeModelNotAllowed:     {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "PERMISSION_DENIED", googleHTTP: http.StatusForbidden},
+	CodeProviderNotAllowed:  {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "PERMISSION_DENIED", googleHTTP: http.StatusForbidden},
+	CodeCredentialNotAllow:  {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "PERMISSION_DENIED", googleHTTP: http.StatusForbidden},
+	CodeProviderNotFound:    {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "NOT_FOUND", googleHTTP: http.StatusNotFound},
+	CodeProviderDisabled:    {anthropicType: CodeInvalidRequest, openAIType: CodeInvalidRequest, googleStatus: "FAILED_PRECONDITION", googleHTTP: http.StatusBadRequest},
+	CodeAuthError:           {anthropicType: "authentication_error", openAIType: CodeInvalidRequest, googleStatus: "UNAUTHENTICATED", googleHTTP: http.StatusUnauthorized},
+	CodeMissingToken:        {anthropicType: "authentication_error", openAIType: CodeInvalidRequest, googleStatus: "UNAUTHENTICATED", googleHTTP: http.StatusUnauthorized},
+	CodeInvalidToken:        {anthropicType: "authentication_error", openAIType: CodeInvalidRequest, googleStatus: "UNAUTHENTICATED", googleHTTP: http.StatusUnauthorized},
+	CodePaymentRequired:     {anthropicType: "permission_error", openAIType: CodeInvalidRequest, googleStatus: "PERMISSION_DENIED", googleHTTP: http.StatusForbidden},
+	CodeRateLimit:           {anthropicType: "rate_limit_error", openAIType: "rate_limit_error", anthropicHTTP: 429, googleStatus: "RESOURCE_EXHAUSTED", googleHTTP: http.StatusTooManyRequests},
+	CodeQuotaExceeded:       {anthropicType: "rate_limit_error", openAIType: "rate_limit_error", anthropicHTTP: 429, googleStatus: "RESOURCE_EXHAUSTED", googleHTTP: http.StatusTooManyRequests},
+	CodeOverloaded:          {anthropicType: "overloaded_error", openAIType: CodeServerError, anthropicHTTP: 529, googleStatus: "UNAVAILABLE", googleHTTP: http.StatusServiceUnavailable},
+	CodeNoCredential:        {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "UNAVAILABLE", googleHTTP: http.StatusServiceUnavailable},
+	CodeTimeout:             {anthropicType: "api_error", openAIType: "api_error", googleStatus: "DEADLINE_EXCEEDED", googleHTTP: http.StatusGatewayTimeout},
+	CodeTransportError:      {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "UNAVAILABLE", googleHTTP: http.StatusServiceUnavailable},
+	CodeUpstreamError:       {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
+	CodeModelUnavailable:    {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "UNAVAILABLE", googleHTTP: http.StatusServiceUnavailable},
+	CodeStructuralFault:     {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
+	CodeServerError:         {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
+	CodeInternalError:       {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
 }
 
 // ToAPIError maps any domain error to its wire representation. Single source
@@ -167,4 +174,20 @@ func ErrorTypeForCode(code string) string {
 		return m.openAIType
 	}
 	return CodeInvalidRequest
+}
+
+// GoogleErrorStatus maps a wire code to its Google RPC status string.
+func GoogleErrorStatus(code string) string {
+	if metadata, ok := wireMetadata[code]; ok && metadata.googleStatus != "" {
+		return metadata.googleStatus
+	}
+	return "INTERNAL"
+}
+
+// GoogleStatus maps a wire code and status to the Google HTTP status.
+func GoogleStatus(code string, status int) int {
+	if metadata, ok := wireMetadata[code]; ok && metadata.googleHTTP != 0 {
+		return metadata.googleHTTP
+	}
+	return status
 }

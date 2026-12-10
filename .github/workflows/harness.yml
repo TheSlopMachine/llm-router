@@ -36,8 +36,8 @@ jobs:
       - name: Test harness mock plugin under gopher-lua
         run: make go-test PKG=./internal/testutil/harnessmock/...
 
-      - name: Check formatting of harness and Responses code
-        run: make go-fmt-check PATHS="scripts/harness internal/testutil/harnessmock internal/models internal/services/router/responses.go internal/api/v1/compat_responses.go"
+      - name: Check formatting of harness, Responses, and Google API code
+        run: make go-fmt-check PATHS="scripts/harness internal/testutil/harnessmock internal/models internal/services/router/responses.go internal/api/v1/compat_responses.go internal/api/v1/google.go internal/api/v1/google_internal.go internal/api/v1/google_stream.go"
 
       - name: Report milestone
         run: 'echo "driver-tests: passed" >> "$GITHUB_STEP_SUMMARY"'
@@ -51,11 +51,17 @@ jobs:
       matrix:
         include:
           - harness: claude
+            binary: claude
             package: '@anthropic-ai/claude-code@2.1.296'
           - harness: codex
+            binary: codex
             package: '@openai/codex@0.162.1'
           - harness: opencode
+            binary: opencode
             package: 'opencode-ai@1.19.0'
+          - harness: antigravity
+            binary: agy
+            package: ''
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,11 +87,18 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install harness CLI
+      - name: Install harness CLI (npm)
+        if: matrix.package != ''
         run: npm install --global "${{ matrix.package }}"
 
+      - name: Install harness CLI (antigravity)
+        if: matrix.harness == 'antigravity'
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-aliases --skip-path
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: Record harness version
-        run: ${{ matrix.harness }} --version
+        run: ${{ matrix.binary }} --version
 
       # make start runs make init first. SCOPE=backend skips the Vite dev
       # server, which the harness never reaches; the admin listener serves the API.

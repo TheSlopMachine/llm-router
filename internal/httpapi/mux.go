@@ -33,8 +33,7 @@ func BuildPublicMux(apiHandler *v1.Handler, dashboardHandler *dashboard.Handler)
 	rootMux := http.NewServeMux()
 	// Bare prefixes register alongside their subtrees: without the exact
 	// pattern the mux 301-redirects POST /v1 to /v1/, which drops bodies.
-	rootMux.Handle("/v1", apiMux)
-	rootMux.Handle("/v1/", apiMux)
+	mountAPIPrefixes(rootMux, apiMux)
 	rootMux.Handle("/api", dashboardAPIMux)
 	rootMux.Handle("/api/", dashboardAPIMux)
 	rootMux.Handle("/assets/", spaMux)
@@ -43,19 +42,28 @@ func BuildPublicMux(apiHandler *v1.Handler, dashboardHandler *dashboard.Handler)
 	return rootMux
 }
 
-// BuildPrivateMux mounts the JSON API only: /v1 and /api behave exactly
-// as on public (minus authentication), every other path answers JSON
-// 404. No SPA, no redirects, no dashboard HTML anywhere.
+// BuildPrivateMux mounts the JSON API only: /v1, /v1beta, /v1internal:* and
+// /api behave as on public (minus authentication), every other path answers
+// JSON 404. No SPA, no redirects, no dashboard HTML anywhere.
 func BuildPrivateMux(apiHandler *v1.Handler, dashboardHandler *dashboard.Handler) *http.ServeMux {
 	apiMux, dashboardAPIMux := sharedAPIMuxes(apiHandler, dashboardHandler)
 
 	rootMux := http.NewServeMux()
-	rootMux.Handle("/v1", apiMux)
-	rootMux.Handle("/v1/", apiMux)
+	mountAPIPrefixes(rootMux, apiMux)
 	rootMux.Handle("/api", dashboardAPIMux)
 	rootMux.Handle("/api/", dashboardAPIMux)
 	rootMux.HandleFunc("/", logUnknownEndpoint)
 	return rootMux
+}
+
+func mountAPIPrefixes(rootMux *http.ServeMux, apiMux *http.ServeMux) {
+	rootMux.Handle("/v1", apiMux)
+	rootMux.Handle("/v1/", apiMux)
+	rootMux.Handle("/v1beta", apiMux)
+	rootMux.Handle("/v1beta/", apiMux)
+	for _, internalPath := range v1.InternalGooglePaths() {
+		rootMux.Handle(internalPath, apiMux)
+	}
 }
 
 // sharedAPIMuxes registers the JSON API routes once per mux pair: v1

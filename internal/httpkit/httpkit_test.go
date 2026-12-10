@@ -36,3 +36,17 @@ func TestStreamWriterCommitsAndFlushesEveryWrite(t *testing.T) {
 		t.Fatalf("SSE headers missing: %v", recorder.Header())
 	}
 }
+
+func TestJSONStreamWriterSetsJSONContentType(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	stream, ok := NewJSONStreamWriter(recorder)
+	if !ok {
+		t.Fatal("recorder flushes")
+	}
+	if _, err := stream.Write([]byte("[{}]")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if recorder.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", recorder.Header().Get("Content-Type"))
+	}
+}

@@ -83,6 +83,8 @@ type harnessDriver interface {
 // driverNamed returns the driver for a HARNESS value.
 func driverNamed(name string) (harnessDriver, error) {
 	switch name {
+	case "antigravity":
+		return antigravityDriver{}, nil
 	case "claude":
 		return claudeDriver{}, nil
 	case "codex":
@@ -90,7 +92,7 @@ func driverNamed(name string) (harnessDriver, error) {
 	case "opencode":
 		return opencodeDriver{}, nil
 	}
-	return nil, fmt.Errorf("unknown HARNESS %q: want claude, codex or opencode", name)
+	return nil, fmt.Errorf("unknown HARNESS %q: want antigravity, claude, codex or opencode", name)
 }
 
 // phasePrompt is the user turn of one phase. The marker lets the plugin find

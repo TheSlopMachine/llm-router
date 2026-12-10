@@ -490,6 +490,26 @@ func TestOpenCodeProfileArgumentsUseCommandString(t *testing.T) {
 	}
 }
 
+func TestAntigravityProfileArgumentsUseCommandLine(t *testing.T) {
+	runtime := newPluginRuntime(t)
+	completion, failure := runtime.complete(t, chatRequest("antigravity-harness", []string{"read_file", "run_command"},
+		[]any{userTurn("PHASE 1 run=ci-1: start")}))
+	if failure != nil {
+		t.Fatalf("run_command call failed: %+v", failure)
+	}
+	_, name, arguments := toolCallOf(t, completion)
+	decoded := argumentsOf(t, arguments)
+	if command, _ := decoded["CommandLine"].(string); name != "run_command" || command == "" {
+		t.Fatalf("run_command call: name=%s args=%s", name, arguments)
+	}
+	if wait, _ := decoded["WaitMsBeforeAsync"].(float64); wait != 10000 {
+		t.Fatalf("WaitMsBeforeAsync = %v, want 10000", decoded["WaitMsBeforeAsync"])
+	}
+	if summary, _ := decoded["toolSummary"].(string); summary == "" {
+		t.Fatalf("toolSummary missing: %s", arguments)
+	}
+}
+
 func TestUnknownModelAndMissingShellToolFail(t *testing.T) {
 	runtime := newPluginRuntime(t)
 	history := []any{userTurn("PHASE 1 run=ci-1: start")}
@@ -506,14 +526,15 @@ func TestUnknownModelAndMissingShellToolFail(t *testing.T) {
 
 func TestEveryDeclaredModelHasAShellProfile(t *testing.T) {
 	declared := newPluginRuntime(t).modelNames(t)
-	want := []string{"claude-sonnet-4-5", "codex-harness", "opencode-harness"}
+	want := []string{"antigravity-harness", "claude-sonnet-4-5", "codex-harness", "opencode-harness"}
 	if !reflect.DeepEqual(declared, want) {
 		t.Fatalf("declared models: got %v want %v", declared, want)
 	}
 	tools := map[string]string{
-		"claude-sonnet-4-5": "Bash",
-		"codex-harness":     "exec_command",
-		"opencode-harness":  "bash",
+		"antigravity-harness": "run_command",
+		"claude-sonnet-4-5":   "Bash",
+		"codex-harness":       "exec_command",
+		"opencode-harness":    "bash",
 	}
 	for _, modelName := range declared {
 		runtime := newPluginRuntime(t)
@@ -580,6 +601,7 @@ func TestThreePhaseScenarioPerHarness(t *testing.T) {
 		{model: "claude-sonnet-4-5", tools: []string{"Read", "Write", "Bash"}, shell: "Bash"},
 		{model: "codex-harness", tools: []string{"exec_command", "write_stdin", "view_image"}, shell: "exec_command"},
 		{model: "opencode-harness", tools: []string{"bash", "edit", "glob", "grep", "read", "write"}, shell: "bash"},
+		{model: "antigravity-harness", tools: []string{"read_file", "write_file", "run_command"}, shell: "run_command"},
 	}
 	outputs := []string{"phase-1 ok\n", "phase-1 ok\nphase-2 ok\n", "phase-1 ok\nphase-2 ok\n"}
 	replies := []string{"PHASE 1 COMPLETE", "PHASE 2 COMPLETE", "HARNESS-MOCK-OK"}

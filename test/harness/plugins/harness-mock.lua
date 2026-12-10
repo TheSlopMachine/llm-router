@@ -1,6 +1,6 @@
 --- @plugin Harness Mock
 --- @author llm-router
---- @version 1.0.1
+--- @version 1.0.2
 --- @plugin_api 1.6
 --- @allow_host example.com
 --- @description Deterministic three-phase shell scenario for CI harness validation. No network use.
@@ -49,6 +49,16 @@ local SHELL_PROFILES = {
     tool_candidates = { "bash" },
     arguments = function(tool_name, command)
       return { command = command }
+    end,
+  },
+  ["antigravity-harness"] = {
+    tool_candidates = { "run_command" },
+    arguments = function(tool_name, command)
+      return {
+        CommandLine = command,
+        WaitMsBeforeAsync = 10000,
+        toolSummary = "Run harness phase command",
+      }
     end,
   },
 }
@@ -346,6 +356,7 @@ llm_router.register("harness-mock", {
       { name = "claude-sonnet-4-5", display_name = "Harness Mock Claude", endpoints = { "chat/completions" }, capabilities = { "tools" } },
       { name = "codex-harness", display_name = "Harness Mock Codex", endpoints = { "chat/completions" }, capabilities = { "tools" } },
       { name = "opencode-harness", display_name = "Harness Mock OpenCode", endpoints = { "chat/completions" }, capabilities = { "tools" } },
+      { name = "antigravity-harness", display_name = "Harness Mock Antigravity", endpoints = { "chat/completions" }, capabilities = { "tools" } },
     }
   end,
 })

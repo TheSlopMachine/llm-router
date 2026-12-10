@@ -58,3 +58,34 @@ func TestToAPIErrorProviderErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestGoogleErrorMapping(t *testing.T) {
+	cases := []struct {
+		code       string
+		statusIn   int
+		wantHTTP   int
+		wantStatus string
+	}{
+		{CodeInvalidRequest, http.StatusBadRequest, http.StatusBadRequest, "INVALID_ARGUMENT"},
+		{CodeAuthError, http.StatusUnauthorized, http.StatusUnauthorized, "UNAUTHENTICATED"},
+		{CodeModelNotAllowed, http.StatusForbidden, http.StatusForbidden, "PERMISSION_DENIED"},
+		{CodeProviderNotFound, http.StatusBadRequest, http.StatusNotFound, "NOT_FOUND"},
+		{CodeRateLimit, http.StatusBadGateway, http.StatusTooManyRequests, "RESOURCE_EXHAUSTED"},
+		{CodeOverloaded, http.StatusBadGateway, http.StatusServiceUnavailable, "UNAVAILABLE"},
+		{CodeNoCredential, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "UNAVAILABLE"},
+		{CodeTimeout, http.StatusBadGateway, http.StatusGatewayTimeout, "DEADLINE_EXCEEDED"},
+		{CodeProviderDisabled, http.StatusBadRequest, http.StatusBadRequest, "FAILED_PRECONDITION"},
+		{CodeServerError, http.StatusInternalServerError, http.StatusInternalServerError, "INTERNAL"},
+		{"unknown_code", http.StatusBadGateway, http.StatusBadGateway, "INTERNAL"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.code, func(t *testing.T) {
+			if got := GoogleStatus(testCase.code, testCase.statusIn); got != testCase.wantHTTP {
+				t.Errorf("GoogleStatus(%q, %d) = %d, want %d", testCase.code, testCase.statusIn, got, testCase.wantHTTP)
+			}
+			if got := GoogleErrorStatus(testCase.code); got != testCase.wantStatus {
+				t.Errorf("GoogleErrorStatus(%q) = %q, want %q", testCase.code, got, testCase.wantStatus)
+			}
+		})
+	}
+}

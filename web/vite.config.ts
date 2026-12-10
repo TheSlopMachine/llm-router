@@ -65,6 +65,8 @@ export default defineConfig({
     proxy: {
       '/api': backendTarget,
       '/v1': backendTarget,
+      '/v1beta': backendTarget,
+      '/v1internal': backendTarget,
     }
   }
 })

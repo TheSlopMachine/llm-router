@@ -101,9 +101,24 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/models", h.auth(h.listModels))
 	mux.HandleFunc("HEAD /v1/models", h.auth(h.listModels))
 	mux.HandleFunc("OPTIONS /v1/models", h.auth(h.listModels))
+	mux.HandleFunc("POST /v1/models", h.notFound)
 	mux.HandleFunc("GET /v1/models/{model}", h.auth(h.retrieveModel))
 	mux.HandleFunc("HEAD /v1/models/{model}", h.auth(h.retrieveModel))
 	mux.HandleFunc("OPTIONS /v1/models/{model}", h.auth(h.retrieveModel))
+	mux.HandleFunc("POST /v1/models/{path...}", h.auth(h.googleModelAction))
+	mux.HandleFunc("GET /v1beta/models", h.auth(h.googleListModels))
+	mux.HandleFunc("HEAD /v1beta/models", h.auth(h.googleListModels))
+	mux.HandleFunc("OPTIONS /v1beta/models", h.auth(h.googleListModels))
+	mux.HandleFunc("POST /v1beta/models", h.notFound)
+	mux.HandleFunc("GET /v1beta/models/{path...}", h.auth(h.googleRetrieveModel))
+	mux.HandleFunc("HEAD /v1beta/models/{path...}", h.auth(h.googleRetrieveModel))
+	mux.HandleFunc("OPTIONS /v1beta/models/{path...}", h.auth(h.googleRetrieveModel))
+	mux.HandleFunc("POST /v1beta/models/{path...}", h.auth(h.googleModelAction))
+	mux.HandleFunc("POST /v1internal:generateContent", h.auth(h.googleInternalGenerateContent))
+	mux.HandleFunc("POST /v1internal:streamGenerateContent", h.auth(h.googleInternalStreamGenerateContent))
+	mux.HandleFunc("POST /v1internal:countTokens", h.auth(h.googleInternalCountTokens))
+	mux.HandleFunc("POST /v1internal:loadCodeAssist", h.auth(h.googleInternalLoadCodeAssist))
+	mux.HandleFunc("POST /v1internal:fetchAvailableModels", h.auth(h.googleInternalFetchAvailableModels))
 	// Fallback for unknown paths - always JSON, never SPA/redirect
 	// Also handles slashed ModelIds like kiro/claude-haiku-4.5 via notFound delegation
 	mux.HandleFunc("/", h.notFoundWithModelFallback)
@@ -737,48 +752,37 @@ func (h *Handler) recordStreamMetric(r *http.Request, start time.Time, model mod
 	h.metrics.RecordRequest(BuildStreamMetricEvent(start, model, providerID, tokenID, time.Since(start), err, usage))
 }
 
-// listModels handles GET /v1/models - token-filtered discovery listing.
-// Entries the token rules deny are omitted silently. With anthropic-version
-// present the same entries serialize in the Anthropic models shape.
-// @Summary      List models
-// @Description  Lists routable models as provider/model ids. TokenRules filter the
-// @Description  listing: denied models are omitted, never error. Dual-serves the
-// @Description  Anthropic models shape when anthropic-version is present.
-// @Tags         OpenAI API
-// @Tags         Anthropic API
-// @Produce      json
-// @Param        anthropic-version header string false "Anthropic API version (accepted, never pinned)"
-// @Param        x-api-key header string false "Router token alias for Authorization: Bearer"
-// @Success      200 {object} models.ModelListResponse "Model list (Anthropic shape when anthropic-version is present)"
-// @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
-// @Router       /v1/models [get]
-// @Security     BearerAuth
-func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
-	entryFor := func(provider *models.ProviderInstance, modelView modelinfo.ModelView) models.ModelEntry {
-		entry := models.ModelEntry{
-			ID:                  provider.ID + "/" + modelView.Name,
-			Object:              "model",
-			Created:             provider.CreatedAt.Unix(),
-			OwnedBy:             provider.TypeKey,
-			Name:                modelView.DisplayName,
-			Description:         modelView.Description,
-			ContextLength:       modelView.ContextWindow,
-			MaxCompletionTokens: modelView.MaxTokens,
-			Reasoning:           modelView.Reasoning,
-			SupportedParameters: modelView.SupportedParameters,
-		}
-		if len(modelView.InputModalities) > 0 || len(modelView.OutputModalities) > 0 {
-			architecture := &models.ModelArchitecture{
-				InputModalities:  modelView.InputModalities,
-				OutputModalities: modelView.OutputModalities,
-			}
-			architecture.Modality = models.JoinModalities(modelView.InputModalities) + "->" + models.JoinModalities(modelView.OutputModalities)
-			entry.Architecture = architecture
-		}
-		return entry
-	}
+type visibleModelRecord struct {
+	entry     models.ModelEntry
+	endpoints []string
+}
 
-	var entries []models.ModelEntry
+func modelEntryFromView(providerInstance *models.ProviderInstance, modelView modelinfo.ModelView) models.ModelEntry {
+	entry := models.ModelEntry{
+		ID:                  providerInstance.ID + "/" + modelView.Name,
+		Object:              "model",
+		Created:             providerInstance.CreatedAt.Unix(),
+		OwnedBy:             providerInstance.TypeKey,
+		Name:                modelView.DisplayName,
+		Description:         modelView.Description,
+		ContextLength:       modelView.ContextWindow,
+		MaxCompletionTokens: modelView.MaxTokens,
+		Reasoning:           modelView.Reasoning,
+		SupportedParameters: modelView.SupportedParameters,
+	}
+	if len(modelView.InputModalities) > 0 || len(modelView.OutputModalities) > 0 {
+		architecture := &models.ModelArchitecture{
+			InputModalities:  modelView.InputModalities,
+			OutputModalities: modelView.OutputModalities,
+		}
+		architecture.Modality = models.JoinModalities(modelView.InputModalities) + "->" + models.JoinModalities(modelView.OutputModalities)
+		entry.Architecture = architecture
+	}
+	return entry
+}
+
+func (h *Handler) collectVisibleModels(r *http.Request, token *models.RouterToken) []visibleModelRecord {
+	var records []visibleModelRecord
 	// byFullID indexes the already-fetched member views for virtual-model
 	// resolution below: no second lookup pass.
 	byFullID := map[string]modelinfo.ModelView{}
@@ -800,22 +804,26 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *mode
 					}
 					if providerInstance.TypeKey == "custom" {
 						// Compat servers may not implement GET /models — still advertise provider as routable.
-						entries = append(entries, models.ModelEntry{
-							ID:      providerInstance.ID + "/*",
-							Object:  "model",
-							Created: providerInstance.CreatedAt.Unix(),
-							OwnedBy: providerInstance.TypeKey,
+						records = append(records, visibleModelRecord{
+							entry: models.ModelEntry{
+								ID:      providerInstance.ID + "/*",
+								Object:  "model",
+								Created: providerInstance.CreatedAt.Unix(),
+								OwnedBy: providerInstance.TypeKey,
+							},
 						})
 					}
 					continue
 				}
 				if len(modelViews) == 0 {
 					if providerInstance.TypeKey == "custom" {
-						entries = append(entries, models.ModelEntry{
-							ID:      providerInstance.ID + "/*",
-							Object:  "model",
-							Created: providerInstance.CreatedAt.Unix(),
-							OwnedBy: providerInstance.TypeKey,
+						records = append(records, visibleModelRecord{
+							entry: models.ModelEntry{
+								ID:      providerInstance.ID + "/*",
+								Object:  "model",
+								Created: providerInstance.CreatedAt.Unix(),
+								OwnedBy: providerInstance.TypeKey,
+							},
 						})
 					}
 					continue
@@ -825,7 +833,10 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *mode
 						continue
 					}
 					byFullID[providerInstance.ID+"/"+memberView.Name] = memberView
-					entries = append(entries, entryFor(providerInstance, memberView))
+					records = append(records, visibleModelRecord{
+						entry:     modelEntryFromView(providerInstance, memberView),
+						endpoints: memberView.Endpoints,
+					})
 				}
 			}
 		}
@@ -911,19 +922,22 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *mode
 						Modality:         models.JoinModalities(metadata.InputModalities) + "->" + models.JoinModalities(metadata.OutputModalities),
 					}
 				}
-				entries = append(entries, entry)
+				records = append(records, visibleModelRecord{entry: entry})
 			}
 		}
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
-	if entries == nil {
-		entries = []models.ModelEntry{}
-	}
+	sort.Slice(records, func(i, j int) bool { return records[i].entry.ID < records[j].entry.ID })
 	if token != nil {
-		beforeFilter := len(entries)
-		entries = filterModelsByToken(token, entries)
+		beforeFilter := len(records)
+		kept := records[:0]
+		for _, record := range records {
+			if token.Rules.Allows(models.ModelId(record.entry.ID)) {
+				kept = append(kept, record)
+			}
+		}
+		records = kept
 		if h.logger != nil {
-			if omitted := beforeFilter - len(entries); omitted > 0 {
+			if omitted := beforeFilter - len(records); omitted > 0 {
 				h.logger.Debug("List models token filtered",
 					"endpoint", endpointFromRequest(r),
 					"code", "model_not_allowed",
@@ -934,9 +948,33 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *mode
 	if h.logger != nil {
 		h.logger.Debug("List models succeeded",
 			"endpoint", endpointFromRequest(r),
-			"count", len(entries))
+			"count", len(records))
 	}
+	return records
+}
 
+// listModels handles GET /v1/models - token-filtered discovery listing.
+// Entries the token rules deny are omitted silently. With anthropic-version
+// present the same entries serialize in the Anthropic models shape.
+// @Summary      List models
+// @Description  Lists routable models as provider/model ids. TokenRules filter the
+// @Description  listing: denied models are omitted, never error. Dual-serves the
+// @Description  Anthropic models shape when anthropic-version is present.
+// @Tags         OpenAI API
+// @Tags         Anthropic API
+// @Produce      json
+// @Param        anthropic-version header string false "Anthropic API version (accepted, never pinned)"
+// @Param        x-api-key header string false "Router token alias for Authorization: Bearer"
+// @Success      200 {object} models.ModelListResponse "Model list (Anthropic shape when anthropic-version is present)"
+// @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
+// @Router       /v1/models [get]
+// @Security     BearerAuth
+func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+	records := h.collectVisibleModels(r, token)
+	entries := make([]models.ModelEntry, 0, len(records))
+	for _, record := range records {
+		entries = append(entries, record.entry)
+	}
 	if isAnthropicStyle(r) {
 		echoAnthropicVersion(w, r)
 		h.writeJSON(w, http.StatusOK, anthropicModelList(entries))
@@ -997,25 +1035,27 @@ func anthropicModelList(entries []models.ModelEntry) models.AnthropicModelListRe
 // @Failure      404 {object} models.OpenAIError "Unknown or denied model"
 // @Router       /v1/models/{model} [get]
 // @Security     BearerAuth
-func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
-	modelPath := strings.TrimPrefix(r.URL.Path, "/v1/models/")
-	if modelPath == "" || modelPath == r.URL.Path {
-		if pathValue := r.PathValue("model"); pathValue != "" {
-			modelPath = pathValue
-		}
-	}
+type visibleModelLookup struct {
+	entry           models.ModelEntry
+	endpoints       []string
+	modelView       *modelinfo.ModelView
+	virtualAgent    *models.VirtualModel
+	virtualMetadata virtual.Metadata
+}
+
+func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, token *models.RouterToken, modelPath string) (visibleModelLookup, bool) {
 	modelPath = strings.TrimSuffix(modelPath, "/")
 	if modelPath == "" {
 		h.logValidationFailure(r, "", "invalid_request_error")
 		h.writeCompatError(w, r, http.StatusBadRequest, "invalid_request_error", "model id is required", stringPointer("model"))
-		return
+		return visibleModelLookup{}, false
 	}
 	modelID := models.ModelId(modelPath)
 	providerID, modelName, err := modelID.Parse()
 	if err != nil || providerID == "" || modelName == "" {
 		h.logValidationFailure(r, modelID, "not_found")
 		h.writeCompatError(w, r, http.StatusNotFound, "not_found", fmt.Sprintf("The model '%s' does not exist", modelPath), nil)
-		return
+		return visibleModelLookup{}, false
 	}
 	if token != nil && !token.Rules.Allows(modelID) {
 		if h.logger != nil {
@@ -1026,9 +1066,8 @@ func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *m
 				"provider_id", providerID)
 		}
 		h.writeCompatError(w, r, http.StatusNotFound, "not_found", fmt.Sprintf("The model '%s' does not exist", modelPath), nil)
-		return
+		return visibleModelLookup{}, false
 	}
-	// Check global existence via modelInfo or virtual models
 	exists := false
 	var ownedBy string
 	var created int64
@@ -1037,9 +1076,6 @@ func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *m
 	var virtualMetadata virtual.Metadata
 	if providerID == provider.TypeVirtual && h.virtualSvc != nil {
 		if agent, err := h.virtualSvc.Get(r.Context(), modelName); err == nil && !agent.Disabled {
-			// Members resolve cache-only: a single lookup must never ping
-			// upstreams. Unknown members are skipped; no available members
-			// means the virtual model does not exist for this endpoint.
 			if h.modelInfoSvc != nil {
 				need := map[string][]string{}
 				for _, entry := range agent.Models {
@@ -1100,21 +1136,19 @@ func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *m
 						memberInfos = append(memberInfos, memberView.ModelInfo)
 					}
 					virtualMetadata = virtual.FoldMembers(memberInfos)
-				} else {
-					if h.logger != nil {
-						h.logger.Warn("Retrieve model virtual model hidden",
-							"endpoint", endpointFromRequest(r),
-							"code", "model_not_found",
-							"model", provider.TypeVirtual+"/"+agent.ID,
-							"provider_id", provider.TypeVirtual)
-					}
+				} else if h.logger != nil {
+					h.logger.Warn("Retrieve model virtual model hidden",
+						"endpoint", endpointFromRequest(r),
+						"code", "model_not_found",
+						"model", provider.TypeVirtual+"/"+agent.ID,
+						"provider_id", provider.TypeVirtual)
 				}
 			}
 		}
 	} else if h.providerSvc != nil && h.modelInfoSvc != nil {
-		if provider, err := h.providerSvc.Get(r.Context(), providerID); err == nil {
-			ownedBy = provider.TypeKey
-			created = provider.CreatedAt.Unix()
+		if providerInstance, err := h.providerSvc.Get(r.Context(), providerID); err == nil {
+			ownedBy = providerInstance.TypeKey
+			created = providerInstance.CreatedAt.Unix()
 			if views, err := h.modelInfoSvc.MergedView(r.Context(), providerID); err == nil {
 				for i := range views {
 					if views[i].Name == modelName && !views[i].Disabled {
@@ -1129,7 +1163,7 @@ func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *m
 	if !exists {
 		h.logValidationFailure(r, modelID, "not_found")
 		h.writeCompatError(w, r, http.StatusNotFound, "not_found", fmt.Sprintf("The model '%s' does not exist", modelPath), nil)
-		return
+		return visibleModelLookup{}, false
 	}
 	if h.logger != nil {
 		h.logger.Debug("Retrieve model succeeded",
@@ -1137,87 +1171,129 @@ func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *m
 			"model", string(modelID),
 			"provider_id", providerID)
 	}
+	entry := models.ModelEntry{
+		ID:      modelPath,
+		Object:  "model",
+		Created: created,
+		OwnedBy: ownedBy,
+	}
+	var endpoints []string
+	if virtualAgent != nil {
+		entry.Name = virtualAgent.Name
+		entry.Description = virtualAgent.Description
+		entry.ContextLength = virtualMetadata.ContextLength
+		entry.MaxCompletionTokens = virtualMetadata.MaxCompletionTokens
+		entry.Capabilities = virtualMetadata.Capabilities
+		entry.Reasoning = virtualMetadata.Reasoning
+		entry.SupportedParameters = virtualMetadata.SupportedParameters
+	}
+	if modelView != nil {
+		endpoints = modelView.Endpoints
+		entry.Name = modelView.DisplayName
+		entry.Description = modelView.Description
+		entry.ContextLength = modelView.ContextWindow
+		entry.MaxCompletionTokens = modelView.MaxTokens
+		entry.Reasoning = modelView.Reasoning
+		entry.SupportedParameters = modelView.SupportedParameters
+	}
+	return visibleModelLookup{
+		entry:           entry,
+		endpoints:       endpoints,
+		modelView:       modelView,
+		virtualAgent:    virtualAgent,
+		virtualMetadata: virtualMetadata,
+	}, true
+}
+
+func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+	modelPath := strings.TrimPrefix(r.URL.Path, "/v1/models/")
+	if modelPath == "" || modelPath == r.URL.Path {
+		if pathValue := r.PathValue("model"); pathValue != "" {
+			modelPath = pathValue
+		}
+	}
+	lookup, ok := h.lookupVisibleModel(w, r, token, modelPath)
+	if !ok {
+		return
+	}
 	if isAnthropicStyle(r) {
 		echoAnthropicVersion(w, r)
-		name := ""
-		if virtualAgent != nil {
-			name = virtualAgent.Name
-		}
-		if modelView != nil && modelView.DisplayName != "" {
-			name = modelView.DisplayName
-		}
-		entry := models.AnthropicModelEntry{Type: "model", ID: modelPath, DisplayName: name}
-		if created > 0 {
-			entry.CreatedAt = time.Unix(created, 0).UTC().Format(time.RFC3339)
+		entry := models.AnthropicModelEntry{Type: "model", ID: lookup.entry.ID, DisplayName: lookup.entry.Name}
+		if lookup.entry.Created > 0 {
+			entry.CreatedAt = time.Unix(lookup.entry.Created, 0).UTC().Format(time.RFC3339)
 		}
 		h.writeJSON(w, http.StatusOK, entry)
 		return
 	}
 	output := map[string]any{
-		"id":       modelPath,
+		"id":       lookup.entry.ID,
 		"object":   "model",
-		"created":  created,
-		"owned_by": ownedBy,
+		"created":  lookup.entry.Created,
+		"owned_by": lookup.entry.OwnedBy,
 	}
-	if virtualAgent != nil {
-		output["name"] = virtualAgent.Name
-		if virtualAgent.Description != "" {
-			output["description"] = virtualAgent.Description
+	if lookup.virtualAgent != nil {
+		output["name"] = lookup.virtualAgent.Name
+		if lookup.virtualAgent.Description != "" {
+			output["description"] = lookup.virtualAgent.Description
 		}
-		if virtualMetadata.ContextLength > 0 {
-			output["context_length"] = virtualMetadata.ContextLength
+		if lookup.virtualMetadata.ContextLength > 0 {
+			output["context_length"] = lookup.virtualMetadata.ContextLength
 		}
-		if virtualMetadata.MaxCompletionTokens > 0 {
-			output["max_completion_tokens"] = virtualMetadata.MaxCompletionTokens
+		if lookup.virtualMetadata.MaxCompletionTokens > 0 {
+			output["max_completion_tokens"] = lookup.virtualMetadata.MaxCompletionTokens
 		}
-		if len(virtualMetadata.Capabilities) > 0 {
-			output["capabilities"] = virtualMetadata.Capabilities
+		if len(lookup.virtualMetadata.Capabilities) > 0 {
+			output["capabilities"] = lookup.virtualMetadata.Capabilities
 		}
-		if len(virtualMetadata.InputModalities) > 0 || len(virtualMetadata.OutputModalities) > 0 {
+		if len(lookup.virtualMetadata.InputModalities) > 0 || len(lookup.virtualMetadata.OutputModalities) > 0 {
 			output["architecture"] = map[string]any{
-				"input_modalities":  virtualMetadata.InputModalities,
-				"output_modalities": virtualMetadata.OutputModalities,
-				"modality":          models.JoinModalities(virtualMetadata.InputModalities) + "->" + models.JoinModalities(virtualMetadata.OutputModalities),
+				"input_modalities":  lookup.virtualMetadata.InputModalities,
+				"output_modalities": lookup.virtualMetadata.OutputModalities,
+				"modality":          models.JoinModalities(lookup.virtualMetadata.InputModalities) + "->" + models.JoinModalities(lookup.virtualMetadata.OutputModalities),
 			}
 		}
-		if virtualMetadata.Reasoning != nil {
-			output["reasoning"] = virtualMetadata.Reasoning
+		if lookup.virtualMetadata.Reasoning != nil {
+			output["reasoning"] = lookup.virtualMetadata.Reasoning
 		}
-		if len(virtualMetadata.SupportedParameters) > 0 {
-			output["supported_parameters"] = virtualMetadata.SupportedParameters
+		if len(lookup.virtualMetadata.SupportedParameters) > 0 {
+			output["supported_parameters"] = lookup.virtualMetadata.SupportedParameters
 		}
 	}
-	if modelView != nil {
-		if modelView.DisplayName != "" {
-			output["name"] = modelView.DisplayName
+	if lookup.modelView != nil {
+		if lookup.modelView.DisplayName != "" {
+			output["name"] = lookup.modelView.DisplayName
 		}
-		if modelView.Description != "" {
-			output["description"] = modelView.Description
+		if lookup.modelView.Description != "" {
+			output["description"] = lookup.modelView.Description
 		}
-		if modelView.ContextWindow > 0 {
-			output["context_length"] = modelView.ContextWindow
+		if lookup.modelView.ContextWindow > 0 {
+			output["context_length"] = lookup.modelView.ContextWindow
 		}
-		if modelView.MaxTokens > 0 {
-			output["max_completion_tokens"] = modelView.MaxTokens
+		if lookup.modelView.MaxTokens > 0 {
+			output["max_completion_tokens"] = lookup.modelView.MaxTokens
 		}
-		if len(modelView.InputModalities) > 0 || len(modelView.OutputModalities) > 0 {
+		if len(lookup.modelView.InputModalities) > 0 || len(lookup.modelView.OutputModalities) > 0 {
 			output["architecture"] = map[string]any{
-				"input_modalities":  modelView.InputModalities,
-				"output_modalities": modelView.OutputModalities,
-				"modality":          models.JoinModalities(modelView.InputModalities) + "->" + models.JoinModalities(modelView.OutputModalities),
+				"input_modalities":  lookup.modelView.InputModalities,
+				"output_modalities": lookup.modelView.OutputModalities,
+				"modality":          models.JoinModalities(lookup.modelView.InputModalities) + "->" + models.JoinModalities(lookup.modelView.OutputModalities),
 			}
 		}
-		if modelView.Reasoning != nil {
-			output["reasoning"] = modelView.Reasoning
+		if lookup.modelView.Reasoning != nil {
+			output["reasoning"] = lookup.modelView.Reasoning
 		}
-		if len(modelView.SupportedParameters) > 0 {
-			output["supported_parameters"] = modelView.SupportedParameters
+		if len(lookup.modelView.SupportedParameters) > 0 {
+			output["supported_parameters"] = lookup.modelView.SupportedParameters
 		}
 	}
 	h.writeJSON(w, http.StatusOK, output)
 }
 
 func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
+	if isGoogleStyle(r) {
+		h.writeCompatError(w, r, http.StatusNotFound, apierrors.CodeNotFound, fmt.Sprintf("Invalid URL (%s %s)", r.Method, r.URL.Path), nil)
+		return
+	}
 	h.writeError(w, http.StatusNotFound, "invalid_request_error", fmt.Sprintf("Invalid URL (%s %s)", r.Method, r.URL.Path), nil)
 }
 
@@ -1249,6 +1325,10 @@ func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 		raw := extractToken(r)
 		if raw == "" {
 			h.logAuthenticationFailure(r, "invalid_request_error")
+			if isGoogleStyle(r) {
+				h.writeCompatError(w, r, http.StatusUnauthorized, apierrors.CodeMissingToken, "API key is required. Provide it in an x-goog-api-key header, Authorization: Bearer header, or key query parameter.", nil)
+				return
+			}
 			h.writeError(w, http.StatusUnauthorized, "invalid_request_error", "You didn't provide an API key. Provide it in an Authorization: Bearer header or an x-api-key header.", stringPointer("Authorization"))
 			return
 		}
@@ -1257,10 +1337,18 @@ func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 		if err != nil {
 			if errors.Is(err, apierrors.ErrUnauthorized) {
 				h.logAuthenticationFailure(r, "invalid_request_error")
+				if isGoogleStyle(r) {
+					h.writeCompatError(w, r, http.StatusUnauthorized, apierrors.CodeInvalidToken, "Incorrect API key provided. Use a router token created in the llm-router dashboard.", nil)
+					return
+				}
 				h.writeError(w, http.StatusUnauthorized, "invalid_request_error", "Incorrect API key provided. Use a router token created in the llm-router dashboard.", nil)
 				return
 			}
 			h.logTokenValidationFailure(r, err)
+			if isGoogleStyle(r) {
+				h.writeCompatError(w, r, http.StatusInternalServerError, apierrors.CodeServerError, "token validation failed", nil)
+				return
+			}
 			h.writeError(w, http.StatusInternalServerError, "server_error", "token validation failed", nil)
 			return
 		}
@@ -1273,8 +1361,9 @@ func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 // Helpers
 // ─────────────────────────────────────────────
 
-// extractToken reads the router token from Authorization: Bearer or the
-// x-api-key alias. Bearer wins when both are present.
+// extractToken reads the router token from Authorization: Bearer, x-api-key,
+// x-goog-api-key, or the ?key= query parameter. Bearer wins when multiple
+// credentials are present.
 func extractToken(r *http.Request) string {
 	if value := r.Header.Get("Authorization"); value != "" {
 		if after, ok := strings.CutPrefix(value, "Bearer "); ok {
@@ -1289,6 +1378,14 @@ func extractToken(r *http.Request) string {
 		}
 		return value
 	}
+	if value := strings.TrimSpace(r.Header.Get("x-goog-api-key")); value != "" {
+		return value
+	}
+	if r.URL != nil {
+		if value := strings.TrimSpace(r.URL.Query().Get("key")); value != "" {
+			return value
+		}
+	}
 	return ""
 }
 
@@ -1298,6 +1395,23 @@ func extractToken(r *http.Request) string {
 // is accepted and echoed, never pinned.
 func isAnthropicStyle(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("anthropic-version")) != ""
+}
+
+// isGoogleStyle reports whether the request targets a Google Gemini endpoint
+// or presents an x-goog-api-key header.
+func isGoogleStyle(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.URL != nil {
+		if strings.HasPrefix(r.URL.Path, "/v1beta") || strings.HasPrefix(r.URL.Path, "/v1internal:") {
+			return true
+		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/models/") {
+			return true
+		}
+	}
+	return strings.TrimSpace(r.Header.Get("x-goog-api-key")) != ""
 }
 
 func (h *Handler) handleRouterError(w http.ResponseWriter, err error) {

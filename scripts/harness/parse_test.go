@@ -121,3 +121,31 @@ func TestOpenCodeParseRejectsUnfinishedStep(t *testing.T) {
 		t.Fatalf("a step without a stop reason must fail the turn")
 	}
 }
+
+func TestAntigravityParseAcceptsRecordedTurn(t *testing.T) {
+	raw := readRecorded(t, "antigravity-phase1.json")
+	outcome, err := antigravityDriver{}.parseTurn(raw, "055a398f-db14-4c5f-abbb-1bf03f8120a7")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if outcome.sessionID != "055a398f-db14-4c5f-abbb-1bf03f8120a7" || outcome.finalText != "PROBE COMPLETE" {
+		t.Fatalf("outcome: %+v", outcome)
+	}
+	if _, err := (antigravityDriver{}).parseTurn(raw, "00000000-0000-4000-8000-000000000000"); err == nil {
+		t.Fatalf("a different expected conversation id must fail")
+	}
+}
+
+func TestAntigravityParseRejectsFailedStatus(t *testing.T) {
+	raw := []byte(`{"conversation_id":"c1","status":"FAILED","response":"","error":"boom"}`)
+	if _, err := (antigravityDriver{}).parseTurn(raw, ""); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("failed status must fail the turn, got %v", err)
+	}
+}
+
+func TestAntigravityParseRejectsMissingConversationID(t *testing.T) {
+	raw := []byte(`{"status":"SUCCESS","response":"PROBE COMPLETE"}`)
+	if _, err := (antigravityDriver{}).parseTurn(raw, ""); err == nil {
+		t.Fatalf("missing conversation id must fail the turn")
+	}
+}

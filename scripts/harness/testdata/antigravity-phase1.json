@@ -1,0 +1,14 @@
+{
+  "conversation_id": "055a398f-db14-4c5f-abbb-1bf03f8120a7",
+  "status": "SUCCESS",
+  "response": "PROBE COMPLETE",
+  "duration_seconds": 1.25,
+  "num_turns": 1,
+  "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 15
+  }
+}

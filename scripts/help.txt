@@ -45,7 +45,7 @@ Variables:
   SMOKE_PLUGINS      Comma plugin names for smoke-test (or "all"). Default: "all" (every store plugin)
   SMOKE_TARGETS      Comma targets for smoke-test. Default: "completions,messages"
   UPLOAD_STORE_DIR   Store dir for upload-plugins. Default: "../../llm-router-store/llm-router-plugins"
-  HARNESS            Harness to validate (CI only): claude, codex or opencode (required)
+  HARNESS            Harness to validate (CI only): antigravity, claude, codex or opencode (required)
   HARNESS_RUN_ROOT   Run directory root for harness-test artifacts. Default: "~/.cache/llm-router/harness"
   HARNESS_PHASE_TIMEOUT  Timeout per harness-test invocation. Default: "5m"
   PLATFORMS          Platforms for build. Default: "windows/amd64 ..."
