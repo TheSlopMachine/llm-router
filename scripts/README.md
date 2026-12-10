@@ -12,6 +12,7 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 
 | Script | Env | Called by |
 |--------|-----|-----------|
+| `initagents` | — | `make init-agents`; `make init` (via dep, links `.claude/skills -> ../.agents/skills`) |
 | `init` | `HOST`, `PORT`, `NO_SKIP` | `make init`; `make start` / `make build` (via dep) |
 | `start` | `HOST`, `PORT`, `ADMIN_PORT` (default `38082`, empty disables), `SCOPE` (`all`/`backend`, default `all`), `LOG_LEVEL` (default `info`), `DB_PATH`, `CACHE_PATH`, `EVENTS_PATH`, `EVENTS_RETENTION_DAYS`, `LUA_POOL_BUCKET_SIZE`, `CONFIGURATION_FILE` (each empty by default: the development profile decides), `PID_FILE` (default `~/.local/state/llm-router/llm-router-frontend.dev.pid`) | `make start` / `make restart` (the backend runs through `llm-router daemon start` and is ready when start returns) |
 | `stop` | `PID_FILE`, `SCOPE` (`all`/`backend`, default `all`) | `make stop` / `make restart` / `make clean` (backend: `llm-router daemon stop`, graceful; frontend: always killed) |
@@ -34,6 +35,7 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 | `sqlpolicy` | — | `make sql-policy-test` |
 | `fmt` | `FMT_WRITE=1` writes, otherwise checks; `PATHS` narrows to space-separated root-relative files/dirs (default: whole tree) | `make go-fmt` / `make go-fmt-check` |
 | `go-tidy` | — | `make go-tidy` |
+| _(composite)_ | — | `make check-go` (`go-fmt-check` + `go-vet` + `sql-policy-test` + `go-test` + `scripts` tests), `make check` (`check-go` + `check-frontend`) |
 
 `make go-test PKG=./internal/services/router/` scopes the run; `make go-vet PKG=./internal/services/router/...` scopes vet; `make go-fmt PATHS="internal/server scripts/smoke"` formats only those trees. Unscoped `go vet` covers the root and `scripts` modules; unscoped `go test` covers the root module. Both skip `.workspace`, `node_modules`, `build`, `.git`.
 
@@ -41,7 +43,7 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 
 ## Dev vs publish
 
-- **Init** (`make init`): `bun install`, `swag` (`web/openapi.yaml` from `internal/**/*.go`), `generate:api-types` (`web/src/lib/generated/api-types.ts`), dev embed stub (`internal/dashboard/build/web/index.html`, created only when missing), Veritas model ranking snapshot (`internal/services/ranking/snapshot/models.csv`, gitignored). Safe to re-run and safe for agents.
+- **Init** (`make init-agents`, `make init`): `init-agents` creates `.claude/skills` (`../.agents/skills`) without Bun or network access. `init` runs `init-agents`, `bun install`, `swag` (`web/openapi.yaml` from `internal/**/*.go`), `generate:api-types` (`web/src/lib/generated/api-types.ts`), dev embed stub (`internal/dashboard/build/web/index.html`, created only when missing), Docker gateway payload, and Veritas model ranking snapshot (`internal/services/ranking/snapshot/models.csv`, gitignored). Safe to re-run and safe for agents.
 - **Dev** (`make start` → `init`, then `start`): refuses to run if the pidfile shows a still-alive backend/frontend (run `make stop` first); a stale pidfile pointing at dead processes clears automatically. Then spawns the backend + `bun run dev` detached with JSON pidfile `{backend,frontend,vitePort}`. Vite serves user `PORT` (dashboard SPA, proxied to the public backend `:38081`); the backend also serves the admin listener on `127.0.0.1:ADMIN_PORT` (default `38082`, same JSON API without authentication, no dashboard) with `DEV_UI_REDIRECT=http://HOST:PORT`, so any navigation hitting the backend directly redirects to vite instead of serving the placeholder stub. Vite proxies `/api` and `/v1` → public backend `:38081`. Legacy `WEB_PORT`/`API_PORT`/`NO_AUTH` are ignored.
 - **Build** (`make build` → `init`, then `build`): `vite build` into `internal/dashboard/build/web`, a fresh model ranking snapshot (a failed download fails the build), then multi-platform `go build` embeds it (without `DEV_UI_REDIRECT`, so the redirect never fires), zips with `archive/zip`, hashes with `crypto/sha256`. `BUILD_WORKERS` platforms build at once. The first failure stops the running builds. `VERSION` prefers env, then the latest git tag, then `dev`; missing git degrades to `dev`/`unknown` commit with a warning, never a failure.
 - **Install** (`make install` → `init`, then `install`, human-only): same frontend and version pipeline as `build` through shared release helpers, but compiles the host platform only and places `llm-router` (`llm-router.exe` on Windows) into `~/.local/bin`, replacing any previous install. Refuses when the installed app is running. Unix installs warn with shell setup steps when the directory misses `PATH` and never edit shell files; Windows registers the per-user `PATH` once when missing.

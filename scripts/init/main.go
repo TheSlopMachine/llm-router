@@ -5,8 +5,9 @@ import (
 )
 
 // init prepares the project for `make start` / `make publish`:
-// bun install, web/openapi.yaml, TypeScript API types, embed stub, Docker
-// gateway payload, model ranking snapshot.
+// bun install, web/openapi.yaml, TypeScript API types, embed stub,
+// Docker gateway payload, model ranking snapshot.
+// (.claude/skills linking runs via the init-agents prerequisite.)
 // Steps whose outputs are newer than their inputs are skipped,
 // unless NO_SKIP is truthy. Configuration comes from env only.
 func main() {

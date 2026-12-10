@@ -3,7 +3,8 @@ Usage: make <target>
 
 Targets:
   help              Print targets and variables
-  init              Initialize project (bun install, openapi.yaml, api-types, embed stub, model ranking)
+  init-agents       Link .claude/skills -> ../.agents/skills (no Bun or network required)
+  init              Initialize project (init-agents, bun install, openapi.yaml, api-types, embed stub, Docker gateway, model ranking)
   start             Init, build the backend, start it with `llm-router daemon start` and start the frontend (vite)
   stop              Stop the backend with `llm-router daemon stop`, then the frontend
   restart           Build first, then make stop + make start with the last start params
@@ -26,6 +27,8 @@ Targets:
   go-fmt-check      Fail when gofmt would reformat anything (PATHS scopes)
   go-tidy           Tidy both Go modules
   check-frontend    Check layout spacing, then run svelte-check (frontend type check)
+  check-go          Run go-fmt-check, go-vet, sql-policy-test, root go-test, and scripts tests
+  check             Run check-go and check-frontend
 
 Variables:
   VERSION            Release version for build. Default: latest git tag, else "dev"

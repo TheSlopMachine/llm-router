@@ -59,7 +59,7 @@ web/                     Svelte SPA (web/openapi.yaml and src/lib/generated/ are
 scripts/                 separate Go module: build and dev helpers, never imported by the main module
 scripts/smoke/           black-box smoke harness (live upstreams only)
 docs/                    PLUGIN-API.md (plugin contract), BACKEND.md (this map), EVENT-KEYS.md (event keys), CHANGELOG.md
-Makefile                 thin launcher for scripts/ (targets: AGENTS.md §4, `make help`)
+Makefile                 thin launcher for scripts/ (targets: `make help`, `AGENTS.md`)
 .github/workflows/       CI: validate, harness, release (one build job per `make platforms` entry, then one publish job)
 ```
 

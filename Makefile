@@ -39,7 +39,7 @@ BUN_MIN := 1.2
 GO_MIN  := 1.27.1
 BUN     := bun
 
-.PHONY: help check-frontend-deps check-build-deps go-tidy go-fmt go-fmt-check init start stop restart status browser log log-frontend clean build platforms install publish go-vet go-test go-test-race sql-policy-test check-frontend smoke-test upload-plugins harness-test
+.PHONY: help check-frontend-deps check-build-deps go-tidy go-fmt go-fmt-check init-agents init start stop restart status browser log log-frontend clean build platforms install publish go-vet go-test go-test-race sql-policy-test check-frontend check-go check smoke-test upload-plugins harness-test
 
 help:
 	@cat scripts/help.txt
@@ -77,7 +77,12 @@ go-fmt:
 go-fmt-check:
 	@cd scripts && GOWORK=off go run ./fmt
 
-init: check-frontend-deps
+# Link .claude/skills -> ../.agents/skills (no Bun or network required).
+init-agents:
+	@cd scripts && GOWORK=off go run ./initagents
+
+# Initialize dev dependencies, generated API artifacts, and .claude/skills -> ../.agents/skills.
+init: init-agents check-frontend-deps
 	@cd scripts && GOWORK=off go run ./init
 
 start: check-frontend-deps init
@@ -151,3 +156,10 @@ sql-policy-test:
 
 check-frontend: check-frontend-deps
 	@cd scripts && GOWORK=off go run ./fcheck
+
+# Run all Go checks across root and scripts modules (fmt, vet, sql-policy, tests).
+check-go: go-fmt-check go-vet sql-policy-test go-test
+	@cd scripts && GOWORK=off go test ./...
+
+# Run all Go and frontend verification checks.
+check: check-go check-frontend

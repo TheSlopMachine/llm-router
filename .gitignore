@@ -55,3 +55,6 @@ go.work.sum
 .opencode/
 .crush/
 test_shit/
+
+# Local agent symlinks
+.claude/skills

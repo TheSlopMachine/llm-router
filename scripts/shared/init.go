@@ -178,3 +178,49 @@ func EnsureEmbedStub(root, host, vitePort string) error {
 	}
 	return nil
 }
+
+// EnsureClaudeSkillsLink creates .claude/skills -> ../.agents/skills when missing or
+// pointing elsewhere. It refuses to overwrite a non-symlink file or directory.
+func EnsureClaudeSkillsLink(root string) error {
+	skillsDirectory := filepath.Join(root, ".agents", "skills")
+	skillsInfo, skillsError := os.Stat(skillsDirectory)
+	if skillsError != nil {
+		return fmt.Errorf("check .agents/skills: %w", skillsError)
+	}
+	if !skillsInfo.IsDir() {
+		return fmt.Errorf("check .agents/skills: expected directory at %s", skillsDirectory)
+	}
+
+	claudeDirectory := filepath.Join(root, ".claude")
+	if mkdirError := os.MkdirAll(claudeDirectory, 0755); mkdirError != nil {
+		return fmt.Errorf("create .claude directory: %w", mkdirError)
+	}
+
+	linkPath := filepath.Join(claudeDirectory, "skills")
+	targetPath := filepath.Join("..", ".agents", "skills")
+	expectedTarget := "../.agents/skills"
+
+	info, statError := os.Lstat(linkPath)
+	if statError == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			existingTarget, readError := os.Readlink(linkPath)
+			if readError == nil && filepath.ToSlash(filepath.Clean(existingTarget)) == expectedTarget {
+				Stepf(".claude/skills symlink up to date, skip")
+				return nil
+			}
+			if removeError := os.Remove(linkPath); removeError != nil {
+				return fmt.Errorf("remove stale .claude/skills symlink: %w", removeError)
+			}
+		} else {
+			return fmt.Errorf(".claude/skills exists and is not a symlink")
+		}
+	} else if !os.IsNotExist(statError) {
+		return fmt.Errorf("inspect .claude/skills: %w", statError)
+	}
+
+	Stepf("Linking .claude/skills -> %s...", expectedTarget)
+	if symlinkError := os.Symlink(targetPath, linkPath); symlinkError != nil {
+		return fmt.Errorf("create .claude/skills symlink (on Windows, enable Developer Mode or symlink privileges): %w", symlinkError)
+	}
+	return nil
+}

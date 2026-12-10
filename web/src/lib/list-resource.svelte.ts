@@ -3,7 +3,7 @@ import { getErrorMessage } from './errors'
 
 /**
  * Loads a list for a page: `data`, `loading`, `error` and `reload`.
- * Loads in `onMount`, not in an `$effect` (AGENTS.md §8).
+ * Loads in `onMount`, not in an `$effect` (see `frontend-svelte` skill).
  */
 export function createListResource<T>(fetcher: () => Promise<T>, initialValue: T) {
   let data = $state<T>(initialValue)
