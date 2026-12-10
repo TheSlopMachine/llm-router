@@ -36,6 +36,8 @@ type GormService struct {
 	// passwordSet caches a true answer: the password is never removed, so
 	// once observed every later check skips the database.
 	passwordSet atomic.Bool
+	// hashCost is the bcrypt cost of new password hashes.
+	hashCost int
 }
 
 // Session is the state of a validated dashboard session.
@@ -49,7 +51,18 @@ type Session struct {
 // NewGorm constructs a GORM-backed admin service on the SQLite handle.
 // Construction performs no I/O.
 func NewGorm(database *db.Database) *GormService {
-	return &GormService{database: database}
+	return &GormService{database: database, hashCost: bcryptCost}
+}
+
+// SetHashCost lowers the bcrypt cost of new password hashes. Production
+// keeps the default; tests use bcrypt.MinCost to avoid a quarter second per
+// hash. A cost outside the bcrypt range fails closed.
+func (s *GormService) SetHashCost(cost int) error {
+	if cost < bcrypt.MinCost || cost > bcrypt.MaxCost {
+		return apierrors.NewValidationError("cost", "outside the bcrypt range")
+	}
+	s.hashCost = cost
+	return nil
 }
 
 // SetLogger sets structured logging.
@@ -95,7 +108,7 @@ func (s *GormService) SetPassword(ctx context.Context, password string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.hashCost)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
@@ -122,7 +135,7 @@ func (s *GormService) ChangePassword(ctx context.Context, currentPassword, newPa
 	if err := s.verifyPassword(ctx, currentPassword); err != nil {
 		return err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcryptCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.hashCost)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}

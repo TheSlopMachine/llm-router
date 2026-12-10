@@ -41,8 +41,8 @@ func (antigravityDriver) prepare(layout runLayout, target routerTarget) ([]strin
 		return nil, err
 	}
 	return []string{
-		"GEMINI_API_KEY=ci-unused",
-		"GOOGLE_GEMINI_BASE_URL=" + target.adminURL,
+		"GEMINI_API_KEY=" + target.token(),
+		"GOOGLE_GEMINI_BASE_URL=" + target.baseURL(),
 	}, nil
 }
 

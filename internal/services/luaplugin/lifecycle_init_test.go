@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
 // pluginLogs reads plugin log lines, failing the test on query errors.
@@ -25,18 +26,14 @@ func pluginLogs(t *testing.T, service *Service, pluginID string) []LogEntry {
 // that wrote it returns.
 func waitForPluginLog(t *testing.T, service *Service, pluginID, text string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	testutil.Eventually(t, 10*time.Second, func() bool {
 		for _, entry := range pluginLogs(t, service, pluginID) {
 			if strings.Contains(entry.Message, text) {
-				return
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("logs miss %q: %+v", text, pluginLogs(t, service, pluginID))
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return false
+	}, "plugin log "+text)
 }
 
 const hooksPluginSource = `--- @plugin Hooks Plugin

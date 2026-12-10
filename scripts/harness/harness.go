@@ -34,10 +34,27 @@ var markerFiles = map[string]string{
 
 // routerTarget is the router model every harness run talks to.
 type routerTarget struct {
-	adminURL    string
-	providerID  string
-	bareModel   string
-	routerModel string
+	adminURL     string
+	publicURL    string
+	apiKey       string
+	providerID   string
+	bareModel    string
+	routerModel  string
+	limitedModel string
+}
+
+func (t routerTarget) baseURL() string {
+	if t.publicURL != "" {
+		return t.publicURL
+	}
+	return t.adminURL
+}
+
+func (t routerTarget) token() string {
+	if t.apiKey != "" {
+		return t.apiKey
+	}
+	return "ci-unused"
 }
 
 // turnRequest describes one harness invocation.
@@ -99,6 +116,12 @@ func driverNamed(name string) (harnessDriver, error) {
 // the phase, and run= lets the driver isolate this run's events.
 func phasePrompt(phase int, nonce string) string {
 	return fmt.Sprintf("PHASE %d run=%s: %s", phase, nonce, phaseTasks[phase])
+}
+
+// scenarioPrompt builds a user prompt tagged with SCENARIO=<name> for extended
+// single-turn harness scenarios.
+func scenarioPrompt(phase int, nonce, scenario, task string) string {
+	return fmt.Sprintf("PHASE %d run=%s SCENARIO=%s: %s", phase, nonce, scenario, task)
 }
 
 // newRunNonce returns a random identifier that tags one run.

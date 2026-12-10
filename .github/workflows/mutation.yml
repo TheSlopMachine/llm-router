@@ -1,0 +1,68 @@
+name: mutation
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - '.gremlins.yaml'
+      - '.github/workflows/mutation.yml'
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      pkg:
+        description: 'Space-separated packages to mutate (empty uses defaults)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: true
+
+      - name: Run mutation tests (diff on push)
+        if: github.event_name == 'push'
+        run: |
+          if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            make mutation-test MUTATION_DIFF=HEAD~1 MUTATION_OUTPUT=mutation-report.json
+          else
+            make mutation-test MUTATION_PKG=./internal/errors MUTATION_OUTPUT=mutation-report.json
+          fi
+
+      - name: Run full core mutation sweep
+        if: github.event_name != 'push'
+        run: make mutation-test MUTATION_PKG="${{ inputs.pkg }}" MUTATION_OUTPUT=mutation-report.json
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: mutation-report.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Report milestone
+        if: always()
+        run: 'echo "mutation: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"'

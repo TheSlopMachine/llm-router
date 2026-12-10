@@ -210,14 +210,7 @@ func gormMaintenanceStack(t *testing.T, backend *stubJobBackend, providers *stub
 // waitForGormCondition polls until the condition holds or the test times out.
 func waitForGormCondition(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if condition() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
+	testutil.Eventually(t, 5*time.Second, condition, what)
 }
 
 func TestGormRunDueJobsRunsEnabledSkipsDisabled(t *testing.T) {

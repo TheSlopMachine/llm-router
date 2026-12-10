@@ -11,7 +11,7 @@ Release history lives in [docs/CHANGELOG.md](../../../docs/CHANGELOG.md).
 
 An agent pushes, tags, or runs `make publish` only after the human explicitly approves the exact plan in chat.
 
-1. Run `make check` (plus `make restart && make smoke-test` if request paths changed).
+1. Run `make check` (plus `make restart && make e2e` if request paths changed).
 2. Run one read-only preflight check covering all five push/tag gates:
    ```bash
    git status --short && grep -n "replace " go.mod scripts/go.mod ; git rev-list --left-right --count origin/main...HEAD && git tag --list 'v*' --sort=-v:refname | head -n 1 && head -n 5 docs/CHANGELOG.md

@@ -417,3 +417,52 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestSelectedHarnessScenarios(t *testing.T) {
+	t.Setenv("HARNESS_SCENARIOS", "")
+	all, err := selectedHarnessScenarios()
+	if err != nil || !reflect.DeepEqual(all, validHarnessScenarios) {
+		t.Fatalf("default scenarios: %v %v", all, err)
+	}
+	t.Setenv("HARNESS_SCENARIOS", "default, virtual-failover, default")
+	subset, err := selectedHarnessScenarios()
+	if err != nil || !reflect.DeepEqual(subset, []string{"default", "virtual-failover"}) {
+		t.Fatalf("subset scenarios: %v %v", subset, err)
+	}
+	t.Setenv("HARNESS_SCENARIOS", "bogus")
+	if _, err := selectedHarnessScenarios(); err == nil {
+		t.Fatal("unknown scenario must fail")
+	}
+}
+
+func TestScenarioPromptIncludesTagAndNonce(t *testing.T) {
+	got := scenarioPrompt(1, "deadbeef", "parallel-tools", "run two")
+	want := "PHASE 1 run=deadbeef SCENARIO=parallel-tools: run two"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDriversPreferPublicURLAndAPIKey(t *testing.T) {
+	layout := testLayout(t)
+	target := routerTarget{
+		adminURL:    "http://127.0.0.1:38082",
+		publicURL:   "http://127.0.0.1:38081",
+		apiKey:      "llmr_test_token",
+		routerModel: "prov-mock/claude-sonnet-4-5",
+	}
+	env, err := claudeDriver{}.prepare(layout, target)
+	if err != nil {
+		t.Fatalf("claude prepare: %v", err)
+	}
+	if !contains(env, "ANTHROPIC_BASE_URL=http://127.0.0.1:38081") || !contains(env, "ANTHROPIC_API_KEY=llmr_test_token") {
+		t.Fatalf("claude env: %v", env)
+	}
+	env, err = antigravityDriver{}.prepare(layout, target)
+	if err != nil {
+		t.Fatalf("antigravity prepare: %v", err)
+	}
+	if !contains(env, "GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:38081") || !contains(env, "GEMINI_API_KEY=llmr_test_token") {
+		t.Fatalf("antigravity env: %v", env)
+	}
+}

@@ -57,7 +57,7 @@ internal/adapters/generic/ built-in custom backend (Go, single pass over gated p
 providers/virtual/       built-in virtual-models backend (Go, list-order fall-through + first-byte gate)
 web/                     Svelte SPA (web/openapi.yaml and src/lib/generated/ are generated, never hand-edited)
 scripts/                 separate Go module: build and dev helpers, never imported by the main module
-scripts/smoke/           black-box smoke harness (live upstreams only)
+scripts/e2e/             black-box e2e suite (live upstreams and deterministic mock mode)
 docs/                    PLUGIN-API.md (plugin contract), BACKEND.md (this map), EVENT-KEYS.md (event keys), CHANGELOG.md
 Makefile                 thin launcher for scripts/ (targets: `make help`, `AGENTS.md`)
 .github/workflows/       CI: validate, harness, release (one build job per `make platforms` entry, then one publish job)
@@ -376,17 +376,9 @@ One owner logs a failure at its real level: the layer that handles it. A service
 - A plugin `llm_router.log` call goes through the router logger once, with `plugin` and `type` keys and its first letter capitalised. The events handler displays and persists it. Severity `fatal` maps to `logging.LevelFatal`.
 - Keys use `snake_case` full words from `docs/EVENT-KEYS.md`. `operation` and `code` carry bounded values. `error` carries variable text and is never a filter.
 
-## Smoke harness
+## E2E suite
 
-`scripts/smoke/` drives the request paths black-box against a dev stack
-(`make smoke-test` runs it against the running stack with no restart, then drives the admin listener): status →
-plugin install → provider + dev-database credentials → model matrix
-(one model per capability, first success closes it, plus fallback and
-negative `endpoint_not_supported` paths) → mock `mock-limited` skip-path
-self-check → cleanup of created credentials. Quota (`quota_exceeded`,
-`insufficient_quota`), payment, rate, missing-model and fallback-path
-outcomes skip with reason; anything else fails. Exit 0 means clean (skips
-allowed).
+`scripts/e2e/` drives the public API, auth/token rules, dialogue scenarios, negative validation, and safety checks black-box against a dev stack (`make e2e` runs it against the running stack with no restart). Quota (`quota_exceeded`, `insufficient_quota`), payment, rate, missing-model, and fallback outcomes fall through or skip with reason; router/plugin faults fail. Set `E2E_MODE=mock` for deterministic CI runs against `test/e2e/plugins/`. Exit 0 means clean.
 
 ## Where a change goes
 

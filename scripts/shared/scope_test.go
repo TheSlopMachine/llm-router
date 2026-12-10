@@ -15,8 +15,8 @@ func TestResolveScope(t *testing.T) {
 	}{
 		{"", "", "", false},
 		{"./...", "", "", false},
-		{"./scripts/smoke/...", filepath.Join(root, "scripts"), "./smoke/...", true},
-		{`.\scripts\smoke\...`, filepath.Join(root, "scripts"), "./smoke/...", true},
+		{"./scripts/e2e/...", filepath.Join(root, "scripts"), "./e2e/...", true},
+		{`.\scripts\e2e\...`, filepath.Join(root, "scripts"), "./e2e/...", true},
 		{"scripts", filepath.Join(root, "scripts"), "./...", true},
 		{"./internal/services/router/", root, "./internal/services/router/", true},
 	}

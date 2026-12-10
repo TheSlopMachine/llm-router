@@ -34,13 +34,13 @@ name = "llm-router"
 base_url = %q
 env_key = "LLM_ROUTER_API_KEY"
 wire_api = "responses"
-`, target.routerModel, target.adminURL+"/v1")
+`, target.routerModel, target.baseURL()+"/v1")
 	if err := os.WriteFile(filepath.Join(layout.codexHome, "config.toml"), []byte(configuration), 0o644); err != nil {
 		return nil, err
 	}
 	return []string{
 		"CODEX_HOME=" + layout.codexHome,
-		"LLM_ROUTER_API_KEY=ci-unused",
+		"LLM_ROUTER_API_KEY=" + target.token(),
 	}, nil
 }
 

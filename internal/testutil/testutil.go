@@ -2,6 +2,7 @@
 package testutil
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,7 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,27 +38,101 @@ func InstallTestCredentialKey(t testing.TB) {
 	}
 }
 
-// SetupTestSQLite creates temporary SQLite database and cache files for
-// testing with the full migrated schema. Cleanup closes the pools and
-// removes the files.
+// sqliteTemplateNames are the three database files of one fixture.
+var sqliteTemplateNames = [3]string{
+	"llm-router-test.sqlite3",
+	"llm-router-test.cache.sqlite3",
+	"llm-router-test.events.sqlite3",
+}
+
+var (
+	sqliteTemplateOnce  sync.Once
+	sqliteTemplateFiles [3][]byte
+	sqliteTemplateError error
+)
+
+// loadSQLiteTemplate migrates one empty database set once per test binary
+// and keeps the closed files in memory. Closing checkpoints each log, so
+// every file is self-contained. Migrations are the slowest part of a
+// fixture; copying bytes is cheap.
+func loadSQLiteTemplate() ([3][]byte, error) {
+	sqliteTemplateOnce.Do(func() {
+		directory, err := os.MkdirTemp("", "llm-router-sqlite-template-*")
+		if err != nil {
+			sqliteTemplateError = fmt.Errorf("create template directory: %w", err)
+			return
+		}
+		defer os.RemoveAll(directory)
+		paths := [3]string{}
+		for index, name := range sqliteTemplateNames {
+			paths[index] = filepath.Join(directory, name)
+		}
+		database, err := db.OpenSQLite(context.Background(), paths[0], paths[1], paths[2])
+		if err != nil {
+			sqliteTemplateError = fmt.Errorf("open template sqlite: %w", err)
+			return
+		}
+		if err := database.Close(); err != nil {
+			sqliteTemplateError = fmt.Errorf("close template sqlite: %w", err)
+			return
+		}
+		for index, path := range paths {
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				sqliteTemplateError = fmt.Errorf("read template file: %w", err)
+				return
+			}
+			sqliteTemplateFiles[index] = contents
+		}
+	})
+	return sqliteTemplateFiles, sqliteTemplateError
+}
+
+// SetupTestSQLite creates temporary SQLite database, cache and events
+// files with the full migrated schema, copied from a per-binary template.
+// Cleanup releases the pools without vacuum: the files go away with the
+// test directory.
 func SetupTestSQLite(t *testing.T) *db.Database {
 	t.Helper()
 	InstallTestCredentialKey(t)
 
+	template, err := loadSQLiteTemplate()
+	if err != nil {
+		t.Fatalf("prepare sqlite template: %v", err)
+	}
 	directory := t.TempDir()
-	path := filepath.Join(directory, "llm-router-test.sqlite3")
-	cachePath := filepath.Join(directory, "llm-router-test.cache.sqlite3")
-	eventsPath := filepath.Join(directory, "llm-router-test.events.sqlite3")
-	database, err := db.OpenSQLite(context.Background(), path, cachePath, eventsPath)
+	paths := [3]string{}
+	for index, name := range sqliteTemplateNames {
+		paths[index] = filepath.Join(directory, name)
+		if err := os.WriteFile(paths[index], template[index], 0o600); err != nil {
+			t.Fatalf("write test sqlite file: %v", err)
+		}
+	}
+	database, err := db.OpenSQLite(context.Background(), paths[0], paths[1], paths[2])
 	if err != nil {
 		t.Fatalf("open test sqlite: %v", err)
 	}
 
 	t.Cleanup(func() {
-		database.Close()
+		if err := database.Release(); err != nil {
+			t.Errorf("release test sqlite: %v", err)
+		}
 	})
 
 	return database
+}
+
+// Eventually polls check every few milliseconds until it returns true.
+// It fails the test with description when timeout passes first.
+func Eventually(t testing.TB, timeout time.Duration, check func() bool, description string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !check() {
+		if time.Now().After(deadline) {
+			t.Fatalf("condition not met within %s: %s", timeout, description)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // LoadRanking stores body as the downloaded model ranking and returns a
@@ -363,21 +441,76 @@ func MakeAuthRequest(method, url, token string, body io.Reader) *http.Request {
 	return request
 }
 
-// ParseSSEStream parses Server-Sent Events from response body.
-func ParseSSEStream(reader io.Reader) ([]models.StreamChunk, error) {
-	var chunks []models.StreamChunk
-	decoder := json.NewDecoder(reader)
+// SSEEvent is one Server-Sent Events frame. Name is empty for frames
+// without an event line (OpenAI chat streams).
+type SSEEvent struct {
+	Name string
+	Data string
+}
 
-	for {
+// ParseSSE reads frames separated by blank lines. It fails on a line that
+// is neither a field nor a comment, so a body that is not SSE is an error.
+func ParseSSE(reader io.Reader) ([]SSEEvent, error) {
+	var events []SSEEvent
+	var current SSEEvent
+	var dataLines []string
+	flush := func() {
+		if current.Name == "" && len(dataLines) == 0 {
+			return
+		}
+		current.Data = strings.Join(dataLines, "\n")
+		events = append(events, current)
+		current = SSEEvent{}
+		dataLines = nil
+	}
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16<<20)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		switch {
+		case line == "":
+			flush()
+		case strings.HasPrefix(line, ":"):
+		case strings.HasPrefix(line, "event:"):
+			current.Name = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		case strings.HasPrefix(line, "data:"):
+			dataLines = append(dataLines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+		default:
+			return nil, fmt.Errorf("line %q is not an SSE field", line)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	flush()
+	return events, nil
+}
+
+// ParseChatStream parses an OpenAI chat stream into chunks. The stream
+// must end with the data: [DONE] terminator.
+func ParseChatStream(reader io.Reader) ([]models.StreamChunk, error) {
+	events, err := ParseSSE(reader)
+	if err != nil {
+		return nil, err
+	}
+	var chunks []models.StreamChunk
+	terminated := false
+	for _, event := range events {
+		if terminated {
+			return nil, fmt.Errorf("frame %q after [DONE]", event.Data)
+		}
+		if event.Data == "[DONE]" {
+			terminated = true
+			continue
+		}
 		var chunk models.StreamChunk
-		if err := decoder.Decode(&chunk); err != nil {
-			if err == io.EOF {
-				break
-			}
-			return nil, err
+		if err := json.Unmarshal([]byte(event.Data), &chunk); err != nil {
+			return nil, fmt.Errorf("decode chunk %q: %w", event.Data, err)
 		}
 		chunks = append(chunks, chunk)
 	}
-
+	if !terminated {
+		return nil, fmt.Errorf("stream ended without [DONE]")
+	}
 	return chunks, nil
 }

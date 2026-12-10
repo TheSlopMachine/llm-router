@@ -8,6 +8,7 @@ import (
 
 	stdErrors "errors"
 
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
@@ -21,7 +22,38 @@ import (
 func setupGormAdminService(t *testing.T) (*GormService, *db.Database, context.Context) {
 	t.Helper()
 	database := testutil.SetupTestSQLite(t)
-	return NewGorm(database), database, context.Background()
+	service := NewGorm(database)
+	if err := service.SetHashCost(bcrypt.MinCost); err != nil {
+		t.Fatalf("lower hash cost: %v", err)
+	}
+	return service, database, context.Background()
+}
+
+func TestNewGormUsesProductionHashCost(t *testing.T) {
+	t.Parallel()
+	service := NewGorm(nil)
+	if service.hashCost != bcryptCost {
+		t.Fatalf("default hash cost: got %d, want %d", service.hashCost, bcryptCost)
+	}
+	if bcryptCost < 12 {
+		t.Fatalf("production bcrypt cost %d is below 12", bcryptCost)
+	}
+}
+
+func TestSetHashCostRejectsOutOfRange(t *testing.T) {
+	t.Parallel()
+	service := NewGorm(nil)
+	for _, cost := range []int{bcrypt.MinCost - 1, bcrypt.MaxCost + 1, 0, -5} {
+		if err := service.SetHashCost(cost); !stdErrors.Is(err, apierrors.ErrInvalidInput) {
+			t.Errorf("cost %d: want invalid input, got %v", cost, err)
+		}
+	}
+	if err := service.SetHashCost(bcrypt.MinCost); err != nil {
+		t.Fatalf("minimum cost: %v", err)
+	}
+	if service.hashCost != bcrypt.MinCost {
+		t.Fatalf("stored cost: %d", service.hashCost)
+	}
 }
 
 // setupWithPassword returns a service whose password is "password123".

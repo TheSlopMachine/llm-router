@@ -1,22 +1,16 @@
 --- @plugin Harness Mock
 --- @author llm-router
---- @version 1.0.2
+--- @version 1.1.0
 --- @plugin_api 1.6
 --- @allow_host example.com
---- @description Deterministic three-phase shell scenario for CI harness validation. No network use.
+--- @description Deterministic multi-scenario mock plugin for CI harness validation. No network use.
 --
--- Every harness selects one model of this plugin. The harness sends one prompt per
--- phase, and the plugin answers each phase with one shell tool call, checks the tool
--- result the harness sends back, and then replies with the phase token:
---
---   PHASE 1  shell call writes phase1.txt, reply "PHASE 1 COMPLETE"
---   PHASE 2  shell call appends phase2.txt, reply "PHASE 2 COMPLETE"
---   PHASE 3  shell call reads both files, reply "HARNESS-MOCK-OK"
---
--- The phase is the newest user turn that carries a "PHASE <n>" marker. The turn is
--- decided from the message history alone, so the plugin keeps no conversation state.
--- Tool call IDs encode the phase and the message count, so a result that belongs to
--- another phase fails the phase check instead of passing silently.
+-- Every harness selects one model of this plugin. Prompts carry:
+--   PHASE <n> run=<nonce> [SCENARIO=<name>]
+-- Default scenario runs the three-phase resumed shell flow. Additional scenarios
+-- exercise parallel tool calls, chained tool calls, tool error recovery,
+-- streaming reasoning/fragmented arguments, 429 retry recovery, fatal 400
+-- errors, image inputs, and virtual-model failover via the "limited" model.
 --
 -- The router runs this file on Lua 5.1 (gopher-lua). Keep to 5.1 syntax and library.
 
@@ -26,9 +20,6 @@ local CALL_COUNTER_TTL_SECONDS = 3600
 local MAX_CALLS_PER_PHASE = 2
 local CREATED_AT = 1700000000
 
--- Shell profiles. Each model name is the bare model the harness requests through the
--- router, and each profile lists the shell tool names that harness advertises, in
--- preference order. The argument builder matches that tool's published schema.
 local SHELL_PROFILES = {
   ["claude-sonnet-4-5"] = {
     tool_candidates = { "Bash" },
@@ -63,8 +54,6 @@ local SHELL_PROFILES = {
   },
 }
 
--- Phases share one scenario across harnesses. expected lists substrings the phase
--- tool result must contain, and reply is the final text of the phase.
 local PHASES = {
   [1] = {
     command = "printf 'phase-1 ok\\n' > phase1.txt && cat phase1.txt",
@@ -91,7 +80,36 @@ local function text_of(message)
   if type(message.content) == "string" then
     return message.content
   end
+  if type(message.content) == "table" then
+    local parts = {}
+    for _, part in ipairs(message.content) do
+      if type(part) == "table" and type(part.text) == "string" then
+        table.insert(parts, part.text)
+      end
+    end
+    return table.concat(parts, " ")
+  end
   return ""
+end
+
+local function has_image_part(messages)
+  for _, message in ipairs(messages) do
+    local list = message.content_parts
+    if type(list) ~= "table" and type(message.content) == "table" then
+      list = message.content
+    end
+    if type(list) == "table" then
+      for _, part in ipairs(list) do
+        if type(part) == "table" and part.type == "image_url" and type(part.image_url) == "table" then
+          local url = part.image_url.url or ""
+          if string.sub(url, 1, 22) == "data:image/png;base64," then
+            return true
+          end
+        end
+      end
+    end
+  end
+  return false
 end
 
 local function tool_name_of(tool)
@@ -107,7 +125,6 @@ local function tool_name_of(tool)
   return nil
 end
 
--- advertised_tool returns the first candidate the request offers, or nil.
 local function advertised_tool(request, candidates)
   local offered = {}
   for _, tool in ipairs(request.tools or {}) do
@@ -124,20 +141,19 @@ local function advertised_tool(request, candidates)
   return nil
 end
 
--- latest_phase scans user turns from the newest backwards for a PHASE marker and
--- returns the phase number and the run identifier the driver embedded in the prompt.
-local function latest_phase(messages)
+local function latest_prompt_meta(messages)
   for index = #messages, 1, -1 do
     local message = messages[index]
     if message.role == "user" then
       local text = text_of(message)
       local number = string.match(text, "PHASE (%d+)")
+      local scenario = string.match(text, "SCENARIO=([%w%-_]+)") or "default"
       if number ~= nil then
-        return tonumber(number), string.match(text, "run=([%w%-_]+)") or "none"
+        return tonumber(number), string.match(text, "run=([%w%-_]+)") or "none", scenario
       end
     end
   end
-  return nil, nil
+  return nil, nil, "default"
 end
 
 local function failure(run, phase_number, reason, request)
@@ -152,8 +168,6 @@ local function failure(run, phase_number, reason, request)
   return nil, { message = "harness-mock phase " .. tostring(phase_number) .. " failed: " .. reason, code = "server_error", status = 500 }
 end
 
--- register_call counts tool calls per conversation and phase. A healthy phase issues
--- one call, so a repeated count means the router withheld the tool result from history.
 local function register_call(request, phase_number)
   local counter_key = "calls-" .. tostring(request.cache_key) .. "-" .. tostring(phase_number)
   local count = (llm_router.storage.get(STORAGE_SCOPE, counter_key) or 0) + 1
@@ -161,7 +175,6 @@ local function register_call(request, phase_number)
   return count
 end
 
--- phase_output_valid checks the tool output against the phase expectations.
 local function phase_output_valid(output, phase)
   for _, expected in ipairs(phase.expected) do
     if string.find(output, expected, 1, true) == nil then
@@ -171,11 +184,6 @@ local function phase_output_valid(output, phase)
   return true
 end
 
--- completed_reply returns the phase reply when history already holds a valid
--- tool result for this phase. Harnesses may follow the result with trailing
--- user text (reminders, retries); re-issuing the call then only trips the
--- loop guard, so completion is idempotent. A withheld result still issues a
--- new call through the guard below.
 local function completed_reply(messages, phase_number, phase)
   local prefix = PROTOCOL_PREFIX .. tostring(phase_number) .. "_"
   for _, message in ipairs(messages) do
@@ -189,22 +197,168 @@ local function completed_reply(messages, phase_number, phase)
   return nil
 end
 
--- decide returns the turn for one chat request, either a tool call or a text reply.
--- Requests without tools or without a phase marker are auxiliary (title generation,
--- summaries) and get a plain text reply. A failed check returns nil and a terminal
--- error table, which the router renders to the client.
+local function collect_tool_results(messages, prefix)
+  local results = {}
+  for _, message in ipairs(messages) do
+    if message.role == "tool" then
+      local call_id = message.tool_call_id or ""
+      if string.sub(call_id, 1, #prefix) == prefix then
+        results[call_id] = text_of(message)
+      end
+    end
+  end
+  return results
+end
+
+local function decide_scenario(request, scenario, phase_number, run, profile, tool_name)
+  local messages = request.messages or {}
+  local last = messages[#messages]
+
+  if scenario == "fatal-error" then
+    return nil, { message = "context length exceeded", code = "context_length_exceeded", status = 400 }
+  end
+
+  if scenario == "retry-429" then
+    local retry_key = "retry429-" .. tostring(run)
+    local attempts = (llm_router.storage.get(STORAGE_SCOPE, retry_key) or 0) + 1
+    llm_router.storage.set(STORAGE_SCOPE, retry_key, attempts, { ttl = CALL_COUNTER_TTL_SECONDS })
+    if attempts == 1 then
+      return nil, { message = "rate limited", code = "rate_limit", status = 429, headers = { ["Retry-After"] = "1" } }
+    end
+    return { kind = "text", text = "RETRY-429-OK" }, nil
+  end
+
+  if scenario == "image-input" then
+    if not has_image_part(messages) then
+      return failure(run, phase_number, "image_missing", request)
+    end
+    return { kind = "text", text = "IMAGE-INPUT-OK" }, nil
+  end
+
+  if scenario == "parallel-tools" then
+    local prefix = "harness_par_"
+    local results = collect_tool_results(messages, prefix)
+    local out_a = results[prefix .. "a"]
+    local out_b = results[prefix .. "b"]
+    if out_a ~= nil and out_b ~= nil then
+      if string.find(out_a, "par-a", 1, true) ~= nil and string.find(out_b, "par-b", 1, true) ~= nil then
+        llm_router.log("info", "Harness phase completes", {
+          run = run, phase = tostring(phase_number), step = "complete",
+          messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+        })
+        return { kind = "text", text = "PARALLEL-TOOLS-OK" }, nil
+      end
+      return failure(run, phase_number, "parallel_output_missing", request)
+    end
+    llm_router.log("info", "Harness phase issues tool call", {
+      run = run, phase = tostring(phase_number), step = "call",
+      messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+    })
+    return {
+      kind = "multi_tool",
+      calls = {
+        { id = prefix .. "a", name = tool_name, arguments = json.encode(profile.arguments(tool_name, "printf 'par-a\\n' > parallel-a.txt && cat parallel-a.txt")) },
+        { id = prefix .. "b", name = tool_name, arguments = json.encode(profile.arguments(tool_name, "printf 'par-b\\n' > parallel-b.txt && cat parallel-b.txt")) },
+      },
+    }, nil
+  end
+
+  if scenario == "chained-tools" then
+    local prefix = "harness_chain_"
+    local results = collect_tool_results(messages, prefix)
+    local out_2 = results[prefix .. "2"]
+    if out_2 ~= nil then
+      if string.find(out_2, "chain-2", 1, true) ~= nil then
+        llm_router.log("info", "Harness phase completes", {
+          run = run, phase = tostring(phase_number), step = "complete",
+          messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+        })
+        return { kind = "text", text = "CHAINED-TOOLS-OK" }, nil
+      end
+      return failure(run, phase_number, "chained_output_missing", request)
+    end
+    local out_1 = results[prefix .. "1"]
+    if out_1 ~= nil then
+      if string.find(out_1, "chain-1", 1, true) == nil then
+        return failure(run, phase_number, "chained_step1_missing", request)
+      end
+      return {
+        kind = "tool",
+        id = prefix .. "2",
+        name = tool_name,
+        arguments = json.encode(profile.arguments(tool_name, "cat chain-1.txt && printf 'chain-2\\n' > chain-2.txt && cat chain-2.txt")),
+      }, nil
+    end
+    llm_router.log("info", "Harness phase issues tool call", {
+      run = run, phase = tostring(phase_number), step = "call",
+      messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+    })
+    return {
+      kind = "tool",
+      id = prefix .. "1",
+      name = tool_name,
+      arguments = json.encode(profile.arguments(tool_name, "printf 'chain-1\\n' > chain-1.txt && cat chain-1.txt")),
+    }, nil
+  end
+
+  if scenario == "tool-error" then
+    local prefix = "harness_err_"
+    local results = collect_tool_results(messages, prefix)
+    if results[prefix .. "recover"] ~= nil then
+      if string.find(results[prefix .. "recover"], "recovered", 1, true) ~= nil then
+        return { kind = "text", text = "TOOL-ERROR-OK" }, nil
+      end
+      return failure(run, phase_number, "recovery_output_missing", request)
+    end
+    if results[prefix .. "fail"] ~= nil then
+      return {
+        kind = "tool",
+        id = prefix .. "recover",
+        name = tool_name,
+        arguments = json.encode(profile.arguments(tool_name, "printf 'recovered\\n' > recovered.txt && cat recovered.txt")),
+      }, nil
+    end
+    return {
+      kind = "tool",
+      id = prefix .. "fail",
+      name = tool_name,
+      arguments = json.encode(profile.arguments(tool_name, "cat nonexistent-harness-file.txt")),
+    }, nil
+  end
+
+  if scenario == "thinking-stream" then
+    local prefix = "harness_think_"
+    local results = collect_tool_results(messages, prefix)
+    if results[prefix .. "1"] ~= nil then
+      if string.find(results[prefix .. "1"], "think-ok", 1, true) ~= nil then
+        return { kind = "text", text = "THINKING-STREAM-OK", reasoning = "Verification complete." }, nil
+      end
+      return failure(run, phase_number, "thinking_output_missing", request)
+    end
+    return {
+      kind = "tool",
+      id = prefix .. "1",
+      name = tool_name,
+      arguments = json.encode(profile.arguments(tool_name, "printf 'think-ok\\n' > think.txt && cat think.txt")),
+      reasoning = "Need to write think.txt first.",
+      fragmented = true,
+    }, nil
+  end
+
+  return nil, nil
+end
+
 local function decide(request)
+  if request.model_name == "limited" then
+    return nil, { message = "quota exceeded on limited model", code = "quota_exceeded", status = 429 }
+  end
   local messages = request.messages or {}
   if #(request.tools or {}) == 0 then
     return { kind = "text", text = "harness-mock auxiliary" }
   end
-  local phase_number, run = latest_phase(messages)
+  local phase_number, run, scenario = latest_prompt_meta(messages)
   if phase_number == nil then
     return { kind = "text", text = "harness-mock auxiliary" }
-  end
-  local phase = PHASES[phase_number]
-  if phase == nil then
-    return failure(run, phase_number, "unknown_phase", request)
   end
   local profile = SHELL_PROFILES[request.model_name]
   if profile == nil then
@@ -217,6 +371,18 @@ local function decide(request)
   local last = messages[#messages]
   if last == nil then
     return failure(run, phase_number, "empty_history", request)
+  end
+
+  if scenario ~= "default" then
+    local turn, terminal = decide_scenario(request, scenario, phase_number, run, profile, tool_name)
+    if turn ~= nil or terminal ~= nil then
+      return turn, terminal
+    end
+  end
+
+  local phase = PHASES[phase_number]
+  if phase == nil then
+    return failure(run, phase_number, "unknown_phase", request)
   end
 
   if last.role == "user" then
@@ -292,18 +458,32 @@ local function completion_of(request, turn)
     model = request.model,
     usage = usage_block(),
   }
-  if turn.kind == "tool" then
+  if turn.kind == "multi_tool" then
+    local calls = {}
+    for _, call in ipairs(turn.calls) do
+      table.insert(calls, tool_call_of(call))
+    end
     base.choices = {
-      {
-        index = 0,
-        message = { role = "assistant", tool_calls = { tool_call_of(turn) } },
-        finish_reason = "tool_calls",
-      },
+      { index = 0, message = { role = "assistant", tool_calls = calls }, finish_reason = "tool_calls" },
     }
     return base
   end
+  if turn.kind == "tool" then
+    local msg = { role = "assistant", tool_calls = { tool_call_of(turn) } }
+    if turn.reasoning ~= nil then
+      msg.reasoning_content = turn.reasoning
+    end
+    base.choices = {
+      { index = 0, message = msg, finish_reason = "tool_calls" },
+    }
+    return base
+  end
+  local msg = { role = "assistant", content = turn.text }
+  if turn.reasoning ~= nil then
+    msg.reasoning_content = turn.reasoning
+  end
   base.choices = {
-    { index = 0, message = { role = "assistant", content = turn.text }, finish_reason = "stop" },
+    { index = 0, message = msg, finish_reason = "stop" },
   }
   return base
 end
@@ -331,19 +511,41 @@ llm_router.register("harness-mock", {
     return completion_of(request, turn)
   end,
 
-  -- Streams the same turn as complete: the tool call ships in one chunk with its
-  -- ID, name and full arguments, and the finish chunk carries the usage. One
-  -- chunk keeps strict clients from mis-assembling split argument deltas.
   complete_stream = function(ctx, request, emit)
     local turn, terminal = decide(request)
     if terminal ~= nil then
       return nil, terminal
     end
+    if turn.reasoning ~= nil then
+      emit(chunk_of(request, { role = "assistant", reasoning_content = turn.reasoning }, nil))
+    end
+    if turn.kind == "multi_tool" then
+      local deltas = {}
+      for index, call in ipairs(turn.calls) do
+        table.insert(deltas, { index = index - 1, id = call.id, type = "function", ["function"] = { name = call.name, arguments = call.arguments } })
+      end
+      emit(chunk_of(request, { role = "assistant", tool_calls = deltas }, nil))
+      emit(chunk_of(request, {}, "tool_calls"))
+      return
+    end
     if turn.kind == "tool" then
-      emit(chunk_of(request, {
-        role = "assistant",
-        tool_calls = { { id = turn.id, type = "function", ["function"] = { name = turn.name, arguments = turn.arguments } } },
-      }, nil))
+      if turn.fragmented then
+        local split_at = math.floor(#turn.arguments / 2)
+        local part_one = string.sub(turn.arguments, 1, split_at)
+        local part_two = string.sub(turn.arguments, split_at + 1)
+        emit(chunk_of(request, {
+          role = "assistant",
+          tool_calls = { { index = 0, id = turn.id, type = "function", ["function"] = { name = turn.name, arguments = part_one } } },
+        }, nil))
+        emit(chunk_of(request, {
+          tool_calls = { { index = 0, ["function"] = { arguments = part_two } } },
+        }, nil))
+      else
+        emit(chunk_of(request, {
+          role = "assistant",
+          tool_calls = { { id = turn.id, type = "function", ["function"] = { name = turn.name, arguments = turn.arguments } } },
+        }, nil))
+      end
       emit(chunk_of(request, {}, "tool_calls"))
       return
     end
@@ -353,10 +555,11 @@ llm_router.register("harness-mock", {
 
   get_model_infos = function(ctx)
     return {
-      { name = "claude-sonnet-4-5", display_name = "Harness Mock Claude", endpoints = { "chat/completions" }, capabilities = { "tools" } },
-      { name = "codex-harness", display_name = "Harness Mock Codex", endpoints = { "chat/completions" }, capabilities = { "tools" } },
-      { name = "opencode-harness", display_name = "Harness Mock OpenCode", endpoints = { "chat/completions" }, capabilities = { "tools" } },
-      { name = "antigravity-harness", display_name = "Harness Mock Antigravity", endpoints = { "chat/completions" }, capabilities = { "tools" } },
+      { name = "claude-sonnet-4-5", display_name = "Harness Mock Claude", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
+      { name = "codex-harness", display_name = "Harness Mock Codex", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
+      { name = "opencode-harness", display_name = "Harness Mock OpenCode", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
+      { name = "antigravity-harness", display_name = "Harness Mock Antigravity", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
+      { name = "limited", display_name = "Harness Mock Limited", endpoints = { "chat/completions" }, capabilities = { "tools" } },
     }
   end,
 })

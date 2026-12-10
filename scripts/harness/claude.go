@@ -22,8 +22,8 @@ func (claudeDriver) newSessionID() string { return newUUID() }
 
 func (claudeDriver) prepare(layout runLayout, target routerTarget) ([]string, error) {
 	return []string{
-		"ANTHROPIC_BASE_URL=" + target.adminURL,
-		"ANTHROPIC_API_KEY=ci-unused",
+		"ANTHROPIC_BASE_URL=" + target.baseURL(),
+		"ANTHROPIC_API_KEY=" + target.token(),
 		"CLAUDE_CONFIG_DIR=" + layout.claudeConfig,
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"DISABLE_AUTOUPDATER=1",

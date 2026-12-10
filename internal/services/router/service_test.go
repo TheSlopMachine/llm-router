@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,17 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/videojobs"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
+
+func addRouterCredential(t *testing.T, credentialService *credential.GormService, label, apiKey string) {
+	t.Helper()
+	if _, err := credentialService.Add(context.Background(), credential.AddOptions{
+		ProviderID: "mock",
+		Label:      label,
+		Data:       map[string]any{"api_key": apiKey},
+	}); err != nil {
+		t.Fatalf("add credential %s: %v", label, err)
+	}
+}
 
 func setupRouterService(t *testing.T) (*Service, *credential.GormService, *modelinfo.GormService, *testutil.MockAdapter) {
 	t.Helper()
@@ -49,13 +61,10 @@ func setupRouterService(t *testing.T) (*Service, *credential.GormService, *model
 // ─────────────────────────────────────────────
 
 func TestRouterService_Complete_Success(t *testing.T) {
+	t.Parallel()
 	service, credentialService, _, _ := setupRouterService(t)
 
-	credentialService.Add(context.Background(), credential.AddOptions{
-		ProviderID: "mock",
-		Label:      "Test Cred",
-		Data:       map[string]any{"api_key": "test-key"},
-	})
+	addRouterCredential(t, credentialService, "Test Cred", "test-key")
 
 	request := &models.ChatCompletionRequest{
 		Model:    "mock/test-model",
@@ -73,6 +82,7 @@ func TestRouterService_Complete_Success(t *testing.T) {
 }
 
 func TestRouterService_Complete_InvalidModelId(t *testing.T) {
+	t.Parallel()
 	service, _, _, _ := setupRouterService(t)
 
 	request := &models.ChatCompletionRequest{
@@ -81,12 +91,13 @@ func TestRouterService_Complete_InvalidModelId(t *testing.T) {
 	}
 
 	_, err := service.Complete(context.Background(), request, nil)
-	if err == nil {
-		t.Error("expected error for invalid model ID, got nil")
+	if err == nil || !strings.Contains(err.Error(), "missing '/'") {
+		t.Errorf("want missing '/' error, got %v", err)
 	}
 }
 
 func TestRouterService_Complete_ProviderNotFound(t *testing.T) {
+	t.Parallel()
 	service, _, _, _ := setupRouterService(t)
 
 	request := &models.ChatCompletionRequest{
@@ -95,12 +106,13 @@ func TestRouterService_Complete_ProviderNotFound(t *testing.T) {
 	}
 
 	_, err := service.Complete(context.Background(), request, nil)
-	if err == nil {
-		t.Error("expected error for nonexistent provider, got nil")
+	if !errors.Is(err, apierrors.ErrProviderNotFound) {
+		t.Errorf("want ErrProviderNotFound, got %v", err)
 	}
 }
 
 func TestRouterService_Complete_NoCredentials(t *testing.T) {
+	t.Parallel()
 	service, _, _, _ := setupRouterService(t)
 
 	request := &models.ChatCompletionRequest{
@@ -109,8 +121,8 @@ func TestRouterService_Complete_NoCredentials(t *testing.T) {
 	}
 
 	_, err := service.Complete(context.Background(), request, nil)
-	if err == nil {
-		t.Error("expected error when no credentials available, got nil")
+	if !errors.Is(err, apierrors.ErrNoCredential) {
+		t.Errorf("want ErrNoCredential, got %v", err)
 	}
 }
 
@@ -120,18 +132,11 @@ func TestRouterService_Complete_NoCredentials(t *testing.T) {
 // ─────────────────────────────────────────────
 
 func TestRouterService_Complete_PassesFullPoolInSingleCall(t *testing.T) {
+	t.Parallel()
 	service, credentialService, _, mock := setupRouterService(t)
 
-	credentialService.Add(context.Background(), credential.AddOptions{
-		ProviderID: "mock",
-		Label:      "Cred 1",
-		Data:       map[string]any{"api_key": "key1"},
-	})
-	credentialService.Add(context.Background(), credential.AddOptions{
-		ProviderID: "mock",
-		Label:      "Cred 2",
-		Data:       map[string]any{"api_key": "key2"},
-	})
+	addRouterCredential(t, credentialService, "Cred 1", "key1")
+	addRouterCredential(t, credentialService, "Cred 2", "key2")
 
 	request := &models.ChatCompletionRequest{
 		Model:    "mock/test-model",
@@ -155,18 +160,11 @@ func TestRouterService_Complete_PassesFullPoolInSingleCall(t *testing.T) {
 }
 
 func TestRouterService_Complete_BackendErrorSurfacesWithoutRepeat(t *testing.T) {
+	t.Parallel()
 	service, credentialService, _, mock := setupRouterService(t)
 
-	credentialService.Add(context.Background(), credential.AddOptions{
-		ProviderID: "mock",
-		Label:      "Cred 1",
-		Data:       map[string]any{"api_key": "key1"},
-	})
-	credentialService.Add(context.Background(), credential.AddOptions{
-		ProviderID: "mock",
-		Label:      "Cred 2",
-		Data:       map[string]any{"api_key": "key2"},
-	})
+	addRouterCredential(t, credentialService, "Cred 1", "key1")
+	addRouterCredential(t, credentialService, "Cred 2", "key2")
 
 	mock.WithCompleteFunc(func(ctx context.Context, creds []*models.Credential, request *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 		return nil, &models.ProviderError{
@@ -182,8 +180,9 @@ func TestRouterService_Complete_BackendErrorSurfacesWithoutRepeat(t *testing.T) 
 	}
 
 	_, err := service.Complete(context.Background(), request, nil)
-	if err == nil {
-		t.Error("expected backend error, got nil")
+	var providerError *models.ProviderError
+	if !errors.As(err, &providerError) || providerError.StatusCode != 429 || providerError.Code != "rate_limit" {
+		t.Errorf("want 429 rate_limit ProviderError, got %v", err)
 	}
 
 	if mock.Calls != 1 {
@@ -240,13 +239,10 @@ func TestRouterService_TestModel_BypassesManualDisable(t *testing.T) {
 }
 
 func TestRouterService_Complete_AuthErrorSingleAttempt(t *testing.T) {
+	t.Parallel()
 	service, credentialService, _, mock := setupRouterService(t)
 
-	credentialService.Add(context.Background(), credential.AddOptions{
-		ProviderID: "mock",
-		Label:      "Cred 1",
-		Data:       map[string]any{"api_key": "key1"},
-	})
+	addRouterCredential(t, credentialService, "Cred 1", "key1")
 
 	mock.WithCompleteFunc(func(ctx context.Context, creds []*models.Credential, request *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 		return nil, &models.ProviderError{
@@ -262,8 +258,9 @@ func TestRouterService_Complete_AuthErrorSingleAttempt(t *testing.T) {
 	}
 
 	_, err := service.Complete(context.Background(), request, nil)
-	if err == nil {
-		t.Error("expected error for auth failure, got nil")
+	var providerError *models.ProviderError
+	if !errors.As(err, &providerError) || providerError.StatusCode != 401 || providerError.Code != "authentication_error" {
+		t.Errorf("want 401 authentication_error ProviderError, got %v", err)
 	}
 
 	if mock.Calls != 1 {

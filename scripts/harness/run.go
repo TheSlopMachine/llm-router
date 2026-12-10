@@ -72,15 +72,96 @@ func runHarness(driver harnessDriver) error {
 	if err != nil {
 		return err
 	}
+	_, tokenSecret, cleanupToken, err := createHarnessToken(base, "harness-"+driver.name(), map[string]any{
+		"allow_all_providers":   true,
+		"allow_all_models":      true,
+		"allow_all_credentials": true,
+	})
+	if err != nil {
+		return err
+	}
+	defer cleanupToken()
+	target.apiKey = tokenSecret
+
+	scenarios, err := selectedHarnessScenarios()
+	if err != nil {
+		return err
+	}
+	runRoot := shared.GetenvPath("HARNESS_RUN_ROOT", "~/.cache/llm-router/harness")
+	timeout, err := phaseTimeout()
+	if err != nil {
+		return err
+	}
+
+	for _, scenario := range scenarios {
+		switch scenario {
+		case "default":
+			if err := runDefaultThreePhaseScenario(driver, base, runRoot, target, timeout); err != nil {
+				return err
+			}
+		case "parallel-tools":
+			if err := runSingleTurnScenario(driver, runRoot, target, timeout, "parallel-tools", "PARALLEL-TOOLS-OK", map[string]string{
+				"parallel-a.txt": "par-a\n",
+				"parallel-b.txt": "par-b\n",
+			}); err != nil {
+				return err
+			}
+		case "chained-tools":
+			if err := runSingleTurnScenario(driver, runRoot, target, timeout, "chained-tools", "CHAINED-TOOLS-OK", map[string]string{
+				"chain-1.txt": "chain-1\n",
+				"chain-2.txt": "chain-2\n",
+			}); err != nil {
+				return err
+			}
+		case "tool-error":
+			if err := runSingleTurnScenario(driver, runRoot, target, timeout, "tool-error", "TOOL-ERROR-OK", map[string]string{
+				"recovered.txt": "recovered\n",
+			}); err != nil {
+				return err
+			}
+		case "thinking-stream":
+			if err := runSingleTurnScenario(driver, runRoot, target, timeout, "thinking-stream", "THINKING-STREAM-OK", map[string]string{
+				"think.txt": "think-ok\n",
+			}); err != nil {
+				return err
+			}
+		case "virtual-failover":
+			if err := runVirtualFailoverScenario(driver, runRoot, target, timeout); err != nil {
+				return err
+			}
+		case "retry-429":
+			if err := runSingleTurnScenario(driver, runRoot, target, timeout, "retry-429", "RETRY-429-OK", nil); err != nil {
+				return err
+			}
+		case "fatal-error":
+			if err := runExpectErrorScenario(driver, runRoot, target, timeout, "fatal-error"); err != nil {
+				return err
+			}
+		case "token-deny":
+			_, deniedSecret, cleanupDenied, err := createHarnessToken(base, "harness-denied-"+driver.name(), map[string]any{
+				"allowed_providers": []string{"virtual"},
+			})
+			if err != nil {
+				return err
+			}
+			deniedTarget := target
+			deniedTarget.apiKey = deniedSecret
+			err = runExpectErrorScenario(driver, runRoot, deniedTarget, timeout, "default")
+			cleanupDenied()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func runDefaultThreePhaseScenario(driver harnessDriver, base, runRoot string, target routerTarget, timeout time.Duration) error {
 	nonce, err := newRunNonce()
 	if err != nil {
 		return err
 	}
-	layout, err := newRunLayout(shared.GetenvPath("HARNESS_RUN_ROOT", "~/.cache/llm-router/harness"), driver.name(), nonce)
-	if err != nil {
-		return err
-	}
-	timeout, err := phaseTimeout()
+	layout, err := newRunLayout(runRoot, driver.name(), nonce)
 	if err != nil {
 		return err
 	}

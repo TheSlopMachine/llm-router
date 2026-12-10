@@ -28,7 +28,7 @@ func (opencodeDriver) prepare(layout runLayout, target routerTarget) ([]string, 
 			"llm-router": map[string]any{
 				"npm":     "@ai-sdk/openai-compatible",
 				"name":    "llm-router",
-				"options": map[string]any{"baseURL": target.adminURL + "/v1", "apiKey": "ci-unused"},
+				"options": map[string]any{"baseURL": target.baseURL() + "/v1", "apiKey": target.token()},
 				"models":  map[string]any{target.routerModel: map[string]any{"name": target.routerModel}},
 			},
 		},

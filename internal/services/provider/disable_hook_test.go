@@ -39,38 +39,34 @@ llm_router.register("disable-hooks-type", {
 // misreads it as a refire on the repeat disable below.
 func hookDeinitLogLength(t *testing.T, luaService *luaplugin.Service, pluginID string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	length := 0
+	testutil.Eventually(t, 10*time.Second, func() bool {
 		entries, err := luaService.Logs(context.Background(), pluginID)
 		if err != nil {
 			t.Fatalf("logs: %v", err)
 		}
 		for _, entry := range entries {
 			if strings.Contains(entry.Message, "deinit:disable") {
-				return len(entries)
+				length = len(entries)
+				return true
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("disable hook log line never landed")
-	return 0
+		return false
+	}, "disable hook log line lands")
+	return length
 }
 
 // hookDeinitEntry polls plugin storage for the disable hook outcome.
 func hookDeinitEntry(t *testing.T, luaService *luaplugin.Service, pluginID, providerID string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	testutil.Eventually(t, 10*time.Second, func() bool {
 		value, err := luaService.GetStorageSQLite(context.Background(), pluginID, "hooks", "deinit")
 		if err != nil {
 			t.Fatalf("storage read: %v", err)
 		}
-		if mapped, ok := value.(map[string]any); ok && mapped["reason"] == "disable" && mapped["provider"] == providerID {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("deinitialize on provider disable never ran")
+		mapped, ok := value.(map[string]any)
+		return ok && mapped["reason"] == "disable" && mapped["provider"] == providerID
+	}, "deinitialize runs on provider disable")
 }
 
 func TestDisableTransitionFiresDeinitializeOnce(t *testing.T) {

@@ -41,5 +41,5 @@ Code map, request flow, and error-code rules live in [docs/BACKEND.md](../../../
 - Run `make check-go` (runs `go-fmt-check`, `go-vet`, `sql-policy-test`, root `go-test`, and `scripts/` tests in one pass).
 - Iterate on one package with `make go-test PKG=./internal/...` or `make go-vet PKG=./internal/...`, then finish with `make check-go`.
 - Concurrency changes: also run `make go-test-race`.
-- Request-path changes (`router`, `proxypool`, `virtual`, `luaplugin`, `api/v1`, `errors`): run `make restart && make smoke-test`.
+- Request-path changes (`router`, `proxypool`, `virtual`, `luaplugin`, `api/v1`, `errors`): run `make restart && make e2e`.
 - Ship tests for runtime-only risks in the same change (for example, route changes plus `mux_test.go`).

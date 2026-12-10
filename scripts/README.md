@@ -27,9 +27,10 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 | `install` | `VERSION` (default: latest git tag, else `dev`) | `make install` (human-only: host release binary into `~/.local/bin`, refuses when running) |
 | `publish` | `TYPE=fix\|minor\|major` xor `VERSION=X.Y[.Z]`, `NOTES` (optional tag annotation) | `make publish` (clean tree, HEAD synced to origin/main; CI builds on tag push) |
 | `help` | static text (`help.txt`), no code | `make help` |
-| `smoke` | `SMOKE_PLUGINS` (store plugin names, default `all`), `SMOKE_TARGETS` (default `completions,messages`), `SMOKE_STORE_DIR` | `make smoke-test` (running stack, no restart; fails fast when nothing answers) |
+| `e2e` | `E2E_MODE` (`live`/`mock`, default `live`), `E2E_PLUGINS` (default `all`), `E2E_TARGETS`, `E2E_SCENARIOS`, `E2E_STORE_DIR`, `E2E_ADMIN_URL`, `E2E_PUBLIC_URL`, `E2E_TIMEOUT` | `make e2e` (running stack, no restart; fails fast when nothing answers) |
+| `mutation` | `MUTATION_PKG`, `MUTATION_DIFF`, `MUTATION_DRY_RUN`, `MUTATION_THRESHOLD`, `MUTATION_STATUSES`, `MUTATION_DIFF_STATUSES`, `MUTATION_MUTANT`, `MUTATION_TEST_SELECTION`, `MUTATION_OUTPUT` | `make mutation-test` |
 | `uploadplugins` | `UPLOAD_STORE_DIR` (default `../../llm-router-store/llm-router-plugins`) | `make upload-plugins` (running stack, targets the admin listener, no restart) |
-| `harness` | `HARNESS` (required: `antigravity`, `claude`, `codex` or `opencode`), `ADMIN_PORT` (default `38082`), `HARNESS_RUN_ROOT` (default `~/.cache/llm-router/harness`), `HARNESS_PHASE_TIMEOUT` (default `5m`) | `make harness-test` (CI only, agents never run it: running stack with the `harness-mock` plugin uploaded, no restart; three resumed phases, then marker-file and event checks) |
+| `harness` | `HARNESS` (required: `antigravity`, `claude`, `codex` or `opencode`), `HARNESS_SCENARIOS` (default `all`), `HARNESS_PUBLIC_URL` (default `http://127.0.0.1:38081`), `ADMIN_PORT` (default `38082`), `HARNESS_RUN_ROOT` (default `~/.cache/llm-router/harness`), `HARNESS_PHASE_TIMEOUT` (default `5m`) | `make harness-test` (CI only, agents never run it: running stack with the `harness-mock` plugin uploaded, no restart; multi-scenario suite against public listener with ephemeral router tokens) |
 | _(env)_ | `NO_SKIP` (`1`/`true`/`yes`/`on` disables caches) | `make init NO_SKIP=1` or `NO_SKIP=1 make init` |
 | `vet` / `test` / `testrace` / `fcheck` | `PKG` (default `./...`; `scripts/`-relative patterns run inside the scripts module), `VET_GOOS` (target OS, default this machine) / `PKG` (default `./...`) / `PKG` (default `./...`) / — | `make go-vet` / `make go-test` / `make go-test-race` / `make check-frontend` |
 | `sqlpolicy` | — | `make sql-policy-test` |
@@ -37,7 +38,7 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 | `go-tidy` | — | `make go-tidy` |
 | _(composite)_ | — | `make check-go` (`go-fmt-check` + `go-vet` + `sql-policy-test` + `go-test` + `scripts` tests), `make check` (`check-go` + `check-frontend`) |
 
-`make go-test PKG=./internal/services/router/` scopes the run; `make go-vet PKG=./internal/services/router/...` scopes vet; `make go-fmt PATHS="internal/server scripts/smoke"` formats only those trees. Unscoped `go vet` covers the root and `scripts` modules; unscoped `go test` covers the root module. Both skip `.workspace`, `node_modules`, `build`, `.git`.
+`make go-test PKG=./internal/services/router/` scopes the run; `make go-vet PKG=./internal/services/router/...` scopes vet; `make go-fmt PATHS="internal/server scripts/e2e"` formats only those trees. Unscoped `go vet` covers the root and `scripts` modules; unscoped `go test` covers the root module. Both skip `.workspace`, `node_modules`, `build`, `.git`.
 
 `*` required (fatal when blank). The rest fall back to dev XDG defaults (`localhost`, `38080`, `~/.local/share/llm-router/llm-router.dev.sqlite3`, `~/.local/state/llm-router/llm-router.dev.pid`). The dev backend listens on fixed `38081` (`shared.DevBackendPort`).
 
@@ -49,9 +50,9 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 - **Install** (`make install` → `init`, then `install`, human-only): same frontend and version pipeline as `build` through shared release helpers, but compiles the host platform only and places `llm-router` (`llm-router.exe` on Windows) into `~/.local/bin`, replacing any previous install. Refuses when the installed app is running. Unix installs warn with shell setup steps when the directory misses `PATH` and never edit shell files; Windows registers the per-user `PATH` once when missing.
 - **Publish** (`make publish` → `publish`, no build): verifies a clean tree with `HEAD == origin/main`, bumps the latest tag (`fix`: `Z+1`; `minor`: `Y+1`, short `vX.Y`; `major`: `X+1`, short `vX.0`) or takes forced `VERSION`, then creates and pushes the annotated tag. CI builds the release on tag push. Tags are the source of truth; without git or tags the command fails.
 
-## Smoke (`make smoke-test`)
+## E2E (`make e2e`)
 
-Drives the request paths black-box against the running dev stack through the admin listener, with no restart: fails fast when nothing answers (`make start` first, `make restart` after code changes). Plugin names discover from `SMOKE_STORE_DIR` (`llm_router.register` keys; unknown names fail listing available). status → plugin install → provider + dev-database credentials → model matrix (one model per capability, first success closes it). Missing credentials skip keyed plugins, never fail them; installs yielding no provider instance (proxy sources and other non-backend plugins) skip the same way; credential-less provider types run the matrix without accounts. Quota, payment, rate and missing-model outcomes skip with reason; anything else fails. Exit 0 means clean (skips allowed).
+Drives all public request paths, authentication/token rules, multi-turn dialogue mutations, rewinds, image attachments, negative validation, and safety-filter scenarios black-box against the running dev stack, with no restart: fails fast when nothing answers (`make start` first, `make restart` after code changes). In `E2E_MODE=live` (default), plugin names discover from `E2E_STORE_DIR` (`llm_router.register` keys); missing credentials skip keyed plugins, non-backend plugins skip, and external quota/payment/rate/unavailable outcomes fall through or skip with reason. In `E2E_MODE=mock`, deterministic mock plugins under `test/e2e/plugins/` are installed and cleaned up automatically. Exit 0 means clean.
 
 ## Caching (`NO_SKIP`)
 

@@ -29,17 +29,38 @@ LUA_POOL_BUCKET_SIZE ?=
 CONFIGURATION_FILE ?=
 PID_FILE  ?=
 PKG       ?= ./...
+MUTATION_PKG ?=
+MUTATION_DIFF ?=
+MUTATION_DRY_RUN ?=
+MUTATION_TEST_SELECTION ?=
+MUTATION_THRESHOLD ?=
+MUTATION_STATUSES ?=
+MUTATION_DIFF_STATUSES ?=
+MUTATION_MUTANT ?=
+MUTATION_OUTPUT ?=
+E2E_MODE  ?=
+E2E_PLUGINS ?=
+E2E_TARGETS ?=
+E2E_SCENARIOS ?=
+E2E_STORE_DIR ?=
+E2E_ADMIN_URL ?=
+E2E_PUBLIC_URL ?=
+E2E_TIMEOUT ?=
 HARNESS   ?=
+HARNESS_SCENARIOS ?= all
+HARNESS_PUBLIC_URL ?=
 HARNESS_RUN_ROOT ?= ~/.cache/llm-router/harness
 HARNESS_PHASE_TIMEOUT ?= 5m
 export HOST PORT ADMIN_PORT SCOPE URL VERSION PLATFORMS BUILD_WORKERS LOG_LEVEL DB_PATH CACHE_PATH EVENTS_PATH EVENTS_RETENTION_DAYS LUA_POOL_BUCKET_SIZE CONFIGURATION_FILE PID_FILE PKG
-export HARNESS HARNESS_RUN_ROOT HARNESS_PHASE_TIMEOUT
+export MUTATION_PKG MUTATION_DIFF MUTATION_DRY_RUN MUTATION_TEST_SELECTION MUTATION_THRESHOLD MUTATION_STATUSES MUTATION_DIFF_STATUSES MUTATION_MUTANT MUTATION_OUTPUT
+export E2E_MODE E2E_PLUGINS E2E_TARGETS E2E_SCENARIOS E2E_STORE_DIR E2E_ADMIN_URL E2E_PUBLIC_URL E2E_TIMEOUT
+export HARNESS HARNESS_SCENARIOS HARNESS_PUBLIC_URL HARNESS_RUN_ROOT HARNESS_PHASE_TIMEOUT
 
 BUN_MIN := 1.2
 GO_MIN  := 1.27.1
 BUN     := bun
 
-.PHONY: help check-frontend-deps check-build-deps go-tidy go-fmt go-fmt-check init-agents init start stop restart status browser log log-frontend clean build platforms install publish go-vet go-test go-test-race sql-policy-test check-frontend check-go check smoke-test upload-plugins harness-test
+.PHONY: help check-frontend-deps check-build-deps go-tidy go-fmt go-fmt-check init-agents init start stop restart status browser log log-frontend clean build platforms install publish go-vet go-test go-test-race mutation-test sql-policy-test check-frontend check-go check e2e upload-plugins harness-test
 
 help:
 	@cat scripts/help.txt
@@ -94,13 +115,14 @@ stop:
 restart:
 	@cd scripts && GOWORK=off go run ./restart
 
-# Smoke harness: run the request paths against the running dev stack
-# (no restart; run `make start` first, `make restart` after code changes).
-smoke-test:
-	@cd scripts && GOWORK=off go run ./smoke
+# E2E harness: run the request paths and dialogue scenarios against the
+# running dev stack (no restart; run `make start` first, `make restart` after
+# code changes). Set E2E_MODE=mock for deterministic mock plugins.
+e2e:
+	@cd scripts && GOWORK=off go run ./e2e
 
 # Upload every .lua plugin in the store dir to the running dev stack via
-# install-file (version matches skip). Targets the admin listener like smoke.
+# install-file (version matches skip). Targets the admin listener like e2e.
 upload-plugins:
 	@cd scripts && GOWORK=off go run ./uploadplugins
 
@@ -150,6 +172,9 @@ go-test:
 
 go-test-race:
 	@cd scripts && GOWORK=off go run ./testrace
+
+mutation-test:
+	@cd scripts && GOWORK=off go run ./mutation
 
 sql-policy-test:
 	@cd scripts && GOWORK=off go run ./sqlpolicy

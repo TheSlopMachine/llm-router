@@ -114,14 +114,7 @@ func (f *fakeProviders) Get(_ context.Context, id string) (*models.ProviderInsta
 
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if condition() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
+	testutil.Eventually(t, 5*time.Second, condition, what)
 }
 
 // seedHealthParents inserts the provider and credential rows the

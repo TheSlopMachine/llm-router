@@ -339,3 +339,63 @@ func TestGetModelInfosUsesVirtualModelID(t *testing.T) {
 		t.Errorf("display name: got %q", modelInfos[0].DisplayName)
 	}
 }
+
+func TestAllNonChatEndpointsFallThroughInListOrder(t *testing.T) {
+	t.Parallel()
+	virtualService := newVirtualModelStack(t)
+	virtualModel := &models.VirtualModel{
+		Name: "MediaFallback",
+		Models: []models.VirtualModelEntry{
+			{ModelID: "demo/model-a"},
+			{ModelID: "demo/model-b"},
+			{ModelID: "demo/model-c"},
+		},
+	}
+	if err := virtualService.Create(context.Background(), virtualModel); err != nil {
+		t.Fatalf("create virtual model: %v", err)
+	}
+	modelID := models.ModelId("virtual/" + virtualModel.ID)
+	wantAttempted := []string{"demo/model-a", "demo/model-b"}
+
+	cases := []struct {
+		name string
+		call func(*Adapter) error
+	}{
+		{"transcribe", func(a *Adapter) error {
+			_, err := a.Transcribe(context.Background(), nil, &models.TranscriptionRequest{Model: modelID}, nil)
+			return err
+		}},
+		{"speech", func(a *Adapter) error {
+			_, err := a.Speech(context.Background(), nil, &models.SpeechRequest{Model: modelID}, nil)
+			return err
+		}},
+		{"generate image", func(a *Adapter) error {
+			_, err := a.GenerateImage(context.Background(), nil, &models.ImageGenerationRequest{Model: modelID}, nil)
+			return err
+		}},
+		{"embed", func(a *Adapter) error {
+			_, err := a.Embed(context.Background(), nil, &models.EmbeddingsRequest{Model: modelID}, nil)
+			return err
+		}},
+		{"moderate", func(a *Adapter) error {
+			_, err := a.Moderate(context.Background(), nil, &models.ModerationRequest{Model: modelID}, nil)
+			return err
+		}},
+		{"submit video", func(a *Adapter) error {
+			_, err := a.SubmitVideo(context.Background(), nil, &models.VideoGenerationRequest{Model: modelID}, nil)
+			return err
+		}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeMemberRouter{succeedAt: "demo/model-b"}
+			if err := testCase.call(New(fake, virtualService, nil)); err != nil {
+				t.Fatalf("%s: %v", testCase.name, err)
+			}
+			if !slices.Equal(fake.attempted, wantAttempted) {
+				t.Fatalf("attempted = %v, want %v", fake.attempted, wantAttempted)
+			}
+		})
+	}
+}

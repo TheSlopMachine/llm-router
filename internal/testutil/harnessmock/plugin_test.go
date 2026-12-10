@@ -526,7 +526,7 @@ func TestUnknownModelAndMissingShellToolFail(t *testing.T) {
 
 func TestEveryDeclaredModelHasAShellProfile(t *testing.T) {
 	declared := newPluginRuntime(t).modelNames(t)
-	want := []string{"antigravity-harness", "claude-sonnet-4-5", "codex-harness", "opencode-harness"}
+	want := []string{"antigravity-harness", "claude-sonnet-4-5", "codex-harness", "limited", "opencode-harness"}
 	if !reflect.DeepEqual(declared, want) {
 		t.Fatalf("declared models: got %v want %v", declared, want)
 	}
@@ -537,6 +537,9 @@ func TestEveryDeclaredModelHasAShellProfile(t *testing.T) {
 		"opencode-harness":    "bash",
 	}
 	for _, modelName := range declared {
+		if modelName == "limited" {
+			continue
+		}
 		runtime := newPluginRuntime(t)
 		completion, failure := runtime.complete(t, chatRequest(modelName, []string{tools[modelName]},
 			[]any{userTurn("PHASE 1 run=ci-1: start")}))
@@ -665,4 +668,78 @@ func TestThreePhaseScenarioPerHarness(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExtendedHarnessScenarios(t *testing.T) {
+	t.Run("limited model returns 429 quota_exceeded", func(t *testing.T) {
+		runtime := newPluginRuntime(t)
+		_, failure := runtime.complete(t, chatRequest("limited", []string{"Bash"}, []any{userTurn("PHASE 1 run=ci-10: start")}))
+		if failure == nil || failure["code"] != "quota_exceeded" {
+			t.Fatalf("expected quota_exceeded, got %+v", failure)
+		}
+	})
+
+	t.Run("parallel-tools issues two calls and completes", func(t *testing.T) {
+		runtime := newPluginRuntime(t)
+		start := []any{userTurn("PHASE 1 run=ci-11 SCENARIO=parallel-tools: go")}
+		completion, failure := runtime.complete(t, chatRequest("claude-sonnet-4-5", []string{"Bash"}, start))
+		if failure != nil {
+			t.Fatalf("parallel call: %+v", failure)
+		}
+		calls := assistantMessageOf(t, completion)["tool_calls"].([]any)
+		if len(calls) != 2 {
+			t.Fatalf("expected 2 parallel tool calls, got %d", len(calls))
+		}
+		history := append(start,
+			assistantMessageOf(t, completion),
+			toolTurn("harness_par_a", "par-a\n"),
+			toolTurn("harness_par_b", "par-b\n"),
+		)
+		completion, failure = runtime.complete(t, chatRequest("claude-sonnet-4-5", []string{"Bash"}, history))
+		if failure != nil || replyTextOf(t, completion) != "PARALLEL-TOOLS-OK" {
+			t.Fatalf("parallel completion: %+v %+v", completion, failure)
+		}
+	})
+
+	t.Run("chained-tools runs two sequential calls", func(t *testing.T) {
+		runtime := newPluginRuntime(t)
+		history := []any{userTurn("PHASE 1 run=ci-12 SCENARIO=chained-tools: go")}
+		c1, f1 := runtime.complete(t, chatRequest("claude-sonnet-4-5", []string{"Bash"}, history))
+		if f1 != nil {
+			t.Fatalf("step 1: %+v", f1)
+		}
+		id1, name1, args1 := toolCallOf(t, c1)
+		history = append(history, assistantCall(id1, name1, args1), toolTurn(id1, "chain-1\n"))
+		c2, f2 := runtime.complete(t, chatRequest("claude-sonnet-4-5", []string{"Bash"}, history))
+		if f2 != nil {
+			t.Fatalf("step 2: %+v", f2)
+		}
+		id2, name2, args2 := toolCallOf(t, c2)
+		history = append(history, assistantCall(id2, name2, args2), toolTurn(id2, "chain-2\n"))
+		c3, f3 := runtime.complete(t, chatRequest("claude-sonnet-4-5", []string{"Bash"}, history))
+		if f3 != nil || replyTextOf(t, c3) != "CHAINED-TOOLS-OK" {
+			t.Fatalf("chained complete: %+v %+v", c3, f3)
+		}
+	})
+
+	t.Run("retry-429 fails first then succeeds", func(t *testing.T) {
+		runtime := newPluginRuntime(t)
+		req := chatRequest("claude-sonnet-4-5", []string{"Bash"}, []any{userTurn("PHASE 1 run=ci-13 SCENARIO=retry-429: go")})
+		_, failure := runtime.complete(t, req)
+		if failure == nil || failure["code"] != "rate_limit" {
+			t.Fatalf("expected rate_limit on first attempt, got %+v", failure)
+		}
+		completion, failure := runtime.complete(t, req)
+		if failure != nil || replyTextOf(t, completion) != "RETRY-429-OK" {
+			t.Fatalf("expected RETRY-429-OK on second attempt, got %+v %+v", completion, failure)
+		}
+	})
+
+	t.Run("thinking-stream fragments tool arguments", func(t *testing.T) {
+		runtime := newPluginRuntime(t)
+		chunks := runtime.stream(t, chatRequest("codex-harness", []string{"exec_command"}, []any{userTurn("PHASE 1 run=ci-14 SCENARIO=thinking-stream: go")}))
+		if len(chunks) != 4 {
+			t.Fatalf("expected 4 chunks (reasoning, arg part 1, arg part 2, finish), got %d", len(chunks))
+		}
+	})
 }

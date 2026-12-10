@@ -23,7 +23,7 @@ Facts live in one owning file each. Read the owner before editing:
 | UI i18n keys and translation rules | `web/src/lib/i18n/README.md` |
 | Release history | `docs/CHANGELOG.md` |
 
-Project skills live under `.agents/skills/<name>/SKILL.md`: `backend-go` (Go/SQLite/tests), `frontend-svelte` (Svelte 5/FUI/i18n), `lua-plugins` (Lua contract/store reissue), `runtime-debugging` (`make log`/`/v1`/smoke), `writing-docs` (docs/prose/anti-slop), `git-commit` (explicit commits only), `release-workflow` (changelog/tags/pushes).
+Project skills live under `.agents/skills/<name>/SKILL.md`: `backend-go` (Go/SQLite/tests), `frontend-svelte` (Svelte 5/FUI/i18n), `lua-plugins` (Lua contract/store reissue), `runtime-debugging` (`make log`/`/v1`/e2e), `writing-docs` (docs/prose/anti-slop), `git-commit` (explicit commits only), `release-workflow` (changelog/tags/pushes).
 
 ## Principles
 
@@ -59,9 +59,10 @@ The `Makefile` is the entry point (`make <target> VAR=value`, never shell-prefix
 | `make check-frontend` | Check layout spacing rules and run `svelte-check` |
 | `make check` | Run `check-go` and `check-frontend` |
 | `make go-vet` / `make go-test` / `make go-test-race` | Scoped static checks (`PKG=`), race tests, or `go-fmt` / `go-tidy` |
+| `make mutation-test` | Run Gremlins mutation tests (`MUTATION_PKG=`, `MUTATION_DIFF=`) |
 | `make start` / `make restart` / `make stop` / `make status` | Dev stack lifecycle and state |
 | `make log` / `make log-frontend` | Query structured backend events (`EVENT_FILTERS=`, `EVENTS_SEVERITY=`, `EVENTS_LIMIT=`) or frontend log |
-| `make smoke-test` | Run black-box smoke tests on running stack (`SMOKE_PLUGINS=`, `SMOKE_TARGETS=`) |
+| `make e2e` | Run black-box e2e tests on running stack (`E2E_MODE=`, `E2E_PLUGINS=`, `E2E_TARGETS=`, `E2E_SCENARIOS=`) |
 | `make upload-plugins` | Upload sibling store `.lua` plugins via admin listener (`UPLOAD_STORE_DIR=`) |
 
 - `check-frontend-deps` and `check-build-deps` are internal prerequisites.
@@ -70,7 +71,7 @@ The `Makefile` is the entry point (`make <target> VAR=value`, never shell-prefix
 
 ### Full command output
 
-Run every long-running command (tests, builds, type checks, installs, linters, format checks, `make init`, `make smoke-test`) once with full output. Never pipe it into `tail`, `head`, `grep`, `sed`, `awk`, `Select-Object`, `Select-String`, `Where-Object`, or discard streams (`>/dev/null`, `2>/dev/null`, `>$null`). Pipes hide root errors, mask failing exit codes, and force reruns. Read saved output files directly, and narrow work with native selectors (`PKG=`, `EVENT_FILTERS=`, `go test -run`). Pipes remain fine on fast, cheap lookups (`git log | head`).
+Run every long-running command (tests, builds, type checks, installs, linters, format checks, `make init`, `make e2e`, `make mutation-test`) once with full output. Never pipe it into `tail`, `head`, `grep`, `sed`, `awk`, `Select-Object`, `Select-String`, `Where-Object`, or discard streams (`>/dev/null`, `2>/dev/null`, `>$null`). Pipes hide root errors, mask failing exit codes, and force reruns. Read saved output files directly, and narrow work with native selectors (`PKG=`, `EVENT_FILTERS=`, `go test -run`). Pipes remain fine on fast, cheap lookups (`git log | head`).
 
 ## Guardrails
 
@@ -92,4 +93,4 @@ Run every long-running command (tests, builds, type checks, installs, linters, f
   - Frontend changes: `make check-frontend`.
   - Cross-stack changes: `make check`.
   - Handler/wire-type changes: `make init`.
-  - Request-path changes (`router`, `proxypool`, `virtual`, `luaplugin`, `api/v1`, `errors`): `make restart` then `make smoke-test`.
+  - Request-path changes (`router`, `proxypool`, `virtual`, `luaplugin`, `api/v1`, `errors`): `make restart` then `make e2e`.
