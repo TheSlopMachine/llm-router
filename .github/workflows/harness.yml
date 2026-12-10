@@ -94,7 +94,7 @@ jobs:
       - name: Install harness CLI (antigravity)
         if: matrix.harness == 'antigravity'
         run: |
-          curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-aliases --skip-path
+          curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Record harness version
