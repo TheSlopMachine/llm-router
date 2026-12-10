@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -32,7 +33,7 @@ const BuiltinFreePoolID = "auto"
 // wherever provider rows with proxy references write without the proxypool
 // service in the stack; server wiring seeds it through New.
 func EnsureBuiltinFreePool(ctx context.Context, database *db.Database) error {
-	if _, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: BuiltinFreePoolID}).First(ctx); err == nil {
+	if _, err := query.First[record.ProxyPool](ctx, database.Handle, clause.Eq{Column: "id", Value: BuiltinFreePoolID}); err == nil {
 		return nil
 	} else if !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		return db.Translate(err)
@@ -42,7 +43,7 @@ func EnsureBuiltinFreePool(ctx context.Context, database *db.Database) error {
 		ID: BuiltinFreePoolID, Name: BuiltinFreePoolID, Builtin: true,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := gorm.G[record.ProxyPool](database.Handle).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, database.Handle, &row); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -56,9 +57,9 @@ func (s *Service) ListCustomPools(ctx context.Context) ([]*models.CustomProxyPoo
 		s.currentLogger().Debug("Custom proxy pool listing fails", "error", err)
 		return nil, err
 	}
-	rows, err := gorm.G[record.ProxyPool](database.Handle,
+	rows, err := query.Find[record.ProxyPool](ctx, database.Handle,
 		clause.Eq{Column: "builtin", Value: false},
-		orderProxyPoolsByName()).Find(ctx)
+		orderProxyPoolsByName())
 	if err != nil {
 		translated := db.Translate(err)
 		s.currentLogger().Debug("Custom proxy pool listing fails", "error", translated)
@@ -66,9 +67,9 @@ func (s *Service) ListCustomPools(ctx context.Context) ([]*models.CustomProxyPoo
 	}
 	result := make([]*models.CustomProxyPool, 0, len(rows))
 	for _, row := range rows {
-		entries, err := gorm.G[record.ProxyPoolEntry](database.Handle,
+		entries, err := query.Find[record.ProxyPoolEntry](ctx, database.Handle,
 			clause.Eq{Column: "pool_id", Value: row.ID},
-			clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "position"}}}}).Find(ctx)
+			clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "position"}}}})
 		if err != nil {
 			translated := db.Translate(err)
 			s.currentLogger().Debug("Custom proxy pool listing fails", "error", translated)
@@ -117,7 +118,7 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 	now := util.Now().UTC()
 	saved := &models.CustomProxyPool{ID: identifier, Name: name, Entries: entries, CreatedAt: pool.CreatedAt, UpdatedAt: now}
 	if saved.CreatedAt.IsZero() {
-		if previous, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: identifier}).First(ctx); err == nil {
+		if previous, err := query.First[record.ProxyPool](ctx, database.Handle, clause.Eq{Column: "id", Value: identifier}); err == nil {
 			saved.CreatedAt = previous.CreatedAt
 		} else if !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 			translated := db.Translate(err)
@@ -128,7 +129,7 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 		}
 	}
 	stored, persistedEntries := customPoolToRecords(*saved)
-	if previous, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: identifier}).First(ctx); err == nil {
+	if previous, err := query.First[record.ProxyPool](ctx, database.Handle, clause.Eq{Column: "id", Value: identifier}); err == nil {
 		// Built-in rows stay built-in: a save over the free-pool ID
 		// replaces entries, never the managed flag.
 		stored.Builtin = previous.Builtin
@@ -140,15 +141,15 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 	}
 	if err := database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		rows := []record.ProxyPool{stored}
-		if err := gorm.G[record.ProxyPool](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
-		if _, err := gorm.G[record.ProxyPoolEntry](transaction, clause.Eq{Column: "pool_id", Value: identifier}).Delete(ctx); err != nil {
+		if _, err := query.Delete[record.ProxyPoolEntry](ctx, transaction, clause.Eq{Column: "pool_id", Value: identifier}); err != nil {
 			return db.Translate(err)
 		}
 		if len(persistedEntries) > 0 {
 			entriesCopy := append([]record.ProxyPoolEntry(nil), persistedEntries...)
-			if err := gorm.G[record.ProxyPoolEntry](transaction).CreateInBatches(ctx, &entriesCopy, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &entriesCopy, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
@@ -177,7 +178,7 @@ func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error
 	}
 	trimmed := strings.TrimSpace(identifier)
 	err = database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		existing, err := gorm.G[record.ProxyPool](transaction, clause.Eq{Column: "id", Value: trimmed}).First(ctx)
+		existing, err := query.First[record.ProxyPool](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -188,12 +189,11 @@ func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error
 		if existing.Builtin {
 			return fmt.Errorf("proxy pool %q is built-in: %w", trimmed, apierrors.ErrInvalidInput)
 		}
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.ProxyPool](transaction, clause.Eq{Column: "id", Value: trimmed}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.ProxyPool](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("proxy pool %q: %w", trimmed, apierrors.ErrNotFound)
 		}
 		return nil
@@ -211,10 +211,10 @@ func (s *Service) findCustomPool(ctx context.Context, poolReference string) (*mo
 	if err != nil {
 		return nil, err
 	}
-	if row, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: poolReference}).First(ctx); err == nil {
-		entries, err := gorm.G[record.ProxyPoolEntry](database.Handle,
+	if row, err := query.First[record.ProxyPool](ctx, database.Handle, clause.Eq{Column: "id", Value: poolReference}); err == nil {
+		entries, err := query.Find[record.ProxyPoolEntry](ctx, database.Handle,
 			clause.Eq{Column: "pool_id", Value: row.ID},
-			clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "position"}}}}).Find(ctx)
+			clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "position"}}}})
 		if err != nil {
 			return nil, db.Translate(err)
 		}

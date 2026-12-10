@@ -6,9 +6,8 @@ import (
 
 	stdErrors "errors"
 
-	"gorm.io/gorm"
-
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
@@ -80,14 +79,14 @@ func TestPluginDeleteRemovesItsProviders(t *testing.T) {
 		t.Fatalf("create other: %v", err)
 	}
 	token := record.RouterToken{ID: "token", Name: "token", TokenHash: "hash", CreatedAt: util.Now()}
-	if err := gorm.G[record.RouterToken](database.Handle).Create(ctx, &token); err != nil {
+	if err := query.Create(ctx, database.Handle, &token); err != nil {
 		t.Fatalf("seed token: %v", err)
 	}
 	allowed := []record.TokenAllowedModel{
 		{TokenID: "token", ModelID: owned.ID + "/model", ProviderID: owned.ID},
 		{TokenID: "token", ModelID: other.ID + "/model", ProviderID: other.ID},
 	}
-	if err := gorm.G[record.TokenAllowedModel](database.Handle).CreateInBatches(ctx, &allowed, len(allowed)); err != nil {
+	if err := query.CreateInBatches(ctx, database.Handle, &allowed, len(allowed)); err != nil {
 		t.Fatalf("seed allowed models: %v", err)
 	}
 
@@ -101,7 +100,7 @@ func TestPluginDeleteRemovesItsProviders(t *testing.T) {
 	if _, err := service.Get(ctx, other.ID); err != nil {
 		t.Fatalf("provider of another type must stay: %v", err)
 	}
-	remaining, err := gorm.G[record.TokenAllowedModel](database.Handle).Find(ctx)
+	remaining, err := query.Find[record.TokenAllowedModel](ctx, database.Handle)
 	if err != nil {
 		t.Fatalf("read allowed models: %v", err)
 	}

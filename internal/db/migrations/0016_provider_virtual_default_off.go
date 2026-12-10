@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -33,7 +34,7 @@ func (providerVirtualSwitchSnapshot) TableName() string {
 
 func upProviderVirtualDefaultOff(transaction *gorm.DB) error {
 	ctx := context.Background()
-	previous, err := gorm.G[providerVirtualSettingSnapshot](transaction).Find(ctx)
+	previous, err := query.Find[providerVirtualSettingSnapshot](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("read provider virtual settings: %w", err)
 	}
@@ -43,7 +44,7 @@ func upProviderVirtualDefaultOff(transaction *gorm.DB) error {
 			switchedOff[row.ProviderID] = true
 		}
 	}
-	virtualModels, err := gorm.G[virtualModelSnapshot](transaction).Find(ctx)
+	virtualModels, err := query.Find[virtualModelSnapshot](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("read virtual models: %w", err)
 	}
@@ -69,7 +70,7 @@ func upProviderVirtualDefaultOff(transaction *gorm.DB) error {
 			switchedOn = append(switchedOn, providerVirtualSwitchSnapshot{ProviderID: providerID, Enabled: true, DisabledEndpoints: []string{}, UpdatedAt: now})
 			continue
 		}
-		if _, err := gorm.G[virtualModelSnapshot](transaction, clause.IN{Column: "id", Values: ids}).Delete(ctx); err != nil {
+		if _, err := query.Delete[virtualModelSnapshot](ctx, transaction, clause.IN{Column: "id", Values: ids}); err != nil {
 			return fmt.Errorf("delete disabled managed virtual models of provider %q: %w", providerID, err)
 		}
 	}
@@ -83,7 +84,7 @@ func upProviderVirtualDefaultOff(transaction *gorm.DB) error {
 	if len(switchedOn) == 0 {
 		return nil
 	}
-	if err := gorm.G[providerVirtualSwitchSnapshot](transaction).CreateInBatches(ctx, &switchedOn, len(switchedOn)); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &switchedOn, len(switchedOn)); err != nil {
 		return fmt.Errorf("write provider virtual settings: %w", err)
 	}
 	return nil

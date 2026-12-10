@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -140,7 +141,7 @@ func (s *Service) requireSettings() (*repository.GormRepository[record.InstanceS
 // loadInstanceRow reads row 1 through the transaction handle. A miss returns
 // the default row, never a not-found error: writers merge into it.
 func loadInstanceRow(ctx context.Context, transaction *gorm.DB) (record.InstanceSetting, error) {
-	row, err := gorm.G[record.InstanceSetting](transaction, clause.Eq{Column: "id", Value: instanceRowID}).First(ctx)
+	row, err := query.First[record.InstanceSetting](ctx, transaction, clause.Eq{Column: "id", Value: instanceRowID})
 	if err != nil {
 		if errors.Is(db.Translate(err), apierrors.ErrNotFound) {
 			return record.InstanceSetting{ID: instanceRowID, ModelsFilter: "all"}, nil
@@ -154,7 +155,7 @@ func loadInstanceRow(ctx context.Context, transaction *gorm.DB) (record.Instance
 // conflict target is the primary key column only, so constraint violations
 // surface as translated errors instead of overwrites.
 func upsertInstanceRow(ctx context.Context, transaction *gorm.DB, row record.InstanceSetting) error {
-	if err := gorm.G[record.InstanceSetting](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, transaction, &row, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		return fmt.Errorf("upsert instance settings: %w", db.Translate(err))
 	}
 	return nil

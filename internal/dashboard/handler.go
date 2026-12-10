@@ -33,7 +33,7 @@ package dashboard
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -41,7 +41,9 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
+	"github.com/TheSlopMachine/llm-router/internal/embedded"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
@@ -65,10 +67,13 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/virtual"
 )
 
-//go:embed build/web
-var embeddedFS embed.FS
+//go:embed build/web.tar.zst
+var embeddedWebArchive []byte
 
-const sessionCookie = "llmr_session"
+const (
+	sessionCookie          = "llmr_session"
+	maximumWebArchiveBytes = 64 << 20
+)
 
 // Handler serves the admin dashboard.
 type Handler struct {
@@ -285,16 +290,40 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 
 // RegisterSPA mounts asset files plus the SPA fallback.
 func (h *Handler) RegisterSPA(mux *http.ServeMux) {
-	webRoot, _ := fs.Sub(embeddedFS, "build/web")
+	var (
+		bundleOnce  sync.Once
+		webRoot     fs.FS
+		indexBytes  []byte
+		fileServer  http.Handler
+		bundleError error
+	)
+	loadBundle := func() error {
+		bundleOnce.Do(func() {
+			webRoot, bundleError = embedded.OpenTarZstdFS(embeddedWebArchive, maximumWebArchiveBytes)
+			if bundleError != nil {
+				return
+			}
+			indexBytes, bundleError = fs.ReadFile(webRoot, "index.html")
+			if bundleError != nil {
+				return
+			}
+			fileServer = http.FileServer(http.FS(webRoot))
+		})
+		return bundleError
+	}
+
+	serveAsset := func(w http.ResponseWriter, r *http.Request) {
+		if err := loadBundle(); err != nil {
+			h.logError("Dashboard bundle unpack fails", "error", err)
+			http.Error(w, "dashboard assets unavailable", http.StatusInternalServerError)
+			return
+		}
+		fileServer.ServeHTTP(w, r)
+	}
 
 	// SPA asset files
-	mux.Handle("GET /assets/", http.FileServer(http.FS(webRoot)))
-	mux.Handle("GET /icons/", http.FileServer(http.FS(webRoot)))
-
-	// SPA fallback
-	indexHTML, _ := webRoot.Open("index.html")
-	indexBytes, _ := io.ReadAll(indexHTML)
-	indexHTML.Close()
+	mux.HandleFunc("GET /assets/", serveAsset)
+	mux.HandleFunc("GET /icons/", serveAsset)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Unknown API paths are a JSON 404, never an SPA redirect: in dev the
@@ -314,13 +343,19 @@ func (h *Handler) RegisterSPA(mux *http.ServeMux) {
 			return
 		}
 
+		if err := loadBundle(); err != nil {
+			h.logError("Dashboard bundle unpack fails", "error", err)
+			http.Error(w, "dashboard assets unavailable", http.StatusInternalServerError)
+			return
+		}
+
 		if r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write(indexBytes)
 			return
 		}
 
-		file, err := webRoot.Open(r.URL.Path[1:])
+		file, err := webRoot.Open(strings.TrimPrefix(r.URL.Path, "/"))
 		if err != nil {
 			// File not found - serve index.html for SPA client-side routing
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")

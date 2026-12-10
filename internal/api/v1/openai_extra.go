@@ -15,6 +15,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
+	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
 )
 
 // ─────────────────────────────────────────────
@@ -384,7 +385,7 @@ const sttDownloadTimeout = 60 * time.Second
 // sttDownloadClient fetches client-supplied audio URLs. The netguard client
 // dials public addresses only and re-checks every redirect hop, so a
 // client-chosen URL never reaches loopback, private ranges or cloud metadata.
-var sttDownloadClient = netguard.NewHTTPClient(sttDownloadTimeout)
+var sttDownloadClient = httpclient.New(sttDownloadTimeout)
 
 // errAudioDownload is the only failure text clients see for URL audio:
 // upstream status, connection errors and blocked destinations stay in the

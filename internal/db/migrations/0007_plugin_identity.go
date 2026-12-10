@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -95,18 +96,18 @@ func (pluginStorageIdentitySnapshot) TableName() string {
 // copy with the new identifier already exists when this runs, so every
 // intermediate state passes the immediate foreign-key checks.
 func movePluginChildRows[Row any](ctx context.Context, transaction *gorm.DB, oldID, newID string, table string, setPluginID func(row *Row)) error {
-	rows, err := gorm.G[Row](transaction, clause.Eq{Column: "plugin_id", Value: oldID}).Find(ctx)
+	rows, err := query.Find[Row](ctx, transaction, clause.Eq{Column: "plugin_id", Value: oldID})
 	if err != nil {
 		return fmt.Errorf("load %s rows for %q: %w", table, oldID, err)
 	}
-	if _, err := gorm.G[Row](transaction, clause.Eq{Column: "plugin_id", Value: oldID}).Delete(ctx); err != nil {
+	if _, err := query.Delete[Row](ctx, transaction, clause.Eq{Column: "plugin_id", Value: oldID}); err != nil {
 		return fmt.Errorf("delete %s rows for %q: %w", table, oldID, err)
 	}
 	for index := range rows {
 		setPluginID(&rows[index])
 	}
 	if len(rows) > 0 {
-		if err := gorm.G[Row](transaction, clause.OnConflict{UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{UpdateAll: true}); err != nil {
 			return fmt.Errorf("reinsert %s rows under %q: %w", table, newID, err)
 		}
 	}
@@ -166,7 +167,7 @@ func upPluginIdentity(transaction *gorm.DB) error {
 		return fmt.Errorf("create plugin identity migration table: %w", err)
 	}
 
-	plugins, err := gorm.G[pluginIdentitySnapshot](transaction).Find(ctx)
+	plugins, err := query.Find[pluginIdentitySnapshot](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("load plugins: %w", err)
 	}
@@ -196,7 +197,7 @@ func upPluginIdentity(transaction *gorm.DB) error {
 		})
 		survivors = append(survivors, group[0])
 		for _, loser := range group[1:] {
-			if _, err := gorm.G[pluginIdentitySnapshot](transaction, clause.Eq{Column: "id", Value: loser.ID}).Delete(ctx); err != nil {
+			if _, err := query.Delete[pluginIdentitySnapshot](ctx, transaction, clause.Eq{Column: "id", Value: loser.ID}); err != nil {
 				return fmt.Errorf("delete colliding plugin %q: %w", loser.ID, err)
 			}
 		}
@@ -227,7 +228,7 @@ func rebuildPluginIDs(ctx context.Context, transaction *gorm.DB, survivors []plu
 		}
 		parent := survivor
 		parent.ID = newID
-		if err := gorm.G[pluginIdentitySnapshot](transaction).Create(ctx, &parent); err != nil {
+		if err := query.Create(ctx, transaction, &parent); err != nil {
 			return fmt.Errorf("insert plugin copy for %q: %w", survivor.ID, err)
 		}
 		if err := movePluginChildRows(ctx, transaction, survivor.ID, newID, "plugin storage", func(row *pluginStorageIdentitySnapshot) { row.PluginID = newID }); err != nil {
@@ -239,7 +240,7 @@ func rebuildPluginIDs(ctx context.Context, transaction *gorm.DB, survivors []plu
 		if err := movePluginChildRows(ctx, transaction, survivor.ID, newID, "plugin version", func(row *pluginVersionIdentitySnapshot) { row.PluginID = newID }); err != nil {
 			return err
 		}
-		if _, err := gorm.G[pluginIdentitySnapshot](transaction, clause.Eq{Column: "id", Value: survivor.ID}).Delete(ctx); err != nil {
+		if _, err := query.Delete[pluginIdentitySnapshot](ctx, transaction, clause.Eq{Column: "id", Value: survivor.ID}); err != nil {
 			return fmt.Errorf("delete old plugin row for %q: %w", survivor.ID, err)
 		}
 	}
@@ -248,7 +249,7 @@ func rebuildPluginIDs(ctx context.Context, transaction *gorm.DB, survivors []plu
 
 func downPluginIdentity(transaction *gorm.DB) error {
 	ctx := context.Background()
-	records, err := gorm.G[pluginIdentityMigrationRecord](transaction).Find(ctx)
+	records, err := query.Find[pluginIdentityMigrationRecord](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("load plugin identity migration records: %w", err)
 	}
@@ -257,7 +258,7 @@ func downPluginIdentity(transaction *gorm.DB) error {
 		if record.OldID == record.NewID {
 			continue
 		}
-		rows, err := gorm.G[pluginIdentitySnapshot](transaction, clause.Eq{Column: "id", Value: record.NewID}).Find(ctx)
+		rows, err := query.Find[pluginIdentitySnapshot](ctx, transaction, clause.Eq{Column: "id", Value: record.NewID})
 		if err != nil {
 			return fmt.Errorf("load plugin row for %q: %w", record.NewID, err)
 		}
@@ -266,7 +267,7 @@ func downPluginIdentity(transaction *gorm.DB) error {
 		}
 		parent := rows[0]
 		parent.ID = record.OldID
-		if err := gorm.G[pluginIdentitySnapshot](transaction).Create(ctx, &parent); err != nil {
+		if err := query.Create(ctx, transaction, &parent); err != nil {
 			return fmt.Errorf("restore plugin row for %q: %w", record.OldID, err)
 		}
 		if err := movePluginChildRows(ctx, transaction, record.NewID, record.OldID, "plugin storage", func(row *pluginStorageIdentitySnapshot) { row.PluginID = record.OldID }); err != nil {
@@ -278,7 +279,7 @@ func downPluginIdentity(transaction *gorm.DB) error {
 		if err := movePluginChildRows(ctx, transaction, record.NewID, record.OldID, "plugin version", func(row *pluginVersionIdentitySnapshot) { row.PluginID = record.OldID }); err != nil {
 			return err
 		}
-		if _, err := gorm.G[pluginIdentitySnapshot](transaction, clause.Eq{Column: "id", Value: record.NewID}).Delete(ctx); err != nil {
+		if _, err := query.Delete[pluginIdentitySnapshot](ctx, transaction, clause.Eq{Column: "id", Value: record.NewID}); err != nil {
 			return fmt.Errorf("delete rebuilt plugin row for %q: %w", record.NewID, err)
 		}
 	}

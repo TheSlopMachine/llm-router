@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
-	"gorm.io/gorm"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 )
 
 func TestProviderVirtualDefaultOffKeepsOnlyUsedSwitches(t *testing.T) {
@@ -19,7 +19,7 @@ func TestProviderVirtualDefaultOffKeepsOnlyUsedSwitches(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, id := range []string{"used", "unused", "off"} {
 		instance := providerInstanceSnapshot{ID: id, Name: id, TypeKey: "demo", CreatedAt: now, UpdatedAt: now}
-		if err := gorm.G[providerInstanceSnapshot](primary).Create(ctx, &instance); err != nil {
+		if err := query.Create(ctx, primary, &instance); err != nil {
 			t.Fatalf("insert provider %s: %v", id, err)
 		}
 	}
@@ -32,11 +32,11 @@ func TestProviderVirtualDefaultOffKeepsOnlyUsedSwitches(t *testing.T) {
 		managed("unused-chat", "unused", "chat", true),
 		{ID: "custom", Name: "custom", NameKey: "custom", Disabled: true, Version: 1, CreatedAt: now, UpdatedAt: now},
 	}
-	if err := gorm.G[virtualModelSnapshot](primary).CreateInBatches(ctx, &rows, len(rows)); err != nil {
+	if err := query.CreateInBatches(ctx, primary, &rows, len(rows)); err != nil {
 		t.Fatalf("insert virtual models: %v", err)
 	}
 	off := providerVirtualSettingSnapshot{ProviderID: "off", Disabled: true, EnabledEndpoints: []string{"chat"}, UpdatedAt: now}
-	if err := gorm.G[providerVirtualSettingSnapshot](primary).Create(ctx, &off); err != nil {
+	if err := query.Create(ctx, primary, &off); err != nil {
 		t.Fatalf("insert switched-off provider: %v", err)
 	}
 
@@ -44,14 +44,14 @@ func TestProviderVirtualDefaultOffKeepsOnlyUsedSwitches(t *testing.T) {
 		t.Fatalf("apply provider virtual default off migration: %v", err)
 	}
 
-	settings, err := gorm.G[providerVirtualSwitchSnapshot](primary).Find(ctx)
+	settings, err := query.Find[providerVirtualSwitchSnapshot](ctx, primary)
 	if err != nil {
 		t.Fatalf("read settings: %v", err)
 	}
 	if len(settings) != 1 || settings[0].ProviderID != "used" || !settings[0].Enabled || len(settings[0].DisabledEndpoints) != 0 {
 		t.Fatalf("settings: got %+v, want one switched-on row for provider used", settings)
 	}
-	remaining, err := gorm.G[virtualModelSnapshot](primary).Find(ctx)
+	remaining, err := query.Find[virtualModelSnapshot](ctx, primary)
 	if err != nil {
 		t.Fatalf("read virtual models: %v", err)
 	}

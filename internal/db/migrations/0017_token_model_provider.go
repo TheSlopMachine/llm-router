@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 )
 
@@ -31,11 +32,11 @@ func (tokenAllowedModelProviderSnapshot) TableName() string {
 
 func upTokenModelProvider(transaction *gorm.DB) error {
 	ctx := context.Background()
-	previous, err := gorm.G[tokenAllowedModelSnapshot](transaction).Find(ctx)
+	previous, err := query.Find[tokenAllowedModelSnapshot](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("read token allowed models: %w", err)
 	}
-	providers, err := gorm.G[providerInstanceSnapshot](transaction).Find(ctx)
+	providers, err := query.Find[providerInstanceSnapshot](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("read providers: %w", err)
 	}
@@ -65,7 +66,7 @@ func upTokenModelProvider(transaction *gorm.DB) error {
 	if len(kept) == 0 {
 		return nil
 	}
-	if err := gorm.G[tokenAllowedModelProviderSnapshot](transaction).CreateInBatches(ctx, &kept, 500); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &kept, 500); err != nil {
 		return fmt.Errorf("write token allowed models: %w", err)
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/util"
@@ -23,7 +24,7 @@ type ProviderVirtualSettings struct {
 
 // providerSetting reads the switch row of a provider; nil means switched off.
 func providerSetting(ctx context.Context, handle *gorm.DB, providerID string) (*record.ProviderVirtualSetting, error) {
-	row, err := gorm.G[record.ProviderVirtualSetting](handle, clause.Eq{Column: "provider_id", Value: providerID}).First(ctx)
+	row, err := query.First[record.ProviderVirtualSetting](ctx, handle, clause.Eq{Column: "provider_id", Value: providerID})
 	if err != nil {
 		translated := db.Translate(err)
 		if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -107,7 +108,7 @@ func (s *GormService) ProviderVirtualBackup(ctx context.Context, providerID stri
 		}
 		return backup, nil
 	}
-	managed, err := gorm.G[record.VirtualModel](handle, clause.Eq{Column: "managed_provider_id", Value: providerID}).Find(ctx)
+	managed, err := query.Find[record.VirtualModel](ctx, handle, clause.Eq{Column: "managed_provider_id", Value: providerID})
 	if err != nil {
 		return ProviderVirtualBackup{}, db.Translate(err)
 	}
@@ -128,7 +129,7 @@ func (s *GormService) RestoreProviderVirtualSettings(ctx context.Context, provid
 	}
 	disabledEndpoints := append([]string{}, backup.DisabledEndpoints...)
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if _, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "managed_provider_id", Value: providerID}).Delete(ctx); err != nil {
+		if _, err := query.Delete[record.VirtualModel](ctx, transaction, clause.Eq{Column: "managed_provider_id", Value: providerID}); err != nil {
 			return db.Translate(err)
 		}
 		return saveSetting(ctx, transaction, providerID, false, disabledEndpoints)
@@ -145,7 +146,7 @@ func (s *GormService) RestoreProviderVirtualSettings(ctx context.Context, provid
 // saveSetting writes the switch row of a provider.
 func saveSetting(ctx context.Context, handle *gorm.DB, providerID string, enabled bool, disabledEndpoints []string) error {
 	setting := record.ProviderVirtualSetting{ProviderID: providerID, Enabled: enabled, DisabledEndpoints: disabledEndpoints, UpdatedAt: util.Now()}
-	if err := gorm.G[record.ProviderVirtualSetting](handle, clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}}, UpdateAll: true}).Create(ctx, &setting); err != nil {
+	if err := query.Create(ctx, handle, &setting, clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}}, UpdateAll: true}); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -162,7 +163,7 @@ func (s *GormService) switchProviderOff(ctx context.Context, providerID string) 
 		if !switchedOn(existing) {
 			return nil
 		}
-		managed, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "managed_provider_id", Value: providerID}).Find(ctx)
+		managed, err := query.Find[record.VirtualModel](ctx, transaction, clause.Eq{Column: "managed_provider_id", Value: providerID})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -175,7 +176,7 @@ func (s *GormService) switchProviderOff(ctx context.Context, providerID string) 
 		if err := saveSetting(ctx, transaction, providerID, false, disabledEndpoints); err != nil {
 			return err
 		}
-		if _, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "managed_provider_id", Value: providerID}).Delete(ctx); err != nil {
+		if _, err := query.Delete[record.VirtualModel](ctx, transaction, clause.Eq{Column: "managed_provider_id", Value: providerID}); err != nil {
 			return db.Translate(err)
 		}
 		return nil

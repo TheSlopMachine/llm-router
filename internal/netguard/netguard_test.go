@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"testing"
-	"time"
 )
 
 func TestIsPublicAddress(t *testing.T) {
@@ -64,18 +61,6 @@ func TestResolvePublicRejectsPrivateAnswers(t *testing.T) {
 	}
 	if _, err := ResolvePublic(context.Background(), resolver, "localhost", false); !errors.Is(err, ErrBlockedAddress) {
 		t.Fatalf("localhost must block before resolution, got %v", err)
-	}
-}
-
-func TestNewHTTPClientRefusesLoopback(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-	client := NewHTTPClient(2 * time.Second)
-	_, err := client.Get(server.URL)
-	if !errors.Is(err, ErrBlockedAddress) {
-		t.Fatalf("loopback fetch must block, got %v", err)
 	}
 }
 

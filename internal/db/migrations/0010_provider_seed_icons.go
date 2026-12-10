@@ -9,13 +9,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 func upProviderSeedIcons(transaction *gorm.DB) error {
-	_, err := gorm.G[providerInstanceSnapshot](transaction, clause.Eq{Column: "is_ui_readonly", Value: true}).
-		Update(context.Background(), "icon_url", "")
+	_, err := query.Update[providerInstanceSnapshot](context.Background(), transaction, "icon_url", "", clause.Eq{Column: "is_ui_readonly", Value: true})
 	if err != nil {
 		return fmt.Errorf("clear seeded provider icons: %w", err)
 	}

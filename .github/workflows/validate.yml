@@ -50,7 +50,7 @@ jobs:
           path: |
             web/openapi.yaml
             web/src/lib/generated/api-types.ts
-            internal/dashboard/build/web/index.html
+            internal/dashboard/build/web.tar.zst
 
       - name: Report milestone
         run: 'echo "setup: make init passed" >> "$GITHUB_STEP_SUMMARY"'

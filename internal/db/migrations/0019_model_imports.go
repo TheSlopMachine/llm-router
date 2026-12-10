@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -28,7 +29,7 @@ func upCacheModelImports(transaction *gorm.DB) error {
 	if err := transaction.Migrator().CreateTable(&cacheModelImport{}); err != nil {
 		return fmt.Errorf("create model_imports: %w", err)
 	}
-	cached, err := gorm.G[cacheModelInfo](transaction).Find(ctx)
+	cached, err := query.Find[cacheModelInfo](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("read cached models: %w", err)
 	}
@@ -39,7 +40,7 @@ func upCacheModelImports(transaction *gorm.DB) error {
 	for _, model := range cached {
 		rows = append(rows, cacheModelImport{ProviderID: model.ProviderID, ModelName: model.ModelName})
 	}
-	if err := gorm.G[cacheModelImport](transaction, clause.OnConflict{DoNothing: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{DoNothing: true}); err != nil {
 		return fmt.Errorf("seed model_imports: %w", err)
 	}
 	return nil

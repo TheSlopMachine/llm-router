@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/TheSlopMachine/llm-router/scripts/shared"
+	"github.com/klauspost/compress/flate"
 )
 
 // platform is one GOOS/GOARCH build target.
@@ -225,6 +226,9 @@ func writeZipEntry(output io.Writer, source string) error {
 	header.Name = filepath.Base(source)
 	header.Method = zip.Deflate
 	zipWriter := zip.NewWriter(output)
+	zipWriter.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
+		return flate.NewWriter(out, flate.BestCompression)
+	})
 	fileWriter, err := zipWriter.CreateHeader(header)
 	if err != nil {
 		return err

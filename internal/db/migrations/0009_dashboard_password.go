@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 )
 
@@ -51,13 +52,13 @@ func upDashboardPassword(transaction *gorm.DB) error {
 		}
 	}
 	if migrator.HasTable(&adminUserSnapshot{}) {
-		accounts, err := gorm.G[adminUserSnapshot](transaction).Find(ctx)
+		accounts, err := query.Find[adminUserSnapshot](ctx, transaction)
 		if err != nil {
 			return fmt.Errorf("read admin_users: %w", err)
 		}
 		if chosen, ok := chooseDashboardAccount(accounts); ok {
 			row := dashboardPasswordSnapshot{ID: 1, PasswordHash: chosen.PasswordHash, UpdatedAt: time.Now().UTC()}
-			if err := gorm.G[dashboardPasswordSnapshot](transaction).Create(ctx, &row); err != nil {
+			if err := query.Create(ctx, transaction, &row); err != nil {
 				return fmt.Errorf("store dashboard password: %w", err)
 			}
 		}

@@ -13,13 +13,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 func upLiftProviderSystemDisable(transaction *gorm.DB) error {
 	ctx := context.Background()
-	rows, err := gorm.G[providerInstanceSnapshot](transaction, clause.Eq{Column: "disabled_by", Value: "system"}).Find(ctx)
+	rows, err := query.Find[providerInstanceSnapshot](ctx, transaction, clause.Eq{Column: "disabled_by", Value: "system"})
 	if err != nil {
 		return fmt.Errorf("read system-disabled providers: %w", err)
 	}
@@ -34,7 +35,7 @@ func upLiftProviderSystemDisable(transaction *gorm.DB) error {
 		rows[index].DisabledAt = nil
 		rows[index].UpdatedAt = now
 	}
-	if err := gorm.G[providerInstanceSnapshot](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		return fmt.Errorf("enable system-disabled providers: %w", err)
 	}
 	return nil

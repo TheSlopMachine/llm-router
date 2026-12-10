@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -27,8 +28,8 @@ import (
 // cached model rows live in the cache file and reference providers softly.
 // The discovery layer (memory cache,
 // upstream fetch, merged views) rides the same handles: persistence stamps
-// the header verbatim and never expires reads. Traditional GORM use: none;
-// every statement runs through gorm.G with typed clauses.
+// the header verbatim and never expires reads. Every statement runs
+// through internal/db/query with typed clauses.
 type GormService struct {
 	database          *db.Database
 	providerService   *provider.GormService
@@ -107,19 +108,19 @@ func (s *GormService) SetOverride(ctx context.Context, override models.ModelOver
 	modalities := modelOverrideModalityRowsFromModel(override)
 	err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		bases := []record.ModelOverride{base}
-		if err := gorm.G[record.ModelOverride](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}, {Name: "model_name"}}, UpdateAll: true}).CreateInBatches(ctx, &bases, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &bases, 500, clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}, {Name: "model_name"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		if err := deleteOverrideChildren(ctx, transaction, override.ProviderID, override.Name); err != nil {
 			return err
 		}
 		if len(capabilities) > 0 {
-			if err := gorm.G[record.ModelOverrideCapability](transaction).CreateInBatches(ctx, &capabilities, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &capabilities, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
 		if len(modalities) > 0 {
-			if err := gorm.G[record.ModelOverrideModality](transaction).CreateInBatches(ctx, &modalities, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &modalities, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
@@ -148,7 +149,7 @@ func (s *GormService) GetOverride(ctx context.Context, providerID, modelName str
 	}
 	var result *models.ModelOverride
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		base, err := gorm.G[record.ModelOverride](transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}).First(ctx)
+		base, err := query.First[record.ModelOverride](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName})
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -180,8 +181,7 @@ func (s *GormService) GetOverride(ctx context.Context, providerID, modelName str
 
 // DeleteOverride removes the override for one model. Capability and
 // modality rows cascade from the composite foreign key; no child scan runs.
-// A zero-row delete reports the not-found sentinel through the WithResult
-// tracker.
+// A zero-row delete reports the not-found sentinel.
 func (s *GormService) DeleteOverride(ctx context.Context, providerID, modelName string) error {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
@@ -190,12 +190,11 @@ func (s *GormService) DeleteOverride(ctx context.Context, providerID, modelName 
 		return err
 	}
 	err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.ModelOverride](transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.ModelOverride](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("model override %q: %w", providerID+"/"+modelName, apierrors.ErrNotFound)
 		}
 		return nil
@@ -228,15 +227,15 @@ func (s *GormService) ListOverrides(ctx context.Context, providerID string) ([]*
 	}
 	var result []*models.ModelOverride
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		bases, err := gorm.G[record.ModelOverride](transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderOverridesByModelName()).Find(ctx)
+		bases, err := query.Find[record.ModelOverride](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderOverridesByModelName())
 		if err != nil {
 			return db.Translate(err)
 		}
-		capabilityRows, err := gorm.G[record.ModelOverrideCapability](transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderCapabilities()).Find(ctx)
+		capabilityRows, err := query.Find[record.ModelOverrideCapability](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderCapabilities())
 		if err != nil {
 			return db.Translate(err)
 		}
-		modalityRows, err := gorm.G[record.ModelOverrideModality](transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderModalities()).Find(ctx)
+		modalityRows, err := query.Find[record.ModelOverrideModality](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderModalities())
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -329,29 +328,29 @@ func (s *GormService) PutSnapshot(ctx context.Context, providerID string, modelL
 	}
 	err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		headers := []record.ModelInfoSnapshot{header}
-		if err := gorm.G[record.ModelInfoSnapshot](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}}, UpdateAll: true}).CreateInBatches(ctx, &headers, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &headers, 500, clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
-		if _, err := gorm.G[record.ModelInfo](transaction, clause.Eq{Column: "provider_id", Value: providerID}).Delete(ctx); err != nil {
+		if _, err := query.Delete[record.ModelInfo](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}); err != nil {
 			return db.Translate(err)
 		}
 		if len(modelRows) > 0 {
-			if err := gorm.G[record.ModelInfo](transaction).CreateInBatches(ctx, &modelRows, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &modelRows, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
 		if len(capabilityRows) > 0 {
-			if err := gorm.G[record.ModelInfoCapability](transaction).CreateInBatches(ctx, &capabilityRows, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &capabilityRows, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
 		if len(modalityRows) > 0 {
-			if err := gorm.G[record.ModelInfoModality](transaction).CreateInBatches(ctx, &modalityRows, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &modalityRows, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
 		if len(endpointRows) > 0 {
-			if err := gorm.G[record.ModelInfoEndpoint](transaction).CreateInBatches(ctx, &endpointRows, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &endpointRows, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
@@ -383,7 +382,7 @@ func (s *GormService) GetSnapshot(ctx context.Context, providerID string) ([]mod
 	var modelList []models.ModelInfo
 	var cachedAt time.Time
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		header, err := gorm.G[record.ModelInfoSnapshot](transaction, clause.Eq{Column: "provider_id", Value: providerID}).First(ctx)
+		header, err := query.First[record.ModelInfoSnapshot](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID})
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -391,19 +390,19 @@ func (s *GormService) GetSnapshot(ctx context.Context, providerID string) ([]mod
 			}
 			return translated
 		}
-		rows, err := gorm.G[record.ModelInfo](transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderModelInfosByModelName()).Find(ctx)
+		rows, err := query.Find[record.ModelInfo](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderModelInfosByModelName())
 		if err != nil {
 			return db.Translate(err)
 		}
-		capabilityRows, err := gorm.G[record.ModelInfoCapability](transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderCapabilities()).Find(ctx)
+		capabilityRows, err := query.Find[record.ModelInfoCapability](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderCapabilities())
 		if err != nil {
 			return db.Translate(err)
 		}
-		modalityRows, err := gorm.G[record.ModelInfoModality](transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderModalities()).Find(ctx)
+		modalityRows, err := query.Find[record.ModelInfoModality](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderModalities())
 		if err != nil {
 			return db.Translate(err)
 		}
-		endpointRows, err := gorm.G[record.ModelInfoEndpoint](transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderEndpoints()).Find(ctx)
+		endpointRows, err := query.Find[record.ModelInfoEndpoint](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, orderEndpoints())
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -457,7 +456,7 @@ func (s *GormService) GetSnapshot(ctx context.Context, providerID string) ([]mod
 // DeleteSnapshot removes the cached model list of one provider. Model rows
 // cascade from the header delete with no model scan; capability, modality,
 // and endpoint rows cascade from their model rows. A zero-row delete
-// reports the not-found sentinel through the WithResult tracker.
+// reports the not-found sentinel.
 func (s *GormService) DeleteSnapshot(ctx context.Context, providerID string) error {
 	if _, err := s.requireHandle(); err != nil {
 		if s.logger != nil {
@@ -466,12 +465,11 @@ func (s *GormService) DeleteSnapshot(ctx context.Context, providerID string) err
 		return err
 	}
 	err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.ModelInfoSnapshot](transaction, clause.Eq{Column: "provider_id", Value: providerID}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.ModelInfoSnapshot](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("model info snapshot %q: %w", providerID, apierrors.ErrNotFound)
 		}
 		return nil
@@ -505,12 +503,11 @@ func (s *GormService) RemoveModel(ctx context.Context, providerID, modelName str
 	}
 	var removed bool
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.ModelInfo](transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.ModelInfo](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName})
 		if err != nil {
 			return db.Translate(err)
 		}
-		removed = affected > 0 && tracker.RowsAffected > 0
+		removed = affected > 0
 		return nil
 	}); err != nil {
 		if s.logger != nil {
@@ -551,7 +548,7 @@ func (s *GormService) DisableModel(ctx context.Context, providerID, modelName st
 	}
 	rows := []record.ModelOverride{{ProviderID: providerID, ModelName: modelName, Disabled: true}}
 	upsert := clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}, {Name: "model_name"}}, DoUpdates: clause.AssignmentColumns([]string{"disabled"})}
-	if err := gorm.G[record.ModelOverride](s.database.Handle.WithContext(ctx), upsert).CreateInBatches(ctx, &rows, 500); err != nil {
+	if err := query.CreateInBatches(ctx, s.database.Handle, &rows, 500, upsert); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -563,7 +560,7 @@ func (s *GormService) ImportedModels(ctx context.Context, providerID string) (ma
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	rows, err := gorm.G[record.ModelImport](s.database.Cache.WithContext(ctx), clause.Eq{Column: "provider_id", Value: providerID}).Find(ctx)
+	rows, err := query.Find[record.ModelImport](ctx, s.database.Cache, clause.Eq{Column: "provider_id", Value: providerID})
 	if err != nil {
 		return nil, db.Translate(err)
 	}
@@ -587,7 +584,7 @@ func (s *GormService) RecordImports(ctx context.Context, providerID string, mode
 	for _, name := range modelNames {
 		rows = append(rows, record.ModelImport{ProviderID: providerID, ModelName: name})
 	}
-	if err := gorm.G[record.ModelImport](s.database.Cache.WithContext(ctx), clause.OnConflict{DoNothing: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+	if err := query.CreateInBatches(ctx, s.database.Cache, &rows, 500, clause.OnConflict{DoNothing: true}); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -597,10 +594,10 @@ func (s *GormService) RecordImports(ctx context.Context, providerID string, mode
 // override on the transaction handle. Every delete carries both key
 // columns.
 func deleteOverrideChildren(ctx context.Context, transaction *gorm.DB, providerID, modelName string) error {
-	if _, err := gorm.G[record.ModelOverrideCapability](transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.ModelOverrideCapability](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}); err != nil {
 		return db.Translate(err)
 	}
-	if _, err := gorm.G[record.ModelOverrideModality](transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.ModelOverrideModality](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -610,11 +607,11 @@ func deleteOverrideChildren(ctx context.Context, transaction *gorm.DB, providerI
 // override on the transaction handle. Unknown directions fail loudly
 // instead of dropping the row.
 func loadOverrideChildren(ctx context.Context, transaction *gorm.DB, providerID, modelName string) ([]string, []string, []string, error) {
-	capabilityRows, err := gorm.G[record.ModelOverrideCapability](transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}, orderCapabilities()).Find(ctx)
+	capabilityRows, err := query.Find[record.ModelOverrideCapability](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}, orderCapabilities())
 	if err != nil {
 		return nil, nil, nil, db.Translate(err)
 	}
-	modalityRows, err := gorm.G[record.ModelOverrideModality](transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}, orderModalities()).Find(ctx)
+	modalityRows, err := query.Find[record.ModelOverrideModality](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID}, clause.Eq{Column: "model_name", Value: modelName}, orderModalities())
 	if err != nil {
 		return nil, nil, nil, db.Translate(err)
 	}

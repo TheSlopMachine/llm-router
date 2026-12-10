@@ -13,13 +13,14 @@ import (
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"github.com/TheSlopMachine/llm-router/internal/embedded"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
-	"github.com/TheSlopMachine/llm-router/internal/netguard"
+	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
 
@@ -33,7 +34,7 @@ const (
 	retryInterval       = time.Hour
 	downloadTimeout     = time.Minute
 	maximumDownloadSize = 8 << 20
-	snapshotPath        = "snapshot/models.csv"
+	snapshotPath        = "snapshot/models.csv.zst"
 	modelRankingRowID   = 1
 )
 
@@ -85,7 +86,7 @@ type Service struct {
 func New(database *db.Database) *Service {
 	return &Service{
 		database: database,
-		client:   netguard.NewHTTPClient(downloadTimeout),
+		client:   httpclient.New(downloadTimeout),
 		url:      SourceURL,
 		snapshot: snapshotFiles,
 		source:   SourceNone,
@@ -136,7 +137,7 @@ func (s *Service) Status() Status {
 // without a snapshot and no stored download leaves the ranking empty: the
 // status says so and nothing sorts until a download succeeds.
 func (s *Service) Load(ctx context.Context) error {
-	row, err := gorm.G[record.ModelRanking](s.database.Cache.WithContext(ctx), clause.Eq{Column: "id", Value: modelRankingRowID}).First(ctx)
+	row, err := query.First[record.ModelRanking](ctx, s.database.Cache, clause.Eq{Column: "id", Value: modelRankingRowID})
 	switch translated := db.Translate(err); {
 	case err == nil:
 		table, parseError := Parse(bytes.NewReader([]byte(row.Body)))
@@ -150,12 +151,17 @@ func (s *Service) Load(ctx context.Context) error {
 		s.fail(fmt.Errorf("read stored ranking: %w", translated))
 		return translated
 	}
-	body, err := fs.ReadFile(s.snapshot, snapshotPath)
+	compressed, err := fs.ReadFile(s.snapshot, snapshotPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		s.fail(errors.New("the build has no ranking snapshot"))
 		s.log().Warn("Model ranking load fails", "subsystem", "ranking", "operation", "read_snapshot", "error", err)
 		return nil
 	}
+	if err != nil {
+		s.fail(fmt.Errorf("read ranking snapshot: %w", err))
+		return err
+	}
+	body, err := embedded.Decompress(compressed, maximumDownloadSize)
 	if err != nil {
 		s.fail(fmt.Errorf("read ranking snapshot: %w", err))
 		return err
@@ -222,7 +228,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 	}
 	now := util.Now()
 	row := record.ModelRanking{ID: modelRankingRowID, Body: string(body), DownloadedAt: now}
-	if err := gorm.G[record.ModelRanking](s.database.Cache.WithContext(ctx), clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, s.database.Cache, &row, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		translated := fmt.Errorf("store ranking: %w", db.Translate(err))
 		s.fail(translated)
 		return translated

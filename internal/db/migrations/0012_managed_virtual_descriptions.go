@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -39,7 +40,7 @@ func shortManagedDescription(description string) (string, bool) {
 
 func upManagedVirtualDescriptions(transaction *gorm.DB) error {
 	ctx := context.Background()
-	rows, err := gorm.G[virtualModelSnapshot](transaction).Find(ctx)
+	rows, err := query.Find[virtualModelSnapshot](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("read virtual models: %w", err)
 	}
@@ -51,7 +52,7 @@ func upManagedVirtualDescriptions(transaction *gorm.DB) error {
 		if !ok {
 			continue
 		}
-		if _, err := gorm.G[virtualModelSnapshot](transaction, clause.Eq{Column: "id", Value: row.ID}).Update(ctx, "description", description); err != nil {
+		if _, err := query.Update[virtualModelSnapshot](ctx, transaction, "description", description, clause.Eq{Column: "id", Value: row.ID}); err != nil {
 			return fmt.Errorf("rewrite description of virtual model %q: %w", row.ID, err)
 		}
 	}

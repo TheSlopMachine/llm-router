@@ -7,10 +7,10 @@ import (
 
 	stdErrors "errors"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -44,7 +44,7 @@ func seedGormProvider(t *testing.T, database *db.Database, ctx context.Context, 
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if err := gorm.G[record.ProviderInstance](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, database.Handle, &row, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed sqlite provider %s: %v", identifier, err)
 	}
 }
@@ -128,7 +128,7 @@ func TestGormOverrideForeignKey(t *testing.T) {
 		t.Fatalf("dangling provider set: got %v want invalid input", err)
 	}
 	dangling := record.ModelOverride{ProviderID: "missing-provider", ModelName: "x"}
-	if err := gorm.G[record.ModelOverride](database.Handle).Create(ctx, &dangling); !stdErrors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
+	if err := query.Create(ctx, database.Handle, &dangling); !stdErrors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
 		t.Fatalf("dangling provider insert: got %v want invalid input", err)
 	}
 }
@@ -212,10 +212,10 @@ func TestGormDeleteOverride(t *testing.T) {
 	if _, err := service.GetOverride(ctx, "mock", "model"); !stdErrors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("get after delete: got %v want not found", err)
 	}
-	if _, err := gorm.G[record.ModelOverrideCapability](database.Handle, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "model"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.ModelOverrideCapability](ctx, database.Handle, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "model"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("capabilities must cascade on override delete, got %v", err)
 	}
-	if _, err := gorm.G[record.ModelOverrideModality](database.Handle, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "model"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.ModelOverrideModality](ctx, database.Handle, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "model"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("modalities must cascade on override delete, got %v", err)
 	}
 	if err := service.DeleteOverride(ctx, "mock", "model"); !stdErrors.Is(err, apierrors.ErrNotFound) {
@@ -248,7 +248,7 @@ func TestGormIsModelEnabled(t *testing.T) {
 func TestGormOverrideModalityDirectionCheck(t *testing.T) {
 	_, ctx, database := setupGormModelInfo(t)
 	bad := record.ModelOverrideModality{ProviderID: "mock", ModelName: "model", Direction: "sideways", Modality: "text"}
-	if err := gorm.G[record.ModelOverrideModality](database.Handle).Create(ctx, &bad); !stdErrors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
+	if err := query.Create(ctx, database.Handle, &bad); !stdErrors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
 		t.Fatalf("bad direction insert: got %v want invalid input", err)
 	}
 }
@@ -317,7 +317,7 @@ func TestGormSnapshotSoftReference(t *testing.T) {
 	if err := service.DeleteSnapshot(ctx, "missing-provider"); err != nil {
 		t.Fatalf("delete dangling snapshot: %v", err)
 	}
-	if _, err := gorm.G[record.ModelInfoSnapshot](database.Cache, clause.Eq{Column: "provider_id", Value: "missing-provider"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.ModelInfoSnapshot](ctx, database.Cache, clause.Eq{Column: "provider_id", Value: "missing-provider"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("snapshot must delete, got %v", err)
 	}
 }
@@ -409,13 +409,13 @@ func TestGormRemoveModel(t *testing.T) {
 	if err != nil || len(fetched) != 1 || fetched[0].Name != "stays-model" {
 		t.Fatalf("store after remove: %+v err=%v", fetched, err)
 	}
-	if _, err := gorm.G[record.ModelInfoCapability](database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "gone-model"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.ModelInfoCapability](ctx, database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "gone-model"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("capabilities must cascade on model remove, got %v", err)
 	}
-	if _, err := gorm.G[record.ModelInfoModality](database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "gone-model"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.ModelInfoModality](ctx, database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "gone-model"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("modalities must cascade on model remove, got %v", err)
 	}
-	if _, err := gorm.G[record.ModelInfoEndpoint](database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "gone-model"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.ModelInfoEndpoint](ctx, database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}, clause.Eq{Column: "model_name", Value: "gone-model"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("endpoints must cascade on model remove, got %v", err)
 	}
 	removed, err = service.RemoveModel(ctx, "mock", "gone-model")
@@ -439,7 +439,7 @@ func TestGormDeleteSnapshot(t *testing.T) {
 	if _, _, err := service.GetSnapshot(ctx, "mock"); !stdErrors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("get after delete: got %v want not found", err)
 	}
-	if _, err := gorm.G[record.ModelInfo](database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.ModelInfo](ctx, database.Cache, clause.Eq{Column: "provider_id", Value: "mock"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("models must cascade on snapshot delete, got %v", err)
 	}
 	if err := service.DeleteSnapshot(ctx, "mock"); !stdErrors.Is(err, apierrors.ErrNotFound) {

@@ -5,9 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 )
@@ -91,7 +90,7 @@ func (s *Service) listTokenDimensionRows(ctx context.Context) ([]record.MetricBu
 		s.logger.Debug("Metrics token rows skipped", "operation", "list tokens")
 		return nil, nil
 	}
-	rows, err := gorm.G[record.MetricBucketToken](s.sqliteDatabase).Find(ctx)
+	rows, err := query.Find[record.MetricBucketToken](ctx, s.sqliteDatabase)
 	if err != nil {
 		return nil, db.Translate(err)
 	}
@@ -105,7 +104,7 @@ func (s *Service) listModelDimensionRows(ctx context.Context) ([]record.MetricBu
 		s.logger.Debug("Metrics model rows skipped", "operation", "list models")
 		return nil, nil
 	}
-	rows, err := gorm.G[record.MetricBucketModel](s.sqliteDatabase).Find(ctx)
+	rows, err := query.Find[record.MetricBucketModel](ctx, s.sqliteDatabase)
 	if err != nil {
 		return nil, db.Translate(err)
 	}

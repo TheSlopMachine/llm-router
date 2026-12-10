@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
-	"gorm.io/gorm"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 )
 
 func TestModelImportsSeedFromCachedModels(t *testing.T) {
@@ -17,12 +17,12 @@ func TestModelImportsSeedFromCachedModels(t *testing.T) {
 		t.Fatalf("apply earlier cache migrations: %v", err)
 	}
 	snapshot := cacheModelInfoSnapshot{ProviderID: "groq", CachedAt: time.Now().UTC()}
-	if err := gorm.G[cacheModelInfoSnapshot](cache).Create(ctx, &snapshot); err != nil {
+	if err := query.Create(ctx, cache, &snapshot); err != nil {
 		t.Fatalf("insert snapshot: %v", err)
 	}
 	for _, name := range []string{"llama", "whisper"} {
 		row := cacheModelInfo{ProviderID: "groq", ModelName: name}
-		if err := gorm.G[cacheModelInfo](cache).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, cache, &row); err != nil {
 			t.Fatalf("insert model %s: %v", name, err)
 		}
 	}
@@ -31,7 +31,7 @@ func TestModelImportsSeedFromCachedModels(t *testing.T) {
 		t.Fatalf("apply model imports migration: %v", err)
 	}
 
-	rows, err := gorm.G[cacheModelImport](cache).Find(ctx)
+	rows, err := query.Find[cacheModelImport](ctx, cache)
 	if err != nil {
 		t.Fatalf("read model imports: %v", err)
 	}

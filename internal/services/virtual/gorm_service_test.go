@@ -7,10 +7,10 @@ import (
 
 	stdErrors "errors"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -31,7 +31,7 @@ func seedGormVirtualProvider(t *testing.T, ctx context.Context, database *db.Dat
 	t.Helper()
 	now := util.Now()
 	row := record.ProviderInstance{ID: identifier, Name: name, TypeKey: identifier, Settings: map[string]any{}, CreatedAt: now, UpdatedAt: now}
-	if err := gorm.G[record.ProviderInstance](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, database.Handle, &row, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed provider %q: %v", identifier, err)
 	}
 }
@@ -46,7 +46,7 @@ func gormVirtualModel(name string, modelIDs ...string) *models.VirtualModel {
 
 func gormVirtualMemberCount(t *testing.T, ctx context.Context, database *db.Database, virtualModelID string) int {
 	t.Helper()
-	members, err := gorm.G[record.VirtualModelMember](database.Handle, clause.Eq{Column: "virtual_model_id", Value: virtualModelID}).Find(ctx)
+	members, err := query.Find[record.VirtualModelMember](ctx, database.Handle, clause.Eq{Column: "virtual_model_id", Value: virtualModelID})
 	if err != nil {
 		t.Fatalf("count members: %v", err)
 	}
@@ -320,7 +320,7 @@ func TestGormManagedMarkerRoundTrip(t *testing.T) {
 	if err := service.Create(ctx, virtualModel); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	row, err := gorm.G[record.VirtualModel](database.Handle, clause.Eq{Column: "id", Value: virtualModel.ID}).First(ctx)
+	row, err := query.First[record.VirtualModel](ctx, database.Handle, clause.Eq{Column: "id", Value: virtualModel.ID})
 	if err != nil {
 		t.Fatalf("read row: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestGormProviderDeleteCascadesManaged(t *testing.T) {
 	if err := service.Create(ctx, manual); err != nil {
 		t.Fatalf("create manual: %v", err)
 	}
-	if _, err := gorm.G[record.ProviderInstance](database.Handle, clause.Eq{Column: "id", Value: "demo"}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.ProviderInstance](ctx, database.Handle, clause.Eq{Column: "id", Value: "demo"}); err != nil {
 		t.Fatalf("delete provider: %v", err)
 	}
 	if _, err := service.Get(ctx, managed.ID); !stdErrors.Is(err, apierrors.ErrNotFound) {

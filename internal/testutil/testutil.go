@@ -13,10 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
@@ -64,7 +63,7 @@ func LoadRanking(t *testing.T, database *db.Database, body string) *ranking.Serv
 	t.Helper()
 	ctx := context.Background()
 	row := record.ModelRanking{ID: 1, Body: body, DownloadedAt: time.Now().UTC()}
-	if err := gorm.G[record.ModelRanking](database.Cache).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, database.Cache, &row); err != nil {
 		t.Fatalf("store model ranking: %v", err)
 	}
 	service := ranking.New(database)

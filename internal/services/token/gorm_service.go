@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -19,8 +20,8 @@ import (
 )
 
 // GormService manages router tokens on the SQLite handle with explicit
-// converters between wire types and join rows. Traditional GORM use: none;
-// every statement runs through gorm.G with typed clauses.
+// converters between wire types and join rows. Every statement runs
+// through internal/db/query with typed clauses.
 type GormService struct {
 	database *db.Database
 	logger   *slog.Logger
@@ -74,7 +75,7 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 		return nil, err
 	}
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := gorm.G[record.RouterToken](transaction).Create(ctx, &base); err != nil {
+		if err := query.Create(ctx, transaction, &base); err != nil {
 			return db.Translate(err)
 		}
 		return writeTokenJoinRows(ctx, transaction, providers, modelRows, credentials, scopes, scopeCredentials)
@@ -97,7 +98,7 @@ func (s *GormService) Validate(ctx context.Context, raw string) (*models.RouterT
 	hash := util.HashSecret(raw)
 	var result *models.RouterToken
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		base, err := gorm.G[record.RouterToken](transaction, clause.Eq{Column: "token_hash", Value: hash}).First(ctx)
+		base, err := query.First[record.RouterToken](ctx, transaction, clause.Eq{Column: "token_hash", Value: hash})
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -133,7 +134,7 @@ func (s *GormService) Validate(ctx context.Context, raw string) (*models.RouterT
 func (s *GormService) Get(ctx context.Context, identifier string) (*models.RouterToken, error) {
 	var result *models.RouterToken
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		base, err := gorm.G[record.RouterToken](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		base, err := query.First[record.RouterToken](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -165,7 +166,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Route
 func (s *GormService) List(ctx context.Context) ([]*models.RouterToken, error) {
 	var result []*models.RouterToken
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		bases, err := gorm.G[record.RouterToken](transaction, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "id"}}}}).Find(ctx)
+		bases, err := query.Find[record.RouterToken](ctx, transaction, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "id"}}}})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -192,15 +193,14 @@ func (s *GormService) List(ctx context.Context) ([]*models.RouterToken, error) {
 }
 
 // Delete removes one token. Join rows cascade from the base delete. A zero
-// row delete reports not-found through the WithResult tracker.
+// row delete reports not-found.
 func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.RouterToken](transaction, clause.Eq{Column: "id", Value: identifier}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.RouterToken](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("token %q: %w", identifier, apierrors.ErrNotFound)
 		}
 		return nil
@@ -245,7 +245,7 @@ func (s *GormService) Restore(ctx context.Context, token *models.RouterToken) er
 	base := tokenRecordFromModel(&restored)
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		rows := []record.RouterToken{base}
-		if err := gorm.G[record.RouterToken](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		if err := deleteTokenJoinRows(ctx, transaction, token.ID); err != nil {
@@ -274,7 +274,7 @@ func (s *GormService) UpdateRules(ctx context.Context, identifier string, rules 
 		return err
 	}
 	err = s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		base, err := gorm.G[record.RouterToken](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		base, err := query.First[record.RouterToken](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -282,7 +282,7 @@ func (s *GormService) UpdateRules(ctx context.Context, identifier string, rules 
 		base.AllowAllModels = rules.AllowAllModels
 		base.AllowAllCredentials = rules.AllowAllCredentials
 		rows := []record.RouterToken{base}
-		if err := gorm.G[record.RouterToken](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		if err := deleteTokenJoinRows(ctx, transaction, identifier); err != nil {
@@ -321,16 +321,15 @@ func (s *GormService) Regenerate(ctx context.Context, identifier string) (*model
 	freshHash := util.HashSecret(raw)
 	var result *models.RouterToken
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		base, err := gorm.G[record.RouterToken](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		base, err := query.First[record.RouterToken](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.RouterToken](transaction, clause.Eq{Column: "id", Value: identifier}, tracker).Update(ctx, "token_hash", freshHash)
+		affected, err := query.Update[record.RouterToken](ctx, transaction, "token_hash", freshHash, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("token %q: %w", identifier, apierrors.ErrNotFound)
 		}
 		base.TokenHash = freshHash
@@ -362,31 +361,31 @@ func (s *GormService) Regenerate(ctx context.Context, identifier string) (*model
 // loadTokenRules rebuilds rules for one token from the five join tables on
 // the transaction handle. Finds read empty as empty, never as not-found.
 func loadTokenRules(ctx context.Context, transaction *gorm.DB, tokenID string) (models.TokenRules, error) {
-	providers, err := gorm.G[record.TokenAllowedProvider](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Find(ctx)
+	providers, err := query.Find[record.TokenAllowedProvider](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
 		return models.TokenRules{}, db.Translate(err)
 	}
-	modelRows, err := gorm.G[record.TokenAllowedModel](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Find(ctx)
+	modelRows, err := query.Find[record.TokenAllowedModel](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
 		return models.TokenRules{}, db.Translate(err)
 	}
-	credentials, err := gorm.G[record.TokenAllowedCredential](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Find(ctx)
+	credentials, err := query.Find[record.TokenAllowedCredential](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
 		return models.TokenRules{}, db.Translate(err)
 	}
-	scopes, err := gorm.G[record.TokenCredentialScope](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Find(ctx)
+	scopes, err := query.Find[record.TokenCredentialScope](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
 		return models.TokenRules{}, db.Translate(err)
 	}
 	scopeCredentials := []record.TokenScopeCredential{}
 	for _, scope := range scopes {
-		pinned, err := gorm.G[record.TokenScopeCredential](transaction, clause.Eq{Column: "scope_id", Value: scope.ID}).Find(ctx)
+		pinned, err := query.Find[record.TokenScopeCredential](ctx, transaction, clause.Eq{Column: "scope_id", Value: scope.ID})
 		if err != nil {
 			return models.TokenRules{}, db.Translate(err)
 		}
 		scopeCredentials = append(scopeCredentials, pinned...)
 	}
-	base, err := gorm.G[record.RouterToken](transaction, clause.Eq{Column: "id", Value: tokenID}).First(ctx)
+	base, err := query.First[record.RouterToken](ctx, transaction, clause.Eq{Column: "id", Value: tokenID})
 	if err != nil {
 		return models.TokenRules{}, db.Translate(err)
 	}
@@ -397,27 +396,27 @@ func loadTokenRules(ctx context.Context, transaction *gorm.DB, tokenID string) (
 // Primary key targets keep secondary unique violations as duplicate errors.
 func writeTokenJoinRows(ctx context.Context, transaction *gorm.DB, providers []record.TokenAllowedProvider, modelRows []record.TokenAllowedModel, credentials []record.TokenAllowedCredential, scopes []record.TokenCredentialScope, scopeCredentials []record.TokenScopeCredential) error {
 	if len(providers) > 0 {
-		if err := gorm.G[record.TokenAllowedProvider](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "token_id"}, {Name: "provider_id"}}, UpdateAll: true}).CreateInBatches(ctx, &providers, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &providers, 500, clause.OnConflict{Columns: []clause.Column{{Name: "token_id"}, {Name: "provider_id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 	}
 	if len(modelRows) > 0 {
-		if err := gorm.G[record.TokenAllowedModel](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "token_id"}, {Name: "model_id"}}, UpdateAll: true}).CreateInBatches(ctx, &modelRows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &modelRows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "token_id"}, {Name: "model_id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 	}
 	if len(credentials) > 0 {
-		if err := gorm.G[record.TokenAllowedCredential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "token_id"}, {Name: "credential_id"}}, UpdateAll: true}).CreateInBatches(ctx, &credentials, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &credentials, 500, clause.OnConflict{Columns: []clause.Column{{Name: "token_id"}, {Name: "credential_id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 	}
 	if len(scopes) > 0 {
-		if err := gorm.G[record.TokenCredentialScope](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &scopes, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &scopes, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 	}
 	if len(scopeCredentials) > 0 {
-		if err := gorm.G[record.TokenScopeCredential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "scope_id"}, {Name: "credential_id"}}, UpdateAll: true}).CreateInBatches(ctx, &scopeCredentials, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &scopeCredentials, 500, clause.OnConflict{Columns: []clause.Column{{Name: "scope_id"}, {Name: "credential_id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 	}
@@ -427,16 +426,16 @@ func writeTokenJoinRows(ctx context.Context, transaction *gorm.DB, providers []r
 // deleteTokenJoinRows removes the per-token join rows. Scope pins cascade
 // from the scope delete; every delete carries its token condition.
 func deleteTokenJoinRows(ctx context.Context, transaction *gorm.DB, tokenID string) error {
-	if _, err := gorm.G[record.TokenAllowedProvider](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.TokenAllowedProvider](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID}); err != nil {
 		return db.Translate(err)
 	}
-	if _, err := gorm.G[record.TokenAllowedModel](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.TokenAllowedModel](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID}); err != nil {
 		return db.Translate(err)
 	}
-	if _, err := gorm.G[record.TokenAllowedCredential](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.TokenAllowedCredential](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID}); err != nil {
 		return db.Translate(err)
 	}
-	if _, err := gorm.G[record.TokenCredentialScope](transaction, clause.Eq{Column: "token_id", Value: tokenID}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.TokenCredentialScope](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID}); err != nil {
 		return db.Translate(err)
 	}
 	return nil

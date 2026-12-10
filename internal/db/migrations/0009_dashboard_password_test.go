@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 )
 
@@ -20,11 +21,11 @@ func migrateWithAccounts(t *testing.T, accounts []adminUserSnapshot) *gorm.DB {
 		t.Fatalf("apply earlier migrations: %v", err)
 	}
 	settings := instanceSettingSnapshot{ID: 1, Bootstrapped: len(accounts) > 0, IsClusterNode: true, ModelsFilter: "enabled", UpdatedAt: time.Now().UTC()}
-	if err := gorm.G[instanceSettingSnapshot](primary).Create(ctx, &settings); err != nil {
+	if err := query.Create(ctx, primary, &settings); err != nil {
 		t.Fatalf("seed instance settings: %v", err)
 	}
 	if len(accounts) > 0 {
-		if err := gorm.G[adminUserSnapshot](primary).CreateInBatches(ctx, &accounts, 10); err != nil {
+		if err := query.CreateInBatches(ctx, primary, &accounts, 10); err != nil {
 			t.Fatalf("seed accounts: %v", err)
 		}
 	}
@@ -39,7 +40,7 @@ func migrateWithAccounts(t *testing.T, accounts []adminUserSnapshot) *gorm.DB {
 		t.Error("instance_settings.bootstrapped survives the migration")
 	}
 	// The table rebuild that drops the column keeps the row.
-	kept, err := gorm.G[instanceProxyMaxChecksSnapshot](primary).Find(ctx)
+	kept, err := query.Find[instanceProxyMaxChecksSnapshot](ctx, primary)
 	if err != nil || len(kept) != 1 || kept[0].ID != 1 {
 		t.Errorf("instance settings after rebuild: %+v, %v", kept, err)
 	}
@@ -48,7 +49,7 @@ func migrateWithAccounts(t *testing.T, accounts []adminUserSnapshot) *gorm.DB {
 
 func storedDashboardHashes(t *testing.T, primary *gorm.DB) []string {
 	t.Helper()
-	rows, err := gorm.G[dashboardPasswordSnapshot](primary).Find(context.Background())
+	rows, err := query.Find[dashboardPasswordSnapshot](context.Background(), primary)
 	if err != nil {
 		t.Fatalf("read dashboard_password: %v", err)
 	}

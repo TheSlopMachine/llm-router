@@ -11,7 +11,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
-	"gorm.io/gorm"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm/clause"
 )
 
@@ -26,22 +26,22 @@ func TestEncryptCredentialsSealsPlaintextRows(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	provider := providerInstanceSnapshot{ID: "google", Name: "Google", TypeKey: "google", CreatedAt: now, UpdatedAt: now}
-	if err := gorm.G[providerInstanceSnapshot](primary).Create(ctx, &provider); err != nil {
+	if err := query.Create(ctx, primary, &provider); err != nil {
 		t.Fatalf("seed provider: %v", err)
 	}
 	credential := credentialSnapshot{ID: "key-1", ProviderID: "google", Label: "main", Data: map[string]any{"api_key": "AIza-plaintext-secret"}, CreatedAt: now, UpdatedAt: now}
-	if err := gorm.G[credentialSnapshot](primary).Create(ctx, &credential); err != nil {
+	if err := query.Create(ctx, primary, &credential); err != nil {
 		t.Fatalf("seed credential: %v", err)
 	}
 	empty := credentialSnapshot{ID: "key-2", ProviderID: "google", Label: "empty", CreatedAt: now, UpdatedAt: now}
-	if err := gorm.G[credentialSnapshot](primary).Create(ctx, &empty); err != nil {
+	if err := query.Create(ctx, primary, &empty); err != nil {
 		t.Fatalf("seed empty credential: %v", err)
 	}
 
 	if err := migrate.Run(ctx, primary, RegistryDatabase[:7]); err != nil {
 		t.Fatalf("apply encrypt migration: %v", err)
 	}
-	rows, err := gorm.G[credentialDataSnapshot](primary, clause.Eq{Column: "id", Value: "key-1"}).Find(ctx)
+	rows, err := query.Find[credentialDataSnapshot](ctx, primary, clause.Eq{Column: "id", Value: "key-1"})
 	if err != nil || len(rows) != 1 || rows[0].Data == nil {
 		t.Fatalf("read sealed row: %v %+v", err, rows)
 	}
@@ -63,7 +63,7 @@ func TestEncryptCredentialsSealsPlaintextRows(t *testing.T) {
 	if err := upEncryptCredentials(primary); err != nil {
 		t.Fatalf("second pass: %v", err)
 	}
-	again, _ := gorm.G[credentialDataSnapshot](primary, clause.Eq{Column: "id", Value: "key-1"}).Find(ctx)
+	again, _ := query.Find[credentialDataSnapshot](ctx, primary, clause.Eq{Column: "id", Value: "key-1"})
 	if *again[0].Data != stored {
 		t.Fatal("sealed rows must not be re-sealed")
 	}

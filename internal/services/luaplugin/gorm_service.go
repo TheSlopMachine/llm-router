@@ -9,6 +9,7 @@ import (
 	stdErrors "errors"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
@@ -147,7 +148,7 @@ func (service *Service) InstallSQLite(ctx context.Context, source []byte, origin
 			return nil
 		}
 		existingRecord, err := func() (*PluginRecord, error) {
-			hostRows, hostErr := gorm.G[record.PluginAllowHost](transaction, clause.Eq{Column: "plugin_id", Value: identifier}, orderAllowHostsByHost()).Find(ctx)
+			hostRows, hostErr := query.Find[record.PluginAllowHost](ctx, transaction, clause.Eq{Column: "plugin_id", Value: identifier}, orderAllowHostsByHost())
 			if hostErr != nil {
 				return nil, db.Translate(hostErr)
 			}
@@ -219,11 +220,11 @@ func (service *Service) GetSQLite(ctx context.Context, pluginID string) (*Plugin
 	}
 	var result *PluginRecord
 	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		baseRow, err := gorm.G[record.Plugin](transaction, clause.Eq{Column: "id", Value: pluginID}).First(ctx)
+		baseRow, err := query.First[record.Plugin](ctx, transaction, clause.Eq{Column: "id", Value: pluginID})
 		if err != nil {
 			return db.Translate(err)
 		}
-		hostRows, err := gorm.G[record.PluginAllowHost](transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, orderAllowHostsByHost()).Find(ctx)
+		hostRows, err := query.Find[record.PluginAllowHost](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, orderAllowHostsByHost())
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -248,7 +249,7 @@ func (service *Service) PluginNames(ctx context.Context) (map[string]string, err
 		return nil, err
 	}
 	columns := clause.Select{Columns: []clause.Column{{Name: "id"}, {Name: "display_name"}}}
-	rows, err := gorm.G[record.Plugin](service.database.WithContext(ctx), columns).Find(ctx)
+	rows, err := query.Find[record.Plugin](ctx, service.database, columns)
 	if err != nil {
 		return nil, db.Translate(err)
 	}
@@ -267,11 +268,11 @@ func (service *Service) ListSQLite(ctx context.Context) ([]*PluginRecord, error)
 	}
 	var result []*PluginRecord
 	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		pluginRows, err := gorm.G[record.Plugin](transaction, orderPluginsByIdentifier()).Find(ctx)
+		pluginRows, err := query.Find[record.Plugin](ctx, transaction, orderPluginsByIdentifier())
 		if err != nil {
 			return db.Translate(err)
 		}
-		hostRows, err := gorm.G[record.PluginAllowHost](transaction, orderAllowHostsByHost()).Find(ctx)
+		hostRows, err := query.Find[record.PluginAllowHost](ctx, transaction, orderAllowHostsByHost())
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -300,9 +301,8 @@ func (service *Service) ListSQLite(ctx context.Context) ([]*PluginRecord, error)
 // provider delete failure keeps the plugin. Allow host and durable storage
 // rows cascade from the base delete; TTL storage rows reference the
 // plugin softly from the cache file and clear explicitly after the durable
-// delete succeeds. A zero-row delete reports the not-found sentinel through
-// the WithResult tracker. The registry rebuilds and notifies the removed
-// type keys.
+// delete succeeds. A zero-row delete reports the not-found sentinel.
+// The registry rebuilds and notifies the removed type keys.
 func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error {
 	if err := service.requireHandle(); err != nil {
 		return err
@@ -325,19 +325,18 @@ func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error
 		return err
 	}
 	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.Plugin](transaction, clause.Eq{Column: "id", Value: pluginID}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.Plugin](ctx, transaction, clause.Eq{Column: "id", Value: pluginID})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("plugin %q: %w", pluginID, apierrors.ErrNotFound)
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	if _, err := gorm.G[record.PluginStorage](service.cache, clause.Eq{Column: "plugin_id", Value: pluginID}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.PluginStorage](ctx, service.cache, clause.Eq{Column: "plugin_id", Value: pluginID}); err != nil {
 		if logger := service.getLogger(); logger != nil {
 			logger.Warn("Plugin cache storage cleanup fails", "plugin_id", pluginID, "error", err.Error())
 		}
@@ -413,7 +412,7 @@ func checkTypeKeyConflictsInTransaction(ctx context.Context, transaction *gorm.D
 	for _, typeKey := range typeKeys {
 		claimed[typeKey] = identifier
 	}
-	pluginRows, err := gorm.G[record.Plugin](transaction).Find(ctx)
+	pluginRows, err := query.Find[record.Plugin](ctx, transaction)
 	if err != nil {
 		return db.Translate(err)
 	}
@@ -438,7 +437,7 @@ func checkTypeKeyConflictsInTransaction(ctx context.Context, transaction *gorm.D
 // A miss returns exists false with a translated nil error, never a
 // not-found error, so callers branch on existence.
 func loadPluginRowInTransaction(ctx context.Context, transaction *gorm.DB, pluginID string) (record.Plugin, bool, error) {
-	pluginRow, err := gorm.G[record.Plugin](transaction, clause.Eq{Column: "id", Value: pluginID}).First(ctx)
+	pluginRow, err := query.First[record.Plugin](ctx, transaction, clause.Eq{Column: "id", Value: pluginID})
 	if err != nil {
 		translated := db.Translate(err)
 		if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -456,15 +455,15 @@ func loadPluginRowInTransaction(ctx context.Context, transaction *gorm.DB, plugi
 func writePluginRecordInTransaction(ctx context.Context, transaction *gorm.DB, pluginRecord *PluginRecord, installedAt time.Time, updatedAt time.Time) error {
 	pluginRow := pluginRowFromRecord(pluginRecord, installedAt, updatedAt)
 	rows := []record.Plugin{pluginRow}
-	if err := gorm.G[record.Plugin](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		return db.Translate(err)
 	}
-	if _, err := gorm.G[record.PluginAllowHost](transaction, clause.Eq{Column: "plugin_id", Value: pluginRecord.ID}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.PluginAllowHost](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginRecord.ID}); err != nil {
 		return db.Translate(err)
 	}
 	hostRows := allowHostRowsFromRecord(pluginRecord)
 	if len(hostRows) > 0 {
-		if err := gorm.G[record.PluginAllowHost](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "plugin_id"}, {Name: "host"}}, UpdateAll: true}).CreateInBatches(ctx, &hostRows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &hostRows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "plugin_id"}, {Name: "host"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 	}

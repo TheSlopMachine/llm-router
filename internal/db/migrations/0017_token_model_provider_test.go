@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
-	"gorm.io/gorm"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm/clause"
 )
 
@@ -20,12 +20,12 @@ func TestTokenModelProviderKeepsRowsOfExistingProviders(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, id := range []string{"kept", "custom:local"} {
 		instance := providerInstanceSnapshot{ID: id, Name: id, TypeKey: "demo", CreatedAt: now, UpdatedAt: now}
-		if err := gorm.G[providerInstanceSnapshot](primary).Create(ctx, &instance); err != nil {
+		if err := query.Create(ctx, primary, &instance); err != nil {
 			t.Fatalf("insert provider %s: %v", id, err)
 		}
 	}
 	token := routerTokenSnapshot{ID: "token", Name: "token", TokenHash: "hash", CreatedAt: now}
-	if err := gorm.G[routerTokenSnapshot](primary).Create(ctx, &token); err != nil {
+	if err := query.Create(ctx, primary, &token); err != nil {
 		t.Fatalf("insert token: %v", err)
 	}
 	rows := []tokenAllowedModelSnapshot{
@@ -35,7 +35,7 @@ func TestTokenModelProviderKeepsRowsOfExistingProviders(t *testing.T) {
 		{TokenID: "token", ModelID: "no-separator"},
 		{TokenID: "token", ModelID: "kept/"},
 	}
-	if err := gorm.G[tokenAllowedModelSnapshot](primary).CreateInBatches(ctx, &rows, len(rows)); err != nil {
+	if err := query.CreateInBatches(ctx, primary, &rows, len(rows)); err != nil {
 		t.Fatalf("insert allowed models: %v", err)
 	}
 
@@ -43,7 +43,7 @@ func TestTokenModelProviderKeepsRowsOfExistingProviders(t *testing.T) {
 		t.Fatalf("apply token model provider migration: %v", err)
 	}
 
-	migrated, err := gorm.G[tokenAllowedModelProviderSnapshot](primary).Find(ctx)
+	migrated, err := query.Find[tokenAllowedModelProviderSnapshot](ctx, primary)
 	if err != nil {
 		t.Fatalf("read allowed models: %v", err)
 	}
@@ -56,10 +56,10 @@ func TestTokenModelProviderKeepsRowsOfExistingProviders(t *testing.T) {
 		t.Fatalf("allowed models: got %v, want %v", got, want)
 	}
 
-	if _, err := gorm.G[providerInstanceSnapshot](primary, clause.Eq{Column: "id", Value: "kept"}).Delete(ctx); err != nil {
+	if _, err := query.Delete[providerInstanceSnapshot](ctx, primary, clause.Eq{Column: "id", Value: "kept"}); err != nil {
 		t.Fatalf("delete provider: %v", err)
 	}
-	remaining, err := gorm.G[tokenAllowedModelProviderSnapshot](primary).Find(ctx)
+	remaining, err := query.Find[tokenAllowedModelProviderSnapshot](ctx, primary)
 	if err != nil {
 		t.Fatalf("read allowed models after delete: %v", err)
 	}

@@ -10,11 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
-	"time"
 )
 
 // ErrBlockedAddress reports a destination outside the public unicast space.
@@ -203,35 +201,6 @@ func DialContext(dialer *net.Dialer, resolver Resolver) func(ctx context.Context
 			return nil, err
 		}
 		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-	}
-}
-
-// maxRedirects bounds redirect chains on guarded clients.
-const maxRedirects = 10
-
-// NewHTTPClient returns a client that only reaches public http(s)
-// destinations: every dial pins a validated public address, every redirect
-// hop re-checks scheme and host, and environment proxies are ignored (a
-// proxy would dial the target on the client's behalf, bypassing the pin).
-func NewHTTPClient(timeout time.Duration) *http.Client {
-	dialer := &net.Dialer{Timeout: timeout}
-	transport := &http.Transport{
-		Proxy:                 nil,
-		DialContext:           DialContext(dialer, net.DefaultResolver),
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
-		MaxIdleConns:          4,
-		IdleConnTimeout:       30 * time.Second,
-	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return errors.New("too many redirects")
-			}
-			return CheckURL(request.URL)
-		},
 	}
 }
 

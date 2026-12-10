@@ -72,14 +72,47 @@ func BuildTime() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// ReleaseLdflags renders the linker flags stamping version metadata.
+// ReleaseLdflags renders the linker flags stripping symbols/debug tables and
+// stamping version metadata.
 func ReleaseLdflags(version, commit, buildTime string) string {
-	return fmt.Sprintf("-s -w -X main.Version=%s -X main.GitCommit=%s -X main.BuildTime=%s",
+	return fmt.Sprintf("-s -w -buildid= -X main.Version=%s -X main.GitCommit=%s -X main.BuildTime=%s",
 		version, commit, buildTime)
 }
 
-// RunViteBuild compiles the frontend into the embedded dashboard build.
-// Strict: any vite failure is fatal to the caller.
+// ReleaseBuildArgs returns the deterministic go build arguments for a release binary.
+func ReleaseBuildArgs(ldflags, output, targetPackage string) []string {
+	return []string{"build", "-trimpath", "-buildvcs=false", "-ldflags", ldflags, "-o", output, targetPackage}
+}
+
+// ReleaseBuildEnv returns the cross-compilation environment for targetOS/targetArch.
+// Architecture flags are pinned explicitly so local host env vars never leak into releases.
+func ReleaseBuildEnv(targetOS, targetArch string) []string {
+	extra := []string{"GOOS=" + targetOS, "GOARCH=" + targetArch, "CGO_ENABLED=0"}
+	switch targetArch {
+	case "amd64":
+		extra = append(extra, "GOAMD64=v1")
+	case "arm64":
+		if targetOS == "darwin" {
+			// Apple Silicon M1+ supports ARMv8.5-A; v8.4 enables LSE atomics safely.
+			extra = append(extra, "GOARM64=v8.4")
+		} else {
+			extra = append(extra, "GOARM64=v8.0")
+		}
+	case "arm":
+		extra = append(extra, "GOARM=7")
+	case "386":
+		extra = append(extra, "GO386=sse2")
+	}
+	return EnvWith(extra)
+}
+
+// WebBundlePath is where the router embeds the zstd-compressed SPA archive from.
+func WebBundlePath(root string) string {
+	return filepath.Join(root, "internal", "dashboard", "build", "web.tar.zst")
+}
+
+// RunViteBuild compiles the frontend, packs it into web.tar.zst, and removes
+// the intermediate staging directory. Strict: any failure is fatal to the caller.
 func RunViteBuild(root string) error {
 	Stepf("Running vite build...")
 	webDirectory := filepath.Join(root, "web")
@@ -90,6 +123,15 @@ func RunViteBuild(root string) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("vite build: %w", err)
 	}
+	stagingDirectory := filepath.Join(root, "internal", "dashboard", "build", "web")
+	bundlePath := WebBundlePath(root)
+	Stepf("Packing frontend bundle (%s)...", filepath.Base(bundlePath))
+	if err := PackDirectoryTarZstd(stagingDirectory, bundlePath); err != nil {
+		return fmt.Errorf("pack frontend bundle: %w", err)
+	}
+	if err := os.RemoveAll(stagingDirectory); err != nil {
+		return fmt.Errorf("clean frontend staging directory: %w", err)
+	}
 	return nil
 }
 
@@ -98,9 +140,9 @@ func RunViteBuild(root string) error {
 // off so a native build links no libc and runs on glibc and musl alike.
 // Strict: any go failure is fatal to the caller.
 func BuildBinary(ctx context.Context, root, targetOS, targetArch, output, ldflags string, log io.Writer) error {
-	cmd := exec.CommandContext(ctx, "go", "build", "-ldflags", ldflags, "-o", output, ".")
+	cmd := exec.CommandContext(ctx, "go", ReleaseBuildArgs(ldflags, output, ".")...)
 	cmd.Dir = root
-	cmd.Env = EnvWith([]string{"GOOS=" + targetOS, "GOARCH=" + targetArch, "CGO_ENABLED=0"})
+	cmd.Env = ReleaseBuildEnv(targetOS, targetArch)
 	cmd.Stdout = log
 	cmd.Stderr = log
 	if err := cmd.Run(); err != nil {

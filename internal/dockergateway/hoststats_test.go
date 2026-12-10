@@ -1,6 +1,8 @@
 package dockergateway
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -27,5 +29,27 @@ func TestReadMeminfo(t *testing.T) {
 	}
 	if err := stats.ReadMeminfo(strings.NewReader("MemTotal: 1 kB\n")); err == nil {
 		t.Fatal("meminfo without MemAvailable passed")
+	}
+}
+
+func TestHostStatsEncodeJSON(t *testing.T) {
+	expected := HostStats{
+		CPUBusy:         161,
+		CPUTotal:        981,
+		MemoryTotal:     16384 << 10,
+		MemoryAvailable: 8192 << 10,
+		StorageTotal:    1000000,
+		StorageFree:     400000,
+	}
+	var buffer bytes.Buffer
+	if err := expected.EncodeJSON(&buffer); err != nil {
+		t.Fatalf("EncodeJSON: %v", err)
+	}
+	var decoded HostStats
+	if err := json.Unmarshal(bytes.TrimSpace(buffer.Bytes()), &decoded); err != nil {
+		t.Fatalf("Unmarshal(%q): %v", buffer.String(), err)
+	}
+	if decoded != expected {
+		t.Fatalf("decoded %+v, want %+v", decoded, expected)
 	}
 }

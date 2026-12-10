@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -22,8 +23,8 @@ import (
 // GormService manages credentials on the SQLite handles with explicit
 // converters between wire types and credential rows. Credential rows live in
 // the durable database; cooldown parks and health verdicts live in the cache
-// file and reference credentials softly. Traditional GORM use: none; every
-// statement runs through gorm.G with typed clauses.
+// file and reference credentials softly. Every statement runs through
+// internal/db/query with typed clauses.
 type GormService struct {
 	database        *db.Database
 	providerService *provider.GormService
@@ -143,7 +144,7 @@ func (s *GormService) Add(ctx context.Context, options AddOptions) (*models.Cred
 	}
 	row := credentialRecordFromModel(credential)
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := gorm.G[record.Credential](transaction).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, transaction, &row); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -181,7 +182,7 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 	}
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		now := util.Now()
-		row, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: credential.ID}).First(ctx)
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: credential.ID})
 		switch translated := db.Translate(err); {
 		case err == nil:
 			if row.ProviderID != credential.ProviderID {
@@ -202,7 +203,7 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 		row.SortOrder = credential.Order
 		row.UpdatedAt = now
 		rows := []record.Credential{row}
-		if err := gorm.G[record.Credential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -220,7 +221,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Crede
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	row, err := gorm.G[record.Credential](s.database.Handle, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+	row, err := query.First[record.Credential](ctx, s.database.Handle, clause.Eq{Column: "id", Value: identifier})
 	if err != nil {
 		translated := db.Translate(err)
 		if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -242,7 +243,7 @@ func (s *GormService) ListUsable(ctx context.Context, providerID string) ([]*mod
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	rows, err := gorm.G[record.Credential](s.database.Handle, clause.Eq{Column: "provider_id", Value: providerID}, orderCredentialsByIdentifier()).Find(ctx)
+	rows, err := query.Find[record.Credential](ctx, s.database.Handle, clause.Eq{Column: "provider_id", Value: providerID}, orderCredentialsByIdentifier())
 	if err != nil {
 		translated := db.Translate(err)
 		s.log().Debug("Credential listing fails", "provider_id", providerID, "operation", "list_usable", "error", translated)
@@ -287,7 +288,7 @@ func (s *GormService) ListByProvider(ctx context.Context, providerID string) ([]
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	rows, err := gorm.G[record.Credential](s.database.Handle, clause.Eq{Column: "provider_id", Value: providerID}, orderCredentialsByIdentifier()).Find(ctx)
+	rows, err := query.Find[record.Credential](ctx, s.database.Handle, clause.Eq{Column: "provider_id", Value: providerID}, orderCredentialsByIdentifier())
 	if err != nil {
 		translated := db.Translate(err)
 		s.log().Debug("Credential listing fails", "provider_id", providerID, "operation", "list_by_provider", "error", translated)
@@ -307,7 +308,7 @@ func (s *GormService) ListAll(ctx context.Context) ([]*models.Credential, error)
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	rows, err := gorm.G[record.Credential](s.database.Handle, orderCredentialsByIdentifier()).Find(ctx)
+	rows, err := query.Find[record.Credential](ctx, s.database.Handle, orderCredentialsByIdentifier())
 	if err != nil {
 		translated := db.Translate(err)
 		s.log().Debug("Credential listing fails", "operation", "list_all", "error", translated)
@@ -329,7 +330,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, data map[st
 	}
 	providerID := ""
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -338,7 +339,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, data map[st
 		row.ExpiresAt = normalizeCredentialTime(expiresAt)
 		row.UpdatedAt = util.Now()
 		rows := []record.Credential{row}
-		if err := gorm.G[record.Credential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -378,7 +379,7 @@ func (s *GormService) UpdateDetails(ctx context.Context, identifier string, labe
 	}
 	txnProviderID := ""
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -404,7 +405,7 @@ func (s *GormService) UpdateDetails(ctx context.Context, identifier string, labe
 		}
 		row.UpdatedAt = util.Now()
 		rows := []record.Credential{row}
-		if err := gorm.G[record.Credential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -445,7 +446,7 @@ func (s *GormService) DisableUnhealthy(ctx context.Context, identifier, reason s
 	changed := false
 	noop := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -460,7 +461,7 @@ func (s *GormService) DisableUnhealthy(ctx context.Context, identifier, reason s
 		row.DisabledAt = &now
 		row.UpdatedAt = now
 		rows := []record.Credential{row}
-		if err := gorm.G[record.Credential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		changed = true
@@ -498,7 +499,7 @@ func (s *GormService) DisableByPlugin(ctx context.Context, identifier, reason st
 	changed := false
 	noop := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -513,7 +514,7 @@ func (s *GormService) DisableByPlugin(ctx context.Context, identifier, reason st
 		row.DisabledAt = &now
 		row.UpdatedAt = now
 		rows := []record.Credential{row}
-		if err := gorm.G[record.Credential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		changed = true
@@ -545,7 +546,7 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 	cleared := false
 	noopReason := ""
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -563,7 +564,7 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 		row.DisabledAt = nil
 		row.UpdatedAt = util.Now()
 		rows := []record.Credential{row}
-		if err := gorm.G[record.Credential](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		cleared = true
@@ -613,7 +614,7 @@ func (s *GormService) Park(ctx context.Context, identifier string, ttl time.Dura
 	}
 	row := parkRecordFromModel(entry)
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := gorm.G[record.CredentialPark](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, transaction, &row, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -634,15 +635,11 @@ func (s *GormService) Unpark(ctx context.Context, identifier string) error {
 	}
 	var removed int64
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.CredentialPark](transaction, clause.Eq{Column: "credential_id", Value: identifier}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
-		removed = int64(affected)
-		if tracker.RowsAffected > removed {
-			removed = tracker.RowsAffected
-		}
+		removed = affected
 		return nil
 	}); err != nil {
 		s.log().Debug("Credential unpark fails", "cred_id", identifier, "operation", "unpark", "error", err)
@@ -666,7 +663,7 @@ func (s *GormService) Parked(ctx context.Context, identifier string) (*models.Pa
 	var result *models.ParkEntry
 	expired := false
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.CredentialPark](transaction, clause.Eq{Column: "credential_id", Value: identifier}).First(ctx)
+		row, err := query.First[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier})
 		if err != nil {
 			if stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 				return nil
@@ -675,7 +672,7 @@ func (s *GormService) Parked(ctx context.Context, identifier string) (*models.Pa
 		}
 		entry := parkModelFromRecord(row)
 		if entry.Expired(util.Now()) {
-			if _, err := gorm.G[record.CredentialPark](transaction, clause.Eq{Column: "credential_id", Value: identifier}).Delete(ctx); err != nil {
+			if _, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}); err != nil {
 				return db.Translate(err)
 			}
 			expired = true
@@ -708,11 +705,11 @@ func (s *GormService) PurgeExpiredParks(ctx context.Context) (int64, error) {
 	}
 	var removed int64
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		affected, err := gorm.G[record.CredentialPark](transaction, clause.Lte{Column: "until", Value: util.Now()}).Delete(ctx)
+		affected, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Lte{Column: "until", Value: util.Now()})
 		if err != nil {
 			return db.Translate(err)
 		}
-		removed = int64(affected)
+		removed = affected
 		return nil
 	}); err != nil {
 		s.log().Debug("Credential park purge fails", "operation", "purge_expired_parks", "error", err)
@@ -725,19 +722,17 @@ func (s *GormService) PurgeExpiredParks(ctx context.Context) (int64, error) {
 // Delete removes a credential by identifier in one conditioned delete.
 // Cached park and health rows reference the credential softly across files,
 // so the delete clears them explicitly after the durable delete succeeds. A
-// zero-row delete reports the not-found sentinel through the WithResult
-// tracker.
+// zero-row delete reports the not-found sentinel.
 func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "id", Value: identifier}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("credential %q: %w", identifier, apierrors.ErrNotFound)
 		}
 		return nil
@@ -764,20 +759,18 @@ func (s *GormService) DeleteByProvider(ctx context.Context, providerID string) (
 	var removed int64
 	var credentialIDs []string
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		rows, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "provider_id", Value: providerID}).Find(ctx)
+		rows, err := query.Find[record.Credential](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID})
 		if err != nil {
 			return db.Translate(err)
 		}
 		for _, row := range rows {
 			credentialIDs = append(credentialIDs, row.ID)
 		}
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "provider_id", Value: providerID}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.Credential](ctx, transaction, clause.Eq{Column: "provider_id", Value: providerID})
 		if err != nil {
 			return db.Translate(err)
 		}
-		_ = affected
-		removed = tracker.RowsAffected
+		removed = affected
 		return nil
 	}); err != nil {
 		s.log().Debug("Credential provider deletion fails", "provider_id", providerID, "operation", "delete_by_provider", "error", err)
@@ -801,10 +794,10 @@ func (s *GormService) clearCachedCredentialRows(ctx context.Context, credentialI
 		values = append(values, identifier)
 	}
 	condition := clause.IN{Column: "credential_id", Values: values}
-	if _, err := gorm.G[record.CredentialPark](s.database.Cache, condition).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.CredentialPark](ctx, s.database.Cache, condition); err != nil {
 		s.log().Warn("Credential cache park cleanup fails", "count", len(credentialIDs), "error", err)
 	}
-	if _, err := gorm.G[record.CredentialHealth](s.database.Cache, condition).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.CredentialHealth](ctx, s.database.Cache, condition); err != nil {
 		s.log().Warn("Credential cache health cleanup fails", "count", len(credentialIDs), "error", err)
 	}
 }

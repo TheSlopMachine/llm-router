@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -22,8 +23,8 @@ import (
 
 // GormService manages provider instances on the SQLite handle. It owns the
 // provider registry: built-in Go adapters, the Lua plugin service for
-// plugin-backed types, and the change callback. Traditional GORM use: none;
-// every statement runs through gorm.G with typed clauses.
+// plugin-backed types, and the change callback. Every statement runs
+// through internal/db/query with typed clauses.
 type GormService struct {
 	database   *db.Database
 	luaService *luaplugin.Service
@@ -159,7 +160,7 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 	var result *models.ProviderInstance
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		if typeKey != TypeCustom && qualifier == "" {
-			existing, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: typeKey}).First(ctx)
+			existing, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: typeKey})
 			if err == nil {
 				if s.logger != nil {
 					s.logger.Debug("Provider singleton reused", "provider_id", existing.ID, "type", typeKey)
@@ -187,7 +188,7 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 			UpdatedAt: now,
 		}
 		row := providerRecordFromModel(candidate)
-		if err := gorm.G[record.ProviderInstance](transaction).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, transaction, &row); err != nil {
 			return db.Translate(err)
 		}
 		result = providerModelFromRecord(row)
@@ -238,7 +239,7 @@ func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInst
 		candidate.IconURL = strings.TrimSpace(instance.IconURL)
 		candidate.CreatedAt = now
 		candidate.UpdatedAt = now
-		existing, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		existing, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		switch translated := db.Translate(err); {
 		case err == nil:
 			if existing.TypeKey != instance.TypeKey {
@@ -251,7 +252,7 @@ func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInst
 			return translated
 		}
 		rows := []record.ProviderInstance{providerRecordFromModel(&candidate)}
-		if err := gorm.G[record.ProviderInstance](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -275,7 +276,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Provi
 		return nil, err
 	}
 	trimmed := strings.TrimSpace(identifier)
-	row, err := gorm.G[record.ProviderInstance](s.database.Handle, clause.Eq{Column: "id", Value: trimmed}).First(ctx)
+	row, err := query.First[record.ProviderInstance](ctx, s.database.Handle, clause.Eq{Column: "id", Value: trimmed})
 	if err != nil {
 		translated := db.Translate(err)
 		if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -300,7 +301,7 @@ func (s *GormService) List(ctx context.Context) ([]*models.ProviderInstance, err
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	rows, err := gorm.G[record.ProviderInstance](s.database.Handle, orderProvidersByIdentifier()).Find(ctx)
+	rows, err := query.Find[record.ProviderInstance](ctx, s.database.Handle, orderProvidersByIdentifier())
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Debug("Provider list fails", "error", err)
@@ -327,7 +328,7 @@ func (s *GormService) AnyEnabled(ctx context.Context, typeKeys []string) (bool, 
 	for _, typeKey := range typeKeys {
 		values = append(values, typeKey)
 	}
-	count, err := gorm.G[record.ProviderInstance](s.database.Handle, clause.IN{Column: "type_key", Values: values}, clause.Eq{Column: "disabled", Value: false}).Count(ctx, "*")
+	count, err := query.Count[record.ProviderInstance](ctx, s.database.Handle, clause.IN{Column: "type_key", Values: values}, clause.Eq{Column: "disabled", Value: false})
 	if err != nil {
 		return false, db.Translate(err)
 	}
@@ -339,7 +340,7 @@ func (s *GormService) GetByType(ctx context.Context, typeKey string) ([]*models.
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	rows, err := gorm.G[record.ProviderInstance](s.database.Handle, clause.Eq{Column: "type_key", Value: typeKey}, orderProvidersByIdentifier()).Find(ctx)
+	rows, err := query.Find[record.ProviderInstance](ctx, s.database.Handle, clause.Eq{Column: "type_key", Value: typeKey}, orderProvidersByIdentifier())
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Debug("Provider list by type fails", "type", typeKey, "error", err)
@@ -387,7 +388,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 	var result *models.ProviderInstance
 	wasEnabled := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: trimmed}).First(ctx)
+		row, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -426,7 +427,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 		row.IconURL = strings.TrimSpace(options.IconURL)
 		row.UpdatedAt = util.Now()
 		rows := []record.ProviderInstance{row}
-		if err := gorm.G[record.ProviderInstance](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		result = providerModelFromRecord(row)
@@ -507,8 +508,7 @@ func (s *GormService) DeleteWithoutBackend(ctx context.Context) ([]string, error
 // managed virtual model, virtual member and token allow-list rows cascade
 // from the foreign keys; cached park, health, and model info rows reference the provider
 // softly across files and clear explicitly after the durable delete
-// succeeds. A zero-row delete reports the not-found sentinel through the
-// WithResult tracker.
+// succeeds. A zero-row delete reports the not-found sentinel.
 func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
@@ -517,26 +517,25 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	var deletedSnapshot *models.ProviderInstance
 	var credentialIDs []string
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		rows, err := gorm.G[record.Credential](transaction, clause.Eq{Column: "provider_id", Value: trimmed}).Find(ctx)
+		rows, err := query.Find[record.Credential](ctx, transaction, clause.Eq{Column: "provider_id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
 		}
 		for _, row := range rows {
 			credentialIDs = append(credentialIDs, row.ID)
 		}
-		row, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: trimmed}).First(ctx)
+		row, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
 		}
 		if !row.Disabled {
 			deletedSnapshot = providerModelFromRecord(row)
 		}
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: trimmed}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("provider %q: %w", trimmed, apierrors.ErrNotFound)
 		}
 		return nil
@@ -571,30 +570,30 @@ func (s *GormService) clearProviderCache(ctx context.Context, providerID string,
 			values = append(values, identifier)
 		}
 		condition := clause.IN{Column: "credential_id", Values: values}
-		if _, err := gorm.G[record.CredentialPark](s.database.Cache, condition).Delete(ctx); err != nil && s.logger != nil {
+		if _, err := query.Delete[record.CredentialPark](ctx, s.database.Cache, condition); err != nil && s.logger != nil {
 			s.logger.Warn("Provider cache park cleanup fails", "provider_id", providerID, "err", err)
 		}
-		if _, err := gorm.G[record.CredentialHealth](s.database.Cache, condition).Delete(ctx); err != nil && s.logger != nil {
+		if _, err := query.Delete[record.CredentialHealth](ctx, s.database.Cache, condition); err != nil && s.logger != nil {
 			s.logger.Warn("Provider cache health cleanup fails", "provider_id", providerID, "err", err)
 		}
 	}
 	provider := clause.Eq{Column: "provider_id", Value: providerID}
-	if _, err := gorm.G[record.ModelInfoCapability](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
+	if _, err := query.Delete[record.ModelInfoCapability](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
 		s.logger.Warn("Provider cache model capability cleanup fails", "provider_id", providerID, "err", err)
 	}
-	if _, err := gorm.G[record.ModelInfoModality](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
+	if _, err := query.Delete[record.ModelInfoModality](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
 		s.logger.Warn("Provider cache model modality cleanup fails", "provider_id", providerID, "err", err)
 	}
-	if _, err := gorm.G[record.ModelInfoEndpoint](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
+	if _, err := query.Delete[record.ModelInfoEndpoint](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
 		s.logger.Warn("Provider cache model endpoint cleanup fails", "provider_id", providerID, "err", err)
 	}
-	if _, err := gorm.G[record.ModelInfo](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
+	if _, err := query.Delete[record.ModelInfo](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
 		s.logger.Warn("Provider cache model cleanup fails", "provider_id", providerID, "err", err)
 	}
-	if _, err := gorm.G[record.ModelInfoSnapshot](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
+	if _, err := query.Delete[record.ModelInfoSnapshot](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
 		s.logger.Warn("Provider cache model snapshot cleanup fails", "provider_id", providerID, "err", err)
 	}
-	if _, err := gorm.G[record.ModelImport](s.database.Cache, provider).Delete(ctx); err != nil && s.logger != nil {
+	if _, err := query.Delete[record.ModelImport](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
 		s.logger.Warn("Provider cache model import cleanup fails", "provider_id", providerID, "err", err)
 	}
 	if s.logger != nil {
@@ -618,7 +617,7 @@ func (s *GormService) uniqueProviderIDInTransaction(ctx context.Context, transac
 	}
 	identifier := base
 	for counter := 2; ; counter++ {
-		_, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		_, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			if stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 				return identifier, nil

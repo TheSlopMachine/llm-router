@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
@@ -107,7 +108,7 @@ func defaultConnectionRow() record.DockerConnection {
 }
 
 func (service *Service) loadConnectionRow(ctx context.Context, handle *gorm.DB) (record.DockerConnection, error) {
-	row, err := gorm.G[record.DockerConnection](handle, clause.Eq{Column: "id", Value: connectionRowID}).First(ctx)
+	row, err := query.First[record.DockerConnection](ctx, handle, clause.Eq{Column: "id", Value: connectionRowID})
 	if err != nil {
 		if errors.Is(db.Translate(err), apierrors.ErrNotFound) {
 			return defaultConnectionRow(), nil
@@ -250,7 +251,7 @@ func (service *Service) PutConnection(ctx context.Context, update ConnectionUpda
 		applySecret(&row.Secrets.SSHPrivateKey, update.SSHPrivateKey)
 		applySecret(&row.Secrets.SSHPassphrase, update.SSHPassphrase)
 		row.UpdatedAt = time.Now().UTC()
-		if err := gorm.G[record.DockerConnection](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, transaction, &row, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return fmt.Errorf("store docker connection: %w", db.Translate(err))
 		}
 		stored = row
@@ -339,7 +340,7 @@ func (service *Service) Backup(ctx context.Context) (Backup, error) {
 	if err != nil {
 		return Backup{}, err
 	}
-	logins, err := gorm.G[record.DockerRegistryCredential](service.database, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}}}).Find(ctx)
+	logins, err := query.Find[record.DockerRegistryCredential](ctx, service.database, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}}})
 	if err != nil {
 		return Backup{}, fmt.Errorf("list registry credentials: %w", db.Translate(err))
 	}
@@ -367,7 +368,7 @@ func (service *Service) Backup(ctx context.Context) (Backup, error) {
 
 // RegistryCredentials lists registry logins without secrets.
 func (service *Service) RegistryCredentials(ctx context.Context) ([]RegistryCredential, error) {
-	rows, err := gorm.G[record.DockerRegistryCredential](service.database, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}}}).Find(ctx)
+	rows, err := query.Find[record.DockerRegistryCredential](ctx, service.database, clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}}})
 	if err != nil {
 		return nil, fmt.Errorf("list registry credentials: %w", db.Translate(err))
 	}
@@ -389,7 +390,7 @@ func (service *Service) PutRegistryCredential(ctx context.Context, host string, 
 		return RegistryCredential{}, fmt.Errorf("%w: username and secret are required", ErrInvalidSettings)
 	}
 	row := record.DockerRegistryCredential{Host: host, Username: update.Username, Secret: update.Secret, UpdatedAt: time.Now().UTC()}
-	if err := gorm.G[record.DockerRegistryCredential](service.database, clause.OnConflict{Columns: []clause.Column{{Name: "host"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, service.database, &row, clause.OnConflict{Columns: []clause.Column{{Name: "host"}}, UpdateAll: true}); err != nil {
 		return RegistryCredential{}, fmt.Errorf("store registry credential: %w", db.Translate(err))
 	}
 	service.logInfo("Docker registry credential stored", "host", host)
@@ -398,7 +399,7 @@ func (service *Service) PutRegistryCredential(ctx context.Context, host string, 
 
 // DeleteRegistryCredential removes one registry login.
 func (service *Service) DeleteRegistryCredential(ctx context.Context, host string) error {
-	affected, err := gorm.G[record.DockerRegistryCredential](service.database, clause.Eq{Column: "host", Value: strings.ToLower(strings.TrimSpace(host))}).Delete(ctx)
+	affected, err := query.Delete[record.DockerRegistryCredential](ctx, service.database, clause.Eq{Column: "host", Value: strings.ToLower(strings.TrimSpace(host))})
 	if err != nil {
 		return fmt.Errorf("delete registry credential: %w", db.Translate(err))
 	}
@@ -410,7 +411,7 @@ func (service *Service) DeleteRegistryCredential(ctx context.Context, host strin
 
 // registryLogins returns every stored login keyed by host.
 func (service *Service) registryLogins(ctx context.Context) (map[string]record.DockerRegistryCredential, error) {
-	rows, err := gorm.G[record.DockerRegistryCredential](service.database).Find(ctx)
+	rows, err := query.Find[record.DockerRegistryCredential](ctx, service.database)
 	if err != nil {
 		return nil, fmt.Errorf("read registry credentials: %w", db.Translate(err))
 	}

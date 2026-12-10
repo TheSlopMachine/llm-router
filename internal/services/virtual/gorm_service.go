@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -26,8 +27,8 @@ import (
 // converters between wire types and the virtual_models base rows plus
 // position-ordered virtual_model_members rows. Provider existence checks
 // run as typed reads inside each write transaction. Managed sync reads the
-// provider registry and the model info merged view. Traditional GORM use:
-// none; every statement runs through gorm.G with typed clauses.
+// provider registry and the model info merged view. Every statement runs
+// through internal/db/query with typed clauses.
 type GormService struct {
 	database         *db.Database
 	providerService  *provider.GormService
@@ -229,7 +230,7 @@ func checkVirtualMemberProviders(ctx context.Context, transaction *gorm.DB, entr
 			continue
 		}
 		checked[providerID] = true
-		if _, err := gorm.G[record.ProviderInstance](transaction, clause.Eq{Column: "id", Value: providerID}).First(ctx); err != nil {
+		if _, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: providerID}); err != nil {
 			if stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 				return fmt.Errorf("model %d: provider %q not found", index, providerID)
 			}
@@ -254,7 +255,7 @@ func uniqueVirtualSlugInTransaction(ctx context.Context, transaction *gorm.DB, n
 			identifier = fmt.Sprintf("%s-%d", base, counter)
 			continue
 		}
-		_, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		_, err := query.First[record.VirtualModel](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
 			if stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 				return identifier, nil
@@ -308,7 +309,7 @@ func (s *GormService) Create(ctx context.Context, virtualModel *models.VirtualMo
 		if err != nil {
 			return err
 		}
-		if err := gorm.G[record.VirtualModel](transaction).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, transaction, &row); err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrAlreadyExists) {
 				return fmt.Errorf("virtual model name %q: %w", virtualModel.Name, apierrors.ErrAlreadyExists)
@@ -316,7 +317,7 @@ func (s *GormService) Create(ctx context.Context, virtualModel *models.VirtualMo
 			return translated
 		}
 		if len(members) > 0 {
-			if err := gorm.G[record.VirtualModelMember](transaction).CreateInBatches(ctx, &members, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &members, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
@@ -344,7 +345,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Virtu
 	trimmed := strings.TrimSpace(identifier)
 	var result *models.VirtualModel
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "id", Value: trimmed}).First(ctx)
+		row, err := query.First[record.VirtualModel](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -352,7 +353,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Virtu
 			}
 			return translated
 		}
-		members, err := gorm.G[record.VirtualModelMember](transaction, clause.Eq{Column: "virtual_model_id", Value: trimmed}, orderVirtualMembersByPosition()).Find(ctx)
+		members, err := query.Find[record.VirtualModelMember](ctx, transaction, clause.Eq{Column: "virtual_model_id", Value: trimmed}, orderVirtualMembersByPosition())
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -381,11 +382,11 @@ func (s *GormService) List(ctx context.Context) ([]*models.VirtualModel, error) 
 	}
 	var result []*models.VirtualModel
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		rows, err := gorm.G[record.VirtualModel](transaction, orderVirtualModelsByIdentifier()).Find(ctx)
+		rows, err := query.Find[record.VirtualModel](ctx, transaction, orderVirtualModelsByIdentifier())
 		if err != nil {
 			return db.Translate(err)
 		}
-		memberRows, err := gorm.G[record.VirtualModelMember](transaction, orderVirtualMembersByModelAndPosition()).Find(ctx)
+		memberRows, err := query.Find[record.VirtualModelMember](ctx, transaction, orderVirtualMembersByModelAndPosition())
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -431,7 +432,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, virtualMode
 	}
 	trimmed := strings.TrimSpace(identifier)
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		existing, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "id", Value: trimmed}).First(ctx)
+		existing, err := query.First[record.VirtualModel](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -455,18 +456,18 @@ func (s *GormService) Update(ctx context.Context, identifier string, virtualMode
 			return err
 		}
 		rows := []record.VirtualModel{row}
-		if err := gorm.G[record.VirtualModel](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrAlreadyExists) {
 				return fmt.Errorf("virtual model name %q: %w", virtualModel.Name, apierrors.ErrAlreadyExists)
 			}
 			return translated
 		}
-		if _, err := gorm.G[record.VirtualModelMember](transaction, clause.Eq{Column: "virtual_model_id", Value: trimmed}).Delete(ctx); err != nil {
+		if _, err := query.Delete[record.VirtualModelMember](ctx, transaction, clause.Eq{Column: "virtual_model_id", Value: trimmed}); err != nil {
 			return db.Translate(err)
 		}
 		if len(members) > 0 {
-			if err := gorm.G[record.VirtualModelMember](transaction).CreateInBatches(ctx, &members, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &members, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
@@ -513,7 +514,7 @@ func (s *GormService) Restore(ctx context.Context, virtualModel *models.VirtualM
 		restored.Version = 1
 		restored.CreatedAt = now
 		restored.UpdatedAt = now
-		existing, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "id", Value: identifier}).First(ctx)
+		existing, err := query.First[record.VirtualModel](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		switch translated := db.Translate(err); {
 		case err == nil:
 			restored.Version = existing.Version + 1
@@ -529,18 +530,18 @@ func (s *GormService) Restore(ctx context.Context, virtualModel *models.VirtualM
 			return err
 		}
 		rows := []record.VirtualModel{row}
-		if err := gorm.G[record.VirtualModel](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrAlreadyExists) {
 				return fmt.Errorf("virtual model name %q: %w", restored.Name, apierrors.ErrAlreadyExists)
 			}
 			return translated
 		}
-		if _, err := gorm.G[record.VirtualModelMember](transaction, clause.Eq{Column: "virtual_model_id", Value: identifier}).Delete(ctx); err != nil {
+		if _, err := query.Delete[record.VirtualModelMember](ctx, transaction, clause.Eq{Column: "virtual_model_id", Value: identifier}); err != nil {
 			return db.Translate(err)
 		}
 		if len(members) > 0 {
-			if err := gorm.G[record.VirtualModelMember](transaction).CreateInBatches(ctx, &members, 500); err != nil {
+			if err := query.CreateInBatches(ctx, transaction, &members, 500); err != nil {
 				return db.Translate(err)
 			}
 		}
@@ -555,20 +556,18 @@ func (s *GormService) Restore(ctx context.Context, virtualModel *models.VirtualM
 
 // Delete removes a virtual model by ID in one conditioned delete. Member
 // rows cascade from the virtual model foreign key; no member scan runs. A
-// zero-row delete reports the not-found sentinel through the WithResult
-// tracker.
+// zero-row delete reports the not-found sentinel.
 func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
 	trimmed := strings.TrimSpace(identifier)
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.VirtualModel](transaction, clause.Eq{Column: "id", Value: trimmed}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.VirtualModel](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 || tracker.RowsAffected == 0 {
+		if affected == 0 {
 			return fmt.Errorf("virtual model %q: %w", trimmed, apierrors.ErrNotFound)
 		}
 		return nil

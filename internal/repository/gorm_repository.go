@@ -4,13 +4,14 @@ import (
 	"context"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// GormRepository provides typed SQLite operations on the generics API.
-// The handle stays at the base *gorm.DB. Each call derives its chain from
-// it, so reused chains never leak conditions across calls.
+// GormRepository provides typed SQLite operations through internal/db/query.
+// The handle stays at the base *gorm.DB. Each call derives its own session
+// from it, so reused handles never leak conditions across calls.
 type GormRepository[T any] struct {
 	database   *gorm.DB
 	keyColumns []clause.Column
@@ -31,7 +32,7 @@ func NewGormRepository[T any](database *gorm.DB, keyColumns ...string) *GormRepo
 // A miss returns the domain not-found sentinel.
 func (r *GormRepository[T]) Get(ctx context.Context, conditions ...clause.Expression) (T, error) {
 	var empty T
-	row, err := gorm.G[T](r.database, conditions...).First(ctx)
+	row, err := query.First[T](ctx, r.database, conditions...)
 	if err != nil {
 		return empty, db.Translate(err)
 	}
@@ -40,7 +41,7 @@ func (r *GormRepository[T]) Get(ctx context.Context, conditions ...clause.Expres
 
 // List returns every row matching the given conditions.
 func (r *GormRepository[T]) List(ctx context.Context, conditions ...clause.Expression) ([]T, error) {
-	rows, err := gorm.G[T](r.database, conditions...).Find(ctx)
+	rows, err := query.Find[T](ctx, r.database, conditions...)
 	if err != nil {
 		return nil, db.Translate(err)
 	}
@@ -49,7 +50,7 @@ func (r *GormRepository[T]) List(ctx context.Context, conditions ...clause.Expre
 
 // Count returns the number of rows matching the given conditions.
 func (r *GormRepository[T]) Count(ctx context.Context, conditions ...clause.Expression) (int64, error) {
-	count, err := gorm.G[T](r.database, conditions...).Count(ctx, "*")
+	count, err := query.Count[T](ctx, r.database, conditions...)
 	if err != nil {
 		return 0, db.Translate(err)
 	}
@@ -62,7 +63,7 @@ func (r *GormRepository[T]) Upsert(ctx context.Context, rows ...T) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := gorm.G[T](r.database, clause.OnConflict{Columns: r.keyColumns, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+	if err := query.CreateInBatches(ctx, r.database, &rows, 500, clause.OnConflict{Columns: r.keyColumns, UpdateAll: true}); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -70,16 +71,16 @@ func (r *GormRepository[T]) Upsert(ctx context.Context, rows ...T) error {
 
 // Delete removes rows matching the given conditions and returns the count.
 func (r *GormRepository[T]) Delete(ctx context.Context, conditions ...clause.Expression) (int64, error) {
-	affected, err := gorm.G[T](r.database, conditions...).Delete(ctx)
+	affected, err := query.Delete[T](ctx, r.database, conditions...)
 	if err != nil {
 		return 0, db.Translate(err)
 	}
-	return int64(affected), nil
+	return affected, nil
 }
 
 // Clear removes every row. Maintenance and tests own this path.
-// The generics API has no session scope, so the global delete uses the
-// traditional handle with AllowGlobalUpdate. This is the one listed use.
+// Global delete uses the traditional handle with AllowGlobalUpdate.
+// This is the one listed use.
 func (r *GormRepository[T]) Clear(ctx context.Context) error {
 	var empty T
 	result := r.database.WithContext(ctx).Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&empty)

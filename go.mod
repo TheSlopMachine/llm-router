@@ -7,6 +7,7 @@ require (
 	github.com/TheSlopMachine/proxypool v1.4.0
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/glebarez/sqlite v1.11.0
+	github.com/klauspost/compress v1.20.5
 	github.com/shirou/gopsutil/v4 v4.26.10
 	github.com/spf13/cobra v1.8.0
 	github.com/yuin/gopher-lua v1.1.2

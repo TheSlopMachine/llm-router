@@ -8,10 +8,10 @@ import (
 
 	stdErrors "errors"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
@@ -59,7 +59,7 @@ func TestGormService_HasPassword(t *testing.T) {
 func TestGormService_SetPassword_StoresHashOnly(t *testing.T) {
 	_, database, ctx := setupWithPassword(t)
 
-	row, err := gorm.G[record.DashboardPassword](database.Handle, clause.Eq{Column: "id", Value: passwordRowID}).First(ctx)
+	row, err := query.First[record.DashboardPassword](ctx, database.Handle, clause.Eq{Column: "id", Value: passwordRowID})
 	if err != nil {
 		t.Fatalf("get password row failed: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestGormService_Login_StoresHashOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login failed: %v", err)
 	}
-	rows, err := gorm.G[record.Session](database.Cache).Find(ctx)
+	rows, err := query.Find[record.Session](ctx, database.Cache)
 	if err != nil {
 		t.Fatalf("list sessions failed: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestGormService_ValidateSession_SlidingWindow(t *testing.T) {
 	// Move the expiration near so validation refreshes it. Fresh sessions
 	// hold nearly the full duration and validate read-only.
 	near := util.Now().Add(time.Hour)
-	if _, err := gorm.G[record.Session](database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)}).Update(ctx, "expires_at", near); err != nil {
+	if _, err := query.Update[record.Session](ctx, database.Cache, "expires_at", near, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)}); err != nil {
 		t.Fatalf("move expiration near failed: %v", err)
 	}
 
@@ -224,7 +224,7 @@ func TestGormService_ValidateSession_SlidingWindow(t *testing.T) {
 	if !session.Refreshed || !session.ExpiresAt.After(near) {
 		t.Errorf("validate should extend the session: got %+v", session)
 	}
-	after, err := gorm.G[record.Session](database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)}).First(ctx)
+	after, err := query.First[record.Session](ctx, database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)})
 	if err != nil {
 		t.Fatalf("get refreshed session failed: %v", err)
 	}
@@ -267,13 +267,13 @@ func TestGormService_ValidateSession_ExpiredDeletesRow(t *testing.T) {
 		t.Fatalf("login failed: %v", err)
 	}
 	past := util.Now().Add(-time.Hour)
-	if _, err := gorm.G[record.Session](database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)}).Update(ctx, "expires_at", past); err != nil {
+	if _, err := query.Update[record.Session](ctx, database.Cache, "expires_at", past, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)}); err != nil {
 		t.Fatalf("expire session failed: %v", err)
 	}
 	if _, valid := service.ValidateSession(ctx, token); valid {
 		t.Fatal("expired session should not be valid")
 	}
-	count, err := gorm.G[record.Session](database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)}).Count(ctx, "*")
+	count, err := query.Count[record.Session](ctx, database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)})
 	if err != nil {
 		t.Fatalf("count sessions failed: %v", err)
 	}
@@ -311,7 +311,7 @@ func TestGormService_CleanupExpiredSessions(t *testing.T) {
 		t.Fatalf("login failed: %v", err)
 	}
 	past := util.Now().Add(-time.Hour)
-	if _, err := gorm.G[record.Session](database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(expired)}).Update(ctx, "expires_at", past); err != nil {
+	if _, err := query.Update[record.Session](ctx, database.Cache, "expires_at", past, clause.Eq{Column: "token_hash", Value: util.HashSecret(expired)}); err != nil {
 		t.Fatalf("expire session failed: %v", err)
 	}
 	if err := service.CleanupExpiredSessions(ctx); err != nil {
@@ -320,7 +320,7 @@ func TestGormService_CleanupExpiredSessions(t *testing.T) {
 	if _, valid := service.ValidateSession(ctx, kept); !valid {
 		t.Error("valid session should survive cleanup")
 	}
-	count, err := gorm.G[record.Session](database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(expired)}).Count(ctx, "*")
+	count, err := query.Count[record.Session](ctx, database.Cache, clause.Eq{Column: "token_hash", Value: util.HashSecret(expired)})
 	if err != nil {
 		t.Fatalf("count sessions failed: %v", err)
 	}

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
-	"gorm.io/gorm"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 )
 
 func TestLiftProviderSystemDisableKeepsAdminDisables(t *testing.T) {
@@ -23,7 +23,7 @@ func TestLiftProviderSystemDisableKeepsAdminDisables(t *testing.T) {
 		{ID: "admin", Name: "admin", TypeKey: "demo", Disabled: true, DisabledBy: "admin", DisabledAt: &now, CreatedAt: now, UpdatedAt: now},
 		{ID: "enabled", Name: "enabled", TypeKey: "demo", CreatedAt: now, UpdatedAt: now},
 	} {
-		if err := gorm.G[providerInstanceSnapshot](primary).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, primary, &row); err != nil {
 			t.Fatalf("insert provider %s: %v", row.ID, err)
 		}
 	}
@@ -32,7 +32,7 @@ func TestLiftProviderSystemDisableKeepsAdminDisables(t *testing.T) {
 		t.Fatalf("apply lift migration: %v", err)
 	}
 
-	providers, err := gorm.G[providerInstanceSnapshot](primary).Find(ctx)
+	providers, err := query.Find[providerInstanceSnapshot](ctx, primary)
 	if err != nil {
 		t.Fatalf("read providers: %v", err)
 	}

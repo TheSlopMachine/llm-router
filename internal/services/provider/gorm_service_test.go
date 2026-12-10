@@ -8,10 +8,10 @@ import (
 
 	stdErrors "errors"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -29,7 +29,7 @@ func seedProxyPool(t *testing.T, ctx context.Context, database *db.Database, ide
 	t.Helper()
 	now := util.Now()
 	row := record.ProxyPool{ID: identifier, Name: identifier, CreatedAt: now, UpdatedAt: now}
-	if err := gorm.G[record.ProxyPool](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, database.Handle, &row, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed pool %q: %v", identifier, err)
 	}
 }
@@ -375,27 +375,27 @@ func TestGormDeleteCascadesCredentials(t *testing.T) {
 	}
 	now := util.Now()
 	credentialRow := record.Credential{ID: "credential-one", ProviderID: created.ID, Label: "test", Data: map[string]any{"api_key": "key"}, CreatedAt: now, UpdatedAt: now}
-	if err := gorm.G[record.Credential](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &credentialRow); err != nil {
+	if err := query.Create(ctx, database.Handle, &credentialRow, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed credential: %v", err)
 	}
 	parkRow := record.CredentialPark{CredentialID: "credential-one", Reason: "rate", Until: now.Add(time.Hour), ParkedAt: now}
-	if err := gorm.G[record.CredentialPark](database.Cache, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}).Create(ctx, &parkRow); err != nil {
+	if err := query.Create(ctx, database.Cache, &parkRow, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed park: %v", err)
 	}
 	healthRow := record.CredentialHealth{CredentialID: "credential-one", LastCheckAt: now, LastStatus: "healthy"}
-	if err := gorm.G[record.CredentialHealth](database.Cache, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}).Create(ctx, &healthRow); err != nil {
+	if err := query.Create(ctx, database.Cache, &healthRow, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed health: %v", err)
 	}
 	if err := service.Delete(ctx, created.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := gorm.G[record.Credential](database.Handle, clause.Eq{Column: "id", Value: "credential-one"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.Credential](ctx, database.Handle, clause.Eq{Column: "id", Value: "credential-one"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("credential must cascade, got %v", err)
 	}
-	if _, err := gorm.G[record.CredentialPark](database.Cache, clause.Eq{Column: "credential_id", Value: "credential-one"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.CredentialPark](ctx, database.Cache, clause.Eq{Column: "credential_id", Value: "credential-one"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("park must clear on provider delete, got %v", err)
 	}
-	if _, err := gorm.G[record.CredentialHealth](database.Cache, clause.Eq{Column: "credential_id", Value: "credential-one"}).First(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+	if _, err := query.First[record.CredentialHealth](ctx, database.Cache, clause.Eq{Column: "credential_id", Value: "credential-one"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("health must clear on provider delete, got %v", err)
 	}
 	if _, err := service.Get(ctx, created.ID); !stdErrors.Is(err, apierrors.ErrNotFound) {
@@ -436,13 +436,13 @@ func TestGormProxyPoolForeignKey(t *testing.T) {
 	}); !stdErrors.Is(err, apierrors.ErrInvalidInput) {
 		t.Fatalf("dangling pool: got %v want invalid input", err)
 	}
-	if _, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: "pool-one"}).Delete(ctx); !stdErrors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
+	if _, err := query.Delete[record.ProxyPool](ctx, database.Handle, clause.Eq{Column: "id", Value: "pool-one"}); !stdErrors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
 		t.Fatalf("referenced pool delete: got %v want invalid input", err)
 	}
 	if err := service.Delete(ctx, created.ID); err != nil {
 		t.Fatalf("delete provider: %v", err)
 	}
-	if _, err := gorm.G[record.ProxyPool](database.Handle, clause.Eq{Column: "id", Value: "pool-one"}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.ProxyPool](ctx, database.Handle, clause.Eq{Column: "id", Value: "pool-one"}); err != nil {
 		t.Fatalf("unreferenced pool delete: %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	stdErrors "errors"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/util"
@@ -195,7 +196,7 @@ func (service *Service) SetStorageSQLite(ctx context.Context, pluginID string, s
 	}
 	if err := target.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		rows := []record.PluginStorage{storageRow}
-		if err := gorm.G[record.PluginStorage](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "plugin_id"}, {Name: "scope"}, {Name: "key"}}, UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "plugin_id"}, {Name: "scope"}, {Name: "key"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -204,7 +205,7 @@ func (service *Service) SetStorageSQLite(ctx context.Context, pluginID string, s
 		return err
 	}
 	if err := other.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		_, err := gorm.G[record.PluginStorage](transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key}).Delete(ctx)
+		_, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key})
 		return db.Translate(err)
 	}); err != nil {
 		service.logStorageStoreFailed(pluginID, scope, key, err)
@@ -229,7 +230,7 @@ func (service *Service) GetStorageSQLite(ctx context.Context, pluginID string, s
 		return nil, err
 	}
 	conditions := []clause.Expression{clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key}}
-	if row, err := gorm.G[record.PluginStorage](service.database, conditions...).First(ctx); err == nil {
+	if row, err := query.First[record.PluginStorage](ctx, service.database, conditions...); err == nil {
 		value, decodeError := storageValueFromBytes(row.Value)
 		if decodeError != nil {
 			service.logStorageLoadFailed(pluginID, scope, key, decodeError)
@@ -243,7 +244,7 @@ func (service *Service) GetStorageSQLite(ctx context.Context, pluginID string, s
 	}
 	var result any
 	if err := service.cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		storageRow, err := gorm.G[record.PluginStorage](transaction, conditions...).First(ctx)
+		storageRow, err := query.First[record.PluginStorage](ctx, transaction, conditions...)
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -253,7 +254,7 @@ func (service *Service) GetStorageSQLite(ctx context.Context, pluginID string, s
 			return translated
 		}
 		if storageRow.ExpiresAt != nil && !util.Now().Before(*storageRow.ExpiresAt) {
-			if _, err := gorm.G[record.PluginStorage](transaction, conditions...).Delete(ctx); err != nil {
+			if _, err := query.Delete[record.PluginStorage](ctx, transaction, conditions...); err != nil {
 				return db.Translate(err)
 			}
 			result = nil
@@ -291,7 +292,7 @@ func (service *Service) DeleteStorageSQLite(ctx context.Context, pluginID string
 	}
 	for _, handle := range []*gorm.DB{service.database, service.cache} {
 		if err := handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-			_, err := gorm.G[record.PluginStorage](transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key}).Delete(ctx)
+			_, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key})
 			return db.Translate(err)
 		}); err != nil {
 			service.logStorageRemoveFailed(pluginID, scope, key, err)
@@ -312,7 +313,7 @@ func (service *Service) DeletePluginStorageSQLite(ctx context.Context, pluginID 
 	}
 	for _, handle := range []*gorm.DB{service.database, service.cache} {
 		if err := handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-			_, err := gorm.G[record.PluginStorage](transaction, clause.Eq{Column: "plugin_id", Value: pluginID}).Delete(ctx)
+			_, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginID})
 			return db.Translate(err)
 		}); err != nil {
 			return err
@@ -331,15 +332,11 @@ func (service *Service) PruneExpiredStorageSQLite(ctx context.Context) (int64, e
 	}
 	var removed int64
 	if err := service.cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		affected, err := gorm.G[record.PluginStorage](transaction, clause.Lt{Column: "expires_at", Value: util.Now()}, tracker).Delete(ctx)
+		affected, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Lt{Column: "expires_at", Value: util.Now()})
 		if err != nil {
 			return db.Translate(err)
 		}
-		removed = int64(affected)
-		if tracker.RowsAffected != int64(affected) {
-			removed = tracker.RowsAffected
-		}
+		removed = affected
 		return nil
 	}); err != nil {
 		return 0, err

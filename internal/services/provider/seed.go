@@ -5,10 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"gorm.io/gorm"
-
 	"github.com/TheSlopMachine/llm-router/internal/db"
-	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
@@ -107,7 +105,7 @@ func (s *GormService) createSeedRow(ctx context.Context, instance *models.Provid
 		return err
 	}
 	row := providerRecordFromModel(instance)
-	if err := gorm.G[record.ProviderInstance](s.database.Handle).Create(ctx, &row); err != nil {
+	if err := query.Create(ctx, s.database.Handle, &row); err != nil {
 		if s.logger != nil {
 			s.logger.Error("Provider seed create fails", "provider_id", instance.ID, "type", instance.TypeKey, "error", err)
 		}

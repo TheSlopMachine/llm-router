@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
-	"gorm.io/gorm"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 )
 
 func TestProviderSeedIconsClearsSeededRowsOnly(t *testing.T) {
@@ -22,7 +22,7 @@ func TestProviderSeedIconsClearsSeededRowsOnly(t *testing.T) {
 		{ID: "custom", Name: "Custom", TypeKey: "custom", IconURL: "https://example.com/custom.png", CreatedAt: now, UpdatedAt: now},
 	}
 	for index := range rows {
-		if err := gorm.G[providerInstanceSnapshot](primary).Create(ctx, &rows[index]); err != nil {
+		if err := query.Create(ctx, primary, &rows[index]); err != nil {
 			t.Fatalf("seed provider row: %v", err)
 		}
 	}
@@ -30,7 +30,7 @@ func TestProviderSeedIconsClearsSeededRowsOnly(t *testing.T) {
 		t.Fatalf("apply provider seed icons migration: %v", err)
 	}
 	icons := map[string]string{}
-	stored, err := gorm.G[providerInstanceSnapshot](primary).Find(ctx)
+	stored, err := query.Find[providerInstanceSnapshot](ctx, primary)
 	if err != nil {
 		t.Fatalf("read provider rows: %v", err)
 	}

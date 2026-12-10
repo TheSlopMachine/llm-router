@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
@@ -140,10 +141,10 @@ func (c *gormCache) Flush() error {
 			continue
 		}
 		if err := c.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-			if err := gorm.G[record.ProxyState](transaction, clause.OnConflict{
+			if err := query.CreateInBatches(ctx, transaction, &records, gormStateUpsertBatchSize, clause.OnConflict{
 				Columns:   []clause.Column{{Name: "url"}},
 				UpdateAll: true,
-			}).CreateInBatches(ctx, &records, gormStateUpsertBatchSize); err != nil {
+			}); err != nil {
 				return db.Translate(err)
 			}
 			return nil
@@ -166,8 +167,8 @@ func (c *gormCache) Flush() error {
 			continue
 		}
 		if err := c.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-			if _, err := gorm.G[record.ProxyState](transaction,
-				clause.IN{Column: clause.Column{Name: "url"}, Values: values}).Delete(ctx); err != nil {
+			if _, err := query.Delete[record.ProxyState](ctx, transaction,
+				clause.IN{Column: clause.Column{Name: "url"}, Values: values}); err != nil {
 				return db.Translate(err)
 			}
 			return nil

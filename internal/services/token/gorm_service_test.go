@@ -6,10 +6,10 @@ import (
 
 	stdErrors "errors"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -32,7 +32,7 @@ func seedProviders(t *testing.T, database *db.Database, identifiers ...string) {
 	t.Helper()
 	for _, identifier := range identifiers {
 		provider := record.ProviderInstance{ID: identifier, Name: identifier, TypeKey: identifier, CreatedAt: util.Now(), UpdatedAt: util.Now()}
-		if err := gorm.G[record.ProviderInstance](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(testContext(), &provider); err != nil {
+		if err := query.Create(testContext(), database.Handle, &provider, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			t.Fatalf("seed provider %s: %v", identifier, err)
 		}
 	}
@@ -241,7 +241,7 @@ func TestGormService_CredentialScopes_Roundtrip(t *testing.T) {
 		CreatedAt:  util.Now(),
 		UpdatedAt:  util.Now(),
 	}
-	if err := gorm.G[record.Credential](database.Handle, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &credential); err != nil {
+	if err := query.Create(ctx, database.Handle, &credential, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed credential failed: %v", err)
 	}
 

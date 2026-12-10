@@ -24,15 +24,20 @@ const rankingSnapshotMaximumBytes = 8 << 20
 // rankingSnapshotColumns are the columns the router reads.
 var rankingSnapshotColumns = []string{"rank", "id", "name", "openrouter_id", "hf_id"}
 
-// RankingSnapshotPath is where the router embeds the ranking from.
+// RankingSnapshotPath is where the router embeds the zstd-compressed ranking from.
 func RankingSnapshotPath(root string) string {
-	return filepath.Join(root, "internal", "services", "ranking", "snapshot", "models.csv")
+	return filepath.Join(root, "internal", "services", "ranking", "snapshot", "models.csv.zst")
 }
 
-// EnsureRankingSnapshot downloads the Veritas ranking into the embed
-// directory. A snapshot younger than a day is kept unless noSkip is set.
+// EnsureRankingSnapshot downloads the Veritas ranking, validates it, and writes
+// it compressed with zstd into the embed directory. A snapshot younger than a
+// day is kept unless noSkip is set.
 func EnsureRankingSnapshot(root string, noSkip bool) error {
 	path := RankingSnapshotPath(root)
+	legacyPath := filepath.Join(filepath.Dir(path), "models.csv")
+	if err := os.Remove(legacyPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove legacy ranking snapshot %s: %w", legacyPath, err)
+	}
 	if !noSkip {
 		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < rankingSnapshotMaximumAge {
 			Stepf("Model ranking snapshot up to date, skip")
@@ -59,11 +64,15 @@ func EnsureRankingSnapshot(root string, noSkip bool) error {
 	if err := checkRankingSnapshot(body); err != nil {
 		return err
 	}
+	compressed, err := CompressZstd(body)
+	if err != nil {
+		return fmt.Errorf("compress model ranking: %w", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
 	}
 	partial := path + ".partial"
-	if err := os.WriteFile(partial, body, 0644); err != nil {
+	if err := os.WriteFile(partial, compressed, 0644); err != nil {
 		return fmt.Errorf("write %s: %w", partial, err)
 	}
 	return os.Rename(partial, path)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -161,7 +162,7 @@ func TestCacheDeleteRecovers(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	session := record.Session{TokenHash: "doomed", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-	if err := gorm.G[record.Session](first.Cache).Create(ctx, &session); err != nil {
+	if err := query.Create(ctx, first.Cache, &session); err != nil {
 		t.Fatalf("seed session: %v", err)
 	}
 	if err := first.Close(); err != nil {
@@ -184,7 +185,7 @@ func TestCacheDeleteRecovers(t *testing.T) {
 		t.Errorf("primary misses provider_instances after cache delete")
 	}
 	fresh := record.Session{TokenHash: "fresh", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-	if err := gorm.G[record.Session](second.Cache).Create(ctx, &fresh); err != nil {
+	if err := query.Create(ctx, second.Cache, &fresh); err != nil {
 		t.Fatalf("write session after cache delete: %v", err)
 	}
 }
@@ -204,10 +205,10 @@ func TestCloseVacuumsAllFiles(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		rows = append(rows, record.EventRecord{Timestamp: now, Severity: 1, Message: "filler row for vacuum with payload padding to span pages"})
 	}
-	if err := gorm.G[record.EventRecord](first.Events).CreateInBatches(ctx, &rows, 500); err != nil {
+	if err := query.CreateInBatches(ctx, first.Events, &rows, 500); err != nil {
 		t.Fatalf("seed events: %v", err)
 	}
-	if _, err := gorm.G[record.EventRecord](first.Events, clause.Gte{Column: "id", Value: 0}).Delete(ctx); err != nil {
+	if _, err := query.Delete[record.EventRecord](ctx, first.Events, clause.Gte{Column: "id", Value: 0}); err != nil {
 		t.Fatalf("delete events: %v", err)
 	}
 	if err := first.Close(); err != nil {

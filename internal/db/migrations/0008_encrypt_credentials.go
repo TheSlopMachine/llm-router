@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 )
 
 // credentialDataSnapshot reads and writes the raw data column as text.
@@ -31,7 +32,7 @@ func (credentialDataSnapshot) TableName() string {
 
 func upEncryptCredentials(transaction *gorm.DB) error {
 	ctx := context.Background()
-	rows, err := gorm.G[credentialDataSnapshot](transaction).Find(ctx)
+	rows, err := query.Find[credentialDataSnapshot](ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("read credentials: %w", err)
 	}
@@ -50,7 +51,7 @@ func upEncryptCredentials(transaction *gorm.DB) error {
 		if err != nil {
 			return fmt.Errorf("seal credential %s: %w", row.ID, err)
 		}
-		if _, err := gorm.G[credentialDataSnapshot](transaction, clause.Eq{Column: "id", Value: row.ID}).Update(ctx, "data", sealed); err != nil {
+		if _, err := query.Update[credentialDataSnapshot](ctx, transaction, "data", sealed, clause.Eq{Column: "id", Value: row.ID}); err != nil {
 			return fmt.Errorf("store sealed credential %s: %w", row.ID, err)
 		}
 	}

@@ -149,13 +149,28 @@ func fileImports(parsed *ast.File) (usesGorm bool, usesClause bool) {
 }
 
 func inspectCall(fileSet *token.FileSet, relative string, call *ast.CallExpr, usesGorm bool) string {
+	var indexedTarget ast.Expr
+	switch typed := call.Fun.(type) {
+	case *ast.IndexExpr:
+		indexedTarget = typed.X
+	case *ast.IndexListExpr:
+		indexedTarget = typed.X
+	}
+	if selector, ok := indexedTarget.(*ast.SelectorExpr); ok && selector.Sel.Name == "G" {
+		if identifier, ok := selector.X.(*ast.Ident); ok && identifier.Name == "gorm" {
+			return fmt.Sprintf("%s:%d: banned call gorm.G[ (use internal/db/query)", relative, lineOf(fileSet, call))
+		}
+	}
 	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return ""
 	}
 	name := selector.Sel.Name
-	if name == "Expr" {
+	if name == "Expr" || name == "WithResult" {
 		if identifier, ok := selector.X.(*ast.Ident); ok && identifier.Name == "gorm" {
+			if name == "WithResult" {
+				return fmt.Sprintf("%s:%d: banned call gorm.WithResult( (use internal/db/query)", relative, lineOf(fileSet, call))
+			}
 			return fmt.Sprintf("%s:%d: banned call gorm.Expr(", relative, lineOf(fileSet, call))
 		}
 		return ""

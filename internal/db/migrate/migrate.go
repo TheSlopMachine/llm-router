@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -61,7 +62,7 @@ func Run(ctx context.Context, database *gorm.DB, registry []Migration) error {
 			return fmt.Errorf("create schema_migrations: %w", err)
 		}
 	}
-	applied, err := gorm.G[SchemaMigration](database).Find(ctx)
+	applied, err := query.Find[SchemaMigration](ctx, database)
 	if err != nil {
 		return fmt.Errorf("load applied migrations: %w", err)
 	}
@@ -92,7 +93,7 @@ func Run(ctx context.Context, database *gorm.DB, registry []Migration) error {
 				return err
 			}
 			record := SchemaMigration{Version: migration.Version, Name: migration.Name, AppliedAt: time.Now().UTC()}
-			if err := gorm.G[SchemaMigration](transaction, clause.OnConflict{DoNothing: true}).Create(ctx, &record); err != nil {
+			if err := query.Create(ctx, transaction, &record, clause.OnConflict{DoNothing: true}); err != nil {
 				return fmt.Errorf("record migration version %d: %w", migration.Version, err)
 			}
 			return nil

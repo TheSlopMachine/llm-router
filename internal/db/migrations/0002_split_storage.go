@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
+	dbquery "github.com/TheSlopMachine/llm-router/internal/db/query"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -394,7 +395,7 @@ func upSplitStorage(transaction *gorm.DB) error {
 			return fmt.Errorf("drop table %s: %w", table, err)
 		}
 	}
-	if _, err := gorm.G[cachePluginStorage](transaction, clause.Neq{Column: "expires_at", Value: nil}).Delete(context.Background()); err != nil {
+	if _, err := dbquery.Delete[cachePluginStorage](context.Background(), transaction, clause.Neq{Column: "expires_at", Value: nil}); err != nil {
 		return fmt.Errorf("delete ttl plugin storage rows: %w", err)
 	}
 	return nil
@@ -496,7 +497,7 @@ func copyCacheTableWhere[Row any](ctx context.Context, primary, cache *gorm.DB, 
 			return nil
 		}
 		rows := batch
-		if err := gorm.G[Row](cache, clause.OnConflict{UpdateAll: true}).CreateInBatches(ctx, &rows, 500); err != nil {
+		if err := dbquery.CreateInBatches(ctx, cache, &rows, 500, clause.OnConflict{UpdateAll: true}); err != nil {
 			return fmt.Errorf("copy cache table: %w", err)
 		}
 		return nil

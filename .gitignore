@@ -6,8 +6,8 @@
 node_modules/
 /build/
 internal/dashboard/build/
-internal/services/dockerhost/payload/*.gz
-internal/services/ranking/snapshot/*.csv
+internal/services/dockerhost/payload/*.zst
+internal/services/ranking/snapshot/*.zst
 
 # Compiled binaries and archives
 *.exe

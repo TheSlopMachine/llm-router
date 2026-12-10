@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -30,16 +31,16 @@ func openIdentityHandle(t *testing.T, path string) *gorm.DB {
 
 // loadPluginsOrderedById loads every plugin row ordered by identifier.
 func loadPluginsOrderedById(handle *gorm.DB) ([]pluginIdentitySnapshot, error) {
-	return gorm.G[pluginIdentitySnapshot](handle, clause.OrderBy{
+	return query.Find[pluginIdentitySnapshot](context.Background(), handle, clause.OrderBy{
 		Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "id"}}},
-	}).Find(context.Background())
+	})
 }
 
 // loadAllowHostsOrderedByHost loads every allow-host row ordered by host.
 func loadAllowHostsOrderedByHost(handle *gorm.DB) ([]pluginAllowHostIdentitySnapshot, error) {
-	return gorm.G[pluginAllowHostIdentitySnapshot](handle, clause.OrderBy{
+	return query.Find[pluginAllowHostIdentitySnapshot](context.Background(), handle, clause.OrderBy{
 		Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}},
-	}).Find(context.Background())
+	})
 }
 
 // seedIdentityRows applies every earlier durable migration and seeds two

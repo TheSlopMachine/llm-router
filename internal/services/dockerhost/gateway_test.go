@@ -1,8 +1,15 @@
 package dockerhost
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"io"
+	"io/fs"
+	"strings"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // A plugin container created before its network was removed is replaced by
@@ -92,5 +99,50 @@ func TestEnsureGatewayReplacesStaleNetworkAttachment(t *testing.T) {
 		if daemon.network(networkID) == nil {
 			t.Fatalf("gateway endpoint %s points at removed network %s", name, networkID)
 		}
+	}
+}
+
+func TestGatewayPayloadAndRootfsZstd(t *testing.T) {
+	entries, err := fs.ReadDir(payloadFiles, "payload")
+	if err != nil {
+		t.Fatalf("read embedded payload dir: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".gz") {
+			t.Fatalf("unexpected legacy gzip payload %q embedded", entry.Name())
+		}
+	}
+
+	rawBinary := []byte("ELF-mock-gateway-binary-contents")
+	var compressed bytes.Buffer
+	encoder, err := zstd.NewWriter(&compressed, zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatalf("new zstd encoder: %v", err)
+	}
+	if _, err := encoder.Write(rawBinary); err != nil {
+		t.Fatalf("encode zstd payload: %v", err)
+	}
+	if err := encoder.Close(); err != nil {
+		t.Fatalf("close zstd encoder: %v", err)
+	}
+
+	tarball, err := gatewayRootfs(compressed.Bytes())
+	if err != nil {
+		t.Fatalf("gatewayRootfs: %v", err)
+	}
+	tarReader := tar.NewReader(bytes.NewReader(tarball))
+	header, err := tarReader.Next()
+	if err != nil {
+		t.Fatalf("read tar header: %v", err)
+	}
+	if header.Name != strings.TrimPrefix(gatewayBinaryPath, "/") || header.Mode != 0o755 {
+		t.Fatalf("unexpected header: name=%q mode=%o", header.Name, header.Mode)
+	}
+	unpacked, err := io.ReadAll(tarReader)
+	if err != nil {
+		t.Fatalf("read tar body: %v", err)
+	}
+	if !bytes.Equal(unpacked, rawBinary) {
+		t.Fatalf("unpacked binary = %q, want %q", unpacked, rawBinary)
 	}
 }

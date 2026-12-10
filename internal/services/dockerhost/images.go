@@ -23,7 +23,8 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
-	"github.com/TheSlopMachine/llm-router/internal/netguard"
+	"github.com/TheSlopMachine/llm-router/internal/embedded"
+	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
 )
 
 //go:embed payload/*
@@ -37,6 +38,8 @@ const (
 	imageFailureHold = time.Minute
 	// maximumBuildContextBytes caps a downloaded build context archive.
 	maximumBuildContextBytes = 512 << 20
+	// maximumGatewayBinaryBytes caps the decompressed embedded gateway binary.
+	maximumGatewayBinaryBytes = 64 << 20
 	// buildDownloadTimeout bounds the build context download.
 	buildDownloadTimeout = 10 * time.Minute
 )
@@ -471,7 +474,7 @@ func (service *Service) policyLimits(pluginID string) Directives {
 // into a temporary file. track wraps the body with the announced size
 // (-1 when unknown) for progress counting.
 func downloadContext(ctx context.Context, rawURL string, track func(total int64, body io.Reader) io.Reader) (string, error) {
-	client := netguard.NewHTTPClient(buildDownloadTimeout)
+	client := httpclient.New(buildDownloadTimeout)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
@@ -606,7 +609,7 @@ func rewriteContext(archivePath, prefix string, output io.Writer) error {
 	return writer.Close()
 }
 
-// gatewayPayload returns the gzipped gateway binary for one architecture.
+// gatewayPayload returns the zstd-compressed gateway binary for one architecture.
 func gatewayPayload(architecture string) ([]byte, error) {
 	switch architecture {
 	case "x86_64", "amd64":
@@ -616,7 +619,7 @@ func gatewayPayload(architecture string) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("docker host architecture %q has no gateway build: set a gateway image in Settings", architecture)
 	}
-	data, err := payloadFiles.ReadFile("payload/gateway-linux-" + architecture + ".gz")
+	data, err := payloadFiles.ReadFile("payload/gateway-linux-" + architecture + ".zst")
 	if err != nil {
 		return nil, fmt.Errorf("gateway payload for linux/%s is missing from this build: run make init", architecture)
 	}
@@ -665,14 +668,10 @@ func (service *Service) ensureGatewayImage(ctx context.Context, current *session
 	return reference, nil
 }
 
-// gatewayRootfs packs the gateway binary as the only file of a root
-// filesystem tarball.
+// gatewayRootfs packs the zstd-compressed gateway binary as the only file of a
+// root filesystem tarball.
 func gatewayRootfs(payload []byte) ([]byte, error) {
-	reader, err := gzip.NewReader(bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	binary, err := io.ReadAll(reader)
+	binary, err := embedded.Decompress(payload, maximumGatewayBinaryBytes)
 	if err != nil {
 		return nil, err
 	}

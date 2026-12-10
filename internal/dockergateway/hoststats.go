@@ -91,3 +91,13 @@ func (stats *HostStats) ReadMeminfo(reader io.Reader) error {
 	}
 	return nil
 }
+
+// EncodeJSON writes stats as one JSON line without pulling encoding/json
+// into the embedded gateway binary.
+func (stats HostStats) EncodeJSON(writer io.Writer) error {
+	_, err := fmt.Fprintf(writer,
+		`{"cpu_busy":%d,"cpu_total":%d,"memory_total":%d,"memory_available":%d,"storage_total":%d,"storage_free":%d}`+"\n",
+		stats.CPUBusy, stats.CPUTotal, stats.MemoryTotal, stats.MemoryAvailable, stats.StorageTotal, stats.StorageFree,
+	)
+	return err
+}

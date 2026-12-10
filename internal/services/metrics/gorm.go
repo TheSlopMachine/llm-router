@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -85,10 +86,10 @@ func (s *Service) persistBucketSQLite(ctx context.Context, bucket *MetricBucket,
 	}
 	return s.sqliteDatabase.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		rows := []record.MetricBucket{toMetricBucketRecord(bucket, granularity)}
-		if err := gorm.G[record.MetricBucket](transaction, clause.OnConflict{
+		if err := query.CreateInBatches(ctx, transaction, &rows, metricBucketBatchSize(), clause.OnConflict{
 			Columns:   []clause.Column{{Name: "granularity"}, {Name: "timestamp"}},
 			UpdateAll: true,
-		}).CreateInBatches(ctx, &rows, metricBucketBatchSize()); err != nil {
+		}); err != nil {
 			return fmt.Errorf("upsert metric buckets: %w", db.Translate(err))
 		}
 		return s.persistMetricBucketDimensions(ctx, transaction, bucket, granularity)
@@ -204,7 +205,7 @@ func (s *Service) attachBucketDimensions(ctx context.Context, handle *gorm.DB, r
 		tokenConditions = append(tokenConditions, clause.Eq{Column: "granularity", Value: granularity})
 		errorConditions = append(errorConditions, clause.Eq{Column: "granularity", Value: granularity})
 	}
-	providers, err := gorm.G[record.MetricBucketProvider](handle, providerConditions...).Find(ctx)
+	providers, err := query.Find[record.MetricBucketProvider](ctx, handle, providerConditions...)
 	if err != nil {
 		return db.Translate(err)
 	}
@@ -229,7 +230,7 @@ func (s *Service) attachBucketDimensions(ctx context.Context, handle *gorm.DB, r
 			}
 		}
 	}
-	modelRows, err := gorm.G[record.MetricBucketModel](handle, modelConditions...).Find(ctx)
+	modelRows, err := query.Find[record.MetricBucketModel](ctx, handle, modelConditions...)
 	if err != nil {
 		return db.Translate(err)
 	}
@@ -245,7 +246,7 @@ func (s *Service) attachBucketDimensions(ctx context.Context, handle *gorm.DB, r
 			}
 		}
 	}
-	tokenRows, err := gorm.G[record.MetricBucketToken](handle, tokenConditions...).Find(ctx)
+	tokenRows, err := query.Find[record.MetricBucketToken](ctx, handle, tokenConditions...)
 	if err != nil {
 		return db.Translate(err)
 	}
@@ -262,7 +263,7 @@ func (s *Service) attachBucketDimensions(ctx context.Context, handle *gorm.DB, r
 			}
 		}
 	}
-	errorRows, err := gorm.G[record.MetricBucketErrorType](handle, errorConditions...).Find(ctx)
+	errorRows, err := query.Find[record.MetricBucketErrorType](ctx, handle, errorConditions...)
 	if err != nil {
 		return db.Translate(err)
 	}
@@ -331,9 +332,9 @@ func (s *Service) persistMetricBucketDimensions(ctx context.Context, transaction
 // table carries requests, errors, tokens, and peaks only.
 func (s *Service) persistMetricBucketProviders(ctx context.Context, transaction *gorm.DB, bucket *MetricBucket, granularity string) error {
 	timestamp := bucket.Timestamp.UTC()
-	if _, err := gorm.G[record.MetricBucketProvider](transaction,
+	if _, err := query.Delete[record.MetricBucketProvider](ctx, transaction,
 		clause.Eq{Column: "granularity", Value: granularity},
-		clause.Eq{Column: "timestamp", Value: timestamp}).Delete(ctx); err != nil {
+		clause.Eq{Column: "timestamp", Value: timestamp}); err != nil {
 		return db.Translate(err)
 	}
 	rows := make([]record.MetricBucketProvider, 0, len(bucket.ByProviderID)+len(bucket.ByProviderType))
@@ -356,7 +357,7 @@ func (s *Service) persistMetricBucketProviders(ctx context.Context, transaction 
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := gorm.G[record.MetricBucketProvider](transaction).CreateInBatches(ctx, &rows, maxFlushBatchSize); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &rows, maxFlushBatchSize); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -365,9 +366,9 @@ func (s *Service) persistMetricBucketProviders(ctx context.Context, transaction 
 // persistMetricBucketModels writes metric_bucket_models rows.
 func (s *Service) persistMetricBucketModels(ctx context.Context, transaction *gorm.DB, bucket *MetricBucket, granularity string) error {
 	timestamp := bucket.Timestamp.UTC()
-	if _, err := gorm.G[record.MetricBucketModel](transaction,
+	if _, err := query.Delete[record.MetricBucketModel](ctx, transaction,
 		clause.Eq{Column: "granularity", Value: granularity},
-		clause.Eq{Column: "timestamp", Value: timestamp}).Delete(ctx); err != nil {
+		clause.Eq{Column: "timestamp", Value: timestamp}); err != nil {
 		return db.Translate(err)
 	}
 	rows := make([]record.MetricBucketModel, 0, len(bucket.ByModel))
@@ -382,7 +383,7 @@ func (s *Service) persistMetricBucketModels(ctx context.Context, transaction *go
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := gorm.G[record.MetricBucketModel](transaction).CreateInBatches(ctx, &rows, maxFlushBatchSize); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &rows, maxFlushBatchSize); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -391,9 +392,9 @@ func (s *Service) persistMetricBucketModels(ctx context.Context, transaction *go
 // persistMetricBucketTokens writes metric_bucket_tokens rows.
 func (s *Service) persistMetricBucketTokens(ctx context.Context, transaction *gorm.DB, bucket *MetricBucket, granularity string) error {
 	timestamp := bucket.Timestamp.UTC()
-	if _, err := gorm.G[record.MetricBucketToken](transaction,
+	if _, err := query.Delete[record.MetricBucketToken](ctx, transaction,
 		clause.Eq{Column: "granularity", Value: granularity},
-		clause.Eq{Column: "timestamp", Value: timestamp}).Delete(ctx); err != nil {
+		clause.Eq{Column: "timestamp", Value: timestamp}); err != nil {
 		return db.Translate(err)
 	}
 	rows := make([]record.MetricBucketToken, 0, len(bucket.ByTokenID))
@@ -414,7 +415,7 @@ func (s *Service) persistMetricBucketTokens(ctx context.Context, transaction *go
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := gorm.G[record.MetricBucketToken](transaction).CreateInBatches(ctx, &rows, maxFlushBatchSize); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &rows, maxFlushBatchSize); err != nil {
 		return db.Translate(err)
 	}
 	return nil
@@ -423,9 +424,9 @@ func (s *Service) persistMetricBucketTokens(ctx context.Context, transaction *go
 // persistMetricBucketErrorTypes writes metric_bucket_error_types rows.
 func (s *Service) persistMetricBucketErrorTypes(ctx context.Context, transaction *gorm.DB, bucket *MetricBucket, granularity string) error {
 	timestamp := bucket.Timestamp.UTC()
-	if _, err := gorm.G[record.MetricBucketErrorType](transaction,
+	if _, err := query.Delete[record.MetricBucketErrorType](ctx, transaction,
 		clause.Eq{Column: "granularity", Value: granularity},
-		clause.Eq{Column: "timestamp", Value: timestamp}).Delete(ctx); err != nil {
+		clause.Eq{Column: "timestamp", Value: timestamp}); err != nil {
 		return db.Translate(err)
 	}
 	rows := make([]record.MetricBucketErrorType, 0, len(bucket.ErrorsByType))
@@ -437,7 +438,7 @@ func (s *Service) persistMetricBucketErrorTypes(ctx context.Context, transaction
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := gorm.G[record.MetricBucketErrorType](transaction).CreateInBatches(ctx, &rows, maxFlushBatchSize); err != nil {
+	if err := query.CreateInBatches(ctx, transaction, &rows, maxFlushBatchSize); err != nil {
 		return db.Translate(err)
 	}
 	return nil

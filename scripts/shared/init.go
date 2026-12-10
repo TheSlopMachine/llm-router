@@ -159,24 +159,17 @@ func APITypesUpToDate(root string) bool {
 	return !statusOpenapi.ModTime().After(statusOutput.ModTime())
 }
 
-// EnsureEmbedStub creates the dev placeholder for the //go:embed directive
-// when missing. Never overwrites an existing file.
+// EnsureEmbedStub creates the dev placeholder web.tar.zst for the //go:embed
+// directive when missing. Never overwrites an existing archive.
 func EnsureEmbedStub(root, host, vitePort string) error {
-	buildWeb := filepath.Join(root, "internal", "dashboard", "build", "web")
-	if err := os.MkdirAll(buildWeb, 0755); err != nil {
-		return fmt.Errorf("create build/web: %w", err)
-	}
-	indexPath := filepath.Join(buildWeb, "index.html")
-	if _, err := os.Stat(indexPath); err == nil {
+	archivePath := WebBundlePath(root)
+	if _, err := os.Stat(archivePath); err == nil {
 		return nil
 	}
-	Stepf("Creating embed stub %s...", indexPath)
+	Stepf("Creating embed stub %s...", archivePath)
 	devURL := fmt.Sprintf("http://%s:%s", host, vitePort)
 	html := fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><title>llm-router dev</title></head><body style="font-family:system-ui;padding:40px"><h1>llm-router dev placeholder</h1><p>This file only exists to satisfy the //go:embed directive in internal/dashboard/handler.go during dev builds — it is not the real UI.</p><p>You're seeing it because the backend was started without <code>DEV_UI_REDIRECT</code>. Via <code>make start</code> it redirects here automatically to <a href="%s">%s</a> instead.</p></body></html>`, devURL, devURL)
-	if _, err := WriteIfChanged(indexPath, []byte(html), 0644); err != nil {
-		return err
-	}
-	return nil
+	return PackFilesTarZstd(map[string][]byte{"index.html": []byte(html)}, archivePath)
 }
 
 // EnsureClaudeSkillsLink creates .claude/skills -> ../.agents/skills when missing or

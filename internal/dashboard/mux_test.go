@@ -226,3 +226,42 @@ func TestMetricsUsageRoute(t *testing.T) {
 		t.Fatalf("empty bins must carry an empty models array: %s", recorder.Body.String())
 	}
 }
+
+func TestSPARoutesServeEmbeddedArchive(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Handler{}).RegisterSPA(mux)
+
+	rootRecorder := httptest.NewRecorder()
+	mux.ServeHTTP(rootRecorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rootRecorder.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", rootRecorder.Code)
+	}
+	if contentType := rootRecorder.Header().Get("Content-Type"); !strings.Contains(contentType, "text/html") {
+		t.Fatalf("GET / Content-Type = %q, want text/html", contentType)
+	}
+	if rootRecorder.Body.Len() == 0 {
+		t.Fatal("GET / returned empty body")
+	}
+
+	routeRecorder := httptest.NewRecorder()
+	mux.ServeHTTP(routeRecorder, httptest.NewRequest(http.MethodGet, "/some/client/route", nil))
+	if routeRecorder.Code != http.StatusOK || routeRecorder.Body.String() != rootRecorder.Body.String() {
+		t.Fatalf("SPA fallback mismatch: status=%d len=%d", routeRecorder.Code, routeRecorder.Body.Len())
+	}
+
+	apiRecorder := httptest.NewRecorder()
+	mux.ServeHTTP(apiRecorder, httptest.NewRequest(http.MethodGet, "/api/unknown", nil))
+	if apiRecorder.Code != http.StatusNotFound || !strings.Contains(apiRecorder.Body.String(), `"unknown endpoint"`) {
+		t.Fatalf("GET /api/unknown = %d %s", apiRecorder.Code, apiRecorder.Body.String())
+	}
+
+	redirectHandler := &Handler{}
+	redirectHandler.SetDevRedirect("http://localhost:38080")
+	redirectMux := http.NewServeMux()
+	redirectHandler.RegisterSPA(redirectMux)
+	redirectRecorder := httptest.NewRecorder()
+	redirectMux.ServeHTTP(redirectRecorder, httptest.NewRequest(http.MethodGet, "/models?tab=all", nil))
+	if redirectRecorder.Code != http.StatusFound || redirectRecorder.Header().Get("Location") != "http://localhost:38080/models?tab=all" {
+		t.Fatalf("dev redirect = %d %q", redirectRecorder.Code, redirectRecorder.Header().Get("Location"))
+	}
+}

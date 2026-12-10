@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/util"
@@ -28,7 +29,7 @@ const passwordRowID int64 = 1
 // password hash lives in the durable database, sessions in the cache file.
 // Session tokens persist as SHA-256 hashes only; the plaintext token returns
 // once at login and never lands in storage. Every statement runs through
-// gorm.G with typed clauses.
+// internal/db/query with typed clauses.
 type GormService struct {
 	database *db.Database
 	logger   *slog.Logger
@@ -155,7 +156,7 @@ func (s *GormService) Login(ctx context.Context, password string, rememberMe boo
 	expiresAt := now.Add(sessionDuration(rememberMe))
 	session := sessionRecordFromLogin(util.HashSecret(token), now, expiresAt, rememberMe)
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		return db.Translate(gorm.G[record.Session](transaction).Create(ctx, &session))
+		return db.Translate(query.Create(ctx, transaction, &session))
 	}); err != nil {
 		if s.logger != nil {
 			s.logger.Debug("Login fails", "error", err)
@@ -174,7 +175,7 @@ func (s *GormService) Logout(ctx context.Context, token string) {
 		return
 	}
 	_ = s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		_, err := gorm.G[record.Session](transaction, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)}).Delete(ctx)
+		_, err := query.Delete[record.Session](ctx, transaction, clause.Eq{Column: "token_hash", Value: util.HashSecret(token)})
 		return db.Translate(err)
 	})
 	if s.logger != nil {
@@ -192,14 +193,14 @@ func (s *GormService) ValidateSession(ctx context.Context, token string) (Sessio
 		return Session{}, false
 	}
 	tokenHash := util.HashSecret(token)
-	row, err := gorm.G[record.Session](s.database.Cache, clause.Eq{Column: "token_hash", Value: tokenHash}).First(ctx)
+	row, err := query.First[record.Session](ctx, s.database.Cache, clause.Eq{Column: "token_hash", Value: tokenHash})
 	if err != nil {
 		return Session{}, false
 	}
 	now := util.Now()
 	if now.After(row.ExpiresAt) {
 		_ = s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-			_, err := gorm.G[record.Session](transaction, clause.Eq{Column: "token_hash", Value: tokenHash}).Delete(ctx)
+			_, err := query.Delete[record.Session](ctx, transaction, clause.Eq{Column: "token_hash", Value: tokenHash})
 			return db.Translate(err)
 		})
 		if s.logger != nil {
@@ -212,7 +213,7 @@ func (s *GormService) ValidateSession(ctx context.Context, token string) (Sessio
 	if now.Add(duration / 2).After(row.ExpiresAt) {
 		expiresAt := now.Add(duration)
 		err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-			_, err := gorm.G[record.Session](transaction, clause.Eq{Column: "token_hash", Value: tokenHash}).Update(ctx, "expires_at", expiresAt.UTC())
+			_, err := query.Update[record.Session](ctx, transaction, "expires_at", expiresAt.UTC(), clause.Eq{Column: "token_hash", Value: tokenHash})
 			return db.Translate(err)
 		})
 		if err == nil {
@@ -236,11 +237,11 @@ func (s *GormService) CleanupExpiredSessions(ctx context.Context) error {
 	}
 	var removed int64
 	err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		tracker := gorm.WithResult()
-		if _, err := gorm.G[record.Session](transaction, clause.Lt{Column: "expires_at", Value: util.Now()}, tracker).Delete(ctx); err != nil {
+		affected, err := query.Delete[record.Session](ctx, transaction, clause.Lt{Column: "expires_at", Value: util.Now()})
+		if err != nil {
 			return db.Translate(err)
 		}
-		removed = tracker.RowsAffected
+		removed = affected
 		return nil
 	})
 	if err != nil {
@@ -286,7 +287,7 @@ func (s *GormService) verifyPassword(ctx context.Context, password string) error
 
 // loadPassword reads the stored hash. A missing row reports found = false.
 func (s *GormService) loadPassword(ctx context.Context) (string, bool, error) {
-	row, err := gorm.G[record.DashboardPassword](s.database.Handle, clause.Eq{Column: "id", Value: passwordRowID}).First(ctx)
+	row, err := query.First[record.DashboardPassword](ctx, s.database.Handle, clause.Eq{Column: "id", Value: passwordRowID})
 	if err != nil {
 		translated := db.Translate(err)
 		if stdErrors.Is(translated, apierrors.ErrNotFound) {
@@ -301,7 +302,7 @@ func (s *GormService) loadPassword(ctx context.Context) (string, bool, error) {
 func (s *GormService) storeHash(ctx context.Context, hash string) error {
 	row := record.DashboardPassword{ID: passwordRowID, PasswordHash: hash, UpdatedAt: util.Now().UTC()}
 	return s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := gorm.G[record.DashboardPassword](transaction, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(ctx, &row); err != nil {
+		if err := query.Create(ctx, transaction, &row, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return fmt.Errorf("store dashboard password: %w", db.Translate(err))
 		}
 		return nil

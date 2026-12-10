@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
@@ -28,7 +28,7 @@ func TestHandlerCall_CorruptSourceReportsParserError(t *testing.T) {
 	pluginRecord := records[0]
 	broken := "--- @plugin Broken\nlocal x = {{{ unterminated"
 	callCtx := t.Context()
-	if _, err := gorm.G[record.Plugin](service.database, clause.Eq{Column: "id", Value: pluginRecord.ID}).Update(callCtx, "source", []byte(broken)); err != nil {
+	if _, err := query.Update[record.Plugin](callCtx, service.database, "source", []byte(broken), clause.Eq{Column: "id", Value: pluginRecord.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.rebuild(callCtx); err != nil {

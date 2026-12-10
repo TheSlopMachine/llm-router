@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"syscall"
@@ -32,5 +31,5 @@ func printHostStats() error {
 	}
 	stats.StorageTotal = filesystem.Blocks * uint64(filesystem.Bsize)
 	stats.StorageFree = filesystem.Bfree * uint64(filesystem.Bsize)
-	return json.NewEncoder(os.Stdout).Encode(stats)
+	return stats.EncodeJSON(os.Stdout)
 }

@@ -5,6 +5,7 @@ go 1.27.1
 require (
 	github.com/TheSlopMachine/lifecycle v0.2.0
 	github.com/bitfield/script v0.25.0
+	github.com/klauspost/compress v1.20.5
 )
 
 require (

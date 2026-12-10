@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/migrate"
-	"gorm.io/gorm"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 )
 
 func TestManagedVirtualDescriptionsRewritesLegacyTextOnly(t *testing.T) {
@@ -18,7 +18,7 @@ func TestManagedVirtualDescriptionsRewritesLegacyTextOnly(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	provider := providerInstanceSnapshot{ID: "groq", Name: "Groq", TypeKey: "groq", CreatedAt: now, UpdatedAt: now}
-	if err := gorm.G[providerInstanceSnapshot](primary).Create(ctx, &provider); err != nil {
+	if err := query.Create(ctx, primary, &provider); err != nil {
 		t.Fatalf("seed provider: %v", err)
 	}
 	providerID := "groq"
@@ -31,14 +31,14 @@ func TestManagedVirtualDescriptionsRewritesLegacyTextOnly(t *testing.T) {
 		{ID: "mine", Name: "Mine", NameKey: "mine", Description: legacy, CreatedAt: now, UpdatedAt: now},
 	}
 	for index := range rows {
-		if err := gorm.G[virtualModelSnapshot](primary).Create(ctx, &rows[index]); err != nil {
+		if err := query.Create(ctx, primary, &rows[index]); err != nil {
 			t.Fatalf("seed virtual model %s: %v", rows[index].ID, err)
 		}
 	}
 	if err := migrate.Run(ctx, primary, RegistryDatabase); err != nil {
 		t.Fatalf("apply managed virtual descriptions migration: %v", err)
 	}
-	stored, err := gorm.G[virtualModelSnapshot](primary).Find(ctx)
+	stored, err := query.Find[virtualModelSnapshot](ctx, primary)
 	if err != nil {
 		t.Fatalf("read virtual models: %v", err)
 	}

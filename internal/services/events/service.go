@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	dbquery "github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -166,7 +167,7 @@ func (s *Service) Query(ctx context.Context, query Query) ([]Entry, error) {
 		limit = DefaultLimit
 	}
 	if query.ID != nil {
-		row, err := gorm.G[record.EventRecord](s.database.Events, clause.Eq{Column: "id", Value: *query.ID}).First(ctx)
+		row, err := dbquery.First[record.EventRecord](ctx, s.database.Events, clause.Eq{Column: "id", Value: *query.ID})
 		if err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return nil, nil
@@ -192,7 +193,7 @@ func (s *Service) Query(ctx context.Context, query Query) ([]Entry, error) {
 		conditions := make([]clause.Expression, 0, len(base)+2)
 		conditions = append(conditions, base...)
 		conditions = append(conditions, orderByIDDesc(), clause.Limit{Limit: &limit})
-		rows, err := gorm.G[record.EventRecord](s.database.Events, conditions...).Find(ctx)
+		rows, err := dbquery.Find[record.EventRecord](ctx, s.database.Events, conditions...)
 		if err != nil {
 			return nil, fmt.Errorf("list events: %w", err)
 		}
@@ -225,7 +226,7 @@ func (s *Service) queryWithIncludes(ctx context.Context, base []clause.Expressio
 		conditions := make([]clause.Expression, 0, len(base)+2)
 		conditions = append(conditions, base...)
 		conditions = append(conditions, clause.IN{Column: "id", Values: values}, orderByIDDesc())
-		rows, err := gorm.G[record.EventRecord](s.database.Events, conditions...).Find(ctx)
+		rows, err := dbquery.Find[record.EventRecord](ctx, s.database.Events, conditions...)
 		if err != nil {
 			return nil, fmt.Errorf("list events: %w", err)
 		}
@@ -262,7 +263,7 @@ func (s *Service) queryWithExcludes(ctx context.Context, base []clause.Expressio
 			conditions = append(conditions, clause.Lt{Column: "id", Value: *cursor})
 		}
 		conditions = append(conditions, orderByIDDesc(), clause.Limit{Limit: &batch})
-		rows, err := gorm.G[record.EventRecord](s.database.Events, conditions...).Find(ctx)
+		rows, err := dbquery.Find[record.EventRecord](ctx, s.database.Events, conditions...)
 		if err != nil {
 			return nil, fmt.Errorf("list events: %w", err)
 		}
@@ -321,7 +322,7 @@ func (s *Service) matchingIDs(ctx context.Context, filters []KeyFilter) ([]int64
 		if filter.Value != nil {
 			conditions = append(conditions, clause.Eq{Column: "value", Value: *filter.Value})
 		}
-		rows, err := gorm.G[record.EventKey](s.database.Events, conditions...).Find(ctx)
+		rows, err := dbquery.Find[record.EventKey](ctx, s.database.Events, conditions...)
 		if err != nil {
 			return nil, fmt.Errorf("match event keys: %w", err)
 		}
@@ -358,7 +359,7 @@ func (s *Service) assemble(ctx context.Context, rows []record.EventRecord) ([]En
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 	}
-	keyRows, err := gorm.G[record.EventKey](s.database.Events, clause.IN{Column: "record_id", Values: ids}).Find(ctx)
+	keyRows, err := dbquery.Find[record.EventKey](ctx, s.database.Events, clause.IN{Column: "record_id", Values: ids})
 	if err != nil {
 		return nil, fmt.Errorf("list event keys: %w", err)
 	}
