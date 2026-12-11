@@ -86,6 +86,7 @@ Run every long-running command (tests, builds, type checks, installs, linters, f
 
 ## Edit and verification discipline
 
+- After completing any user-visible or behavioral fix, feature, or breaking change, update `docs/CHANGELOG.md` using the `release-workflow` skill (check the latest `v*` git tag, prepend the next unreleased semver section if none exists, or upgrade the unreleased version if the change widens scope: patch -> minor -> major). Skip for pure doc, skill, test, or behavior-neutral internal changes.
 - Re-read the target region before every edit, batch edits per file, and inspect imports immediately after deleting code.
 - Review `git diff` of every modified file before moving on. Leave zero `TODO`s, draft notes, or reasoning asides.
 - Verify changes before finishing:

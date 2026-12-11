@@ -1,5 +1,12 @@
 # Changelog
 
+## Done (2026-12-11, v1.3.0)
+
+- **Google Gemini API.** The router now serves Google Gemini endpoints under `/v1beta/models/...` and `/v1/models/...` (`:generateContent`, `:streamGenerateContent`, `:countTokens`, `:embedContent`, `:batchEmbedContents`, and model listing), along with Code Assist `/v1internal:*` routes (`generateContent`, `streamGenerateContent`, `countTokens`, `loadCodeAssist`, `fetchAvailableModels`). API routes accept `x-goog-api-key` and `?key=` credentials and return Google-format error envelopes for Google requests.
+- **Smaller release binaries.** Embedded dashboard assets, the Docker gateway payload, and the model ranking snapshot are compressed with zstd, and redundant web icon files were removed.
+- **Streaming tool call indexes.** Streaming tool call deltas did not preserve their tool index, so argument chunks could attach to the wrong tool call in Anthropic and Google streams. Tool call indexes are now preserved and routed to the matching tool block.
+- **Windows WSL console detachment.** Running `wsl.exe` for Docker host operations inherited the parent Windows console, which could alter console input or output modes, and waited without a bound during shutdown. `wsl.exe` now runs detached from the parent console with a 5-second teardown limit.
+
 ## Done (2026-12-06, v1.2.0)
 
 - **Update from the dashboard.** Settings has an Update card. It shows the running and the latest version, and updates the router after a confirmation. The dashboard waits on an update page until the router is back. The button is off when the router cannot update itself, and the card says why. A package install updates through its package manager: the packages run a root update service for it.

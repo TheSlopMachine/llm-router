@@ -13,6 +13,7 @@ Target 2 tool calls in the common case (inspect, then stage + commit + verify), 
 
 1. **Inspect in one command**:
    - Run `git status --short --branch && git diff --cached --stat && git diff --stat && git log --oneline -5`.
+   - For a user-visible or behavioral `fix`, `feat`, or breaking (`!`) change, confirm `docs/CHANGELOG.md` covers the change (in the current diff or already in the top unreleased entry). If missing, update it following `release-workflow` before staging (or report the gap if committing pre-staged changes only).
    - Stop if no changes exist ("nothing to commit").
    - Stop and ask the user if on a detached HEAD (`HEAD (no branch)`), if unresolved conflict markers exist, or if unrelated changes are already staged in the index (never run `git reset`).
    - Skip reading the full diff if all target changes were authored or read in this session; otherwise read `git diff --cached` or `git diff -- <paths>` for unfamiliar files before composing the message.

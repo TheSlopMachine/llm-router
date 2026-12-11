@@ -23,6 +23,7 @@ Update docs in the same change as the code. Use present simple for current state
 - New service, table, pipeline step, or change type: update `docs/BACKEND.md`.
 - New, renamed, or removed event key: update `docs/EVENT-KEYS.md`.
 - New make target or variable: update `scripts/help.txt` (verify with `make help`) and `scripts/README.md`.
+- User-visible or behavioral fix, feature, or breaking change: update `docs/CHANGELOG.md` following `release-workflow`.
 - `docs/PLUGIN-API.md` describes only the current contract; examples must match verbatim code shapes and run as written.
 - Before finishing any doc edit, re-read the whole file and grep for stale identifiers, flags, or API names.
 

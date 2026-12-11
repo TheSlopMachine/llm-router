@@ -1,6 +1,6 @@
 ---
 name: release-workflow
-description: Changelog updates, semver computation, human-approved pushes and tags, and cross-repo release ordering. Use when editing docs/CHANGELOG.md, bumping versions, pushing main, tagging, running make publish, or releasing across lifecycle, llm-router, and llm-packages.
+description: Mandatory changelog updates, semver computation, human-approved pushes and tags, and cross-repo release ordering. Use after completing any fix, feature, or breaking change to update docs/CHANGELOG.md, and when bumping versions, pushing main, tagging, running make publish, or releasing across lifecycle, llm-router, and llm-packages.
 ---
 
 # Release Workflow
@@ -30,6 +30,8 @@ Never run, even with approval: force-push, `reset`, `amend`, `checkout -f`, `cle
 
 ## Versioning and changelog
 
+Updating `docs/CHANGELOG.md` is mandatory after completing any user-visible or behavioral fix, feature, or breaking change. It is not required for pure doc, skill, test, or behavior-neutral internal changes.
+
 | Level | Change | Examples |
 |---|---|---|
 | Major | Breaking: existing usage stops working until the user acts | Removed or renamed command, flag, route, or field; breaking export format; plugin API major bump |
@@ -38,14 +40,14 @@ Never run, even with approval: force-push, `reset`, `amend`, `checkout -f`, `cle
 
 `docs/CHANGELOG.md` collects unreleased commits in one top entry: `## Done (YYYY-MM-DD, vX.Y.Z)`.
 
-1. Before editing the changelog, read the latest tag from the first line of `git tag --list 'v*' --sort=-v:refname`. Never read the current version from the changelog, `package.json`, or memory.
-2. A top entry whose version already has a tag is frozen; start a new entry above it.
-3. Compute the unreleased version by bumping the latest tag by the highest level in the entry:
-   - fixes only: `v0.12.6` -> `v0.12.7`
-   - at least one feature: `v0.12.6` -> `v0.13.0`
-   - at least one breaking change: `v0.12.6` -> `v1.0.0`
-4. Recompute on every added item (adding a feature to `v0.12.7` turns it into `v0.13.0`, resetting patch to `0`, while keeping all items).
-5. Set the heading date to the date of the latest added item. Never keep two unreleased entries.
+1. Read the latest release tag from the first line of `git tag --list 'v*' --sort=-v:refname`. Never read the current version from the changelog, `package.json`, or memory. Treat short tags without a patch segment as `.0` (`v1.2` equals `v1.2.0`).
+2. Compare the top `docs/CHANGELOG.md` heading against that normalized latest tag. A top entry matching an existing tag is frozen; prepend a new `## Done (YYYY-MM-DD, vX.Y.Z)` entry above it.
+3. Compute the unreleased version by bumping the latest tag by the highest level among all unreleased items:
+   - fixes only (patch): `v1.2.0` -> `v1.2.1`
+   - at least one feature (minor): `v1.2.0` -> `v1.3.0`
+   - at least one breaking change (major): `v1.2.0` -> `v2.0.0`
+4. If an unreleased top entry already exists and the new change has a wider scope, upgrade the heading in place while keeping all accumulated items: `patch -> minor` resets patch to `0` (`v1.2.1` -> `v1.3.0`), and `minor -> major` resets minor and patch to `0` (`v1.3.0` -> `v2.0.0`).
+5. Set the heading date to the date of the latest added item and write each bullet as `- **Short title.**` followed by plain user-facing behavior (no internal mechanics). Never keep two unreleased entries.
 
 ## Cross-repo release order
 
