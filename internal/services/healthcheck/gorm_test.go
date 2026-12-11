@@ -197,20 +197,19 @@ func TestGormSuspectFailed_AutomationOffKeeps(t *testing.T) {
 	service := NewGormService(database, lua, credentials, &fakeProviders{configs: map[string]map[string]any{}})
 	seedHealthParents(t, context.Background(), service, "c1")
 	service.SuspectFailed("plug", "t", "c1")
-	waitFor(t, "check", func() bool { return lua.calls.Load() == 1 })
+	// The verdict write lands after the check returns and can take hundreds
+	// of milliseconds on a slow disk: wait for it rather than for the call.
+	waitFor(t, "stamped verdict", func() bool {
+		entry, err := service.Get(context.Background(), "c1")
+		return err == nil && entry.LastStatus == string(luaplugin.HealthUnhealthy)
+	})
+	// A disable would follow the stamp; give it a window to show up.
 	time.Sleep(50 * time.Millisecond)
 	if credentials.isDisabled("c1") {
 		t.Fatal("automation off must keep the credential enabled")
 	}
 	if got := credentials.disableCount(); got != 0 {
 		t.Fatalf("no disable must record, got %d entries", got)
-	}
-	entry, err := service.Get(context.Background(), "c1")
-	if err != nil {
-		t.Fatalf("get stamped verdict: %v", err)
-	}
-	if entry.LastStatus != string(luaplugin.HealthUnhealthy) {
-		t.Fatalf("status = %q, want unhealthy", entry.LastStatus)
 	}
 }
 
