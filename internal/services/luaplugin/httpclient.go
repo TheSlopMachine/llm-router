@@ -249,10 +249,6 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int, proxyOpts httpCli
 
 	var roundTripper http.RoundTripper = directTransport
 	if proxyOpts.enabled && ctx != nil && ctx.proxyService != nil {
-		countries := proxyOpts.countries
-		if len(countries) == 0 && len(ctx.proxyHints.DefaultCountries) > 0 {
-			countries = ctx.proxyHints.DefaultCountries
-		}
 		var stickyKey string
 		var stickyTTL time.Duration
 		if proxyOpts.session != "" {
@@ -265,7 +261,8 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int, proxyOpts httpCli
 			TypeKey:         ctx.typeKey,
 			DirectTransport: directTransport,
 			Overrides: proxypool.ProxyRouteOverrides{
-				Countries:           countries,
+				DefaultCountries:    ctx.proxyHints.DefaultCountries,
+				Countries:           proxyOpts.countries,
 				Fallback:            proxyOpts.fallback,
 				AllowDirectFallback: ctx.proxyHints.AllowDirectFallback,
 				StickyKey:           stickyKey,
@@ -309,15 +306,28 @@ func (c *pluginHTTPClient) proxyClient(proxyURL string) (*http.Client, error) {
 	return client, nil
 }
 
+func (c *pluginHTTPClient) currentLastProxy() string {
+	c.lastProxyMu.Lock()
+	url := c.lastProxyURL
+	c.lastProxyMu.Unlock()
+	return url
+}
+
 // doSingle executes one plugin HTTP request through an explicit proxy URL
-// ("" = direct). No rotation happens here: the plugin selects the next
-// proxy itself. Structural TLS faults on a proxied leg mark the proxy dead
-// through the router-owned hook; plugins never mark proxies directly.
-// Direct reports whether the attempt went direct (true) or proxied (false).
-func (c *pluginHTTPClient) doSingle(request *http.Request, proxyURL string) (*http.Response, bool, error) {
+// ("" = auto-routed or direct). No rotation happens here: the plugin selects
+// the next proxy itself or calls rotate_proxy. Structural TLS faults on an
+// explicit proxied leg mark the proxy dead through the router-owned hook;
+// auto-routed requests report faults inside ProxyRouter.RoundTrip.
+// EffectiveProxy holds the proxy URL used ("" when direct).
+func (c *pluginHTTPClient) doSingle(request *http.Request, proxyURL string) (*http.Response, string, bool, error) {
+	if proxyURL == "" {
+		c.lastProxyMu.Lock()
+		c.lastProxyURL = ""
+		c.lastProxyMu.Unlock()
+	}
 	if err := request.Context().Err(); err != nil {
 		c.logRequestCanceled(request, proxyURL, err)
-		return nil, proxyURL == "", err
+		return nil, proxyURL, proxyURL == "", err
 	}
 	client := c.client
 	direct := true
@@ -325,7 +335,7 @@ func (c *pluginHTTPClient) doSingle(request *http.Request, proxyURL string) (*ht
 		proxyClient, proxyError := c.proxyClient(proxyURL)
 		if proxyError != nil {
 			c.logRequestFailed(request, proxyURL, false, proxyError, 0)
-			return nil, false, proxyError
+			return nil, proxyURL, false, proxyError
 		}
 		client = proxyClient
 		direct = false
@@ -338,17 +348,24 @@ func (c *pluginHTTPClient) doSingle(request *http.Request, proxyURL string) (*ht
 	start := time.Now()
 	response, requestError := client.Do(request)
 	latency := time.Since(start).Milliseconds()
+	effectiveProxy := proxyURL
+	if proxyURL == "" && c.routerTransport != nil {
+		if resolved := c.currentLastProxy(); resolved != "" {
+			effectiveProxy = resolved
+			direct = false
+		}
+	}
 	if requestError != nil {
-		if !direct {
+		if proxyURL != "" {
 			if reason := markDeadReason(requestError); reason != "" {
 				c.markDead(proxyURL, reason)
 			}
 		}
-		c.logRequestFailed(request, proxyURL, direct, requestError, latency)
-		return nil, direct, requestError
+		c.logRequestFailed(request, effectiveProxy, direct, requestError, latency)
+		return nil, effectiveProxy, direct, requestError
 	}
-	c.logRequestCompleted(request, proxyURL, response.StatusCode, latency)
-	return response, direct, nil
+	c.logRequestCompleted(request, effectiveProxy, response.StatusCode, latency)
+	return response, effectiveProxy, direct, nil
 }
 
 func (c *pluginHTTPClient) markDead(proxyURL, reason string) {
@@ -640,7 +657,7 @@ func (c *pluginHTTPClient) luaRequest(L *lua.LState) int {
 	if request == nil {
 		return 0
 	}
-	response, direct, err := c.doSingle(request, proxyURL)
+	response, effectiveProxy, direct, err := c.doSingle(request, proxyURL)
 	if err != nil {
 		// Contract is (response, err): nil response first, error table second.
 		L.Push(lua.LNil)
@@ -650,7 +667,7 @@ func (c *pluginHTTPClient) luaRequest(L *lua.LState) int {
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBody))
 	if err != nil {
-		c.markBodyFault(proxyURL, direct, err)
+		c.markBodyFault(effectiveProxy, direct, err)
 		L.Push(lua.LNil)
 		c.pushFault(L, err, direct)
 		return 2
@@ -705,7 +722,7 @@ func (c *pluginHTTPClient) luaStream(L *lua.LState) int {
 	if request == nil {
 		return 0
 	}
-	response, direct, err := c.doSingle(request, proxyURL)
+	response, effectiveProxy, direct, err := c.doSingle(request, proxyURL)
 	if err != nil {
 		L.Push(lua.LNil)
 		c.pushFault(L, err, direct)
@@ -748,7 +765,7 @@ func (c *pluginHTTPClient) luaStream(L *lua.LState) int {
 				break
 			}
 			if err != nil {
-				c.markBodyFault(proxyURL, direct, err)
+				c.markBodyFault(effectiveProxy, direct, err)
 				L.Push(lua.LNil)
 				c.pushFault(L, err, direct)
 				return 2
@@ -770,7 +787,7 @@ func (c *pluginHTTPClient) luaStream(L *lua.LState) int {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		c.markBodyFault(proxyURL, direct, err)
+		c.markBodyFault(effectiveProxy, direct, err)
 		L.Push(lua.LNil)
 		c.pushFault(L, err, direct)
 		return 2
@@ -865,6 +882,7 @@ func (c *pluginHTTPClient) pushFault(L *lua.LState, err error, direct bool) {
 	table.RawSetString("code", lua.LString("server_error"))
 	switch {
 	case errors.Is(err, proxypoollib.ErrNoProxy):
+		table.RawSetString("status", lua.LNumber(503))
 		table.RawSetString("transport", lua.LTrue)
 		table.RawSetString("reason", lua.LString("no_proxy"))
 		table.RawSetString("proxy_fault", lua.LTrue)
@@ -872,6 +890,7 @@ func (c *pluginHTTPClient) pushFault(L *lua.LState, err error, direct bool) {
 		L.Push(table)
 		return
 	case errors.Is(err, proxypoollib.ErrProxyDisabled):
+		table.RawSetString("status", lua.LNumber(503))
 		table.RawSetString("transport", lua.LTrue)
 		table.RawSetString("reason", lua.LString("proxy_disabled"))
 		table.RawSetString("proxy_fault", lua.LTrue)
@@ -879,6 +898,7 @@ func (c *pluginHTTPClient) pushFault(L *lua.LState, err error, direct bool) {
 		L.Push(table)
 		return
 	case errors.Is(err, proxypoollib.ErrProxyTimeout):
+		table.RawSetString("status", lua.LNumber(503))
 		table.RawSetString("transport", lua.LTrue)
 		table.RawSetString("reason", lua.LString("proxy_timeout"))
 		table.RawSetString("proxy_fault", lua.LTrue)

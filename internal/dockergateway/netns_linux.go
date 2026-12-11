@@ -180,6 +180,11 @@ func installNetnsNFTables(internalCIDRs []netip.Prefix) error {
 	conn.AddRule(&nftables.Rule{Table: t4, Chain: natOut, Exprs: acceptMark})
 	conn.AddRule(&nftables.Rule{Table: t4, Chain: filterOut, Exprs: acceptMark})
 
+	// Redirect UDP/53 and TCP/53 to :5353 before loopback accept so Docker's
+	// embedded DNS (127.0.0.11:53) hits Fake-IP DNS; dialMarked bypasses via SO_MARK.
+	conn.AddRule(&nftables.Rule{Table: t4, Chain: natOut, Exprs: redirectPort(unix.IPPROTO_UDP, 53, 5353)})
+	conn.AddRule(&nftables.Rule{Table: t4, Chain: natOut, Exprs: redirectPort(unix.IPPROTO_TCP, 53, 5353)})
+
 	// Accept loopback 127.0.0.0/8.
 	loopbackPrefix := netip.MustParsePrefix("127.0.0.0/8")
 	conn.AddRule(&nftables.Rule{Table: t4, Chain: natOut, Exprs: daddrAccept(loopbackPrefix)})
@@ -190,10 +195,6 @@ func installNetnsNFTables(internalCIDRs []netip.Prefix) error {
 		conn.AddRule(&nftables.Rule{Table: t4, Chain: natOut, Exprs: daddrAccept(cidr)})
 		conn.AddRule(&nftables.Rule{Table: t4, Chain: filterOut, Exprs: daddrAccept(cidr)})
 	}
-
-	// Redirect UDP/53 and TCP/53 to :5353.
-	conn.AddRule(&nftables.Rule{Table: t4, Chain: natOut, Exprs: redirectPort(unix.IPPROTO_UDP, 53, 5353)})
-	conn.AddRule(&nftables.Rule{Table: t4, Chain: natOut, Exprs: redirectPort(unix.IPPROTO_TCP, 53, 5353)})
 
 	// Redirect all remaining outbound TCP to :15001.
 	conn.AddRule(&nftables.Rule{

@@ -348,7 +348,7 @@ Parameters:
 | `type_key` | Backend identifier. Must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`. Must be unique within the file and across installed plugins. |
 | `handlers.complete` | Required function for provider backends. |
 | Optional handlers | `complete_stream`, `transcribe`, `speech`, `generate_image`, `embed`, `moderate`, `generate_video`, `poll_video`, `video_content`, `validate_credentials`, `get_model_infos`, `check_health`, `check_model`, `auth_initiate`, `auth_step`, `initialize`, `deinitialize`. Each must be a function when present. Unknown handler names are ignored. |
-| Static tables | `credential_schema`, `config_schema`, `settings_schema`, `proxy_schema`, `locales`, `jobs`, `model_specs`. Each must be a table when present. |
+| Static tables | `credential_schema`, `config_schema`, `settings_schema`, `proxy_schema`, `proxy`, `locales`, `jobs`, `model_specs`. Each must be a table when present. |
 | Optional values | `icon`, `healthcheck_cooldown`. See static metadata section. |
 | `source.fetch_proxies` | Required function for proxy sources. |
 | `source.icon` | Optional, same rules as the `icon` value. |
@@ -1279,11 +1279,11 @@ Parameters:
 | Parameter | Description |
 |---|---|
 | `timeout_ms` | Timeout in milliseconds. Default 60000. Range 1000 to 900000. Values outside range clamp to range. |
-| `proxy` | Optional proxy routing policy for `@plugin_api >= 1.11`. Default `true` (routes through the provider's configured proxy pool and preferences in-process without opening a host port; direct if no proxy pool is configured). Set `false` to bypass proxy routing for this client. Or pass a table `{ session = string, countries = {string...}, fallback = "any"|"direct"|"fail" }` to override sticky session or pool preferences. |
+| `proxy` | Optional proxy routing policy for `@plugin_api >= 1.11`. Default `true` (routes through the provider's configured proxy pool and preferences in-process without opening a host port; direct if no proxy pool is configured). Set `false` to bypass proxy routing for this client. Or pass a table `{ session = string, countries = {string...}, fallback = "fail"|"direct" }` to override sticky session or pool preferences. |
 
 Return values: client userdata with `request`, `stream`, and `rotate_proxy` methods.
 
-On `@plugin_api >= 1.11`, `client:rotate_proxy(options)` switches away from the last exit IP used by this client on the next request (`options` optional: `{ session = string }` to pin a new session key). Per-request `proxy_url` still overrides automatic routing when explicitly provided.
+On `@plugin_api >= 1.11`, `client:rotate_proxy(options)` switches away from the last exit IP used by this client on the next request (`options` optional: `{ cooldown_seconds = number }`, default 300, range 1 to 86400). It returns `true` when it rotated away from a proxy exit, or `false` when the last request went direct or used no proxy. Per-request `proxy_url` still overrides automatic routing when explicitly provided.
 
 #### `client:request`
 
@@ -1517,7 +1517,7 @@ local proxy_url = result.proxies[1].url
 
 How the dashboard proxy switch reaches a plugin:
 
-- **Recommended (`@plugin_api 1.11+`):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client.
+- **Recommended (`@plugin_api 1.11+`):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client. A type may also declare a static `proxy = { default_countries = { "US", ... }, allow_direct_fallback = boolean }` table in `llm_router.register` to set default countries (overridable by the operator) or forbid direct fallback when a pool is configured.
 - **Explicit proxy selection (supported):** For `@plugin_api <= 1.10`, or when a plugin needs explicit proxy URLs, the router stores the operator choice in `ctx.provider_config` and exposes `llm_router.proxies.query` and `llm_router.proxies.require`; the plugin assigns `proxy_url` per request.
 
 Provider config keys:
@@ -1896,7 +1896,7 @@ standalone container or a compose project, never both. `start`, `stop`,
 | `shm_size_mb` | number | 64 to `@docker.shm_limit_mb`. |
 | `read_only` | boolean | Read-only root filesystem. |
 | `depends_on` | name array or name to condition | Compose services only. Conditions: `service_started`, `service_healthy` (the dependency needs `health`). |
-| `proxy_provider` | boolean | Route this container's outbound traffic through the provider's proxy configuration. Default `true` when the provider uses a proxy pool. |
+| `proxy_provider` | string | Provider identifier whose proxy configuration governs this container's outbound traffic. Empty defaults to the provider serving the call (or the registered type key during lifecycle hooks). |
 
 Unknown fields raise. Every container runs without privileges, with
 `NET_RAW`, `MKNOD` and `AUDIT_WRITE` dropped, `no-new-privileges`, an init

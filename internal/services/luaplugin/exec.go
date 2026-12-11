@@ -146,7 +146,11 @@ func (s *Service) handlerCallEx(
 	// corrupt stored source: the load below reports it with the parser
 	// diagnostics, and the Docker table stays absent.
 	if dockerPolicy, dockerDeclared, policyError := s.dockerPolicy(record); policyError == nil && dockerDeclared {
-		dockerPolicy.DefaultProviderID = configuration.providerID
+		defaultProviderID := configuration.providerID
+		if defaultProviderID == "" {
+			defaultProviderID = typeKey
+		}
+		dockerPolicy.DefaultProviderID = defaultProviderID
 		ctx.docker = &dockerBridge{service: dockerService, policy: dockerPolicy}
 		ctx.docker.idle = func(callContext context.Context) (bool, error) {
 			return s.pluginIdle(callContext, record)

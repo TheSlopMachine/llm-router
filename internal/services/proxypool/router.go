@@ -21,6 +21,7 @@ import (
 type ProxyRouteOverrides struct {
 	ForceDirect         bool
 	ExplicitConfig      *models.ProviderProxyConfig
+	DefaultCountries    []string
 	Countries           []string
 	Fallback            string
 	AllowDirectFallback *bool
@@ -460,7 +461,10 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 		direct = true
 	}
 
-	countries := cfg.Countries
+	countries := overrides.DefaultCountries
+	if len(cfg.Countries) > 0 {
+		countries = cfg.Countries
+	}
 	if len(overrides.Countries) > 0 {
 		countries = overrides.Countries
 	}

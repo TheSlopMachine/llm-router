@@ -156,3 +156,113 @@ llm_router.register("legacy10", {
 		t.Fatalf("1.10 plugin routed through pool-a unexpectedly: before=%d after=%d", beforeHits, afterHits)
 	}
 }
+
+func TestLuaAutoProxyResetAndUnavailableStatus(t *testing.T) {
+	ctx := context.Background()
+	dbHandle := testutil.SetupTestSQLite(t)
+	service, err := New(dbHandle, nil)
+	if err != nil {
+		t.Fatalf("new luaplugin: %v", err)
+	}
+	proxySvc, err := proxypool.New(dbHandle)
+	if err != nil {
+		t.Fatalf("new proxypool: %v", err)
+	}
+	service.SetProxyService(proxySvc)
+
+	if _, err := proxySvc.SaveCustomPool(ctx, &models.CustomProxyPool{
+		ID:      "empty-us",
+		Name:    "Empty US",
+		Entries: []models.ProxyEntry{{URL: "http://127.0.0.1:9", Country: "DE"}},
+	}); err != nil {
+		t.Fatalf("save pool: %v", err)
+	}
+	proxySvc.SetProviderProxyLookup(func(_ context.Context, _ string) (models.ProviderProxyConfig, error) {
+		return models.ProviderProxyConfig{Pool: "empty-us", Countries: []string{"US"}, Fallback: "fail"}, nil
+	})
+
+	src := `--- @plugin Proxy Reset Test
+--- @author test
+--- @version 1.0.0
+--- @plugin_api 1.11
+--- @allow_host api.example.com
+
+llm_router.register("reset11", {
+  complete = function(ctx, request)
+    local client = llm_router.http_client({ timeout_ms = 2000 })
+    local _, err = client:request({ method = "GET", url = "http://api.example.com/v1" })
+    local rotated = client:rotate_proxy()
+    if err == nil then
+      return nil, { message = "expected failure", code = "server_error", status = 500 }
+    end
+    return {
+      choices = { {
+        message = {
+          role = "assistant",
+          content = tostring(err.status) .. ":" .. tostring(err.reason) .. ":" .. tostring(rotated),
+        },
+      } },
+    }, nil
+  end,
+})
+`
+	if _, err := service.InstallSQLite(ctx, []byte(src), PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	resp, err := service.Complete(ctx, HandlerMeta{ProviderID: "prov-reset", TypeKey: "reset11"}, &models.ChatCompletionRequest{
+		Model:    "prov-reset/m",
+		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if got := resp.Choices[0].Message.Content; got != "503:no_proxy:false" {
+		t.Fatalf("got %q, want 503:no_proxy:false", got)
+	}
+}
+
+func TestDockerLifecycleDefaultProviderIDFallback(t *testing.T) {
+	ctx := context.Background()
+	dbHandle := testutil.SetupTestSQLite(t)
+	service, err := New(dbHandle, nil)
+	if err != nil {
+		t.Fatalf("new luaplugin: %v", err)
+	}
+	src := `--- @plugin Docker Init Route Key
+--- @author test
+--- @version 1.0.0
+--- @plugin_api 1.11
+--- @allow_host api.example.com
+--- @require_api docker
+--- @docker.image alpine:3.20
+--- @docker.memory_limit_mb 64
+--- @docker.cpu_limit 0.5
+
+llm_router.register("docker-init", {
+  initialize = function(ctx)
+    local _, fault = llm_router.docker.status("app")
+    if fault ~= nil and fault.reason ~= "unconfigured" then
+      return fault
+    end
+    return true
+  end,
+  complete = function(ctx, request)
+    return { choices = { { message = { role = "assistant", content = "ok" } } } }, nil
+  end,
+})
+`
+	rec, err := service.InstallSQLite(ctx, []byte(src), PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := service.RunInitialize(ctx, rec, InitializeReasonStartup); err != nil {
+		t.Fatalf("RunInitialize: %v", err)
+	}
+	policy, declared, err := service.dockerPolicy(rec)
+	if err != nil || !declared {
+		t.Fatalf("dockerPolicy: declared=%v err=%v", declared, err)
+	}
+	if policy.PluginID != rec.ID {
+		t.Fatalf("unexpected pluginID %q", policy.PluginID)
+	}
+}

@@ -104,7 +104,7 @@ func TestDoSingleStopsOnDeadContext(t *testing.T) {
 		t.Fatalf("new request: %v", err)
 	}
 	c := &pluginHTTPClient{ctx: &executionContext{}}
-	_, _, err = c.doSingle(request, "")
+	_, _, _, err = c.doSingle(request, "")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("dead context must surface cancellation, got %v", err)
 	}

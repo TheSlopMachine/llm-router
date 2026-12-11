@@ -139,3 +139,48 @@ func TestDialRouteBlocksDisallowedHost(t *testing.T) {
 		t.Fatalf("got %v, want ErrTargetBlocked", err)
 	}
 }
+
+func TestResolvePolicyCountryPrecedence(t *testing.T) {
+	ctx := context.Background()
+	svc := setupRouterTestService(t)
+	if _, err := svc.SaveCustomPool(ctx, &models.CustomProxyPool{
+		ID:      "team",
+		Name:    "Team",
+		Entries: []models.ProxyEntry{{URL: "http://127.0.0.1:8888", Country: "DE"}},
+	}); err != nil {
+		t.Fatalf("SaveCustomPool: %v", err)
+	}
+	svc.SetProviderProxyLookup(func(_ context.Context, providerID string) (models.ProviderProxyConfig, error) {
+		if providerID == "with-countries" {
+			return models.ProviderProxyConfig{Pool: "team", Countries: []string{"DE", "NL"}}, nil
+		}
+		return models.ProviderProxyConfig{Pool: "team"}, nil
+	})
+
+	pol, _, err := svc.ResolvePolicy(ctx, "no-countries", ProxyRouteOverrides{DefaultCountries: []string{"US", "CA"}})
+	if err != nil {
+		t.Fatalf("ResolvePolicy default_countries: %v", err)
+	}
+	if len(pol.Countries) != 2 || pol.Countries[0] != "US" || pol.Countries[1] != "CA" {
+		t.Fatalf("got %v, want [US CA]", pol.Countries)
+	}
+
+	pol, _, err = svc.ResolvePolicy(ctx, "with-countries", ProxyRouteOverrides{DefaultCountries: []string{"US", "CA"}})
+	if err != nil {
+		t.Fatalf("ResolvePolicy operator override: %v", err)
+	}
+	if len(pol.Countries) != 2 || pol.Countries[0] != "DE" || pol.Countries[1] != "NL" {
+		t.Fatalf("got %v, want [DE NL]", pol.Countries)
+	}
+
+	pol, _, err = svc.ResolvePolicy(ctx, "with-countries", ProxyRouteOverrides{
+		DefaultCountries: []string{"US"},
+		Countries:        []string{"JP"},
+	})
+	if err != nil {
+		t.Fatalf("ResolvePolicy per-client override: %v", err)
+	}
+	if len(pol.Countries) != 1 || pol.Countries[0] != "JP" {
+		t.Fatalf("got %v, want [JP]", pol.Countries)
+	}
+}
