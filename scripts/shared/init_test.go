@@ -90,3 +90,34 @@ func TestEnsureClaudeSkillsLink(t *testing.T) {
 		}
 	})
 }
+
+func TestEnsureEmbedStub(t *testing.T) {
+	root := t.TempDir()
+	archivePath := WebBundlePath(root)
+
+	if err := EnsureEmbedStub(root, "localhost", "38080"); err != nil {
+		t.Fatalf("first EnsureEmbedStub: %v", err)
+	}
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatalf("stat created stub: %v", err)
+	}
+	if info.Size() == 0 {
+		t.Fatal("expected non-empty stub archive")
+	}
+
+	sentinel := []byte("existing-archive")
+	if err := os.WriteFile(archivePath, sentinel, 0644); err != nil {
+		t.Fatalf("write sentinel archive: %v", err)
+	}
+	if err := EnsureEmbedStub(root, "localhost", "38080"); err != nil {
+		t.Fatalf("second EnsureEmbedStub: %v", err)
+	}
+	got, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatalf("read sentinel archive: %v", err)
+	}
+	if string(got) != string(sentinel) {
+		t.Fatalf("EnsureEmbedStub overwrote existing archive: got %q, want %q", got, sentinel)
+	}
+}

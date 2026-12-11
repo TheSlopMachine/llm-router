@@ -46,6 +46,9 @@ func main() {
 		packages = changed
 		arguments = replaceTrailingPackages(arguments, len(explicit), defaultMutationPackages, packages)
 	}
+	if err := shared.EnsureEmbedStub(root, shared.Getenv("HOST", "localhost"), shared.Getenv("PORT", "38080")); err != nil {
+		shared.Failf("embed stub: %v", err)
+	}
 
 	shared.Stepf("Running mutation tests (%s)...", strings.Join(packages, " "))
 

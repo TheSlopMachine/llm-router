@@ -12,6 +12,9 @@ func main() {
 	if err != nil {
 		shared.Failf("%v", err)
 	}
+	if err := shared.EnsureEmbedStub(root, shared.Getenv("HOST", "localhost"), shared.Getenv("PORT", "38080")); err != nil {
+		shared.Failf("embed stub: %v", err)
+	}
 	packagePattern := shared.Getenv("PKG", "./...")
 	shared.Stepf("Running go test -race (PKG=%s)...", packagePattern)
 	directory, pattern, scoped := shared.ResolveScope(root, packagePattern)
