@@ -11,7 +11,7 @@ import (
 const modelHealthPluginSource = `--- @plugin Model Health Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("model-health-type", {
@@ -88,7 +88,7 @@ func TestCheckModel_MissingHandler(t *testing.T) {
 	if _, err := service.InstallSQLite(context.Background(), []byte(`--- @plugin Bare Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("bare-model-type", {
@@ -112,7 +112,7 @@ func TestCheckModelScopesCredentialsByProvider(t *testing.T) {
 	if _, err := service.InstallSQLite(context.Background(), []byte(`--- @plugin Scope Model Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("scope-model-type", {

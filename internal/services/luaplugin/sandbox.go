@@ -43,7 +43,6 @@ type capabilities struct {
 // executionContext carries per-call plugin identity into every sandboxed state.
 type executionContext struct {
 	pluginID   string
-	pluginAPI  string
 	allowHosts []string
 	unsafe     bool
 	logger     *slog.Logger
@@ -497,7 +496,7 @@ func installRouterTable(L *lua.LState, ctx *executionContext) {
 		}
 		timeoutMs := defaultHTTPTimeoutMs
 		proxyOpts := httpClientProxyOptions{
-			enabled: ctx.providerType && SupportsAutoProxy(ctx.pluginAPI),
+			enabled: ctx.providerType,
 		}
 		if L.GetTop() >= 1 && L.Get(1) != lua.LNil {
 			options, ok := L.Get(1).(*lua.LTable)

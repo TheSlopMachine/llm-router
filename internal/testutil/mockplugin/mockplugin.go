@@ -24,7 +24,7 @@ func (fixture Fixture) ModelID(providerID string) string {
 
 const manifestTail = `--- @author llm-router
 --- @version 1.0.0
---- @plugin_api 1.2
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 `
 

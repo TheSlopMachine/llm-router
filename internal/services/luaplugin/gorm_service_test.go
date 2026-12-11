@@ -9,7 +9,7 @@ import (
 
 	stdErrors "errors"
 
-	"github.com/TheSlopMachine/lifecycle/version"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
@@ -30,7 +30,7 @@ func setupSQLitePluginService(t *testing.T) (*Service, context.Context) {
 const comprehensivePluginSource = `--- @plugin Comprehensive Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Comprehensive plugin
 --- @allow_host example.com
 --- @allow_host api.example.com
@@ -133,7 +133,7 @@ func TestInstallSQLiteRoundTripPreservesDeclarations(t *testing.T) {
 const sourceOnlyPluginSource = `--- @plugin Source Only
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register_proxy_source("feed-solo", {
@@ -229,34 +229,97 @@ func TestRebuildSkipsIncompatiblePlugin(t *testing.T) {
 	if _, err := service.InstallSQLite(ctx, []byte(compatibleSource), PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("install compatible: %v", err)
 	}
-	PluginAPIVersion = version.Version{Major: 2}
-	futureSource := strings.Replace(testPluginSource, "@plugin_api 1.0", "@plugin_api 2.0", 1)
+	// Install a 3.0.0 plugin while serving 3.0.0, then downgrade to 2.0.0 (too_new).
+	PluginAPIVersion = SemVer{Major: 3, Minor: 0, Patch: 0}
+	futureSource := strings.Replace(testPluginSource, "@plugin_api 2.0.0", "@plugin_api 3.0.0", 1)
 	futureSource = strings.Replace(futureSource, "Test Plugin", "Future Plugin", 1)
 	futureSource = strings.Replace(futureSource, `"test-type"`, `"future-type"`, 1)
 	future, err := service.InstallSQLite(ctx, []byte(futureSource), PluginOrigin{Manual: true})
 	if err != nil {
 		t.Fatalf("install future: %v", err)
 	}
+	// Install a 1.12 plugin (with proxy source) while serving 1.12, then upgrade to 2.0.0 (too_old).
+	PluginAPIVersion = SemVer{Major: 1, Minor: 12, Patch: 0}
+	legacySource := `--- @plugin Legacy Plugin
+--- @author tester
+--- @version 1.0.0
+--- @plugin_api 1.12
+--- @allow_host example.com
+--- @require_api docker
+--- @docker.image alpine:3.20
+--- @docker.memory_limit_mb 64
+--- @docker.cpu_limit 0.5
+
+llm_router.register("legacy-type", {
+  initialize = function(ctx) error("legacy initialize should never run") end,
+  complete = function(ctx, request) return nil, { message = "no", code = "server_error" } end,
+})
+llm_router.register_proxy_source("legacy-feed", {
+  fetch_proxies = function() error("legacy fetch_proxies should never run") end,
+})
+`
+	legacy, err := service.InstallSQLite(ctx, []byte(legacySource), PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install legacy: %v", err)
+	}
+	if _, err := service.SetDisabled(ctx, legacy.ID, false); err == nil {
+		// Expected ErrDockerUnconfigured when docker host is unset; mark enabled directly in DB for restart test.
+		if _, err := query.Update[record.Plugin](ctx, sqliteDatabase.Handle, "disabled", false, clause.Eq{Column: "id", Value: legacy.ID}); err != nil {
+			t.Fatalf("enable legacy row: %v", err)
+		}
+	}
+
 	PluginAPIVersion = originalAPI
 	restarted, err := New(sqliteDatabase, nil)
 	if err != nil {
-		t.Fatalf("restart with an incompatible row must succeed: %v", err)
+		t.Fatalf("restart with incompatible rows must succeed: %v", err)
 	}
 	if _, err := restarted.Lookup("keep-type"); err != nil {
 		t.Fatalf("compatible plugin must stay registered: %v", err)
 	}
-	if _, err := restarted.Lookup("future-type"); err == nil {
-		t.Fatal("incompatible plugin must stay out of the registry")
+	for _, typeKey := range []string{"future-type", "legacy-type"} {
+		if _, err := restarted.Lookup(typeKey); err == nil {
+			t.Fatalf("incompatible plugin %q must stay out of the registry", typeKey)
+		}
+		if restarted.HasHandler(typeKey, "complete") {
+			t.Fatalf("incompatible plugin %q must serve no handlers", typeKey)
+		}
 	}
-	if restarted.HasHandler("future-type", "complete") {
-		t.Fatal("incompatible plugin must serve no handlers")
-	}
-	stored, err := restarted.GetSQLite(ctx, future.ID)
+	storedFuture, err := restarted.GetSQLite(ctx, future.ID)
 	if err != nil {
 		t.Fatalf("incompatible plugin must stay inventoried: %v", err)
 	}
-	if stored.PluginAPI != "2.0" {
-		t.Fatalf("inventoried plugin API: got %q", stored.PluginAPI)
+	if storedFuture.PluginAPI != "3.0.0" {
+		t.Fatalf("inventoried plugin API: got %q", storedFuture.PluginAPI)
+	}
+	// Incompatible plugins must not re-enable, run startup hooks, expose proxy sources, or stay active in DockerPolicies.
+	if _, err := restarted.SetDisabled(ctx, future.ID, true); err != nil {
+		t.Fatalf("disable incompatible plugin: %v", err)
+	}
+	if _, err := restarted.SetDisabled(ctx, future.ID, false); err == nil {
+		t.Fatal("enabling incompatible plugin must fail")
+	}
+	if err := restarted.RunStartupInitializers(ctx); err != nil {
+		t.Fatalf("RunStartupInitializers must skip incompatible plugins: %v", err)
+	}
+	sourceKeys, err := restarted.ProxySourceKeys()
+	if err != nil {
+		t.Fatalf("ProxySourceKeys: %v", err)
+	}
+	if len(sourceKeys) != 0 {
+		t.Fatalf("incompatible proxy source must not be listed: %v", sourceKeys)
+	}
+	if _, err := restarted.FetchProxies(ctx, QualifiedSourceKey(legacy.ID, "legacy-feed")); err == nil {
+		t.Fatal("FetchProxies must reject incompatible plugin")
+	}
+	policies, err := restarted.DockerPolicies(ctx)
+	if err != nil {
+		t.Fatalf("DockerPolicies: %v", err)
+	}
+	for _, policy := range policies {
+		if policy.PluginID == legacy.ID && policy.Active {
+			t.Fatal("incompatible docker plugin must not report Active=true")
+		}
 	}
 }
 

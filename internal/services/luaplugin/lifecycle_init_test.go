@@ -39,7 +39,7 @@ func waitForPluginLog(t *testing.T, service *Service, pluginID, text string) {
 const hooksPluginSource = `--- @plugin Hooks Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.2
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("hooks-type", {
@@ -74,7 +74,7 @@ llm_router.register("hooks-type", {
 const writeAttemptPluginSource = `--- @plugin Write Attempt Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.2
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("write-type", {
@@ -93,7 +93,7 @@ llm_router.register("write-type", {
 const failingDeinitPluginSource = `--- @plugin Failing Deinit Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.2
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("fail-type", {

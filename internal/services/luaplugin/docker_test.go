@@ -15,7 +15,7 @@ import (
 const dockerManifest = `--- @plugin Docker Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.8
+--- @plugin_api 2.0.0
 --- @allow_host registry.npmjs.org
 --- @require_api docker
 --- @docker.image node:20-alpine

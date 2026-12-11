@@ -1,7 +1,7 @@
 --- @plugin E2E Limited
 --- @author llm-router
---- @version 1.0.0
---- @plugin_api 1.6
+--- @version 2.0.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 --- @description Deterministic quota/unavailable mock plugin for E2E failover tests. No network use.
 

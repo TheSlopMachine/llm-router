@@ -199,12 +199,13 @@ func (s *Service) RunShutdownDeinitializers(goCtx context.Context) error {
 	return s.runRecordHooks(goCtx, enabledRecords(records), string(HandlerDeinitialize), DeinitializeReasonShutdown, "", nil)
 }
 
-// enabledRecords filters installed plugin records to enabled rows only.
-// Disabled rows stay inventoried but never run hooks, jobs, or handlers.
+// enabledRecords filters installed plugin records to enabled, API-compatible
+// rows only. Disabled or incompatible rows stay inventoried but never run
+// hooks, jobs, proxy sources, or handlers.
 func enabledRecords(records []*PluginRecord) []*PluginRecord {
 	filtered := make([]*PluginRecord, 0, len(records))
 	for _, record := range records {
-		if record == nil || record.Disabled {
+		if record == nil || record.Disabled || CheckPluginAPI(&Manifest{PluginAPI: record.PluginAPI}) != nil {
 			continue
 		}
 		filtered = append(filtered, record)

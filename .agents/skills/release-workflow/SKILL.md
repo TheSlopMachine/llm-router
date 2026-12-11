@@ -45,8 +45,8 @@ Updating `docs/CHANGELOG.md` is mandatory after completing any user-visible or b
 | Level | Change | Examples |
 |---|---|---|
 | Major | Breaking: existing usage stops working until the user acts | Removed or renamed command, flag, route, or field; breaking export format; plugin API major bump |
-| Minor | Feature: new capability | New command, setting, route, dashboard page, or plugin API function |
-| Patch | Fix: behavior aligns with docs and UI | Crash, wrong output, layout defect |
+| Minor | Feature: new capability | New command, setting, route, dashboard page, or plugin API minor bump |
+| Patch | Fix: behavior aligns with docs and UI | Crash, wrong output, layout defect, or plugin API patch bump |
 
 `docs/CHANGELOG.md` collects unreleased commits in one top entry: `## Done (YYYY-MM-DD, vX.Y.Z)`.
 
@@ -85,5 +85,5 @@ Never push a commit containing a `replace` directive.
 
 1. `../llm-router-asterisk-bridge`: push `main`, then `git tag -a vX.Y.Z -m "Release vX.Y.Z"` and `git push origin vX.Y.Z`. Wait for the release run with `gh run watch`; it publishes one image per harness under that tag.
 2. Read the published digest: pull the image, then `docker inspect --format '{{json .RepoDigests}}' <image>:vX.Y.Z`.
-3. When a plugin declares a newer `@plugin_api`, release `llm-router` first.
+3. When a plugin declares a newer `@plugin_api`, release `llm-router` first. A plugin API major bump cuts off older plugins and requires reissuing all `../llm-router-store` plugins with a major `@version` bump and the new `@plugin_api`.
 4. `../llm-router-store`: pin `@docker.image` and the plugin's image constant to `<image>:vX.Y.Z@sha256:<digest>`, bump `@version`, commit, and push.

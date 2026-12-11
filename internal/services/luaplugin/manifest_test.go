@@ -5,11 +5,15 @@ import (
 	"testing"
 )
 
-func TestParseSemverAcceptsMinorOnly(t *testing.T) {
+func TestParseSemVerAcceptsMinorOnly(t *testing.T) {
 	cases := []struct {
 		in              string
 		maj, min, patch int
 	}{
+		{"2.0.0", 2, 0, 0},
+		{"2.0", 2, 0, 0},
+		{"v2.0.0", 2, 0, 0},
+		{"v2.0", 2, 0, 0},
 		{"1.1", 1, 1, 0},
 		{"v2.3", 2, 3, 0},
 		{"1.1.0", 1, 1, 0},
@@ -17,24 +21,24 @@ func TestParseSemverAcceptsMinorOnly(t *testing.T) {
 		{" 1.2 ", 1, 2, 0},
 	}
 	for _, tc := range cases {
-		maj, min, patch, err := parseSemver(tc.in)
+		got, err := ParseSemVer(tc.in)
 		if err != nil {
-			t.Errorf("parseSemver(%q): %v", tc.in, err)
+			t.Errorf("ParseSemVer(%q): %v", tc.in, err)
 			continue
 		}
-		if maj != tc.maj || min != tc.min || patch != tc.patch {
-			t.Errorf("parseSemver(%q) = %d.%d.%d, want %d.%d.%d",
-				tc.in, maj, min, patch, tc.maj, tc.min, tc.patch)
+		if got.Major != tc.maj || got.Minor != tc.min || got.Patch != tc.patch {
+			t.Errorf("ParseSemVer(%q) = %d.%d.%d, want %d.%d.%d",
+				tc.in, got.Major, got.Minor, got.Patch, tc.maj, tc.min, tc.patch)
 		}
 	}
 }
 
-func TestParseSemverRejects(t *testing.T) {
-	for _, in := range []string{"", "1", "a.b.c", "1.2.3.4", "1.-2", "1.x"} {
-		if _, _, _, err := parseSemver(in); err == nil {
-			t.Errorf("parseSemver(%q) must error", in)
+func TestParseSemVerRejects(t *testing.T) {
+	for _, in := range []string{"", "1", "2", "a.b.c", "1.2.3.4", "1.-2", "1.x", "02.0.0", "2.00.0", "2. 0.0"} {
+		if _, err := ParseSemVer(in); err == nil {
+			t.Errorf("ParseSemVer(%q) must error", in)
 		} else if !strings.Contains(err.Error(), "MAJOR.MINOR") && !strings.Contains(err.Error(), "numeric") {
-			t.Errorf("parseSemver(%q) error must name the format: %v", in, err)
+			t.Errorf("ParseSemVer(%q) error must name the format: %v", in, err)
 		}
 	}
 }
@@ -78,8 +82,8 @@ func TestParseManifestRequiresPluginAPI(t *testing.T) {
 	dupe := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 `
 	if _, err := ParseManifest([]byte(dupe)); err == nil ||
@@ -91,7 +95,7 @@ func TestParseManifestRequiresPluginAPI(t *testing.T) {
 	current := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host bad/host
 `
 	if _, err := ParseManifest([]byte(current)); err == nil ||

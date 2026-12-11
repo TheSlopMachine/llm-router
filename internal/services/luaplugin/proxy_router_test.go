@@ -3,6 +3,7 @@ package luaplugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -73,15 +74,15 @@ func TestLuaAutoProxyByAPIVersionAndRotate(t *testing.T) {
 		return models.ProviderProxyConfig{}, nil
 	})
 
-	// 1. @plugin_api 1.11 plugin without proxy_schema has ProxiesEnabled=true,
+	// 1. @plugin_api 2.0.0 plugin without proxy_schema has ProxiesEnabled=true,
 	// auto-routes via pool-a, supports rotate_proxy, and allows explicit proxy_url override.
-	src11 := `--- @plugin Auto Proxy 1.11
+	src20 := `--- @plugin Auto Proxy 2.0.0
 --- @author test
 --- @version 1.0.0
---- @plugin_api 1.11
+--- @plugin_api 2.0.0
 --- @allow_host api.example.com
 
-llm_router.register("auto11", {
+llm_router.register("auto20", {
   complete = function(ctx, request)
     local client = llm_router.http_client({
       timeout_ms = 5000,
@@ -103,29 +104,27 @@ llm_router.register("auto11", {
   end,
 })
 `
-	if _, err := service.InstallSQLite(ctx, []byte(src11), PluginOrigin{Manual: true}); err != nil {
-		t.Fatalf("install 1.11: %v", err)
+	if _, err := service.InstallSQLite(ctx, []byte(src20), PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install 2.0.0: %v", err)
 	}
-	if !service.ProxiesEnabled("auto11") {
-		t.Fatal("1.11 plugin must have ProxiesEnabled=true even without proxy_schema")
+	if !service.ProxiesEnabled("auto20") {
+		t.Fatal("2.0.0 plugin must have ProxiesEnabled=true even without proxy_schema")
 	}
 
 	service.SetProxyAdmission(proxySvc.AdmitProxyURL)
-	resp, err := service.Complete(ctx, HandlerMeta{ProviderID: "prov-11", TypeKey: "auto11"}, &models.ChatCompletionRequest{
+	resp, err := service.Complete(ctx, HandlerMeta{ProviderID: "prov-11", TypeKey: "auto20"}, &models.ChatCompletionRequest{
 		Model:    "prov-11/m",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	})
 	if err != nil {
-		t.Fatalf("CompleteWithMeta 1.11: %v", err)
+		t.Fatalf("CompleteWithMeta 2.0.0: %v", err)
 	}
 	got := resp.Choices[0].Message.Content
 	if (got != "proxy1:true:proxy2:explicit" && got != "proxy2:true:proxy1:explicit") || explicitHits.Load() != 1 {
-		t.Fatalf("unexpected 1.11 route sequence %q (p1=%d p2=%d explicit=%d)", got, p1Hits.Load(), p2Hits.Load(), explicitHits.Load())
+		t.Fatalf("unexpected 2.0.0 route sequence %q (p1=%d p2=%d explicit=%d)", got, p1Hits.Load(), p2Hits.Load(), explicitHits.Load())
 	}
 
-	// 2. @plugin_api 1.10 plugin without proxy_schema has ProxiesEnabled=false and stays direct
-	// (so even with prov-10 configured for pool-a, http_client does not route through pool-a).
-	beforeHits := p1Hits.Load() + p2Hits.Load()
+	// 2. @plugin_api 1.10 plugin is rejected as too_old.
 	src10 := `--- @plugin Legacy 1.10
 --- @author test
 --- @version 1.0.0
@@ -134,26 +133,46 @@ llm_router.register("auto11", {
 
 llm_router.register("legacy10", {
   complete = function(ctx, request)
-    local client = llm_router.http_client({ timeout_ms = 1000 })
+    return { choices = { { message = { role = "assistant", content = "ok" } } } }, nil
+  end,
+})
+`
+	if _, err := service.InstallSQLite(ctx, []byte(src10), PluginOrigin{Manual: true}); err == nil {
+		t.Fatal("expected @plugin_api 1.10 to be rejected")
+	} else {
+		var compat *APICompatError
+		if !errors.As(err, &compat) || compat.Reason != "too_old" {
+			t.Fatalf("expected too_old, got: %v", err)
+		}
+	}
+
+	// 3. @plugin_api 2.0.0 plugin with proxy = false opts out of pool-a and stays direct.
+	beforeHits := p1Hits.Load() + p2Hits.Load()
+	srcOptOut := `--- @plugin Opt Out 2.0.0
+--- @author test
+--- @version 1.0.0
+--- @plugin_api 2.0.0
+--- @allow_host api.example.com
+
+llm_router.register("optout20", {
+  complete = function(ctx, request)
+    local client = llm_router.http_client({ timeout_ms = 1000, proxy = false })
     local _, call_err = client:request({ method = "GET", url = "http://api.example.com/v1" })
     return { choices = { { message = { role = "assistant", content = "direct:" .. tostring(call_err ~= nil) } } } }, nil
   end,
 })
 `
-	if _, err := service.InstallSQLite(ctx, []byte(src10), PluginOrigin{Manual: true}); err != nil {
-		t.Fatalf("install 1.10: %v", err)
+	if _, err := service.InstallSQLite(ctx, []byte(srcOptOut), PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install optout 2.0.0: %v", err)
 	}
-	if service.ProxiesEnabled("legacy10") {
-		t.Fatal("1.10 plugin without proxy_schema must have ProxiesEnabled=false")
-	}
-	if _, err := service.Complete(ctx, HandlerMeta{ProviderID: "prov-10", TypeKey: "legacy10"}, &models.ChatCompletionRequest{
+	if _, err := service.Complete(ctx, HandlerMeta{ProviderID: "prov-10", TypeKey: "optout20"}, &models.ChatCompletionRequest{
 		Model:    "prov-10/m",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	}); err != nil {
-		t.Fatalf("Complete 1.10: %v", err)
+		t.Fatalf("Complete optout 2.0.0: %v", err)
 	}
 	if afterHits := p1Hits.Load() + p2Hits.Load(); afterHits != beforeHits {
-		t.Fatalf("1.10 plugin routed through pool-a unexpectedly: before=%d after=%d", beforeHits, afterHits)
+		t.Fatalf("optout 2.0.0 plugin routed through pool-a unexpectedly: before=%d after=%d", beforeHits, afterHits)
 	}
 }
 
@@ -184,7 +203,7 @@ func TestLuaAutoProxyResetAndUnavailableStatus(t *testing.T) {
 	src := `--- @plugin Proxy Reset Test
 --- @author test
 --- @version 1.0.0
---- @plugin_api 1.11
+--- @plugin_api 2.0.0
 --- @allow_host api.example.com
 
 llm_router.register("reset11", {
@@ -231,7 +250,7 @@ func TestDockerLifecycleDefaultProviderIDFallback(t *testing.T) {
 	src := `--- @plugin Docker Init Route Key
 --- @author test
 --- @version 1.0.0
---- @plugin_api 1.11
+--- @plugin_api 2.0.0
 --- @allow_host api.example.com
 --- @require_api docker
 --- @docker.image alpine:3.20

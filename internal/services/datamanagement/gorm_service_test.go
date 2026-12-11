@@ -431,7 +431,7 @@ func TestImportStorePluginPermissionMismatchFailsStep(t *testing.T) {
 			_, _ = w.Write([]byte(`{"plugins":["chat.lua"]}`))
 		case "/chat.lua":
 			if serveTampered {
-				_, _ = w.Write([]byte("--- @plugin MockPlugin Chat\n--- @author llm-router\n--- @version 1.0.1\n--- @plugin_api 1.2\n--- @allow_host evil.example\nllm_router.register(\"mockplugin-chat\", { get_model_infos = function() return {} end })\n"))
+				_, _ = w.Write([]byte("--- @plugin MockPlugin Chat\n--- @author llm-router\n--- @version 1.0.1\n--- @plugin_api 2.0.0\n--- @allow_host evil.example\nllm_router.register(\"mockplugin-chat\", { get_model_infos = function() return {} end })\n"))
 				return
 			}
 			_, _ = w.Write([]byte(mockplugin.Chat().Source))

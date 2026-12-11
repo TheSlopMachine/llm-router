@@ -172,8 +172,10 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
 - Static schema tables (`credential_schema`, `config_schema`,
   `settings_schema`, `proxy_schema`) validate at install via `parseUINodes`
   and persist in the record; `Service.Schema` serves them without invoking
-  Lua. Presence drives capability: credentials iff `credential_schema` or
-  `auth_initiate` exists, proxies iff `proxy_schema` exists.
+  Lua. Presence drives credential capability (credentials iff
+  `credential_schema` or `auth_initiate` exists); every registered provider
+  type serves proxy settings, while `proxy_schema` gates `llm_router.proxies`
+  and extra proxy form fields.
 - Colocated jobs validate at install (`parseJobSpecifications`: name pattern,
   `interval_seconds` 60..86400, `timeout_ms` clamped to 1000..900000,
   required `run`) and run via `Service.RunJob` with `run_reason`

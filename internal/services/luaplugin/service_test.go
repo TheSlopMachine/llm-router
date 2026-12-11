@@ -16,7 +16,7 @@ import (
 const testPluginSource = `--- @plugin Test Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Test plugin
 --- @allow_host example.com
 
@@ -67,7 +67,7 @@ func setupService(t *testing.T) *Service {
 const iconPluginSource = `--- @plugin Icon Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Icon plugin
 --- @allow_host example.com
 
@@ -152,7 +152,7 @@ func TestParseManifest(t *testing.T) {
 }
 
 func TestParseManifestWildcard(t *testing.T) {
-	src := "--- @plugin P\n--- @author a\n--- @version 1.0.0\n--- @plugin_api 1.0\n--- @allow_host *\n"
+	src := "--- @plugin P\n--- @author a\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n--- @allow_host *\n"
 	m, err := ParseManifest([]byte(src))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -166,7 +166,7 @@ func TestParseManifestMissing(t *testing.T) {
 	for _, src := range []string{
 		"--- @plugin P\n--- @author a\n",
 		"print('no header')\n",
-		"--- @plugin P\n--- @author a\n--- @version 1.0.0\n--- @plugin_api 1.0\n",
+		"--- @plugin P\n--- @author a\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n",
 	} {
 		if _, err := ParseManifest([]byte(src)); err == nil {
 			t.Fatalf("expected error for %q", src)
@@ -175,14 +175,24 @@ func TestParseManifestMissing(t *testing.T) {
 }
 
 func TestCheckPluginAPI(t *testing.T) {
-	// Same major with an equal or lower minor passes. Fix is informational.
-	for _, api := range []string{"1.0", "1.5", "v1.2", PluginAPIVersion.String(), fmt.Sprintf("%d.%d.7", PluginAPIVersion.Major, PluginAPIVersion.Minor)} {
+	originalAPI := PluginAPIVersion
+	defer func() { PluginAPIVersion = originalAPI }()
+	PluginAPIVersion = SemVer{Major: 2, Minor: 3, Patch: 2}
+
+	// Patch: backward and forward compatible (lower, equal, higher patch on matching MAJOR.MINOR).
+	for _, api := range []string{"2.3.0", "2.3.1", "2.3.2", "2.3.9", "v2.3", "2.3"} {
 		if err := CheckPluginAPI(&Manifest{PluginAPI: api}); err != nil {
-			t.Fatalf("API %s must pass: %v", api, err)
+			t.Fatalf("API %s must pass patch compatibility: %v", api, err)
+		}
+	}
+	// Minor: backward compatible (lower minor under matching major passes).
+	for _, api := range []string{"2.0.0", "2.0", "v2.1.5", "2.2.99"} {
+		if err := CheckPluginAPI(&Manifest{PluginAPI: api}); err != nil {
+			t.Fatalf("API %s must pass minor backward compatibility: %v", api, err)
 		}
 	}
 	// Newer minor under the served major reports too_new.
-	newerMinor := fmt.Sprintf("%d.%d", PluginAPIVersion.Major, PluginAPIVersion.Minor+1)
+	newerMinor := fmt.Sprintf("%d.%d.0", PluginAPIVersion.Major, PluginAPIVersion.Minor+1)
 	if err := CheckPluginAPI(&Manifest{PluginAPI: newerMinor}); err == nil {
 		t.Fatalf("expected rejection of plugin API %s", newerMinor)
 	} else {
@@ -192,7 +202,7 @@ func TestCheckPluginAPI(t *testing.T) {
 		}
 	}
 	// Newer major reports too_new.
-	if err := CheckPluginAPI(&Manifest{PluginAPI: "2.0"}); err == nil {
+	if err := CheckPluginAPI(&Manifest{PluginAPI: "3.0.0"}); err == nil {
 		t.Fatal("expected rejection of newer plugin API")
 	} else {
 		var compat *APICompatError
@@ -200,13 +210,15 @@ func TestCheckPluginAPI(t *testing.T) {
 			t.Fatalf("expected too_new, got: %v", err)
 		}
 	}
-	// Older major reports too_old.
-	if err := CheckPluginAPI(&Manifest{PluginAPI: "0.7"}); err == nil {
-		t.Fatal("expected rejection of older plugin API")
-	} else {
-		var compat *APICompatError
-		if !errors.As(err, &compat) || compat.Reason != "too_old" {
-			t.Fatalf("expected too_old, got: %v", err)
+	// Older major reports too_old (all 1.x plugins are cut off).
+	for _, oldAPI := range []string{"0.7.0", "1.0", "1.12", "1.12.0"} {
+		if err := CheckPluginAPI(&Manifest{PluginAPI: oldAPI}); err == nil {
+			t.Fatalf("expected rejection of older plugin API %s", oldAPI)
+		} else {
+			var compat *APICompatError
+			if !errors.As(err, &compat) || compat.Reason != "too_old" {
+				t.Fatalf("expected too_old for %s, got: %v", oldAPI, err)
+			}
 		}
 	}
 	// Missing tag reports no_api_version.
@@ -267,7 +279,7 @@ func TestValidateCredentialsWithoutHandlerAccepts(t *testing.T) {
 	source := `--- @plugin No Validator
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 llm_router.register("no-validator", {
   complete = function(ctx, request) return nil, { message = "unused" } end,
@@ -288,7 +300,7 @@ func TestCredentialsEnabledBySignInFlowAlone(t *testing.T) {
 	source := `--- @plugin Sign In Only
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 llm_router.register("sign-in-only", {
   complete = function(ctx, request) return nil, { message = "unused" } end,
@@ -309,7 +321,7 @@ func TestSandboxDeniesUnsafeGlobals(t *testing.T) {
 	bad := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 local x = os.execute("echo hi")
@@ -327,7 +339,7 @@ func TestErrorContract(t *testing.T) {
 	src := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("err-type", {
@@ -355,7 +367,7 @@ func TestErrorContractDefaults(t *testing.T) {
 	src := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("scope-type", {
@@ -383,7 +395,7 @@ func TestErrorContractHeaders(t *testing.T) {
 	src := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("hdr-type", {
@@ -415,7 +427,7 @@ func TestErrorContractMissingMessageIsInternal(t *testing.T) {
 	src := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("badscope-type", {
@@ -440,7 +452,7 @@ func TestErrorContractPaymentRequired(t *testing.T) {
 	src := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("pay-type", {
@@ -468,7 +480,7 @@ func TestRuntimeCrashIsInternal(t *testing.T) {
 	src := `--- @plugin P
 --- @author a
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("crash-type", {

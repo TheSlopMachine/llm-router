@@ -104,7 +104,6 @@ func (s *Service) handlerCallEx(
 	s.wiringMu.RUnlock()
 	ctx := &executionContext{
 		pluginID:             record.ID,
-		pluginAPI:            record.PluginAPI,
 		allowHosts:           record.AllowHosts,
 		unsafe:               record.Unsafe,
 		logger:               logger,

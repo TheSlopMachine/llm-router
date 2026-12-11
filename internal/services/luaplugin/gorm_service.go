@@ -314,12 +314,15 @@ func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error
 	if err := service.removeTypes(ctx, existing.TypeKeys); err != nil {
 		return fmt.Errorf("delete providers of plugin %q: %w", pluginID, err)
 	}
-	// The delete waits for the deinitialize hook, then for the removal of
-	// the plugin's Docker objects. A failed removal keeps the plugin
-	// installed, so a retry reaches the same objects.
-	service.launchLifecycleHook(existing, string(HandlerDeinitialize), DeinitializeReasonDelete)
-	if err := service.lifecycle.awaitSteps(ctx, pluginID); err != nil {
-		return fmt.Errorf("wait for the deinitialize hook of plugin %q: %w", pluginID, err)
+	// The delete waits for the deinitialize hook (skipped for incompatible
+	// plugins so outdated Lua never runs), then for the removal of the
+	// plugin's Docker objects. A failed removal keeps the plugin installed,
+	// so a retry reaches the same objects.
+	if CheckPluginAPI(&Manifest{PluginAPI: existing.PluginAPI}) == nil {
+		service.launchLifecycleHook(existing, string(HandlerDeinitialize), DeinitializeReasonDelete)
+		if err := service.lifecycle.awaitSteps(ctx, pluginID); err != nil {
+			return fmt.Errorf("wait for the deinitialize hook of plugin %q: %w", pluginID, err)
+		}
 	}
 	if err := service.removeDockerObjects(ctx, existing); err != nil {
 		return err
@@ -370,6 +373,9 @@ func (service *Service) SetDisabled(ctx context.Context, pluginID string, disabl
 		manifest, err := ParseManifest(existing.Source)
 		if err != nil {
 			return nil, fmt.Errorf("manifest: %w", err)
+		}
+		if err := CheckPluginAPI(manifest); err != nil {
+			return nil, err
 		}
 		waitsForDocker, err := service.waitsForDocker(ctx, manifest)
 		if err != nil {

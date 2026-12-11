@@ -526,26 +526,13 @@ func (s *Service) CredentialsEnabled(typeKey string) bool {
 	return ok && nodes != nil
 }
 
-// ProxiesEnabled reports whether a type key serves proxy settings:
-// a proxy_schema table is present, the plugin targets @plugin_api >= 1.11,
-// or the plugin declares @require_api docker.
+// ProxiesEnabled reports whether a registered type key serves proxy settings.
+// Every compatible provider type has automatic proxy routing.
 func (s *Service) ProxiesEnabled(typeKey string) bool {
 	s.mu.RLock()
-	record, ok := s.registry[typeKey]
+	_, ok := s.registry[typeKey]
 	s.mu.RUnlock()
-	if !ok {
-		return false
-	}
-	if _, hasSchema := record.Schemas[typeKey]["proxy_schema"]; hasSchema {
-		return true
-	}
-	if SupportsAutoProxy(record.PluginAPI) {
-		return true
-	}
-	if facts, err := s.manifestFacts(record); err == nil && facts.declared {
-		return true
-	}
-	return false
+	return ok
 }
 
 // Schemas returns the stored static UI tables for a type key, or nil when

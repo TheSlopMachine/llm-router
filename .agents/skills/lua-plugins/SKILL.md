@@ -9,6 +9,10 @@ description: Lua provider plugin contract, sandbox constraints, and sibling stor
 
 ## Contract and core rules
 
+- `luaplugin.PluginAPIVersion` and `@plugin_api` follow SemVer (`MAJOR.MINOR.PATCH`):
+  - **Patch** (`X.Y.Z+1`): backward and forward compatible. Non-breaking contract clarifications or internal sandbox fixes. Any patch under a matching `MAJOR.MINOR` passes.
+  - **Minor** (`X.Y+1.0`): backward compatible. Additive sandbox functions, optional handler slots, or optional manifest fields. Plugins targeting an equal or lower minor under the same major pass; a higher minor fails with `too_new`.
+  - **Major** (`X+1.0.0`): cuts off backward compatibility. Breaking changes to handlers, sandbox APIs, or manifest rules. Plugins with a different major fail (`too_old` or `too_new`), and all `../llm-router-store` plugins must be reissued with a major `@version` bump and the new `@plugin_api`.
 - Every handler or sandbox API change must update `docs/PLUGIN-API.md` and `luaplugin.PluginAPIVersion` together in the same change.
 - `TestPluginContract*` in `luaplugin` fails if a sandbox function or handler slot is missing from `docs/PLUGIN-API.md` or if its quickstart plugin stops installing.
 - Every new provider is one `.lua` file with a `--- @` manifest. Never add a new Go backend for a provider.
@@ -19,7 +23,7 @@ description: Lua provider plugin contract, sandbox constraints, and sibling stor
 
 Store `.lua` plugins live in the sibling store repository (`UPLOAD_STORE_DIR`), not in `llm-router`. For every plugin content edit:
 
-1. Preflight syntax and manifest headers in one pass: verify `luac -p <file.lua>` (when available), bump `@version` (major on contract breaks, because `make upload-plugins` skips unchanged versions), and verify `@plugin_api` major matches the served contract.
+1. Preflight syntax and manifest headers in one pass: verify `luac -p <file.lua>` (when available), bump `@version` (major on contract breaks, because `make upload-plugins` skips unchanged versions), and verify `@plugin_api` SemVer compatibility (major matches `luaplugin.PluginAPIVersion.Major` and minor does not exceed `luaplugin.PluginAPIVersion.Minor`).
 2. Upload and run scoped e2e together: `make upload-plugins && make e2e E2E_PLUGINS=<name>`. Confirm `make upload-plugins` prints `installed` (never `already current`).
 3. Reproduce the fixed path with a direct `/v1` call.
 4. A plugin that names a new bridge image or a newer `@plugin_api` ships after those releases (`release-workflow`, dependency release order).

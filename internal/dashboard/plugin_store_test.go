@@ -74,7 +74,7 @@ func TestStoreUpdatesExposeNewPermissions(t *testing.T) {
 		_, _ = w.Write([]byte(`{"title":"Upd store","description":"Upd plugins","plugins":["a.lua"]}`))
 	})
 	mux.HandleFunc("/files/a.lua", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("--- @plugin Upd\n--- @author tester\n--- @version 1.1.0\n--- @plugin_api 1.0\n--- @allow_host old.example.com\n--- @allow_host new.example.com\n\nllm_router.register(\"upd-type\", {\n  complete = function() end,\n})\n"))
+		_, _ = w.Write([]byte("--- @plugin Upd\n--- @author tester\n--- @version 1.1.0\n--- @plugin_api 2.0.0\n--- @allow_host old.example.com\n--- @allow_host new.example.com\n\nllm_router.register(\"upd-type\", {\n  complete = function() end,\n})\n"))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -87,7 +87,7 @@ func TestStoreUpdatesExposeNewPermissions(t *testing.T) {
 	}
 	seedPluginRepo(t, database, "index/upd", "index", server.URL+"/files/index.json")
 	ctx := context.Background()
-	installed := "--- @plugin Upd\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 1.0\n--- @allow_host old.example.com\n\nllm_router.register(\"upd-type\", {\n  complete = function() end,\n})\n"
+	installed := "--- @plugin Upd\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n--- @allow_host old.example.com\n\nllm_router.register(\"upd-type\", {\n  complete = function() end,\n})\n"
 	if _, err := luaService.InstallSQLite(ctx, []byte(installed), luaplugin.PluginOrigin{RepoID: "index/upd", Path: "llm-router-plugins/a.lua"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestStoreSearchReturnsIndexTitle(t *testing.T) {
 		_, _ = w.Write([]byte(`{"title":"Titled store","description":"Titled plugins","plugins":["a.lua"]}`))
 	})
 	mux.HandleFunc("/files/a.lua", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("--- @plugin Titled\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 1.0\n--- @allow_host example.com\n\nllm_router.register(\"titled-type\", {\n  complete = function() end,\n})\n"))
+		_, _ = w.Write([]byte("--- @plugin Titled\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n--- @allow_host example.com\n\nllm_router.register(\"titled-type\", {\n  complete = function() end,\n})\n"))
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -173,5 +173,72 @@ func TestStoreSearchReturnsIndexTitle(t *testing.T) {
 	}
 	if len(body.Repos[0].Files) != 1 || body.Repos[0].Files[0].Path != "llm-router-plugins/a.lua" {
 		t.Fatalf("files: %+v", body.Repos[0].Files)
+	}
+}
+
+func TestStoreSearchAndUpdatesRejectIncompatiblePluginAPI(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/index.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"title":"Compat store","description":"Compat plugins","plugins":["old.lua"]}`))
+	})
+	mux.HandleFunc("/files/old.lua", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("--- @plugin Old\n--- @author tester\n--- @version 2.0.0\n--- @plugin_api 1.12\n--- @allow_host example.com\n\nllm_router.register(\"old-type\", {\n  complete = function() end,\n})\n"))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	repositoryService := pluginrepo.New(database)
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("lua service: %v", err)
+	}
+	seedPluginRepo(t, database, "index/compat", "index", server.URL+"/files/index.json")
+
+	// Install a compatible 2.0.0 version first, then check store search and updates against an older 1.12 upstream.
+	ctx := context.Background()
+	installed := "--- @plugin Old\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n--- @allow_host example.com\n\nllm_router.register(\"old-type\", {\n  complete = function() end,\n})\n"
+	if _, err := luaService.InstallSQLite(ctx, []byte(installed), luaplugin.PluginOrigin{RepoID: "index/compat", Path: "llm-router-plugins/old.lua"}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	h := &Handler{repositoryService: repositoryService, luaService: luaService}
+
+	searchReq := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/search", nil)
+	searchRec := httptest.NewRecorder()
+	h.apiStoreSearch(searchRec, searchReq)
+	var searchBody struct {
+		Repos []struct {
+			Files []struct {
+				Permissions     *luaplugin.Permissions `json:"permissions"`
+				UpdateAvailable bool                   `json:"update_available"`
+				Error           string                 `json:"error"`
+			} `json:"files"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(searchRec.Body.Bytes(), &searchBody); err != nil {
+		t.Fatalf("decode search: %v", err)
+	}
+	file := searchBody.Repos[0].Files[0]
+	if file.Error == "" || file.Permissions != nil || file.UpdateAvailable {
+		t.Fatalf("incompatible store file must report error, nil permissions, and no update: %+v", file)
+	}
+
+	updatesReq := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/updates", nil)
+	updatesRec := httptest.NewRecorder()
+	h.apiStoreUpdates(updatesRec, updatesReq)
+	var updatesBody struct {
+		Updates []struct {
+			UpdateAvailable bool   `json:"update_available"`
+			Error           string `json:"error"`
+		} `json:"updates"`
+	}
+	if err := json.Unmarshal(updatesRec.Body.Bytes(), &updatesBody); err != nil {
+		t.Fatalf("decode updates: %v", err)
+	}
+	update := updatesBody.Updates[0]
+	if update.Error == "" || update.UpdateAvailable {
+		t.Fatalf("incompatible store update must report error and update_available=false: %+v", update)
 	}
 }

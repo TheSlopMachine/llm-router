@@ -27,7 +27,7 @@ import (
 const archivePluginSource = `--- @plugin Archive Test
 --- @author tester
 --- @version 1.2.3
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("archive-type", {

@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **1.12** (`luaplugin.PluginAPIVersion`).
+Plugin API: **2.0.0** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.12
+--- @plugin_api 2.0.0
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -279,7 +279,7 @@ Parameters:
 | `@plugin` | required, once | Display name. Non-empty string. Must not contain `/`. Forms the plugin identity with `@author`. |
 | `@author` | required, once | Author name. Non-empty string. Must not contain `/`. Forms the plugin identity with `@plugin`. |
 | `@version` | required, once | Plugin version. Format `MAJOR.MINOR[.PATCH]`, leading `v` allowed, missing patch means `.0`. Every content edit bumps this value: the dashboard offers an update only when the store version is greater than the installed one, and `make upload-plugins` skips an equal version. |
-| `@plugin_api` | required, once | Contract declaration. Format `x.y[.z]`, leading `v` allowed. Major must equal served major `1`. Minor must not exceed the served minor. |
+| `@plugin_api` | required, once | Contract declaration in SemVer format `MAJOR.MINOR[.PATCH]`, leading `v` allowed (missing patch means `.0`). Major must equal served major `2`. Minor must not exceed the served minor. Any patch under a matching `MAJOR.MINOR` is backward-forward compatible. |
 | `@allow_host` | required, repeatable, minimum one | Bare hostname without `/`, space, or `:`. Value `*` marks the plugin unsafe and must stand alone. |
 | `@description` | optional, once | Free text description. |
 | `@license` | optional, once | Free text license. |
@@ -288,12 +288,16 @@ Parameters:
 
 Return values: install returns `installed` on success. Compatibility
 failures report `no_api_version` (missing tag), `too_new` (plugin major
-above `1`, or minor above the served minor), `too_old` (plugin major below `1`). Rejected install writes
+above `2`, or minor above the served minor), `too_old` (plugin major below `2`). Rejected install writes
 nothing. Startup skips incompatible rows with a warning.
 
 ### Versions and identity
 
-- `@plugin_api` is the contract the plugin speaks. Install and startup reject a plugin whose major differs from the served major or whose minor exceeds the served minor. The patch is informational. The router release version has no compatibility meaning.
+- `@plugin_api` is the contract the plugin speaks, following SemVer:
+  - **Major** cuts off backward compatibility: install, startup, and store checks reject a plugin whose major differs from the served major.
+  - **Minor** allows backward compatibility: under a matching major, a plugin minor less than or equal to the served minor passes; a higher minor fails with `too_new`.
+  - **Patch** allows backward and forward compatibility: under a matching `MAJOR.MINOR`, any patch (`<`, `==`, or `>`) passes.
+  The router release version has no compatibility meaning.
 - `@version` and `@plugin_api` accept `MAJOR.MINOR[.PATCH]` with one optional leading `v`. A missing patch means `.0`. Anything else fails install.
 - `@author` and `@plugin` form the plugin identity `author/plugin`. Each part is sanitized: runs of characters outside `A-Z a-z 0-9 - _ .` become one `-`, and leading and trailing `-` are trimmed.
 - An install with an existing identity replaces that plugin, whatever the version or source (any store or a file upload). The previous version is not kept.
@@ -307,7 +311,7 @@ Example:
 --- @plugin Harness Mock
 --- @author llm-router
 --- @version 1.0.1
---- @plugin_api 1.12
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 --- @description Mock backend for harness runs.
 ```
@@ -1279,11 +1283,11 @@ Parameters:
 | Parameter | Description |
 |---|---|
 | `timeout_ms` | Timeout in milliseconds. Default 60000. Range 1000 to 900000. Values outside range clamp to range. |
-| `proxy` | Optional proxy routing policy for `@plugin_api >= 1.11`. Default `true` (routes through the provider's configured proxy pool and preferences in-process without opening a host port; direct if no proxy pool is configured). Set `false` to bypass proxy routing for this client. Or pass a table `{ session = string, countries = {string...}, fallback = "fail"|"direct" }` to override sticky session or pool preferences. |
+| `proxy` | Optional proxy routing policy. Default `true` (routes through the provider's configured proxy pool and preferences in-process without opening a host port; direct if no proxy pool is configured). Set `false` to bypass proxy routing for this client. Or pass a table `{ session = string, countries = {string...}, fallback = "fail"|"direct" }` to override sticky session or pool preferences. |
 
 Return values: client userdata with `request`, `stream`, and `rotate_proxy` methods.
 
-On `@plugin_api >= 1.11`, `client:rotate_proxy(options)` switches away from the last exit IP used by this client on the next request (`options` optional: `{ cooldown_seconds = number }`, default 300, range 1 to 86400). It returns `true` when it rotated away from a proxy exit, or `false` when the last request went direct or used no proxy. Per-request `proxy_url` still overrides automatic routing when explicitly provided.
+`client:rotate_proxy(options)` switches away from the last exit IP used by this client on the next request (`options` optional: `{ cooldown_seconds = number }`, default 300, range 1 to 86400). It returns `true` when it rotated away from a proxy exit, or `false` when the last request went direct or used no proxy. Per-request `proxy_url` still overrides automatic routing when explicitly provided.
 
 The rotated exit stays parked for the provider for `cooldown_seconds`, and normal selection skips it. When no unparked exit connects, either because the pool has none or because 3 of them failed, a request tries up to 10 parked exits of the provider that the pool still serves, the soonest-ending park first. The client that rotated away never gets that exit back. The exit that carries the request is unparked. Every other exit tried this way is parked again for its previous length. A plugin that still sees the limit calls `rotate_proxy` again.
 
@@ -1519,8 +1523,8 @@ local proxy_url = result.proxies[1].url
 
 How the dashboard proxy switch reaches a plugin:
 
-- **Recommended (`@plugin_api 1.11+`):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client. A type may also declare a static `proxy = { default_countries = { "US", ... }, allow_direct_fallback = boolean }` table in `llm_router.register` to set default countries (overridable by the operator) or forbid direct fallback when a pool is configured.
-- **Explicit proxy selection (supported):** For `@plugin_api <= 1.10`, or when a plugin needs explicit proxy URLs, the router stores the operator choice in `ctx.provider_config` and exposes `llm_router.proxies.query` and `llm_router.proxies.require`; the plugin assigns `proxy_url` per request.
+- **Automatic proxy routing (recommended):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client. A type may also declare a static `proxy = { default_countries = { "US", ... }, allow_direct_fallback = boolean }` table in `llm_router.register` to set default countries (overridable by the operator) or forbid direct fallback when a pool is configured.
+- **Explicit proxy selection (supported):** When a plugin needs explicit proxy URLs, the router stores the operator choice in `ctx.provider_config` and exposes `llm_router.proxies.query` and `llm_router.proxies.require`; the plugin assigns `proxy_url` per request.
 
 Provider config keys:
 
@@ -2108,7 +2112,7 @@ Example:
 --- @plugin Echo Container
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.12
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 --- @require_api docker
 --- @docker.image hashicorp/http-echo:1.0
@@ -2160,7 +2164,7 @@ llm_router.register("echo", {
 local parked = llm_router.docker.park_exit({ cooldown_seconds = 3600 })
 ```
 
-Available from `@plugin_api 1.12`. Call it when the upstream behind a
+Call `llm_router.docker.park_exit` when the upstream behind a
 container refuses the exit, for example with a per-IP limit. The park binds to
 the provider serving the call and follows the `rotate_proxy` rules: the
 provider's containers move to another exit, and the parked exit returns as a

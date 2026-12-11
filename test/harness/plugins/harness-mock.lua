@@ -1,7 +1,7 @@
 --- @plugin Harness Mock
 --- @author llm-router
---- @version 1.1.0
---- @plugin_api 1.6
+--- @version 2.0.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 --- @description Deterministic multi-scenario mock plugin for CI harness validation. No network use.
 --

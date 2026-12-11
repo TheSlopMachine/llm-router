@@ -12,7 +12,7 @@ import (
 const specificationPluginSource = `--- @plugin Spec Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("spec-type", {
@@ -46,7 +46,7 @@ func TestInstallRejectsBadModelSpecifications(t *testing.T) {
 	nonTable := `--- @plugin Spec Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("spec-type", {

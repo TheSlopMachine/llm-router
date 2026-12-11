@@ -17,7 +17,7 @@ import (
 const disableHookPluginSource = `--- @plugin Disable Hook Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.2
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("disable-hooks-type", {

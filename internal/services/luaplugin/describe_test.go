@@ -10,7 +10,7 @@ import (
 const proxySourcePluginSource = `--- @plugin Source Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Proxy source plugin
 --- @allow_host example.com
 
@@ -25,7 +25,7 @@ llm_router.register_proxy_source("source-type", {
 const proxySourceWithoutIconSource = `--- @plugin Plain Source
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Proxy source plugin without icon
 --- @allow_host example.com
 
@@ -39,7 +39,7 @@ llm_router.register_proxy_source("plain-source", {
 const loopingPluginSource = `--- @plugin Looping Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Plugin that never finishes loading
 --- @allow_host example.com
 

@@ -22,6 +22,7 @@ type PluginRow struct {
 	Author      string   `json:"author"`
 	DisplayName string   `json:"display_name"`
 	Version     string   `json:"version"`
+	PluginAPI   string   `json:"plugin_api_version"`
 	TypeKeys    []string `json:"type_keys"`
 }
 
@@ -82,6 +83,11 @@ func ManifestVersion(source []byte) string {
 	return manifestTag(source, "version")
 }
 
+// ManifestPluginAPI reads --- @plugin_api from a plugin source.
+func ManifestPluginAPI(source []byte) string {
+	return manifestTag(source, "plugin_api")
+}
+
 // ListPlugins returns installed plugin records.
 func ListPlugins(web string) ([]PluginRow, error) {
 	statusCode, raw, err := uploadJSON("GET", web+"/api/llm-router/dashboard/plugins", nil)
@@ -102,12 +108,12 @@ func ManifestName(source []byte) string {
 
 // installedCurrentName reports whether a keyless plugin with the display
 // name is already installed at the source version.
-func installedCurrentName(rows []PluginRow, name, version string) bool {
+func installedCurrentName(rows []PluginRow, name, version, pluginAPI string) bool {
 	if name == "" {
 		return false
 	}
 	for _, plugin := range rows {
-		if len(plugin.TypeKeys) == 0 && plugin.DisplayName == name && plugin.Version == version {
+		if len(plugin.TypeKeys) == 0 && plugin.DisplayName == name && plugin.Version == version && (pluginAPI == "" || plugin.PluginAPI == pluginAPI) {
 			return true
 		}
 	}
@@ -134,6 +140,7 @@ func deletePlugin(web, id string) error {
 // its storage. Another plugin that holds the type key is deleted first.
 func InstallPlugin(web, pluginType string, source []byte) (bool, error) {
 	version := ManifestVersion(source)
+	pluginAPI := ManifestPluginAPI(source)
 	name := ManifestName(source)
 	author := manifestTag(source, "author")
 	rows, err := ListPlugins(web)
@@ -143,12 +150,12 @@ func InstallPlugin(web, pluginType string, source []byte) (bool, error) {
 	if version != "" {
 		for _, plugin := range rows {
 			for _, key := range plugin.TypeKeys {
-				if key == pluginType && plugin.Version == version {
+				if key == pluginType && plugin.Version == version && (pluginAPI == "" || plugin.PluginAPI == pluginAPI) {
 					return false, nil
 				}
 			}
 		}
-		if installedCurrentName(rows, name, version) {
+		if installedCurrentName(rows, name, version, pluginAPI) {
 			return false, nil
 		}
 	}

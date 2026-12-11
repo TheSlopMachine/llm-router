@@ -47,7 +47,7 @@ func TestNegotiateLocale(t *testing.T) {
 const localePluginSource = `--- @plugin Locale Probe
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("locprobe", {
@@ -142,7 +142,7 @@ func TestParseLocalesInvalid(t *testing.T) {
 		src := `--- @plugin Bad Locale
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("badloc", {
@@ -160,7 +160,7 @@ llm_router.register("badloc", {
 const localeAuthSource = `--- @plugin Locale Auth
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("locauth", {

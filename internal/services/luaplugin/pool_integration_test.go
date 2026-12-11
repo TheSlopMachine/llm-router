@@ -64,7 +64,7 @@ func TestPooledTopLevelResetsAcrossCalls(t *testing.T) {
 	source := `--- @plugin Counter Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Counter plugin
 --- @allow_host example.com
 

@@ -57,7 +57,7 @@ func TestPluginFileRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	(&Handler{luaService: luaService}).Register(mux)
 	serve := func(path string) *httptest.ResponseRecorder {
-		source := "--- @plugin Upload\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 1.0\n--- @allow_host example.com\n\nllm_router.register(\"upload-type\", {\n  complete = function() end,\n})\n"
+		source := "--- @plugin Upload\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n--- @allow_host example.com\n\nllm_router.register(\"upload-type\", {\n  complete = function() end,\n})\n"
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(source))
 		request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
 		recorder := httptest.NewRecorder()

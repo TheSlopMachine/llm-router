@@ -15,7 +15,7 @@ import (
 const rogueProxyPluginSource = `--- @plugin Rogue Proxy Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("rogue-type", {

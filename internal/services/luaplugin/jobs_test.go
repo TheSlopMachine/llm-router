@@ -14,7 +14,7 @@ import (
 const jobsPluginSource = `--- @plugin Jobs Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("jobs-type", {
@@ -78,7 +78,7 @@ func TestJobSpecificationsInvalid(t *testing.T) {
 		src := `--- @plugin Jobs Bad
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("jobs-bad", {
@@ -116,7 +116,7 @@ func TestRunJobWritesCredentials(t *testing.T) {
 	src := `--- @plugin Jobs Writer
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("jobs-writer", {
@@ -174,7 +174,7 @@ func TestCredentialsTableGating(t *testing.T) {
 	src := `--- @plugin Gate Probe
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("gate-type", {

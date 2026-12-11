@@ -18,7 +18,7 @@ import (
 const removalPluginSource = `--- @plugin Removal Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.2
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("removal-type", {
@@ -31,7 +31,7 @@ llm_router.register("removal-type", {
 const removalPluginUpdateSource = `--- @plugin Removal Plugin
 --- @author tester
 --- @version 1.1.0
---- @plugin_api 1.2
+--- @plugin_api 2.0.0
 --- @allow_host example.com
 
 llm_router.register("removal-kept-type", {

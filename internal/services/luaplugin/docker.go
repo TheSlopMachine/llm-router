@@ -157,7 +157,7 @@ func (s *Service) DockerPolicies(ctx context.Context) ([]dockerhost.Policy, erro
 		if !declared {
 			continue
 		}
-		if !record.Disabled {
+		if !record.Disabled && CheckPluginAPI(&Manifest{PluginAPI: record.PluginAPI}) == nil {
 			idle, err := s.pluginIdle(ctx, record)
 			if err != nil {
 				return nil, err

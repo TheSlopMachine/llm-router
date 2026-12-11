@@ -10,31 +10,70 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TheSlopMachine/lifecycle/version"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 )
 
-// PluginAPIVersion is the plugin API contract served by this router.
-// Format x.y: x breaks, y extends without breaking.
-var PluginAPIVersion = version.Version{Major: 1, Minor: 12}
-
-// SupportsAutoProxy reports whether pluginAPI targets 1.11 or newer, where
-// llm_router.http_client routes through the provider's proxy preferences by
-// default.
-func SupportsAutoProxy(pluginAPI string) bool {
-	v, err := version.Parse(pluginAPI)
-	if err != nil {
-		return false
-	}
-	return v.Major > 1 || (v.Major == 1 && v.Minor >= 11)
+// SemVer is a semantic version (MAJOR.MINOR.PATCH) for plugin contracts and
+// plugin versions.
+type SemVer struct {
+	Major int
+	Minor int
+	Patch int
 }
+
+// String renders MAJOR.MINOR.PATCH.
+func (v SemVer) String() string {
+	return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
+}
+
+// ParseSemVer parses MAJOR.MINOR[.PATCH] with an optional leading "v".
+// Missing patch normalizes to 0. Leading zeroes and non-digit characters
+// are rejected.
+func ParseSemVer(text string) (SemVer, error) {
+	trimmed := strings.TrimSpace(text)
+	trimmed = strings.TrimPrefix(trimmed, "v")
+	parts := strings.Split(trimmed, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return SemVer{}, fmt.Errorf("expected MAJOR.MINOR[.PATCH]")
+	}
+	if len(parts) == 2 {
+		parts = append(parts, "0")
+	}
+	nums := make([]int, 3)
+	for i, part := range parts {
+		if part == "" {
+			return SemVer{}, fmt.Errorf("invalid numeric component %q", part)
+		}
+		if len(part) > 1 && part[0] == '0' {
+			return SemVer{}, fmt.Errorf("invalid numeric component %q: leading zeroes are not allowed", part)
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return SemVer{}, fmt.Errorf("invalid numeric component %q", part)
+			}
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return SemVer{}, fmt.Errorf("invalid numeric component %q", part)
+		}
+		nums[i] = n
+	}
+	return SemVer{Major: nums[0], Minor: nums[1], Patch: nums[2]}, nil
+}
+
+// PluginAPIVersion is the plugin API contract served by this router.
+// Compatibility follows SemVer:
+//   - Major: cuts off backward compatibility (plugin major must equal served major).
+//   - Minor: allows backward compatibility (plugin minor must not exceed served minor).
+//   - Patch: allows backward and forward compatibility (any patch under matching major.minor passes).
+var PluginAPIVersion = SemVer{Major: 2, Minor: 0, Patch: 0}
 
 // APICompatError reports a plugin API mismatch with a machine-readable
 // Reason for the dashboard toast: "too_new", "too_old", "no_api_version".
 type APICompatError struct {
 	Reason    string
-	RouterAPI version.Version
-	PluginAPI version.Version
+	RouterAPI SemVer
+	PluginAPI SemVer
 }
 
 func (e *APICompatError) Error() string {
@@ -81,11 +120,7 @@ func ParseManifest(source []byte) (*Manifest, error) {
 	manifest := &Manifest{}
 	seen := map[string]int{}
 	allowHosts := []string{}
-	// Unknown tags defer past the version floor below: an outdated plugin
-	// reports the reissue error, never a tag error for a contract it
-	// predates.
 	unknownTag := ""
-	// Directive errors also defer past the version floor.
 	var directiveError error
 
 	text := strings.ReplaceAll(string(source), "\r\n", "\n")
@@ -153,7 +188,6 @@ func ParseManifest(source []byte) (*Manifest, error) {
 	if headerLen == 0 {
 		return nil, fmt.Errorf("missing manifest header: file must start with \"--- @\" lines")
 	}
-	// Unknown tags fail here; @plugin_api presence is enforced below.
 	if unknownTag != "" {
 		return nil, fmt.Errorf("unknown manifest tag %q", unknownTag)
 	}
@@ -201,10 +235,10 @@ func ParseManifest(source []byte) (*Manifest, error) {
 	}
 	manifest.AllowHosts = allowHosts
 	manifest.Unsafe = wildcard
-	if _, _, _, err := parseSemver(manifest.Version); err != nil {
+	if _, err := ParseSemVer(manifest.Version); err != nil {
 		return nil, fmt.Errorf("invalid @version %q: %w", manifest.Version, err)
 	}
-	if _, err := version.Parse(manifest.PluginAPI); err != nil {
+	if _, err := ParseSemVer(manifest.PluginAPI); err != nil {
 		return nil, fmt.Errorf("invalid @plugin_api %q: %w", manifest.PluginAPI, err)
 	}
 	if directiveError != nil {
@@ -274,29 +308,17 @@ func (manifest *Manifest) DockerPolicy(pluginID string) (dockerhost.Policy, bool
 	return dockerhost.Policy{PluginID: pluginID, Directives: manifest.Docker, AllowHosts: manifest.AllowHosts}, true
 }
 
-func dedupeStrings(input []string) []string {
-	seen := map[string]bool{}
-	out := []string{}
-	for _, value := range input {
-		if value == "" || seen[value] {
-			continue
-		}
-		seen[value] = true
-		out = append(out, value)
-	}
-	return out
-}
-
-// CheckPluginAPI compares the plugin @plugin_api against the served contract.
-// A newer major or a newer minor under the same major reports too_new: the
-// plugin may call functions this router lacks. An older major reports too_old.
-// The fix component is informational only. A missing tag reports
-// no_api_version.
+// CheckPluginAPI compares the plugin @plugin_api against the served contract
+// using SemVer:
+//   - Major mismatch: > reports too_new, < reports too_old.
+//   - Minor under matching major: > reports too_new, <= is compatible.
+//   - Patch under matching major.minor: any patch is backward-forward compatible.
+//   - Missing tag reports no_api_version.
 func CheckPluginAPI(manifest *Manifest) error {
 	if manifest == nil || manifest.PluginAPI == "" {
 		return &APICompatError{Reason: "no_api_version", RouterAPI: PluginAPIVersion}
 	}
-	pluginAPI, err := version.Parse(manifest.PluginAPI)
+	pluginAPI, err := ParseSemVer(manifest.PluginAPI)
 	if err != nil {
 		return fmt.Errorf("invalid @plugin_api %q: %w", manifest.PluginAPI, err)
 	}
@@ -311,51 +333,30 @@ func CheckPluginAPI(manifest *Manifest) error {
 	}
 }
 
-func parseSemver(text string) (maj, min, patch int, err error) {
-	text = strings.TrimSpace(text)
-	text = strings.TrimPrefix(text, "v")
-	parts := strings.Split(text, ".")
-	if len(parts) < 2 || len(parts) > 3 {
-		return 0, 0, 0, fmt.Errorf("expected MAJOR.MINOR[.PATCH]")
-	}
-	for len(parts) < 3 {
-		parts = append(parts, "0")
-	}
-	nums := make([]int, 3)
-	for i, p := range parts {
-		n, err := strconv.Atoi(strings.TrimSpace(p))
-		if err != nil || n < 0 {
-			return 0, 0, 0, fmt.Errorf("invalid numeric component %q", p)
-		}
-		nums[i] = n
-	}
-	return nums[0], nums[1], nums[2], nil
-}
-
-// CompareVersions compares two MAJOR.MINOR.PATCH versions.
+// CompareVersions compares two MAJOR.MINOR[.PATCH] versions.
 // Returns -1, 0 or 1 when a is older, equal or newer than b.
 func CompareVersions(a, b string) (int, error) {
-	aMaj, aMin, aPatch, err := parseSemver(a)
+	first, err := ParseSemVer(a)
 	if err != nil {
 		return 0, fmt.Errorf("invalid version %q: %w", a, err)
 	}
-	bMaj, bMin, bPatch, err := parseSemver(b)
+	second, err := ParseSemVer(b)
 	if err != nil {
 		return 0, fmt.Errorf("invalid version %q: %w", b, err)
 	}
 	switch {
-	case aMaj != bMaj:
-		if aMaj < bMaj {
+	case first.Major != second.Major:
+		if first.Major < second.Major {
 			return -1, nil
 		}
 		return 1, nil
-	case aMin != bMin:
-		if aMin < bMin {
+	case first.Minor != second.Minor:
+		if first.Minor < second.Minor {
 			return -1, nil
 		}
 		return 1, nil
-	case aPatch != bPatch:
-		if aPatch < bPatch {
+	case first.Patch != second.Patch:
+		if first.Patch < second.Patch {
 			return -1, nil
 		}
 		return 1, nil

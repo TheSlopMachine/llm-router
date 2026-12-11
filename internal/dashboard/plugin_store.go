@@ -222,9 +222,14 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 			view.Author = manifest.Author
 			view.Version = manifest.Version
 			view.Description = manifest.Description
+			view.Subsystems = []string{}
+			if err := luaplugin.CheckPluginAPI(manifest); err != nil {
+				view.Error = err.Error()
+				channel <- fileResult{view: view}
+				return
+			}
 			permissions := manifest.Permissions()
 			view.Permissions = &permissions
-			view.Subsystems = []string{}
 			if description, err := h.luaService.Describe(source, manifest); err == nil {
 				view.Subsystems = description.Subsystems
 				view.IconURL = description.Icon
@@ -339,6 +344,11 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			view.Latest = manifest.Version
+			if err := luaplugin.CheckPluginAPI(manifest); err != nil {
+				view.Error = err.Error()
+				channel <- view
+				return
+			}
 			permissions := manifest.Permissions()
 			view.NewPermissions = &permissions
 			if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, record.Version); comparisonError == nil && comparison > 0 {

@@ -11,7 +11,7 @@ import (
 const streamPluginSource = `--- @plugin Stream Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Stream plugin
 --- @allow_host example.com
 
@@ -68,7 +68,7 @@ func TestCompleteStream_UsageOnlyChunkAllowed(t *testing.T) {
 const badStreamPluginSource = `--- @plugin Bad Stream Plugin
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Bad stream plugin
 --- @allow_host example.com
 
@@ -107,7 +107,7 @@ func TestCompleteStream_EmptyChunkRejected(t *testing.T) {
 const completeOnlyPluginSource = `--- @plugin Complete Only
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Plugin without complete_stream
 --- @allow_host example.com
 
@@ -147,7 +147,7 @@ func TestCompleteStream_EmulatesOverCompleteWhenHandlerMissing(t *testing.T) {
 const fragmentedToolPluginSource = `--- @plugin Fragmented Tool Stream
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Fragmented tool stream plugin
 --- @allow_host example.com
 
@@ -180,7 +180,7 @@ llm_router.register("frag-tool-type", {
 const emulatedToolPluginSource = `--- @plugin Emulated Tool Stream
 --- @author tester
 --- @version 1.0.0
---- @plugin_api 1.0
+--- @plugin_api 2.0.0
 --- @description Emulated tool stream plugin
 --- @allow_host example.com
 

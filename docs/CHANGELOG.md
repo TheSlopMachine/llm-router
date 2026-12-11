@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-11, v2.0.0)
+
+- **Plugin API 2.0.0.** The plugin contract now uses full SemVer (`MAJOR.MINOR.PATCH`): patch versions stay backward and forward compatible, minor versions stay backward compatible, and major `2.0.0` cuts off all `1.x` plugins at install, startup, enable, and store checks until reissued.
+
 ## Done (2026-12-11, v1.3.1)
 
 - **Release binaries.** The v1.3.0 release build stopped before it produced any binary: the build jobs could not find the prebuilt dashboard and gateway assets. v1.3.1 ships the v1.3.0 changes below.
