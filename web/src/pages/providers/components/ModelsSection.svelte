@@ -199,8 +199,12 @@
     return [...new Set([...(a ?? []), ...b])]
   }
 
+  // The summary names the verdict; the error carries the upstream's own words,
+  // which are the only context for an inconclusive or unavailable model.
   function failureReason(result: TestResult): string {
-    return result.summary ? tb(result.summary) : t('credentials.probe_failed')
+    const summary = result.summary ? tb(result.summary) : t('credentials.probe_failed')
+    if (!result.error || result.error === result.summary) return summary
+    return tx('models.test.reason', { summary, reason: result.error })
   }
 
   // One toast per check: a single model, the picked models or all of them.
@@ -394,7 +398,7 @@
       {#if check.result.ok}
         <Label tint="success" text={`${check.result.latency_ms} ${t('models.status.ms')}`} />
       {:else}
-        <Label tint="danger" text={failureReason(check.result)} title={check.result.error ?? failureReason(check.result)} />
+        <Label tint="danger" text={failureReason(check.result)} title={failureReason(check.result)} />
       {/if}
       <Text size="xs" foregroundStyle="tertiary"><RelativeTime date={check.at} /></Text>
     </VStack>

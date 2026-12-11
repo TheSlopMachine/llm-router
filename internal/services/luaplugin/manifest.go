@@ -16,7 +16,7 @@ import (
 
 // PluginAPIVersion is the plugin API contract served by this router.
 // Format x.y: x breaks, y extends without breaking.
-var PluginAPIVersion = version.Version{Major: 1, Minor: 11}
+var PluginAPIVersion = version.Version{Major: 1, Minor: 12}
 
 // SupportsAutoProxy reports whether pluginAPI targets 1.11 or newer, where
 // llm_router.http_client routes through the provider's proxy preferences by

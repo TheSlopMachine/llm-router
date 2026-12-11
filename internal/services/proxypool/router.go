@@ -48,11 +48,9 @@ type HTTPTransportOptions struct {
 	OnResolved func(proxyURL string)
 }
 
-type avoidKey struct {
-	providerID string
-	proxyURL   string
-}
-
+// customCooldown backs off a custom pool entry that failed to connect, for
+// every provider. It is separate from exit parks, which hold a working exit
+// back from one provider after that provider's upstream refused it.
 type customCooldown struct {
 	failures int
 	until    time.Time
@@ -77,8 +75,7 @@ type routerState struct {
 	cooldowns  map[string]customCooldown
 	rrCounter  atomic.Uint64
 
-	avoidMu sync.Mutex
-	avoids  map[avoidKey]time.Time
+	parks *exitParks
 }
 
 func (s *Service) initRouterState() {
@@ -90,7 +87,7 @@ func (s *Service) initRouterState() {
 		customPools:   make(map[string]*models.CustomProxyPool),
 		customRouters: make(map[string]*proxypoollib.ProxyRouter),
 		cooldowns:     make(map[string]customCooldown),
-		avoids:        make(map[avoidKey]time.Time),
+		parks:         newExitParks(),
 	}
 }
 
@@ -154,40 +151,6 @@ func (s *Service) CloseRouter() {
 	}
 	st.customRouters = make(map[string]*proxypoollib.ProxyRouter)
 	st.routersMu.Unlock()
-}
-
-// AvoidExit temporarily avoids proxyURL for providerID (e.g. after upstream
-// 403/429) without marking it dead for other providers.
-func (s *Service) AvoidExit(providerID, proxyURL string, ttl time.Duration) {
-	if s == nil || providerID == "" || proxyURL == "" || ttl <= 0 {
-		return
-	}
-	st := s.ensureRouterState()
-	st.avoidMu.Lock()
-	st.avoids[avoidKey{providerID: providerID, proxyURL: proxyURL}] = time.Now().Add(ttl)
-	st.avoidMu.Unlock()
-}
-
-// AvoidedExits returns active avoided proxy URLs for providerID.
-func (s *Service) AvoidedExits(providerID string) []string {
-	if s == nil || s.router == nil || providerID == "" {
-		return nil
-	}
-	st := s.router
-	now := time.Now()
-	st.avoidMu.Lock()
-	defer st.avoidMu.Unlock()
-	var out []string
-	for k, until := range st.avoids {
-		if !until.After(now) {
-			delete(st.avoids, k)
-			continue
-		}
-		if k.providerID == providerID {
-			out = append(out, k.proxyURL)
-		}
-	}
-	return out
 }
 
 func (s *Service) providerProxyConfig(ctx context.Context, providerID string) (models.ProviderProxyConfig, error) {
@@ -377,7 +340,7 @@ func (s *Service) routerForPool(pool string) *proxypoollib.ProxyRouter {
 	}
 	if pool == models.DefaultProxyPool {
 		if st.autoRouter == nil {
-			st.autoRouter = proxypoollib.NewRouter(s.pool.AsBackend())
+			st.autoRouter = proxypoollib.NewRouter(&lastResortBackend{inner: s.pool.AsBackend()})
 		}
 		return st.autoRouter
 	}
@@ -385,7 +348,7 @@ func (s *Service) routerForPool(pool string) *proxypoollib.ProxyRouter {
 	if r, ok := st.customRouters[key]; ok {
 		return r
 	}
-	r := proxypoollib.NewRouter(&customPoolBackend{service: s, poolRef: pool})
+	r := proxypoollib.NewRouter(&lastResortBackend{inner: &customPoolBackend{service: s, poolRef: pool}})
 	st.customRouters[key] = r
 	return r
 }
@@ -478,7 +441,7 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 
 	var avoid []string
 	if !direct && providerID != "" {
-		avoid = s.AvoidedExits(providerID)
+		avoid = s.ParkedExits(providerID)
 	}
 	if len(overrides.Avoid) > 0 {
 		avoid = append(avoid, overrides.Avoid...)
@@ -507,8 +470,8 @@ type RouterHTTPTransport struct {
 	localAvoid []string
 }
 
-// AddAvoid adds proxyURL to this transport's local avoid list and optionally
-// records a provider-scoped cooldown.
+// AddAvoid adds proxyURL to this transport's local avoid list and, with a
+// cooldown, parks it for the provider.
 func (t *RouterHTTPTransport) AddAvoid(proxyURL string, cooldown time.Duration) {
 	if t == nil || proxyURL == "" {
 		return
@@ -526,7 +489,7 @@ func (t *RouterHTTPTransport) AddAvoid(proxyURL string, cooldown time.Duration) 
 	}
 	t.avoidMu.Unlock()
 	if cooldown > 0 && t.opts.ProviderID != "" {
-		t.service.AvoidExit(t.opts.ProviderID, proxyURL, cooldown)
+		t.service.ParkExit(t.opts.ProviderID, proxyURL, cooldown)
 	}
 }
 
@@ -556,8 +519,13 @@ func (t *RouterHTTPTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		poolName = ""
 	}
 	rtr := t.service.routerForPool(poolName)
+	// A client's own avoid list stays out of the fallback: rotate_proxy must
+	// not get the exit it just left back.
+	ctx, fallback := t.service.prepareLastResort(ctx, t.opts.ProviderID, poolName, &policy, overrides.Avoid)
+	carried := ""
 	observer := &proxypoollib.RouteObserver{
 		OnSuccess: func(proxyURL string, _ bool, _ time.Duration) {
+			carried = proxyURL
 			if t.opts.OnResolved != nil {
 				t.opts.OnResolved(proxyURL)
 			}
@@ -583,11 +551,20 @@ func (t *RouterHTTPTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		Observer:        observer,
 		DirectTransport: t.opts.DirectTransport,
 	})
-	return rt.RoundTrip(req)
+	resp, err := rt.RoundTrip(req.WithContext(ctx))
+	if fallback != nil {
+		if err != nil {
+			carried = ""
+		}
+		t.service.settleLastResort(t.opts.ProviderID, fallback.triedExits(), carried)
+	}
+	return resp, err
 }
 
 // DialRoute dials targetAddr on behalf of a Docker container using providerID's
-// proxy preferences and allowList.
+// proxy preferences and allowList. Without an operator sticky setting the
+// provider keeps one exit until it fails or is parked, so a parked exit is
+// the one that served the plugin's failed call.
 func (s *Service) DialRoute(ctx context.Context, providerID string, allowList netguard.HostAllowList, targetAddr string) (net.Conn, string, error) {
 	policy, poolName, err := s.ResolvePolicy(ctx, providerID, ProxyRouteOverrides{
 		AllowList:    allowList,
@@ -599,30 +576,23 @@ func (s *Service) DialRoute(ctx context.Context, providerID string, allowList ne
 	if policy.Direct {
 		poolName = ""
 	}
+	if policy.StickyKey == "" && providerID != "" {
+		policy.StickyKey = "docker:" + providerID
+	}
 	rtr := s.routerForPool(poolName)
+	ctx, fallback := s.prepareLastResort(ctx, providerID, poolName, &policy, nil)
 	conn, meta, err := rtr.DialContext(ctx, policy, "tcp", targetAddr)
+	if fallback != nil {
+		carried := meta.ProxyURL
+		if err != nil {
+			carried = ""
+		}
+		s.settleLastResort(providerID, fallback.triedExits(), carried)
+	}
 	if err != nil {
 		return nil, meta.ProxyURL, err
 	}
-	return conn, meta.ProxyURL, nil
-}
-
-// RoundTripRoute executes an HTTP request on behalf of a Docker container
-// using providerID's proxy preferences and allowList.
-func (s *Service) RoundTripRoute(req *http.Request, providerID string, allowList netguard.HostAllowList) (*http.Response, string, error) {
-	var resolvedProxy string
-	tr := s.NewHTTPTransport(HTTPTransportOptions{
-		ProviderID: providerID,
-		Overrides: ProxyRouteOverrides{
-			AllowList:    allowList,
-			HasAllowList: true,
-		},
-		OnResolved: func(proxyURL string) {
-			resolvedProxy = proxyURL
-		},
-	})
-	resp, err := tr.RoundTrip(req)
-	return resp, resolvedProxy, err
+	return s.trackTunnel(providerID, meta.ProxyURL, conn), meta.ProxyURL, nil
 }
 
 // IsTLSOrDNSError reports whether err is a structural TLS or DNS fault.

@@ -189,6 +189,7 @@ export const en: TranslationRecord = {
   'models.actions.copy_id': 'Copy model id',
   'models.test.ok': '{name}: works · {ms} ms',
   'models.test.failed': '{name}: {reason}',
+  'models.test.reason': '{summary}: {reason}',
   'models.test.batch_ok': 'Models checked: {count}, all working.',
   'models.test.batch_failed': 'Models checked: {count}. Working: {ok}, failed: {failed}.',
   'models.test.disabled': 'Disabled: {count}.',

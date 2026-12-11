@@ -189,6 +189,7 @@ export const ru: TranslationRecord = {
   'models.actions.copy_id': 'Скопировать ID модели',
   'models.test.ok': '{name}: работает · {ms} мс',
   'models.test.failed': '{name}: {reason}',
+  'models.test.reason': '{summary}: {reason}',
   'models.test.batch_ok': 'Проверено моделей: {count}, все работают.',
   'models.test.batch_failed': 'Проверено моделей: {count}. Работают: {ok}, с ошибкой: {failed}.',
   'models.test.disabled': 'Отключено: {count}.',

@@ -187,6 +187,7 @@ export type TranslationKey =
   | 'models.actions.copy_id'
   | 'models.test.ok'
   | 'models.test.failed'
+  | 'models.test.reason'
   | 'models.test.batch_ok'
   | 'models.test.batch_failed'
   | 'models.test.disabled'

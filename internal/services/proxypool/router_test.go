@@ -121,9 +121,9 @@ func TestRouterCustomPoolFailoverAndAvoid(t *testing.T) {
 		t.Fatalf("got %q hits1=%d, want via-p1", string(body), hits1.Load())
 	}
 
-	// AvoidExit hides proxy1 for p2, forcing proxy2 (after deadURL fails).
-	svc.AvoidExit("p2", proxy1.URL, time.Minute)
-	avoided := svc.AvoidedExits("p2")
+	// ParkExit hides proxy1 from normal selection for p2.
+	svc.ParkExit("p2", proxy1.URL, time.Minute)
+	avoided := svc.ParkedExits("p2")
 	if len(avoided) != 1 || avoided[0] != proxy1.URL {
 		t.Fatalf("unexpected avoided: %v", avoided)
 	}

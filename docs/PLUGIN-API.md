@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **1.11** (`luaplugin.PluginAPIVersion`).
+Plugin API: **1.12** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.11
+--- @plugin_api 1.12
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -307,7 +307,7 @@ Example:
 --- @plugin Harness Mock
 --- @author llm-router
 --- @version 1.0.1
---- @plugin_api 1.11
+--- @plugin_api 1.12
 --- @allow_host example.com
 --- @description Mock backend for harness runs.
 ```
@@ -1285,6 +1285,8 @@ Return values: client userdata with `request`, `stream`, and `rotate_proxy` meth
 
 On `@plugin_api >= 1.11`, `client:rotate_proxy(options)` switches away from the last exit IP used by this client on the next request (`options` optional: `{ cooldown_seconds = number }`, default 300, range 1 to 86400). It returns `true` when it rotated away from a proxy exit, or `false` when the last request went direct or used no proxy. Per-request `proxy_url` still overrides automatic routing when explicitly provided.
 
+The rotated exit stays parked for the provider for `cooldown_seconds`, and normal selection skips it. When no unparked exit connects, either because the pool has none or because 3 of them failed, a request tries up to 10 parked exits of the provider that the pool still serves, the soonest-ending park first. The client that rotated away never gets that exit back. The exit that carries the request is unparked. Every other exit tried this way is parked again for its previous length. A plugin that still sees the limit calls `rotate_proxy` again.
+
 #### `client:request`
 
 Sends one unary request.
@@ -1912,6 +1914,8 @@ inside workload containers and tunnels outbound connections over a persistent
 `yamux` uplink to the router. Outbound destinations are checked against the
 plugin's `@allow_host` list and public-address policy; when a provider's proxy
 policy resolves to direct, traffic bypasses the proxy pool via `<namespace>.egress`.
+Without an operator sticky setting, a provider's containers keep one exit
+until it fails or the plugin parks it with `llm_router.docker.park_exit`.
 A refused host logs `Docker egress blocked` with `code=docker_egress_blocked`
 and the `host`. Image pulls and build context downloads go out from the
 daemon and the router: the approved declarations cover them. Compose services
@@ -2104,7 +2108,7 @@ Example:
 --- @plugin Echo Container
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.11
+--- @plugin_api 1.12
 --- @allow_host example.com
 --- @require_api docker
 --- @docker.image hashicorp/http-echo:1.0
@@ -2146,6 +2150,24 @@ llm_router.register("echo", {
   end,
 })
 ```
+
+### `llm_router.docker.park_exit`
+
+```lua
+--- Park the exit of the provider's latest container connection.
+-- @param options table|nil: {cooldown_seconds} (default 300, 1 to 86400).
+-- @return boolean: true when a proxy exit was parked.
+local parked = llm_router.docker.park_exit({ cooldown_seconds = 3600 })
+```
+
+Available from `@plugin_api 1.12`. Call it when the upstream behind a
+container refuses the exit, for example with a per-IP limit. The park binds to
+the provider serving the call and follows the `rotate_proxy` rules: the
+provider's containers move to another exit, and the parked exit returns as a
+last resort. Open container connections through the parked exit close, so the
+container reconnects through another exit. It returns `false` when the latest
+connection went direct or none was opened yet; nothing is parked then, and
+the plugin returns its error without a cooldown of its own.
 
 ## `log` and `print`
 

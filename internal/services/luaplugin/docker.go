@@ -597,5 +597,13 @@ func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		L.Push(client.toLua(L))
 		return 1
 	})
+	set("park_exit", func(L *lua.LState) int {
+		options := dockerOptions(L, 1, "park_exit")
+		checkOptionNames(L, options, "park_exit", "cooldown_seconds")
+		seconds := optionalNumber(L, options, "cooldown_seconds", "park_exit", defaultParkSeconds, 1, maximumParkSeconds)
+		parked := ctx.proxyService != nil && ctx.proxyService.ParkDockerExit(ctx.providerID, time.Duration(seconds)*time.Second)
+		L.Push(lua.LBool(parked))
+		return 1
+	})
 	return table
 }

@@ -480,10 +480,15 @@ func (c *pluginHTTPClient) toLua(L *lua.LState) lua.LValue {
 	return userData
 }
 
+// Park length bounds of rotate_proxy and llm_router.docker.park_exit, in
+// seconds.
+const (
+	defaultParkSeconds = 300
+	maximumParkSeconds = 86400
+)
+
 func (c *pluginHTTPClient) luaRotateProxy(L *lua.LState) int {
-	const defaultCooldown = 300 * time.Second
-	const maxCooldown = 86400
-	cooldown := defaultCooldown
+	cooldown := defaultParkSeconds * time.Second
 	if L.GetTop() >= 2 && L.Get(2) != lua.LNil {
 		opts, ok := L.Get(2).(*lua.LTable)
 		if !ok {
@@ -492,8 +497,8 @@ func (c *pluginHTTPClient) luaRotateProxy(L *lua.LState) int {
 		}
 		if v := opts.RawGetString("cooldown_seconds"); v != lua.LNil {
 			n, ok := v.(lua.LNumber)
-			if !ok || float64(n) != float64(int(n)) || int(n) < 1 || int(n) > maxCooldown {
-				L.RaiseError("rotate_proxy: cooldown_seconds must be a whole number between 1 and %d", maxCooldown)
+			if !ok || float64(n) != float64(int(n)) || int(n) < 1 || int(n) > maximumParkSeconds {
+				L.RaiseError("rotate_proxy: cooldown_seconds must be a whole number between 1 and %d", maximumParkSeconds)
 				return 0
 			}
 			cooldown = time.Duration(int(n)) * time.Second
