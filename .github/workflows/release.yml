@@ -40,16 +40,22 @@ jobs:
       - name: Build release assets
         run: make build BUILD_ASSETS_ONLY=1
 
+      # upload-artifact drops the folders the uploaded files share, so the
+      # assets travel as one tar that keeps their repository paths.
+      - name: Pack release assets
+        run: |
+          tar -cf release-assets.tar \
+            internal/dashboard/build/web.tar.zst \
+            internal/services/dockerhost/payload/gateway-linux-*.zst \
+            internal/services/ranking/snapshot/models.csv.zst
+
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:
           name: release-assets
           retention-days: 1
           if-no-files-found: error
-          path: |
-            internal/dashboard/build/web.tar.zst
-            internal/services/dockerhost/payload/gateway-linux-*.zst
-            internal/services/ranking/snapshot/models.csv.zst
+          path: release-assets.tar
 
   build:
     needs: prepare
@@ -73,6 +79,9 @@ jobs:
         with:
           name: release-assets
           path: .
+
+      - name: Unpack release assets
+        run: tar -xf release-assets.tar && rm release-assets.tar
 
       - name: Build ${{ matrix.platform }}
         run: make build VERSION=${{ github.ref_name }} PLATFORMS=${{ matrix.platform }} BUILD_SKIP_ASSETS=1

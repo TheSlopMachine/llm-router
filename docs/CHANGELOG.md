@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-11, v1.3.1)
+
+- **Release binaries.** The v1.3.0 release build stopped before it produced any binary: the build jobs could not find the prebuilt dashboard and gateway assets. v1.3.1 ships the v1.3.0 changes below.
+
 ## Done (2026-12-11, v1.3.0)
 
 - **Model check reasons.** A failed model check showed only its verdict, such as `health check inconclusive`, and kept the upstream's explanation in a hover tooltip. The status label and the result toast now show the verdict followed by the upstream's reason.
