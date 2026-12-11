@@ -315,7 +315,7 @@
       <Banner tint="success" text={tx('settings.docker.test.status', { version: result.server_version, mode: result.dial_mode })} />
       <VStack spacing="tight">
         <Text size="sm">{result.operating_system} · {result.architecture}</Text>
-        <Text size="sm" foregroundStyle="secondary">{result.gpu ? t('settings.docker.gpu_available.status') : t('settings.docker.gpu_missing.status')}</Text>
+        <Text size="sm" foregroundStyle="secondary">{result.gpu ? t('settings.docker.gpu_available.status') : t('settings.docker.gpu_missing.status')}{result.transparent_proxy ? ` · ${t('settings.docker.transparent_proxy.status')}` : ''}</Text>
       </VStack>
     {/if}
   {/if}

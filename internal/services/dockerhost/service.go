@@ -31,6 +31,10 @@ type Service struct {
 	logger            *slog.Logger
 	policies          PolicySource
 	connectionRemoved ConnectionRemovedHook
+	proxyRouter       ProxyRouter
+	routePolicy       RoutePolicyProvider
+
+	uplink *uplinkManager
 
 	// connectionMu serializes connection changes: the leaving check, the
 	// host cleanup and the store.
@@ -50,20 +54,18 @@ type Service struct {
 	transportsMu sync.Mutex
 	transports   map[transportKey]*http.Transport
 
-	gatewayLogMu    sync.Mutex
-	gatewayLogSince map[string]int64
-
 	wslKeeper wslKeeper
 }
 
 // New builds the service on the durable database handle.
 func New(database *db.Database) *Service {
-	return &Service{
-		database:        database.Handle,
-		images:          map[string]*imageTask{},
-		transports:      map[transportKey]*http.Transport{},
-		gatewayLogSince: map[string]int64{},
+	svc := &Service{
+		database:   database.Handle,
+		images:     map[string]*imageTask{},
+		transports: map[transportKey]*http.Transport{},
 	}
+	svc.uplink = newUplinkManager(svc)
+	return svc
 }
 
 // SetLogger wires structured logging.
@@ -214,6 +216,9 @@ func resolveDialMode(configured string, endpoint dockerengine.Endpoint, info doc
 
 // resetSession closes the live session and drops every cache bound to it.
 func (service *Service) resetSession() {
+	if service.uplink != nil {
+		service.uplink.stopAll()
+	}
 	service.sessionMu.Lock()
 	current := service.current
 	service.current = nil
@@ -271,14 +276,15 @@ func (service *Service) faultFromError(err error, format string, arguments ...an
 
 // ConnectionTest is the answer of a connection test.
 type ConnectionTest struct {
-	ServerVersion   string `json:"server_version"`
-	APIVersion      string `json:"api_version"`
-	OperatingSystem string `json:"operating_system"`
-	Architecture    string `json:"architecture"`
-	Rootless        bool   `json:"rootless"`
-	GPU             bool   `json:"gpu"`
-	DialMode        string `json:"dial_mode"`
-	GatewayImage    string `json:"gateway_image"`
+	ServerVersion    string `json:"server_version"`
+	APIVersion       string `json:"api_version"`
+	OperatingSystem  string `json:"operating_system"`
+	Architecture     string `json:"architecture"`
+	Rootless         bool   `json:"rootless"`
+	GPU              bool   `json:"gpu"`
+	TransparentProxy bool   `json:"transparent_proxy"`
+	DialMode         string `json:"dial_mode"`
+	GatewayImage     string `json:"gateway_image"`
 }
 
 // TestConnection reads the daemon over the live session and makes sure the
@@ -292,16 +298,58 @@ func (service *Service) TestConnection(ctx context.Context) (ConnectionTest, err
 	if err != nil {
 		return ConnectionTest{}, err
 	}
+	transparent := service.probeNFTables(ctx, current, image)
 	return ConnectionTest{
-		ServerVersion:   current.version.Version,
-		APIVersion:      current.version.APIVersion,
-		OperatingSystem: current.info.OperatingSystem,
-		Architecture:    current.info.Architecture,
-		Rootless:        current.info.Rootless(),
-		GPU:             current.info.GPUCapable(),
-		DialMode:        current.dialMode,
-		GatewayImage:    image,
+		ServerVersion:    current.version.Version,
+		APIVersion:       current.version.APIVersion,
+		OperatingSystem:  current.info.OperatingSystem,
+		Architecture:     current.info.Architecture,
+		Rootless:         current.info.Rootless(),
+		GPU:              current.info.GPUCapable(),
+		TransparentProxy: transparent,
+		DialMode:         current.dialMode,
+		GatewayImage:     image,
 	}, nil
+}
+
+func (service *Service) probeNFTables(ctx context.Context, current *session, image string) bool {
+	name := current.namespace + ".probe-nftables"
+	_ = current.client.ContainerRemove(ctx, name)
+	id, err := current.client.ContainerCreate(ctx, name, dockerengine.ContainerConfig{
+		Image: image,
+		Cmd:   []string{"probe-nftables"},
+		HostConfig: dockerengine.HostConfig{
+			Memory:      16 << 20,
+			MemorySwap:  16 << 20,
+			CapDrop:     []string{"ALL"},
+			CapAdd:      []string{"NET_ADMIN"},
+			SecurityOpt: []string{"no-new-privileges:true"},
+			NetworkMode: "none",
+		},
+	})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = current.client.ContainerRemove(ctx, id) }()
+	if err := current.client.ContainerStart(ctx, id); err != nil {
+		return false
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		details, err := current.client.ContainerInspect(ctx, id)
+		if err != nil {
+			return false
+		}
+		if !details.State.Running {
+			return details.State.ExitCode == 0
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return false
 }
 
 // lock serializes operations on one plugin target. It holds the plugin

@@ -12,7 +12,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

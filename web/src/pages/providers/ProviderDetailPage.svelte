@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api } from '../../lib/api'
-  import { modal, toast, ContentUnavailable, ProgressView, Button, Chip, DeleteButton, HStack, Section, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
+  import { modal, toast, ContentUnavailable, ProgressView, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
   import { hasUiNodes } from '$lib/ui-helpers'
   import { getErrorMessage } from '../../lib/errors'
   import type { Credential, Provider, ProxyPool, TestResult, UINode } from '../../lib/types'
@@ -49,6 +49,9 @@
 
   let proxyEnabled = $state(false)
   let proxyPool = $state('auto')
+  let proxyCountries = $state('')
+  let proxyFallback = $state('fail')
+  let proxyStickyTTL = $state('0')
   let poolOptions = $state<ProxyPool[]>([])
   let proxyNodes = $state<UINode[]>([])
   let proxiesEnabled = $state(false)
@@ -377,10 +380,13 @@
   }
 
   function initializeProxyConfig(): void {
-    const raw = (provider?.config?.proxy ?? null) as { pool?: string } | null
+    const raw = (provider?.config?.proxy ?? null) as { pool?: string; countries?: string[]; fallback?: string; sticky_ttl_seconds?: number } | null
     const pool = typeof raw?.pool === 'string' ? raw.pool : ''
     proxyEnabled = pool !== ''
     proxyPool = pool || 'auto'
+    proxyCountries = Array.isArray(raw?.countries) ? raw.countries.join(', ') : ''
+    proxyFallback = typeof raw?.fallback === 'string' && raw.fallback ? raw.fallback : 'fail'
+    proxyStickyTTL = typeof raw?.sticky_ttl_seconds === 'number' ? String(raw.sticky_ttl_seconds) : '0'
   }
 
   async function loadPools(): Promise<void> {
@@ -398,7 +404,18 @@
     try {
       const next = { ...(provider.config ?? {}) } as Record<string, unknown>
       if (proxyEnabled) {
-        next.proxy = { pool: proxyPool || 'auto' }
+        const countries = proxyCountries
+          .split(',')
+          .map((c) => c.trim().toUpperCase())
+          .filter((c) => c.length > 0)
+        const ttl = Math.max(0, Math.floor(Number(proxyStickyTTL) || 0))
+        const proxyConfig: Record<string, unknown> = {
+          pool: proxyPool || 'auto',
+          fallback: proxyFallback || 'fail',
+        }
+        if (countries.length > 0) proxyConfig.countries = countries
+        if (ttl > 0) proxyConfig.sticky_ttl_seconds = ttl
+        next.proxy = proxyConfig
       } else {
         delete next.proxy
       }
@@ -547,21 +564,54 @@
           />
         </HStack>
         {#if proxyEnabled}
-          <HStack valign="center" wrap>
-            <Picker
-              bind:value={proxyPool}
-              options={[
-                { value: 'auto', label: t('providers.detail.auto_pool') },
-                ...poolOptions.map((p) => ({ value: p.id, label: p.name })),
-              ]}
-              ariaLabel={t('providers.detail.proxy_pool')}
-              autoWidth
-              onchange={() => void saveProxyConfig()}
-            />
+          <Form>
+            <FormRow>
+              <Field label={t('providers.detail.proxy_pool')}>
+                <Picker
+                  bind:value={proxyPool}
+                  options={[
+                    { value: 'auto', label: t('providers.detail.auto_pool') },
+                    ...poolOptions.map((p) => ({ value: p.id, label: p.name })),
+                  ]}
+                  ariaLabel={t('providers.detail.proxy_pool')}
+                  onchange={() => void saveProxyConfig()}
+                />
+              </Field>
+              <Field label={t('providers.detail.proxy_fallback')}>
+                <Picker
+                  bind:value={proxyFallback}
+                  options={[
+                    { value: 'fail', label: t('providers.detail.proxy_fallback_fail') },
+                    { value: 'direct', label: t('providers.detail.proxy_fallback_direct') },
+                  ]}
+                  ariaLabel={t('providers.detail.proxy_fallback')}
+                  onchange={() => void saveProxyConfig()}
+                />
+              </Field>
+            </FormRow>
+            <FormRow>
+              <Field label={t('providers.detail.proxy_countries')}>
+                <TextField
+                  bind:value={proxyCountries}
+                  placeholder={t('providers.detail.proxy_countries_placeholder')}
+                  ariaLabel={t('providers.detail.proxy_countries')}
+                  disabled={savingProxy}
+                  onchange={() => void saveProxyConfig()}
+                />
+              </Field>
+              <Field label={t('providers.detail.proxy_sticky_ttl')}>
+                <TextField
+                  bind:value={proxyStickyTTL}
+                  ariaLabel={t('providers.detail.proxy_sticky_ttl')}
+                  disabled={savingProxy}
+                  onchange={() => void saveProxyConfig()}
+                />
+              </Field>
+            </FormRow>
             {#if savingProxy}
               <Text size="xs" foregroundStyle="secondary">{t('common.actions.saving')}</Text>
             {/if}
-          </HStack>
+          </Form>
         {/if}
         {#if proxyEnabled && proxyNodes.length > 0}
           <DynamicForm nodes={proxyNodes} bind:values={settingsValues} busy={savingProxy} />

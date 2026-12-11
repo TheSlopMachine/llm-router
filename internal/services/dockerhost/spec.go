@@ -61,6 +61,7 @@ type ContainerSpec struct {
 	GPUs             int               `json:"gpus,omitempty"`
 	ShmSizeMB        int               `json:"shm_size_mb,omitempty"`
 	ReadOnly         bool              `json:"read_only,omitempty"`
+	ProxyProvider    string            `json:"proxy_provider,omitempty"`
 	// DependsOn maps a sibling service to its condition. Compose only.
 	DependsOn map[string]string `json:"depends_on,omitempty"`
 }

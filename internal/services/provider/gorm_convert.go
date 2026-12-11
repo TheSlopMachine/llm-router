@@ -29,24 +29,21 @@ var ModelAutomationKeys = []string{"models_auto_sync", "disable_failed_models", 
 
 // splitProviderConfig divides a dashboard configuration map into router
 // columns and plugin settings. BaseURL copies when a non-empty string
-// reads present; proxy pool copies when proxy.pool trims non-empty;
+// reads present; proxy preferences copy from config.proxy;
 // disable_failed_credentials reads false for absent or non-boolean,
 // matching CredentialAutomationOn. All other keys copy to settings.
 // The input map stays unmodified.
-func splitProviderConfig(configuration map[string]any) (baseURL *string, proxyPoolID *string, disableFailed bool, settings map[string]any) {
+func splitProviderConfig(configuration map[string]any) (baseURL *string, proxy models.ProviderProxyConfig, disableFailed bool, settings map[string]any) {
 	settings = make(map[string]any, len(configuration))
 	if len(configuration) == 0 {
-		return nil, nil, false, settings
+		return nil, proxy, false, settings
 	}
 	if raw, ok := configuration[providerConfigBaseURLKey].(string); ok && strings.TrimSpace(raw) != "" {
 		copied := raw
 		baseURL = &copied
 	}
-	if rawProxy, ok := configuration[providerConfigProxyKey].(map[string]any); ok {
-		if pool, ok := rawProxy[providerConfigProxyPoolKey].(string); ok && strings.TrimSpace(pool) != "" {
-			trimmed := strings.TrimSpace(pool)
-			proxyPoolID = &trimmed
-		}
+	if parsedProxy, err := models.ParseProviderProxyConfig(configuration); err == nil {
+		proxy = parsedProxy
 	}
 	if enabled, ok := configuration[providerConfigDisableFailedKey].(bool); ok {
 		disableFailed = enabled
@@ -57,16 +54,16 @@ func splitProviderConfig(configuration map[string]any) (baseURL *string, proxyPo
 		}
 		settings[key] = value
 	}
-	return baseURL, proxyPoolID, disableFailed, settings
+	return baseURL, proxy, disableFailed, settings
 }
 
 // composeProviderConfig builds the Lua-visible provider configuration from
 // columns and settings. BaseURL appears at the top level when set;
-// proxy.pool appears only when a pool reads set; disable_failed_credentials
+// proxy appears when a pool reads set; disable_failed_credentials
 // always appears with its stored value; the model automation switches
 // (ModelAutomationKeys) read true while absent; remaining
 // keys come from settings. The result is a fresh map on every call.
-func composeProviderConfig(baseURL *string, proxyPoolID *string, disableFailed bool, settings map[string]any) map[string]any {
+func composeProviderConfig(baseURL *string, proxyPoolID *string, proxyCountries []string, proxyFallback string, proxyStickyTTL int, disableFailed bool, settings map[string]any) map[string]any {
 	configuration := make(map[string]any, len(settings)+len(ModelAutomationKeys)+3)
 	for _, key := range ModelAutomationKeys {
 		configuration[key] = true
@@ -78,7 +75,17 @@ func composeProviderConfig(baseURL *string, proxyPoolID *string, disableFailed b
 		configuration[providerConfigBaseURLKey] = *baseURL
 	}
 	if proxyPoolID != nil && strings.TrimSpace(*proxyPoolID) != "" {
-		configuration[providerConfigProxyKey] = map[string]any{providerConfigProxyPoolKey: *proxyPoolID}
+		proxyMap := map[string]any{providerConfigProxyPoolKey: *proxyPoolID}
+		if len(proxyCountries) > 0 {
+			proxyMap["countries"] = append([]string(nil), proxyCountries...)
+		}
+		if proxyFallback != "" {
+			proxyMap["fallback"] = proxyFallback
+		}
+		if proxyStickyTTL > 0 {
+			proxyMap["sticky_ttl_seconds"] = proxyStickyTTL
+		}
+		configuration[providerConfigProxyKey] = proxyMap
 	}
 	configuration[providerConfigDisableFailedKey] = disableFailed
 	return configuration
@@ -109,13 +116,21 @@ func qualifierFromID(identifier, typeKey string) string {
 // out of storage and derives from the identifier on reads. Timestamps
 // normalize to UTC.
 func providerRecordFromModel(instance *models.ProviderInstance) record.ProviderInstance {
-	baseURL, proxyPoolID, disableFailed, settings := splitProviderConfig(instance.Config)
+	baseURL, proxy, disableFailed, settings := splitProviderConfig(instance.Config)
+	var proxyPoolID *string
+	if proxy.Pool != "" {
+		poolCopy := proxy.Pool
+		proxyPoolID = &poolCopy
+	}
 	return record.ProviderInstance{
 		ID:                       instance.ID,
 		Name:                     instance.Name,
 		TypeKey:                  instance.TypeKey,
 		BaseURL:                  baseURL,
 		ProxyPoolID:              proxyPoolID,
+		ProxyCountries:           proxy.Countries,
+		ProxyFallback:            proxy.Fallback,
+		ProxyStickyTTLSeconds:    proxy.StickyTTLSeconds,
 		DisableFailedCredentials: disableFailed,
 		Disabled:                 instance.Disabled,
 		DisabledBy:               instance.DisabledBy,
@@ -139,7 +154,7 @@ func providerModelFromRecord(row record.ProviderInstance) *models.ProviderInstan
 		Name:           row.Name,
 		TypeKey:        row.TypeKey,
 		Qualifier:      qualifierFromID(row.ID, row.TypeKey),
-		Config:         composeProviderConfig(row.BaseURL, row.ProxyPoolID, row.DisableFailedCredentials, row.Settings),
+		Config:         composeProviderConfig(row.BaseURL, row.ProxyPoolID, row.ProxyCountries, row.ProxyFallback, row.ProxyStickyTTLSeconds, row.DisableFailedCredentials, row.Settings),
 		IconURL:        row.IconURL,
 		IsUIReadonly:   row.IsUIReadonly,
 		IsUIHidden:     row.IsUIHidden,

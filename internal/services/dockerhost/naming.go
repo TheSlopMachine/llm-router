@@ -17,6 +17,7 @@ const (
 	labelSpec       = "io.llm-router.spec"
 	labelPorts      = "io.llm-router.ports"
 	labelProxyToken = "io.llm-router.proxy-token"
+	labelRouteKey   = "io.llm-router.route-key"
 	// labelDependsOn lists service:condition pairs of a compose service.
 	labelDependsOn = "io.llm-router.depends-on"
 )
@@ -26,6 +27,7 @@ const (
 	roleContainer = "container"
 	roleService   = "service"
 	roleGateway   = "gateway"
+	roleNetns     = "netns"
 	roleNetwork   = "network"
 	roleEgress    = "egress"
 	roleVolume    = "volume"
@@ -37,6 +39,9 @@ const gatewayAlias = "llmr-gateway"
 
 // gatewayProxyPort is the proxy port inside the gateway container.
 const gatewayProxyPort = "3128"
+
+// gatewayTunnelPort is the internal netns tunnel port inside the gateway container.
+const gatewayTunnelPort = "3129"
 
 // gatewayBinaryPath is the gateway program inside its image.
 const gatewayBinaryPath = "/gateway"
@@ -120,6 +125,13 @@ func (session *session) volumeName(pluginID, project, volume string) string {
 
 func (session *session) gatewayName(pluginID string) string {
 	return objectName(session.namespace, pluginID, "gateway")
+}
+
+func (session *session) netnsName(pluginID string, target target) string {
+	if target.service == "" {
+		return objectName(session.namespace, pluginID, target.key, "netns")
+	}
+	return objectName(session.namespace, pluginID, target.key, target.service, "netns")
 }
 
 // egressNetworkName is the bridge every gateway uses to reach out.

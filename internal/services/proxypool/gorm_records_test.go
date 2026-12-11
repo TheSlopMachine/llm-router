@@ -10,7 +10,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 )
 
 func buildLibraryState(now time.Time) proxypoollib.ProxyState {

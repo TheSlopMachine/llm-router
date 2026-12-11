@@ -226,7 +226,7 @@
         <Button buttonStyle="text" size="sm" icon={{ name: 'refresh' }} ariaLabel={t('settings.docker.test.action')} title={t('settings.docker.test.action')} onclick={() => void runTest()} disabled={testing || !!pending} />
       </HStack>
       {#if test}
-        <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.test.status', { version: test.server_version, mode: test.dial_mode })} · {test.operating_system} · {test.architecture}{test.gpu ? ` · ${t('settings.docker.gpu_available.status')}` : ''}</Text>
+        <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.test.status', { version: test.server_version, mode: test.dial_mode })} · {test.operating_system} · {test.architecture}{test.gpu ? ` · ${t('settings.docker.gpu_available.status')}` : ''}{test.transparent_proxy ? ` · ${t('settings.docker.transparent_proxy.status')}` : ''}</Text>
       {/if}
       {#if connection.wsl_distribution}
         <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.wsl_keeper.status', { distribution: connection.wsl_distribution })}</Text>

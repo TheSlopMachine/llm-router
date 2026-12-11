@@ -1,0 +1,158 @@
+package luaplugin
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
+	"github.com/TheSlopMachine/llm-router/internal/testutil"
+)
+
+func TestLuaAutoProxyByAPIVersionAndRotate(t *testing.T) {
+	ctx := context.Background()
+	dbHandle := testutil.SetupTestSQLite(t)
+	service, err := New(dbHandle, nil)
+	if err != nil {
+		t.Fatalf("new luaplugin: %v", err)
+	}
+	proxySvc, err := proxypool.New(dbHandle)
+	if err != nil {
+		t.Fatalf("new proxypool: %v", err)
+	}
+	service.SetProxyService(proxySvc)
+
+	var p1Hits, p2Hits, explicitHits atomic.Int32
+	proxy1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p1Hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"via": "proxy1"})
+	}))
+	defer proxy1.Close()
+
+	proxy2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p2Hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"via": "proxy2"})
+	}))
+	defer proxy2.Close()
+
+	explicitProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		explicitHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"via": "explicit"})
+	}))
+	defer explicitProxy.Close()
+
+	if _, err := proxySvc.SaveCustomPool(ctx, &models.CustomProxyPool{
+		ID:   "pool-a",
+		Name: "Pool A",
+		Entries: []models.ProxyEntry{
+			{URL: proxy1.URL, Country: "US"},
+			{URL: proxy2.URL, Country: "US"},
+		},
+	}); err != nil {
+		t.Fatalf("save pool-a: %v", err)
+	}
+	if _, err := proxySvc.SaveCustomPool(ctx, &models.CustomProxyPool{
+		ID:      "pool-explicit",
+		Name:    "Pool Explicit",
+		Entries: []models.ProxyEntry{{URL: explicitProxy.URL, Country: "US"}},
+	}); err != nil {
+		t.Fatalf("save pool-explicit: %v", err)
+	}
+
+	proxySvc.SetProviderProxyLookup(func(_ context.Context, providerID string) (models.ProviderProxyConfig, error) {
+		if providerID == "prov-11" || providerID == "prov-10" {
+			return models.ProviderProxyConfig{Pool: "pool-a", Countries: []string{"US"}}, nil
+		}
+		return models.ProviderProxyConfig{}, nil
+	})
+
+	// 1. @plugin_api 1.11 plugin without proxy_schema has ProxiesEnabled=true,
+	// auto-routes via pool-a, supports rotate_proxy, and allows explicit proxy_url override.
+	src11 := `--- @plugin Auto Proxy 1.11
+--- @author test
+--- @version 1.0.0
+--- @plugin_api 1.11
+--- @allow_host api.example.com
+
+llm_router.register("auto11", {
+  complete = function(ctx, request)
+    local client = llm_router.http_client({
+      timeout_ms = 5000,
+      proxy = { session = "s1", countries = { "US" }, fallback = "fail" },
+    })
+    local r1, err1 = client:request({ method = "POST", url = "http://api.example.com/v1/chat" })
+    if err1 ~= nil then return nil, err1 end
+    local rotated = client:rotate_proxy({ cooldown_seconds = 60 })
+    local r2, err2 = client:request({ method = "POST", url = "http://api.example.com/v1/chat" })
+    if err2 ~= nil then return nil, err2 end
+    local r3, err3 = client:request({
+      method = "POST",
+      url = "http://api.example.com/v1/chat",
+      proxy_url = ` + `"` + explicitProxy.URL + `"` + `,
+    })
+    if err3 ~= nil then return nil, err3 end
+    local summary = json.decode(r1.body).via .. ":" .. tostring(rotated) .. ":" .. json.decode(r2.body).via .. ":" .. json.decode(r3.body).via
+    return { choices = { { message = { role = "assistant", content = summary } } } }, nil
+  end,
+})
+`
+	if _, err := service.InstallSQLite(ctx, []byte(src11), PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install 1.11: %v", err)
+	}
+	if !service.ProxiesEnabled("auto11") {
+		t.Fatal("1.11 plugin must have ProxiesEnabled=true even without proxy_schema")
+	}
+
+	service.SetProxyAdmission(proxySvc.AdmitProxyURL)
+	resp, err := service.Complete(ctx, HandlerMeta{ProviderID: "prov-11", TypeKey: "auto11"}, &models.ChatCompletionRequest{
+		Model:    "prov-11/m",
+		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("CompleteWithMeta 1.11: %v", err)
+	}
+	got := resp.Choices[0].Message.Content
+	if (got != "proxy1:true:proxy2:explicit" && got != "proxy2:true:proxy1:explicit") || explicitHits.Load() != 1 {
+		t.Fatalf("unexpected 1.11 route sequence %q (p1=%d p2=%d explicit=%d)", got, p1Hits.Load(), p2Hits.Load(), explicitHits.Load())
+	}
+
+	// 2. @plugin_api 1.10 plugin without proxy_schema has ProxiesEnabled=false and stays direct
+	// (so even with prov-10 configured for pool-a, http_client does not route through pool-a).
+	beforeHits := p1Hits.Load() + p2Hits.Load()
+	src10 := `--- @plugin Legacy 1.10
+--- @author test
+--- @version 1.0.0
+--- @plugin_api 1.10
+--- @allow_host api.example.com
+
+llm_router.register("legacy10", {
+  complete = function(ctx, request)
+    local client = llm_router.http_client({ timeout_ms = 1000 })
+    local _, call_err = client:request({ method = "GET", url = "http://api.example.com/v1" })
+    return { choices = { { message = { role = "assistant", content = "direct:" .. tostring(call_err ~= nil) } } } }, nil
+  end,
+})
+`
+	if _, err := service.InstallSQLite(ctx, []byte(src10), PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install 1.10: %v", err)
+	}
+	if service.ProxiesEnabled("legacy10") {
+		t.Fatal("1.10 plugin without proxy_schema must have ProxiesEnabled=false")
+	}
+	if _, err := service.Complete(ctx, HandlerMeta{ProviderID: "prov-10", TypeKey: "legacy10"}, &models.ChatCompletionRequest{
+		Model:    "prov-10/m",
+		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("Complete 1.10: %v", err)
+	}
+	if afterHits := p1Hits.Load() + p2Hits.Load(); afterHits != beforeHits {
+		t.Fatalf("1.10 plugin routed through pool-a unexpectedly: before=%d after=%d", beforeHits, afterHits)
+	}
+}

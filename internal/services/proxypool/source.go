@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 )
 
 // pluginSource bridges registered Lua proxy-source feeds into the library

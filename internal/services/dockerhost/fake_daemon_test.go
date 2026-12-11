@@ -90,7 +90,9 @@ func newFakeSession(t *testing.T) (*Service, *session, *fakeDaemon) {
 	client := dockerengine.NewClient(connector)
 	t.Cleanup(func() { _ = client.Close() })
 	current := &session{client: client, endpoint: endpoint, namespace: "test", gatewayImage: "gateway:test", dialMode: DialModeRelay}
-	service := &Service{images: map[string]*imageTask{}, transports: map[transportKey]*http.Transport{}, gatewayLogSince: map[string]int64{}}
+	service := &Service{images: map[string]*imageTask{}, transports: map[transportKey]*http.Transport{}}
+	service.uplink = newUplinkManager(service)
+	t.Cleanup(func() { service.uplink.stopAll() })
 	service.current = current
 	return service, current, daemon
 }

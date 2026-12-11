@@ -228,6 +228,7 @@ type HostConfig struct {
 	PidsLimit      int64           `json:"PidsLimit,omitempty"`
 	ShmSize        int64           `json:"ShmSize,omitempty"`
 	CapDrop        []string        `json:"CapDrop,omitempty"`
+	CapAdd         []string        `json:"CapAdd,omitempty"`
 	SecurityOpt    []string        `json:"SecurityOpt,omitempty"`
 	Init           bool            `json:"Init"`
 	Privileged     bool            `json:"Privileged"`

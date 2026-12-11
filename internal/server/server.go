@@ -152,6 +152,14 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	}
 	proxyService.SetLogger(logger)
 	proxyService.SetSourceHandlers(luaService.ProxySourceKeys, luaService.FetchProxies)
+	proxyService.SetProviderProxyLookup(func(ctx context.Context, providerID string) (models.ProviderProxyConfig, error) {
+		instance, err := providerService.Get(ctx, providerID)
+		if err != nil {
+			return models.ProviderProxyConfig{}, err
+		}
+		return models.ParseProviderProxyConfig(instance.Config)
+	})
+	genericAdapter.SetProxyService(proxyService)
 
 	responsesService := responses.NewGormService(sqliteDatabase.Cache)
 	responsesService.SetLogger(logger)
@@ -167,6 +175,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	luaService.SetProxyQuery(proxyService.Query)
 	luaService.SetProxyRequire(proxyService.Require)
 	luaService.SetProxyAdmission(proxyService.AdmitProxyURL)
+	luaService.SetProxyService(proxyService)
 	luaService.SetCredentialAccess(
 		func(ctx context.Context, providerID string) ([]*models.Credential, error) {
 			return credentialService.ListUsable(ctx, providerID)
@@ -193,6 +202,12 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	dockerService := dockerhost.New(sqliteDatabase)
 	dockerService.SetLogger(logger)
 	dockerService.SetPolicySource(luaService.DockerPolicies)
+	dockerService.SetProxyRouter(proxyService)
+	dockerService.SetRoutePolicyProvider(&dockerRoutePolicyProvider{
+		luaService:      luaService,
+		providerService: providerService,
+		proxyService:    proxyService,
+	})
 	luaService.SetDocker(dockerService)
 	performanceService, err := performance.New(performance.Options{
 		Docker:        dockerService,
@@ -255,7 +270,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	logger.Debug("Model cache warmup starts")
 	go modelInfoService.WarmMissing(context.Background())
 
-	wireInvalidation(logger, providerService, modelInfoService, luaService)
+	wireInvalidation(logger, providerService, modelInfoService, luaService, proxyService, dockerService)
 
 	dashboardHandler, err := dashboard.New(dashboard.Params{
 		AdminSvc: adminService, ProviderSvc: providerService, CredSvc: credentialService,

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"

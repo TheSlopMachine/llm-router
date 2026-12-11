@@ -147,6 +147,9 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 		return nil, fmt.Errorf("type_key must not contain '/' or ':'")
 	}
 	configuration := cloneProviderConfig(options.Config)
+	if _, err := models.ParseProviderProxyConfig(configuration); err != nil {
+		return nil, fmt.Errorf("%s: %w", err.Error(), apierrors.ErrInvalidInput)
+	}
 	if typeKey == TypeCustom {
 		normalized, err := models.NormalizeBaseURL(configBaseURL(configuration))
 		if err != nil {
@@ -219,6 +222,9 @@ func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInst
 		return fmt.Errorf("provider %q: name must be 1 to 100 characters: %w", instance.ID, apierrors.ErrInvalidInput)
 	}
 	configuration := cloneProviderConfig(instance.Config)
+	if _, err := models.ParseProviderProxyConfig(configuration); err != nil {
+		return fmt.Errorf("%s: %w", err.Error(), apierrors.ErrInvalidInput)
+	}
 	if instance.TypeKey == TypeCustom {
 		normalized, err := models.NormalizeBaseURL(configBaseURL(configuration))
 		if err != nil {
@@ -404,9 +410,20 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 		}
 		row.Name = name
 		if configuration != nil {
-			baseURL, proxyPoolID, disableFailed, settings := splitProviderConfig(configuration)
+			if _, err := models.ParseProviderProxyConfig(configuration); err != nil {
+				return fmt.Errorf("%s: %w", err.Error(), apierrors.ErrInvalidInput)
+			}
+			baseURL, proxy, disableFailed, settings := splitProviderConfig(configuration)
 			row.BaseURL = baseURL
-			row.ProxyPoolID = proxyPoolID
+			if proxy.Pool != "" {
+				poolCopy := proxy.Pool
+				row.ProxyPoolID = &poolCopy
+			} else {
+				row.ProxyPoolID = nil
+			}
+			row.ProxyCountries = proxy.Countries
+			row.ProxyFallback = proxy.Fallback
+			row.ProxyStickyTTLSeconds = proxy.StickyTTLSeconds
 			row.DisableFailedCredentials = disableFailed
 			row.Settings = settings
 		}

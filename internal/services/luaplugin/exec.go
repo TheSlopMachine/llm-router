@@ -90,6 +90,7 @@ func (s *Service) handlerCallEx(
 	proxyQuery := s.proxyQuery
 	proxyRequire := s.proxyRequire
 	proxyAdmission := s.proxyAdmission
+	proxyService := s.proxyService
 	credentialList := s.credentialList
 	credentialGet := s.credentialGet
 	credentialUpdate := s.credentialUpdate
@@ -103,6 +104,7 @@ func (s *Service) handlerCallEx(
 	s.wiringMu.RUnlock()
 	ctx := &executionContext{
 		pluginID:             record.ID,
+		pluginAPI:            record.PluginAPI,
 		allowHosts:           record.AllowHosts,
 		unsafe:               record.Unsafe,
 		logger:               logger,
@@ -121,6 +123,7 @@ func (s *Service) handlerCallEx(
 		proxyQuery:           proxyQuery,
 		proxyRequire:         proxyRequire,
 		proxyAdmission:       proxyAdmission,
+		proxyService:         proxyService,
 		delivered:            handlerMetadata.delivered,
 		credentialList:       credentialList,
 		credentialGet:        credentialGet,
@@ -143,6 +146,7 @@ func (s *Service) handlerCallEx(
 	// corrupt stored source: the load below reports it with the parser
 	// diagnostics, and the Docker table stays absent.
 	if dockerPolicy, dockerDeclared, policyError := s.dockerPolicy(record); policyError == nil && dockerDeclared {
+		dockerPolicy.DefaultProviderID = configuration.providerID
 		ctx.docker = &dockerBridge{service: dockerService, policy: dockerPolicy}
 		ctx.docker.idle = func(callContext context.Context) (bool, error) {
 			return s.pluginIdle(callContext, record)
@@ -220,6 +224,9 @@ func (s *Service) handlerCallEx(
 			s.logHandlerMissing(record.ID, typeKey, handler, ctx.jobName, ctx.model.String())
 			return &notFoundError{PluginID: record.ID, TypeKey: typeKey, Handler: handler}
 		}
+	}
+	if hints, err := parseProxyHints(handlers.RawGetString("proxy"), typeKey); err == nil {
+		ctx.proxyHints = hints
 	}
 	handlerFunction := lookupCallable(handlers, handler)
 	if handlerFunction == nil {

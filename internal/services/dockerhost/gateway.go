@@ -196,6 +196,7 @@ func (service *Service) ensureGateway(ctx context.Context, current *session, pol
 			return gateway{}, service.faultFromError(err, "start gateway %s", name)
 		}
 	}
+	service.uplink.ensure(current, policy)
 	return gateway{id: details.ID, token: token}, nil
 }
 

@@ -156,7 +156,10 @@ func (s *GormService) CredentialsEnabled(typeKey string) bool {
 
 // ProxiesEnabled reports whether a type serves proxy settings.
 func (s *GormService) ProxiesEnabled(typeKey string) bool {
-	if typeKey == TypeCustom || typeKey == TypeVirtual {
+	if typeKey == TypeCustom {
+		return true
+	}
+	if typeKey == TypeVirtual {
 		return false
 	}
 	if s.luaService == nil {

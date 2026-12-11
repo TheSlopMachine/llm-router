@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 )
 
 func TestFormatBanReasons(t *testing.T) {

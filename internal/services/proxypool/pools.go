@@ -158,6 +158,7 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 		s.currentLogger().Debug("Custom proxy pool save fails", "pool", identifier, "error", err)
 		return nil, err
 	}
+	s.invalidateCustomPools()
 	s.currentLogger().Info("Saving custom proxy pool", "pool", identifier, "count", len(entries))
 	return saved, nil
 }
@@ -202,6 +203,7 @@ func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error
 		s.currentLogger().Debug("Custom proxy pool deletion fails", "pool", trimmed, "error", err)
 		return err
 	}
+	s.invalidateCustomPools()
 	s.currentLogger().Info("Deleting custom proxy pool", "pool", trimmed)
 	return nil
 }

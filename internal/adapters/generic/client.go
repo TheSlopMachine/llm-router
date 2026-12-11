@@ -38,15 +38,22 @@ func newIPv4Transport() *http.Transport {
 	return transport
 }
 
-func newClient(baseURL string) *Client {
+func newClientWithTransport(baseURL string, transport http.RoundTripper) *Client {
+	if transport == nil {
+		transport = newIPv4Transport()
+	}
 	return &Client{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		httpClient: &http.Client{
 			Timeout:   60 * time.Second,
-			Transport: newIPv4Transport(),
+			Transport: transport,
 		},
 		logger: slog.Default(),
 	}
+}
+
+func newClient(baseURL string) *Client {
+	return newClientWithTransport(baseURL, nil)
 }
 
 // SetLogger installs structured client logging.

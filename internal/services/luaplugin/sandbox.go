@@ -19,6 +19,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/logging"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
+	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -42,6 +43,7 @@ type capabilities struct {
 // executionContext carries per-call plugin identity into every sandboxed state.
 type executionContext struct {
 	pluginID   string
+	pluginAPI  string
 	allowHosts []string
 	unsafe     bool
 	logger     *slog.Logger
@@ -56,6 +58,9 @@ type executionContext struct {
 	typeKey      string
 	credentialID string
 	model        models.ModelId
+
+	proxyService *proxypool.Service
+	proxyHints   ProxyHints
 
 	// allowCredentialWrite gates credentials.update to job contexts.
 	allowCredentialWrite bool
@@ -491,6 +496,9 @@ func installRouterTable(L *lua.LState, ctx *executionContext) {
 			return 0
 		}
 		timeoutMs := defaultHTTPTimeoutMs
+		proxyOpts := httpClientProxyOptions{
+			enabled: ctx.providerType && SupportsAutoProxy(ctx.pluginAPI),
+		}
 		if L.GetTop() >= 1 && L.Get(1) != lua.LNil {
 			options, ok := L.Get(1).(*lua.LTable)
 			if !ok {
@@ -505,6 +513,9 @@ func installRouterTable(L *lua.LState, ctx *executionContext) {
 					return 0
 				}
 			}
+			if v := options.RawGetString("proxy"); v != lua.LNil {
+				proxyOpts = parseHTTPClientProxyOptions(L, v)
+			}
 		}
 		if timeoutMs < minHTTPTimeoutMs {
 			timeoutMs = minHTTPTimeoutMs
@@ -512,7 +523,7 @@ func installRouterTable(L *lua.LState, ctx *executionContext) {
 		if timeoutMs > maxHTTPTimeoutMs {
 			timeoutMs = maxHTTPTimeoutMs
 		}
-		client := newPluginHTTPClient(ctx, timeoutMs)
+		client := newPluginHTTPClient(ctx, timeoutMs, proxyOpts)
 		L.Push(client.toLua(L))
 		return 1
 	}))

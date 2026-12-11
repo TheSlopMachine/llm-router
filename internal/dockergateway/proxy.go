@@ -78,6 +78,7 @@ type Proxy struct {
 	output    io.Writer
 	outputMu  sync.Mutex
 	dial      func(ctx context.Context, network, address string) (net.Conn, error)
+	uplink    *UplinkServer
 }
 
 // NewProxy builds a proxy. token is the password of the ProxyUser
@@ -138,6 +139,14 @@ func appendJSONString(destination []byte, value string) []byte {
 	return append(destination, '"')
 }
 
+func (proxy *Proxy) emitEgressBlocked(event Event) {
+	if proxy.uplink != nil {
+		proxy.uplink.EmitEvent(event)
+		return
+	}
+	proxy.emit(event)
+}
+
 // dialAllowed checks the host against the allow-list, resolves it to a
 // public address and dials that address.
 func (proxy *Proxy) dialAllowed(ctx context.Context, network, address string) (net.Conn, error) {
@@ -146,16 +155,164 @@ func (proxy *Proxy) dialAllowed(ctx context.Context, network, address string) (n
 		return nil, err
 	}
 	if err := proxy.allowList.Check(host); err != nil {
-		proxy.emit(Event{Event: EventEgressBlocked, Host: host, Reason: blockReason(err)})
+		proxy.emitEgressBlocked(Event{Event: EventEgressBlocked, Host: host, Reason: blockReason(err)})
 		return nil, err
 	}
 	ip, err := netguard.ResolvePublic(ctx, proxy.resolver, host, false)
 	if err != nil {
-		proxy.emit(Event{Event: EventEgressBlocked, Host: host, Reason: blockReason(err)})
+		proxy.emitEgressBlocked(Event{Event: EventEgressBlocked, Host: host, Reason: blockReason(err)})
 		return nil, err
 	}
 	dialer := net.Dialer{Timeout: dialTimeout}
 	return dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+}
+
+// ServeWithUplink runs the proxy listener, the internal netns tunnel listener,
+// and the yamux uplink server until ctx ends.
+func (proxy *Proxy) ServeWithUplink(ctx context.Context, proxyListen, tunnelListen, uplinkSocket string) error {
+	if tunnelListen == "" {
+		tunnelListen = DefaultTunnelListen
+	}
+	proxy.uplink = NewUplinkServer(proxy)
+	proxy.dial = func(dialCtx context.Context, _ string, address string) (net.Conn, error) {
+		host, portStr, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port <= 0 || port > 65535 {
+			return nil, fmt.Errorf("invalid port %q", portStr)
+		}
+		return proxy.dialRoute(dialCtx, "", host, port)
+	}
+	errCh := make(chan error, 3)
+	go func() { errCh <- proxy.uplink.Serve(ctx, uplinkSocket) }()
+	go func() { errCh <- proxy.serveTunnel(ctx, tunnelListen) }()
+	go func() { errCh <- proxy.Serve(ctx, proxyListen) }()
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-errCh:
+		return err
+	}
+}
+
+func (proxy *Proxy) serveTunnel(ctx context.Context, address string) error {
+	ln, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("listen tunnel %s: %w", address, err)
+	}
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		go proxy.handleTunnelConn(ctx, conn)
+	}
+}
+
+func (proxy *Proxy) handleTunnelConn(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	reader := bufio.NewReader(conn)
+	var hdr StreamHeader
+	if err := ReadFrame(reader, &hdr); err != nil {
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(hdr.Token), []byte(proxy.token)) != 1 {
+		_ = WriteFrame(conn, DialReply{OK: false, Error: "unauthorized"})
+		return
+	}
+	if hdr.Kind != StreamKindTCP {
+		_ = WriteFrame(conn, DialReply{OK: false, Error: "unsupported tunnel kind"})
+		return
+	}
+	upstream, err := proxy.dialRoute(ctx, hdr.RouteKey, hdr.Host, hdr.Port)
+	if err != nil {
+		_ = WriteFrame(conn, DialReply{OK: false, Error: err.Error()})
+		return
+	}
+	defer upstream.Close()
+	if err := WriteFrame(conn, DialReply{OK: true}); err != nil {
+		return
+	}
+	if buffered := reader.Buffered(); buffered > 0 {
+		pending := make([]byte, buffered)
+		if _, err := io.ReadFull(reader, pending); err != nil {
+			return
+		}
+		if _, err := upstream.Write(pending); err != nil {
+			return
+		}
+	}
+	Pipe(conn, upstream)
+}
+
+func (proxy *Proxy) dialRoute(ctx context.Context, routeKey, host string, port int) (net.Conn, error) {
+	if err := proxy.allowList.Check(host); err != nil {
+		proxy.emitEgressBlocked(Event{Event: EventEgressBlocked, Host: host, Reason: blockReason(err)})
+		return nil, err
+	}
+	if proxy.uplink != nil {
+		if mode, ok := proxy.uplink.RouteMode(routeKey); ok && mode == RouteModeDirect {
+			return proxy.dialAllowed(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		}
+		sess, err := proxy.uplink.WaitSession(ctx, 3*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		stream, err := sess.Open()
+		if err != nil {
+			return nil, err
+		}
+		_ = stream.SetDeadline(time.Now().Add(dialTimeout))
+		if err := WriteFrame(stream, StreamHeader{
+			Kind:     StreamKindTCP,
+			RouteKey: routeKey,
+			Host:     host,
+			Port:     port,
+		}); err != nil {
+			stream.Close()
+			return nil, err
+		}
+		reader := bufio.NewReader(stream)
+		var reply DialReply
+		if err := ReadFrame(reader, &reply); err != nil {
+			stream.Close()
+			return nil, err
+		}
+		if !reply.OK {
+			stream.Close()
+			return nil, errors.New(reply.Error)
+		}
+		_ = stream.SetDeadline(time.Time{})
+		if reader.Buffered() > 0 {
+			return &bufferedGatewayConnProxy{Conn: stream, reader: reader}, nil
+		}
+		return stream, nil
+	}
+	return proxy.dialAllowed(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+}
+
+type bufferedGatewayConnProxy struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c *bufferedGatewayConnProxy) Read(p []byte) (int, error) {
+	if c.reader != nil {
+		if c.reader.Buffered() > 0 {
+			return c.reader.Read(p)
+		}
+		c.reader = nil
+	}
+	return c.Conn.Read(p)
 }
 
 func blockReason(err error) string {

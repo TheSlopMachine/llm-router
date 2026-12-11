@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 )
 
 // TransportFor builds an HTTP transport for a library-supported proxy URL

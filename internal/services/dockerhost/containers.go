@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
+	"github.com/TheSlopMachine/llm-router/internal/dockergateway"
 )
 
 // Container states the router reports besides Docker's own.
@@ -143,17 +144,18 @@ type placement struct {
 }
 
 // buildConfig renders the engine config of a validated spec.
-func (current *session) buildConfig(policy Policy, place placement, spec ContainerSpec, image string, gateway gateway) dockerengine.ContainerConfig {
+func (current *session) buildConfig(policy Policy, place placement, spec ContainerSpec, image string, netnsID string, routeKey string) dockerengine.ContainerConfig {
 	role := roleContainer
-	alias := place.target.key
 	if place.target.service != "" {
 		role = roleService
-		alias = place.target.service
 	}
 	labels := current.ownerLabels(policy.PluginID, role)
 	labels[labelKey] = place.target.key
 	if place.target.service != "" {
 		labels[labelService] = place.target.service
+	}
+	if routeKey != "" {
+		labels[labelRouteKey] = routeKey
 	}
 	ports := make([]string, 0, len(spec.Ports))
 	exposed := map[string]struct{}{}
@@ -170,10 +172,11 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 		labels[labelDependsOn] = strings.Join(dependencies, ",")
 	}
 
-	proxy := gateway.proxyURL()
+	localProxy := "http://" + dockergateway.DefaultNetnsProxyListen
 	noProxy := append([]string{"localhost", "127.0.0.1", "::1", gatewayAlias}, place.noProxy...)
 	environment := []string{
-		"HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "http_proxy=" + proxy, "https_proxy=" + proxy,
+		"HTTP_PROXY=" + localProxy, "HTTPS_PROXY=" + localProxy, "ALL_PROXY=" + localProxy,
+		"http_proxy=" + localProxy, "https_proxy=" + localProxy, "all_proxy=" + localProxy,
 		"NO_PROXY=" + strings.Join(noProxy, ","), "no_proxy=" + strings.Join(noProxy, ","),
 	}
 	for _, name := range sortedKeys(spec.Environment) {
@@ -198,7 +201,7 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 		SecurityOpt:    []string{"no-new-privileges:true"},
 		Init:           true,
 		ReadonlyRootfs: spec.ReadOnly,
-		NetworkMode:    place.network,
+		NetworkMode:    "container:" + netnsID,
 		RestartPolicy:  restart,
 		LogConfig:      containerLogConfig(),
 		Mounts:         mounts,
@@ -207,7 +210,6 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 		host.DeviceRequests = []dockerengine.DeviceRequest{{Driver: "nvidia", Count: spec.GPUs, Capabilities: [][]string{{"gpu"}}}}
 	}
 	config := dockerengine.ContainerConfig{
-		Hostname:     alias,
 		User:         spec.User,
 		Env:          environment,
 		Cmd:          spec.Command,
@@ -217,9 +219,6 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 		Labels:       labels,
 		ExposedPorts: exposed,
 		HostConfig:   host,
-		NetworkingConfig: &dockerengine.NetworkingConfig{EndpointsConfig: map[string]dockerengine.EndpointSettings{
-			place.network: {Aliases: []string{alias}},
-		}},
 	}
 	if spec.Health != nil {
 		config.Healthcheck = &dockerengine.HealthConfig{
@@ -231,6 +230,101 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 		}
 	}
 	return config
+}
+
+const (
+	netnsMemoryBytes = 32 << 20
+	netnsNanoCPUs    = 250_000_000
+	netnsPidsLimit   = 64
+)
+
+func (service *Service) ensureNetns(ctx context.Context, current *session, policy Policy, place placement, gw gateway, routeKey string) (string, error) {
+	gwImage, err := service.ensureGatewayImage(ctx, current)
+	if err != nil {
+		return "", err
+	}
+	alias := place.target.key
+	if place.target.service != "" {
+		alias = place.target.service
+	}
+	hosts := append([]string(nil), policy.AllowHosts...)
+	sort.Strings(hosts)
+	specHash := shortHash(16, gwImage, gw.token, routeKey, strings.Join(hosts, ","), place.network, alias)
+	name := current.netnsName(policy.PluginID, place.target)
+
+	details, err := current.client.ContainerInspect(ctx, name)
+	switch {
+	case err == nil:
+		labels := details.Config.Labels
+		if labels[labelNamespace] != current.namespace || labels[labelPlugin] != policy.PluginID || labels[labelRole] != roleNetns || labels[labelKey] != place.target.key || labels[labelService] != place.target.service {
+			return "", newFault(ReasonOwnershipConflict, nil, "container %s exists and is not owned by this router", name)
+		}
+		replace := labels[labelSpec] != specHash
+		if !replace {
+			if replace, err = service.holdsRemovedNetwork(ctx, current, details); err != nil {
+				return "", err
+			}
+		}
+		if replace {
+			if err := current.client.ContainerRemove(ctx, details.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+				return "", service.faultFromError(err, "replace netns %s", name)
+			}
+			details = dockerengine.ContainerDetails{}
+		}
+	case errors.Is(err, dockerengine.ErrNotFound):
+	default:
+		return "", service.faultFromError(err, "inspect netns %s", name)
+	}
+
+	if details.ID == "" {
+		labels := current.ownerLabels(policy.PluginID, roleNetns)
+		labels[labelKey] = place.target.key
+		if place.target.service != "" {
+			labels[labelService] = place.target.service
+		}
+		labels[labelSpec] = specHash
+		cfg := dockerengine.ContainerConfig{
+			Hostname: alias,
+			Image:    gwImage,
+			Cmd:      []string{"netns"},
+			Env: []string{
+				dockergateway.EnvironmentGatewayAddr + "=" + gatewayAlias + ":" + gatewayTunnelPort,
+				dockergateway.EnvironmentProxyToken + "=" + gw.token,
+				dockergateway.EnvironmentRouteKey + "=" + routeKey,
+				dockergateway.EnvironmentAllowHosts + "=" + strings.Join(hosts, ","),
+			},
+			Labels: labels,
+			HostConfig: dockerengine.HostConfig{
+				Memory:        netnsMemoryBytes,
+				MemorySwap:    netnsMemoryBytes,
+				NanoCPUs:      netnsNanoCPUs,
+				PidsLimit:     netnsPidsLimit,
+				CapDrop:       []string{"ALL"},
+				CapAdd:        []string{"NET_ADMIN"},
+				SecurityOpt:   []string{"no-new-privileges:true"},
+				NetworkMode:   place.network,
+				RestartPolicy: dockerengine.RestartPolicy{Name: "no"},
+				LogConfig:     containerLogConfig(),
+			},
+			NetworkingConfig: &dockerengine.NetworkingConfig{EndpointsConfig: map[string]dockerengine.EndpointSettings{
+				place.network: {Aliases: []string{alias}},
+			}},
+		}
+		id, err := current.client.ContainerCreate(ctx, name, cfg)
+		if err != nil {
+			return "", service.faultFromError(err, "create netns %s", name)
+		}
+		details, err = current.client.ContainerInspect(ctx, id)
+		if err != nil {
+			return "", service.faultFromError(err, "inspect netns %s", name)
+		}
+	}
+	if !details.State.Running {
+		if err := current.client.ContainerStart(ctx, details.ID); err != nil {
+			return "", service.faultFromError(err, "start netns %s", name)
+		}
+	}
+	return details.ID, nil
 }
 
 // configHash identifies a rendered config plus its files. A changed hash
@@ -265,7 +359,15 @@ func (service *Service) reconcile(ctx context.Context, current *session, policy 
 	if err != nil {
 		return Status{}, err
 	}
-	config := current.buildConfig(policy, place, spec, request.reference, gateway)
+	routeKey := spec.ProxyProvider
+	if routeKey == "" {
+		routeKey = policy.DefaultProviderID
+	}
+	netnsID, err := service.ensureNetns(ctx, current, policy, place, gateway, routeKey)
+	if err != nil {
+		return Status{}, err
+	}
+	config := current.buildConfig(policy, place, spec, request.reference, netnsID, routeKey)
 	hash := configHash(config, spec.Files)
 	config.Labels[labelSpec] = hash
 
@@ -573,6 +675,12 @@ func (service *Service) Start(ctx context.Context, policy Policy, text string) (
 			}
 			containers[position] = healthy
 		}
+		netnsName := current.netnsName(policy.PluginID, targets[index])
+		if netnsDetails, err := current.client.ContainerInspect(ctx, netnsName); err == nil && !netnsDetails.State.Running {
+			if err := current.client.ContainerStart(ctx, netnsDetails.ID); err != nil {
+				return nil, service.faultFromError(err, "start netns %s", targets[index])
+			}
+		}
 		if err := current.client.ContainerStart(ctx, details.ID); err != nil {
 			return nil, service.faultFromError(err, "start %s", targets[index])
 		}
@@ -704,6 +812,10 @@ func (service *Service) stopTarget(ctx context.Context, current *session, policy
 		}
 		containers[index] = &refreshed
 		service.logInfo("Docker container stopped", "plugin_id", policy.PluginID, "container_key", targets[index].String())
+		netnsName := current.netnsName(policy.PluginID, targets[index])
+		if err := current.client.ContainerStop(ctx, netnsName, timeoutSeconds); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+			return nil, service.faultFromError(err, "stop netns %s", targets[index])
+		}
 	}
 	return statusResult(parsed, targets, containers), nil
 }
@@ -739,6 +851,10 @@ func (service *Service) removeTarget(ctx context.Context, current *session, poli
 		removed := targets[index].String()
 		service.dropTransports(func(key transportKey) bool { return key.pluginID == policy.PluginID && key.target == removed })
 		service.logInfo("Docker container removed", "plugin_id", policy.PluginID, "container_key", targets[index].String())
+		netnsName := current.netnsName(policy.PluginID, targets[index])
+		if err := current.client.ContainerRemove(ctx, netnsName); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+			return service.faultFromError(err, "remove netns %s", targets[index])
+		}
 	}
 	projectRemoved := parsed.service == "" && len(targets) > 0 && targets[0].service != ""
 	if projectRemoved {

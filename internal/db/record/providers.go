@@ -16,6 +16,9 @@ type ProviderInstance struct {
 	BaseURL                  *string        `gorm:""`
 	ProxyPoolID              *string        `gorm:""`
 	ProxyPool                *ProxyPool     `gorm:"foreignKey:ProxyPoolID;references:ID;belongsTo;constraint:OnDelete:RESTRICT"`
+	ProxyCountries           []string       `gorm:"serializer:json"`
+	ProxyFallback            string         `gorm:"not null;default:''"`
+	ProxyStickyTTLSeconds    int            `gorm:"not null;default:0"`
 	DisableFailedCredentials bool           `gorm:"not null"`
 	Disabled                 bool           `gorm:"not null"`
 	DisabledBy               string         `gorm:"not null"`

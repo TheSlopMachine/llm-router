@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 )
 
 type slogReporter struct {

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 )
 
 func TestMarkDead(t *testing.T) {

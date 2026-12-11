@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **1.10** (`luaplugin.PluginAPIVersion`).
+Plugin API: **1.11** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.10
+--- @plugin_api 1.11
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -307,7 +307,7 @@ Example:
 --- @plugin Harness Mock
 --- @author llm-router
 --- @version 1.0.1
---- @plugin_api 1.10
+--- @plugin_api 1.11
 --- @allow_host example.com
 --- @description Mock backend for harness runs.
 ```
@@ -1269,8 +1269,8 @@ API signature:
 
 ```lua
 --- Create HTTP client.
--- @param options table|nil: {timeout_ms=number}.
--- @return userdata: client with request and stream methods.
+-- @param options table|nil: {timeout_ms=number, proxy=boolean|table|nil}.
+-- @return userdata: client with request, stream, and rotate_proxy methods.
 local client = llm_router.http_client({ timeout_ms = 15000 })
 ```
 
@@ -1279,8 +1279,11 @@ Parameters:
 | Parameter | Description |
 |---|---|
 | `timeout_ms` | Timeout in milliseconds. Default 60000. Range 1000 to 900000. Values outside range clamp to range. |
+| `proxy` | Optional proxy routing policy for `@plugin_api >= 1.11`. Default `true` (routes through the provider's configured proxy pool and preferences in-process without opening a host port; direct if no proxy pool is configured). Set `false` to bypass proxy routing for this client. Or pass a table `{ session = string, countries = {string...}, fallback = "any"|"direct"|"fail" }` to override sticky session or pool preferences. |
 
-Return values: client userdata with `request` and `stream` methods.
+Return values: client userdata with `request`, `stream`, and `rotate_proxy` methods.
+
+On `@plugin_api >= 1.11`, `client:rotate_proxy(options)` switches away from the last exit IP used by this client on the next request (`options` optional: `{ session = string }` to pin a new session key). Per-request `proxy_url` still overrides automatic routing when explicitly provided.
 
 #### `client:request`
 
@@ -1512,11 +1515,10 @@ local proxy_url = result.proxies[1].url
 
 ## Provider proxy configuration
 
-How the dashboard proxy switch reaches a plugin. The
-router never routes provider traffic through a proxy by itself. It stores the
-operator choice in the provider config, passes the config to every handler as
-`ctx.provider_config`, and hosts the pool; the plugin reads the choice and
-assigns `proxy_url` per request.
+How the dashboard proxy switch reaches a plugin:
+
+- **Recommended (`@plugin_api 1.11+`):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client.
+- **Explicit proxy selection (supported):** For `@plugin_api <= 1.10`, or when a plugin needs explicit proxy URLs, the router stores the operator choice in `ctx.provider_config` and exposes `llm_router.proxies.query` and `llm_router.proxies.require`; the plugin assigns `proxy_url` per request.
 
 Provider config keys:
 
@@ -1894,6 +1896,7 @@ standalone container or a compose project, never both. `start`, `stop`,
 | `shm_size_mb` | number | 64 to `@docker.shm_limit_mb`. |
 | `read_only` | boolean | Read-only root filesystem. |
 | `depends_on` | name array or name to condition | Compose services only. Conditions: `service_started`, `service_healthy` (the dependency needs `health`). |
+| `proxy_provider` | boolean | Route this container's outbound traffic through the provider's proxy configuration. Default `true` when the provider uses a proxy pool. |
 
 Unknown fields raise. Every container runs without privileges, with
 `NET_RAW`, `MKNOD` and `AUDIT_WRITE` dropped, `no-new-privileges`, an init
@@ -1901,15 +1904,18 @@ process and logs capped at 10 MB times 3 files.
 
 ### Network
 
-Containers sit on internal networks with no route out. A router gateway on
-the same network forwards HTTP and HTTPS proxy traffic to the plugin's
-`@allow_host` list and to public addresses only, as `http_client` does.
-Containers get `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and the lowercase
-variants. Traffic that ignores the proxy has no route. A refused host logs
-`Docker egress blocked` with `code=docker_egress_blocked` and the `host`.
-Image pulls and build context downloads go out from the daemon and the
-router: the approved declarations cover them. Compose services reach
-each other by service name, standalone containers reach each other by key.
+Containers sit on internal networks with no direct route out and share a
+`netns` sidecar (`NetworkMode: "container:<netns>"`) managed by the router.
+A pure-Go `nftables` + Fake-IP DNS gateway inside the sidecar intercepts
+all container TCP/UDP/DNS traffic transparently without proxy env setup
+inside workload containers and tunnels outbound connections over a persistent
+`yamux` uplink to the router. Outbound destinations are checked against the
+plugin's `@allow_host` list and public-address policy; when a provider's proxy
+policy resolves to direct, traffic bypasses the proxy pool via `<namespace>.egress`.
+A refused host logs `Docker egress blocked` with `code=docker_egress_blocked`
+and the `host`. Image pulls and build context downloads go out from the
+daemon and the router: the approved declarations cover them. Compose services
+reach each other by service name, standalone containers reach each other by key.
 
 ### Results and faults
 
@@ -2098,7 +2104,7 @@ Example:
 --- @plugin Echo Container
 --- @author example
 --- @version 1.0.0
---- @plugin_api 1.10
+--- @plugin_api 1.11
 --- @allow_host example.com
 --- @require_api docker
 --- @docker.image hashicorp/http-echo:1.0

@@ -13,6 +13,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
+	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	lua "github.com/yuin/gopher-lua"
 	"gorm.io/gorm"
 )
@@ -149,6 +150,9 @@ type Service struct {
 	// execution (nil = served URLs only).
 	proxyAdmission func(ctx context.Context, proxyURL string) error
 
+	// proxyService powers automatic http_client proxy routing.
+	proxyService *proxypool.Service
+
 	// credential access for plugins. list/get serve request and job
 	// contexts; update serves job contexts only; disable/enable serve
 	// every context but require the automation switch (see automationOn).
@@ -209,6 +213,74 @@ func (s *Service) SetProxyAdmission(admit func(ctx context.Context, proxyURL str
 	s.wiringMu.Lock()
 	defer s.wiringMu.Unlock()
 	s.proxyAdmission = admit
+}
+
+// SetProxyService wires the proxy router service for automatic http_client routing.
+func (s *Service) SetProxyService(proxyService *proxypool.Service) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.proxyService = proxyService
+}
+
+// ProxyHints holds static proxy routing preferences declared in
+// llm_router.register(type_key, { proxy = { ... } }).
+type ProxyHints struct {
+	DefaultCountries    []string
+	AllowDirectFallback *bool
+}
+
+func parseProxyHints(value lua.LValue, typeKey string) (ProxyHints, error) {
+	var hints ProxyHints
+	if value == lua.LNil {
+		return hints, nil
+	}
+	tbl, ok := value.(*lua.LTable)
+	if !ok {
+		return hints, fmt.Errorf("plugin type %q: proxy must be a table", typeKey)
+	}
+	var parseErr error
+	tbl.ForEach(func(k, v lua.LValue) {
+		if parseErr != nil {
+			return
+		}
+		key, ok := k.(lua.LString)
+		if !ok {
+			parseErr = fmt.Errorf("plugin type %q: proxy keys must be strings", typeKey)
+			return
+		}
+		switch string(key) {
+		case "default_countries":
+			list, ok := v.(*lua.LTable)
+			if !ok {
+				parseErr = fmt.Errorf("plugin type %q: proxy.default_countries must be an array of strings", typeKey)
+				return
+			}
+			for i := 1; i <= list.Len(); i++ {
+				s, ok := list.RawGetInt(i).(lua.LString)
+				if !ok {
+					parseErr = fmt.Errorf("plugin type %q: proxy.default_countries[%d] must be a string", typeKey, i)
+					return
+				}
+				code := strings.ToUpper(strings.TrimSpace(string(s)))
+				if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+					parseErr = fmt.Errorf("plugin type %q: invalid proxy country code %q", typeKey, string(s))
+					return
+				}
+				hints.DefaultCountries = append(hints.DefaultCountries, code)
+			}
+		case "allow_direct_fallback":
+			b, ok := v.(lua.LBool)
+			if !ok {
+				parseErr = fmt.Errorf("plugin type %q: proxy.allow_direct_fallback must be a boolean", typeKey)
+				return
+			}
+			allowed := bool(b)
+			hints.AllowDirectFallback = &allowed
+		default:
+			parseErr = fmt.Errorf("plugin type %q: unknown proxy key %q", typeKey, string(key))
+		}
+	})
+	return hints, parseErr
 }
 
 // SetCredentialAccess wires credential list/get (request and job contexts)
@@ -455,16 +527,25 @@ func (s *Service) CredentialsEnabled(typeKey string) bool {
 }
 
 // ProxiesEnabled reports whether a type key serves proxy settings:
-// a proxy_schema table is present (empty tables enable defaults).
+// a proxy_schema table is present, the plugin targets @plugin_api >= 1.11,
+// or the plugin declares @require_api docker.
 func (s *Service) ProxiesEnabled(typeKey string) bool {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	record, ok := s.registry[typeKey]
+	s.mu.RUnlock()
 	if !ok {
 		return false
 	}
-	_, ok = record.Schemas[typeKey]["proxy_schema"]
-	return ok
+	if _, hasSchema := record.Schemas[typeKey]["proxy_schema"]; hasSchema {
+		return true
+	}
+	if SupportsAutoProxy(record.PluginAPI) {
+		return true
+	}
+	if facts, err := s.manifestFacts(record); err == nil && facts.declared {
+		return true
+	}
+	return false
 }
 
 // Schemas returns the stored static UI tables for a type key, or nil when
@@ -687,6 +768,11 @@ func evaluateRegistrations(ctx *executionContext, source []byte) (*dryResult, er
 				return nil, err
 			}
 			out.jobs[k] = parsed
+		}
+		if v := table.RawGetString("proxy"); v != lua.LNil {
+			if _, err := parseProxyHints(v, k); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sort.Strings(out.keys)

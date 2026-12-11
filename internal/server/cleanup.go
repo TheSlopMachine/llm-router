@@ -5,10 +5,48 @@ import (
 	"log/slog"
 
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
+	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 )
+
+type dockerRoutePolicyProvider struct {
+	luaService      *luaplugin.Service
+	providerService *provider.GormService
+	proxyService    *proxypool.Service
+}
+
+func (p *dockerRoutePolicyProvider) RouteModes(ctx context.Context, pluginID string) (map[string]string, string, error) {
+	routes := map[string]string{}
+	defaultRoute := ""
+	rec, err := p.luaService.GetSQLite(ctx, pluginID)
+	if err != nil {
+		return routes, defaultRoute, err
+	}
+	for _, typeKey := range rec.TypeKeys {
+		instances, err := p.providerService.GetByType(ctx, typeKey)
+		if err != nil {
+			continue
+		}
+		for _, inst := range instances {
+			direct, err := p.proxyService.IsProviderDirect(ctx, inst.ID)
+			if err != nil {
+				continue
+			}
+			if direct {
+				routes[inst.ID] = "direct"
+			} else {
+				routes[inst.ID] = "proxy"
+			}
+			if defaultRoute == "" {
+				defaultRoute = inst.ID
+			}
+		}
+	}
+	return routes, defaultRoute, nil
+}
 
 // startupCleanup removes provider and credential rows that can never
 // route. Fresh databases hold none; the pass logs failures and never fails
@@ -36,10 +74,16 @@ func startupCleanup(logger *slog.Logger, credentialService *credential.GormServi
 // wireInvalidation refreshes cached model lists when providers or plugins
 // change. Credential changes never invalidate: discovery uses the first
 // answering key, so the upstream list does not depend on the pool.
-func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service) {
+func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service, proxyService *proxypool.Service, dockerService *dockerhost.Service) {
 	ctx := context.Background()
 	invalidate := func(providerID string) {
 		_ = modelInfoService.InvalidateProvider(ctx, providerID)
+		if proxyService != nil {
+			proxyService.InvalidateProviderPolicy(providerID)
+		}
+		if dockerService != nil {
+			dockerService.NotifyPolicyChanged("")
+		}
 	}
 	providerService.SetOnChanged(invalidate)
 	luaService.SetOnChanged(func(typeKey string) {

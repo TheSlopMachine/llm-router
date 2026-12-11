@@ -1,0 +1,141 @@
+package proxypool
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/netguard"
+	"github.com/TheSlopMachine/llm-router/internal/testutil"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
+)
+
+func setupRouterTestService(t *testing.T) *Service {
+	t.Helper()
+	svc, err := New(testutil.SetupTestSQLite(t))
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+	return svc
+}
+
+func TestRouterCustomPoolFailoverAndAvoid(t *testing.T) {
+	ctx := context.Background()
+	svc := setupRouterTestService(t)
+
+	// Target HTTP server on loopback (allow-listed via wildcard, direct=false still blocks
+	// loopback on Guard; so for this unit test we use a custom pool with Guard off by
+	// testing customPoolBackend + NewHTTPTransport directly against a public-looking host or
+	// by checking Guard behavior separately).
+	var hits1, hits2 atomic.Int32
+	proxy1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits1.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "via-p1")
+	}))
+	defer proxy1.Close()
+
+	proxy2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits2.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "via-p2")
+	}))
+	defer proxy2.Close()
+
+	// Dead proxy: immediately closes connection.
+	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen dead: %v", err)
+	}
+	defer deadLn.Close()
+	go func() {
+		for {
+			c, err := deadLn.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	deadURL := "http://" + deadLn.Addr().String()
+
+	if _, err := svc.SaveCustomPool(ctx, &models.CustomProxyPool{
+		ID:   "team",
+		Name: "Team",
+		Entries: []models.ProxyEntry{
+			{URL: deadURL, Country: "US"},
+			{URL: proxy1.URL, Country: "US"},
+			{URL: proxy2.URL, Country: "DE"},
+		},
+	}); err != nil {
+		t.Fatalf("SaveCustomPool: %v", err)
+	}
+
+	svc.SetProviderProxyLookup(func(_ context.Context, providerID string) (models.ProviderProxyConfig, error) {
+		if providerID == "p1" {
+			return models.ProviderProxyConfig{Pool: "team", Countries: []string{"US"}}, nil
+		}
+		if providerID == "p2" {
+			return models.ProviderProxyConfig{Pool: "team"}, nil
+		}
+		return models.ProviderProxyConfig{}, nil
+	})
+
+	// ResolvePolicy: p1 gets US, p2 gets all.
+	pol1, poolName, err := svc.ResolvePolicy(ctx, "p1", ProxyRouteOverrides{})
+	if err != nil || poolName != "team" || pol1.Direct || len(pol1.Countries) != 1 || pol1.Countries[0] != "US" {
+		t.Fatalf("unexpected pol1: %+v pool=%q err=%v", pol1, poolName, err)
+	}
+
+	// IsProviderDirect
+	direct, err := svc.IsProviderDirect(ctx, "p1")
+	if err != nil || direct {
+		t.Fatalf("expected p1 not direct, got %v err=%v", direct, err)
+	}
+	directEmpty, err := svc.IsProviderDirect(ctx, "other")
+	if err != nil || !directEmpty {
+		t.Fatalf("expected other direct, got %v err=%v", directEmpty, err)
+	}
+
+	// Test customPoolBackend failover: deadURL fails, proxy1 succeeds.
+	rtr := svc.routerForPool("team")
+	rt := rtr.Transport(func(*http.Request) (proxypoollib.RoutePolicy, error) {
+		return proxypoollib.RoutePolicy{Countries: []string{"US"}, MaxAttempts: 3, DialTimeout: 2 * time.Second}, nil
+	}, nil)
+	// Use a dummy public host so netguard isn't needed; proxy1 answers directly.
+	req, _ := http.NewRequest(http.MethodGet, "http://example.com/hello", nil)
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "via-p1" || hits1.Load() != 1 {
+		t.Fatalf("got %q hits1=%d, want via-p1", string(body), hits1.Load())
+	}
+
+	// AvoidExit hides proxy1 for p2, forcing proxy2 (after deadURL fails).
+	svc.AvoidExit("p2", proxy1.URL, time.Minute)
+	avoided := svc.AvoidedExits("p2")
+	if len(avoided) != 1 || avoided[0] != proxy1.URL {
+		t.Fatalf("unexpected avoided: %v", avoided)
+	}
+}
+
+func TestDialRouteBlocksDisallowedHost(t *testing.T) {
+	ctx := context.Background()
+	svc := setupRouterTestService(t)
+	allow := netguard.NewHostAllowList([]string{"api.example.com"})
+
+	_, _, err := svc.DialRoute(ctx, "", allow, "evil.example.org:443")
+	if !errors.Is(err, proxypoollib.ErrTargetBlocked) {
+		t.Fatalf("got %v, want ErrTargetBlocked", err)
+	}
+}

@@ -538,6 +538,7 @@ export interface DockerConnectionTest {
   architecture: string
   rootless: boolean
   gpu: boolean
+  transparent_proxy: boolean
   dial_mode: string
   gateway_image: string
 }

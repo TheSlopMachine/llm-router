@@ -106,12 +106,12 @@ func TestIsProviderTypeUsesCompleteHandler(t *testing.T) {
 }
 
 func TestPluginHTTPClientIPv4PolicyUsesProviderType(t *testing.T) {
-	providerClient := newPluginHTTPClient(&executionContext{providerType: true, allowHosts: []string{"*"}}, defaultHTTPTimeoutMs)
+	providerClient := newPluginHTTPClient(&executionContext{providerType: true, allowHosts: []string{"*"}}, defaultHTTPTimeoutMs, httpClientProxyOptions{})
 	if !providerClient.ipv4Only {
 		t.Fatal("provider type should enable IPv4-only mode even without a provider instance ID")
 	}
 
-	proxySourceClient := newPluginHTTPClient(&executionContext{allowHosts: []string{"*"}}, defaultHTTPTimeoutMs)
+	proxySourceClient := newPluginHTTPClient(&executionContext{allowHosts: []string{"*"}}, defaultHTTPTimeoutMs, httpClientProxyOptions{})
 	if proxySourceClient.ipv4Only {
 		t.Fatal("non-provider context must preserve existing network behavior")
 	}

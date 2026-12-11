@@ -43,18 +43,25 @@ func TestSplitComposeRoundTrip(t *testing.T) {
 		{"disable_failed_credentials": false},
 		{
 			"base_url":                   "https://api.example.com/v1",
-			"proxy":                      map[string]any{"pool": "custom-pool"},
+			"proxy":                      map[string]any{"pool": "custom-pool", "countries": []string{"US", "DE"}, "fallback": "direct", "sticky_ttl_seconds": 120},
 			"disable_failed_credentials": true,
 			"api_version":                "2024-01",
 			"timeout_ms":                 float64(3000),
 		},
 		{"plugin_key": "value", "nested": map[string]any{"inner": "data"}},
 	}
+	composeFrom := func(baseURL *string, proxy models.ProviderProxyConfig, disableFailed bool, settings map[string]any) map[string]any {
+		var poolID *string
+		if proxy.Pool != "" {
+			poolID = &proxy.Pool
+		}
+		return composeProviderConfig(baseURL, poolID, proxy.Countries, proxy.Fallback, proxy.StickyTTLSeconds, disableFailed, settings)
+	}
 	for index, configuration := range fixtures {
-		baseURL, proxyPoolID, disableFailed, settings := splitProviderConfig(configuration)
-		composed := composeProviderConfig(baseURL, proxyPoolID, disableFailed, settings)
-		secondBase, secondPool, secondDisable, secondSettings := splitProviderConfig(composed)
-		recomposed := composeProviderConfig(secondBase, secondPool, secondDisable, secondSettings)
+		baseURL, proxy, disableFailed, settings := splitProviderConfig(configuration)
+		composed := composeFrom(baseURL, proxy, disableFailed, settings)
+		secondBase, secondProxy, secondDisable, secondSettings := splitProviderConfig(composed)
+		recomposed := composeFrom(secondBase, secondProxy, secondDisable, secondSettings)
 		if !reflect.DeepEqual(composed, recomposed) {
 			t.Errorf("fixture %d: compose not idempotent: first %+v second %+v", index, composed, recomposed)
 		}
@@ -73,13 +80,13 @@ func TestSplitComposeRoundTrip(t *testing.T) {
 func TestComposeShape(t *testing.T) {
 	base := "https://api.example.com/v1"
 	pool := "auto"
-	composed := composeProviderConfig(&base, &pool, true, map[string]any{"api_version": "v1"})
+	composed := composeProviderConfig(&base, &pool, []string{"US"}, "fail", 60, true, map[string]any{"api_version": "v1"})
 	if composed["base_url"] != base {
 		t.Errorf("base_url: got %+v", composed["base_url"])
 	}
 	proxy, ok := composed["proxy"].(map[string]any)
-	if !ok || proxy["pool"] != pool {
-		t.Errorf("proxy.pool: got %+v", composed["proxy"])
+	if !ok || proxy["pool"] != pool || proxy["fallback"] != "fail" || proxy["sticky_ttl_seconds"] != 60 {
+		t.Errorf("proxy: got %+v", composed["proxy"])
 	}
 	if composed["disable_failed_credentials"] != true {
 		t.Errorf("disable switch: got %+v", composed["disable_failed_credentials"])
@@ -88,7 +95,7 @@ func TestComposeShape(t *testing.T) {
 		t.Errorf("plugin key: got %+v", composed["api_version"])
 	}
 
-	empty := composeProviderConfig(nil, nil, false, map[string]any{})
+	empty := composeProviderConfig(nil, nil, nil, "", 0, false, map[string]any{})
 	if _, ok := empty["base_url"]; ok {
 		t.Error("empty base_url must stay absent")
 	}
@@ -100,14 +107,14 @@ func TestComposeShape(t *testing.T) {
 	}
 
 	blankPool := "   "
-	withBlank := composeProviderConfig(nil, &blankPool, false, map[string]any{})
+	withBlank := composeProviderConfig(nil, &blankPool, nil, "", 0, false, map[string]any{})
 	if _, ok := withBlank["proxy"]; ok {
 		t.Error("blank pool must stay absent")
 	}
 }
 
 func TestComposeModelAutomationDefaults(t *testing.T) {
-	absent := composeProviderConfig(nil, nil, false, map[string]any{})
+	absent := composeProviderConfig(nil, nil, nil, "", 0, false, map[string]any{})
 	for _, key := range ModelAutomationKeys {
 		if absent[key] != true {
 			t.Errorf("%s must read true while absent, got %+v", key, absent[key])
@@ -117,7 +124,7 @@ func TestComposeModelAutomationDefaults(t *testing.T) {
 	for _, key := range ModelAutomationKeys {
 		switchedOff[key] = false
 	}
-	stored := composeProviderConfig(nil, nil, false, switchedOff)
+	stored := composeProviderConfig(nil, nil, nil, "", 0, false, switchedOff)
 	for _, key := range ModelAutomationKeys {
 		if stored[key] != false {
 			t.Errorf("%s must keep a stored false, got %+v", key, stored[key])
@@ -126,17 +133,17 @@ func TestComposeModelAutomationDefaults(t *testing.T) {
 }
 
 func TestSplitReads(t *testing.T) {
-	baseURL, proxyPoolID, disableFailed, settings := splitProviderConfig(map[string]any{
+	baseURL, proxyCfg, disableFailed, settings := splitProviderConfig(map[string]any{
 		"base_url":                   "https://api.example.com/v1",
-		"proxy":                      map[string]any{"pool": " auto "},
+		"proxy":                      map[string]any{"pool": " auto ", "countries": []string{"us", "de"}, "fallback": "direct", "sticky_ttl_seconds": 30},
 		"disable_failed_credentials": true,
 		"custom":                     "kept",
 	})
 	if baseURL == nil || *baseURL != "https://api.example.com/v1" {
 		t.Errorf("base split: got %+v", baseURL)
 	}
-	if proxyPoolID == nil || *proxyPoolID != "auto" {
-		t.Errorf("pool split trims: got %+v", proxyPoolID)
+	if proxyCfg.Pool != "auto" || proxyCfg.Fallback != "direct" || proxyCfg.StickyTTLSeconds != 30 || len(proxyCfg.Countries) != 2 {
+		t.Errorf("proxy split: got %+v", proxyCfg)
 	}
 	if !disableFailed {
 		t.Error("disable split must read true")
@@ -146,8 +153,8 @@ func TestSplitReads(t *testing.T) {
 	}
 
 	_, proxyMissing, disableMissing, _ := splitProviderConfig(map[string]any{"proxy": "not-a-map"})
-	if proxyMissing != nil {
-		t.Errorf("non-map proxy must read direct, got %+v", *proxyMissing)
+	if proxyMissing.Pool != "" {
+		t.Errorf("non-map proxy must read direct, got %+v", proxyMissing)
 	}
 	if disableMissing {
 		t.Error("absent switch must read false")

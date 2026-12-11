@@ -1899,12 +1899,24 @@ type MetricsLastActivity struct {
 // ─────────────────────────────────────────────
 
 // ProxyPoolRef is the provider-level proxy selection stored in
-// ProviderInstance.Config["proxy"]. Empty pool means direct (no proxy):
-// plugins skip proxies.query. "auto" selects the router free pool, any
-// other name selects a custom pool by ID or name.
+// ProviderInstance.Config["proxy"]. Empty pool means direct (no proxy).
+// "auto" selects the router free pool, any other name selects a custom pool
+// by ID or name.
 type ProxyPoolRef struct {
 	Pool string `json:"pool,omitempty"`
 }
+
+// ProviderProxyConfig holds the normalized provider-level proxy preferences
+// stored on ProviderInstance.Config["proxy"].
+type ProviderProxyConfig struct {
+	Pool             string   `json:"pool,omitempty"`
+	Countries        []string `json:"countries,omitempty"`
+	Fallback         string   `json:"fallback,omitempty"`
+	StickyTTLSeconds int      `json:"sticky_ttl_seconds,omitempty"`
+}
+
+// MaxProviderStickyTTLSeconds caps per-provider sticky proxy affinity (24 hours).
+const MaxProviderStickyTTLSeconds = 86400
 
 // DefaultProxyPool is the pool name for the router free pool.
 const DefaultProxyPool = "auto"
@@ -1919,18 +1931,123 @@ func CredentialAutomationOn(providerConfig map[string]any) bool {
 }
 
 // ParseProxyPoolRef reads the provider-level proxy pool reference from a
-// provider config map. Absent or non-map proxy sections mean direct; an
-// explicitly unknown shape is an error, never a silent fallback.
+// provider config map.
 func ParseProxyPoolRef(providerConfig map[string]any) (ProxyPoolRef, error) {
-	poolReference := ProxyPoolRef{}
-	raw, ok := providerConfig["proxy"].(map[string]any)
+	if providerConfig == nil {
+		return ProxyPoolRef{}, nil
+	}
+	if _, ok := providerConfig["proxy"].(map[string]any); !ok {
+		return ProxyPoolRef{}, nil
+	}
+	cfg, err := ParseProviderProxyConfig(providerConfig)
+	if err != nil {
+		return ProxyPoolRef{}, err
+	}
+	return ProxyPoolRef{Pool: cfg.Pool}, nil
+}
+
+// ParseProviderProxyConfig reads and validates provider-level proxy
+// preferences from Config["proxy"]. Absent or nil means direct.
+func ParseProviderProxyConfig(providerConfig map[string]any) (ProviderProxyConfig, error) {
+	var parsed ProviderProxyConfig
+	if providerConfig == nil {
+		return parsed, nil
+	}
+	rawVal, exists := providerConfig["proxy"]
+	if !exists || rawVal == nil {
+		return parsed, nil
+	}
+	raw, ok := rawVal.(map[string]any)
 	if !ok {
-		return poolReference, nil
+		return parsed, fmt.Errorf("proxy config must be an object")
 	}
-	if p, ok := raw["pool"].(string); ok {
-		poolReference.Pool = p
+	if p, exists := raw["pool"]; exists && p != nil {
+		str, ok := p.(string)
+		if !ok {
+			return parsed, fmt.Errorf("proxy.pool must be a string")
+		}
+		parsed.Pool = strings.TrimSpace(str)
 	}
-	return poolReference, nil
+	if cVal, exists := raw["countries"]; exists && cVal != nil {
+		countries, err := parseISOCountryList(cVal)
+		if err != nil {
+			return parsed, err
+		}
+		parsed.Countries = countries
+	}
+	if fVal, exists := raw["fallback"]; exists && fVal != nil {
+		str, ok := fVal.(string)
+		if !ok {
+			return parsed, fmt.Errorf("proxy.fallback must be a string")
+		}
+		fallback := strings.ToLower(strings.TrimSpace(str))
+		if fallback != "" && fallback != "fail" && fallback != "direct" {
+			return parsed, fmt.Errorf("proxy.fallback must be \"fail\" or \"direct\"")
+		}
+		parsed.Fallback = fallback
+	}
+	if sVal, exists := raw["sticky_ttl_seconds"]; exists && sVal != nil {
+		ttl, err := parseWholeInt(sVal, "proxy.sticky_ttl_seconds")
+		if err != nil {
+			return parsed, err
+		}
+		if ttl < 0 || ttl > MaxProviderStickyTTLSeconds {
+			return parsed, fmt.Errorf("proxy.sticky_ttl_seconds must be between 0 and %d", MaxProviderStickyTTLSeconds)
+		}
+		parsed.StickyTTLSeconds = ttl
+	}
+	return parsed, nil
+}
+
+func parseISOCountryList(value any) ([]string, error) {
+	var items []string
+	switch typed := value.(type) {
+	case []string:
+		items = typed
+	case []any:
+		items = make([]string, 0, len(typed))
+		for _, entry := range typed {
+			str, ok := entry.(string)
+			if !ok {
+				return nil, fmt.Errorf("proxy.countries entries must be strings")
+			}
+			items = append(items, str)
+		}
+	default:
+		return nil, fmt.Errorf("proxy.countries must be an array of strings")
+	}
+	seen := make(map[string]bool, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		code := strings.ToUpper(strings.TrimSpace(item))
+		if code == "" {
+			continue
+		}
+		if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+			return nil, fmt.Errorf("invalid proxy country code %q: must be a two-letter ISO code", item)
+		}
+		if !seen[code] {
+			seen[code] = true
+			out = append(out, code)
+		}
+	}
+	return out, nil
+}
+
+func parseWholeInt(value any, field string) (int, error) {
+	switch typed := value.(type) {
+	case int:
+		return typed, nil
+	case int64:
+		return int(typed), nil
+	case float64:
+		if typed != math.Trunc(typed) {
+			return 0, fmt.Errorf("%s must be a whole number", field)
+		}
+		return int(typed), nil
+	default:
+		return 0, fmt.Errorf("%s must be a number", field)
+	}
 }
 
 // WithoutProxyPool returns a copy of a provider config map without its proxy

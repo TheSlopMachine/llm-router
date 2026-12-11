@@ -19,6 +19,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -80,6 +81,76 @@ func (g *ssrfGuard) resolveAndPick(ctx context.Context, hostname string, ipv4Onl
 	return netguard.ResolvePublic(ctx, g.resolver, hostname, ipv4Only)
 }
 
+// httpClientProxyOptions holds parsed llm_router.http_client({ proxy = ... }).
+type httpClientProxyOptions struct {
+	enabled   bool
+	session   string
+	countries []string
+	fallback  string
+}
+
+func parseHTTPClientProxyOptions(L *lua.LState, value lua.LValue) httpClientProxyOptions {
+	if b, ok := value.(lua.LBool); ok {
+		return httpClientProxyOptions{enabled: bool(b)}
+	}
+	tbl, ok := value.(*lua.LTable)
+	if !ok {
+		L.RaiseError("llm_router.http_client: proxy must be a boolean or table")
+		return httpClientProxyOptions{}
+	}
+	opts := httpClientProxyOptions{enabled: true}
+	tbl.ForEach(func(k, v lua.LValue) {
+		key, ok := k.(lua.LString)
+		if !ok {
+			L.RaiseError("llm_router.http_client: proxy keys must be strings")
+			return
+		}
+		switch string(key) {
+		case "session":
+			s, ok := v.(lua.LString)
+			if !ok {
+				L.RaiseError("llm_router.http_client: proxy.session must be a string")
+				return
+			}
+			opts.session = strings.TrimSpace(string(s))
+		case "countries":
+			list, ok := v.(*lua.LTable)
+			if !ok {
+				L.RaiseError("llm_router.http_client: proxy.countries must be an array of strings")
+				return
+			}
+			for i := 1; i <= list.Len(); i++ {
+				s, ok := list.RawGetInt(i).(lua.LString)
+				if !ok {
+					L.RaiseError("llm_router.http_client: proxy.countries[%d] must be a string", i)
+					return
+				}
+				code := strings.ToUpper(strings.TrimSpace(string(s)))
+				if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+					L.RaiseError("llm_router.http_client: invalid country code %q", string(s))
+					return
+				}
+				opts.countries = append(opts.countries, code)
+			}
+		case "fallback":
+			s, ok := v.(lua.LString)
+			if !ok {
+				L.RaiseError("llm_router.http_client: proxy.fallback must be a string")
+				return
+			}
+			fb := strings.ToLower(strings.TrimSpace(string(s)))
+			if fb != "fail" && fb != "direct" {
+				L.RaiseError("llm_router.http_client: proxy.fallback must be \"fail\" or \"direct\"")
+				return
+			}
+			opts.fallback = fb
+		default:
+			L.RaiseError("llm_router.http_client: unknown proxy option %q", string(key))
+		}
+	})
+	return opts
+}
+
 // pluginHTTPClient is the Go backing of llm_router.http_client.
 type pluginHTTPClient struct {
 	ctx      *executionContext
@@ -93,6 +164,10 @@ type pluginHTTPClient struct {
 	// reuse connections instead of rebuilding the transport per request.
 	proxyMu      sync.Mutex
 	proxyClients map[string]*http.Client
+	// routerTransport is set when this client routes through proxypool.Service.
+	routerTransport *proxypool.RouterHTTPTransport
+	lastProxyMu     sync.Mutex
+	lastProxyURL    string
 	// container binds the client to one container port (open_http): URLs
 	// are paths, proxies and the allow-list do not apply.
 	container *dockerhost.ContainerHTTP
@@ -109,7 +184,7 @@ func newContainerHTTPClient(ctx *executionContext, container dockerhost.Containe
 	}
 }
 
-func newPluginHTTPClient(ctx *executionContext, timeoutMs int) *pluginHTTPClient {
+func newPluginHTTPClient(ctx *executionContext, timeoutMs int, proxyOpts httpClientProxyOptions) *pluginHTTPClient {
 	var allowHosts []string
 	ipv4Only := ctx != nil && ctx.providerType
 	if ctx != nil {
@@ -124,11 +199,8 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int) *pluginHTTPClient
 
 	// Direct transport: the target host is validated against the plugin
 	// allow-list and the dial pins the resolved IP, closing DNS rebinding.
-	// Proxy transports build per request in doWithProxyRotation, after the
-	// route is resolved: DNS resolution then happens at the proxy, so the
-	// dial-time IP pinning is replaced by hostname checks only.
 	dialer := &net.Dialer{Timeout: timeout}
-	transport := &http.Transport{
+	directTransport := &http.Transport{
 		DialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
@@ -174,9 +246,47 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int) *pluginHTTPClient
 			return tlsConn, nil
 		},
 	}
+
+	var roundTripper http.RoundTripper = directTransport
+	if proxyOpts.enabled && ctx != nil && ctx.proxyService != nil {
+		countries := proxyOpts.countries
+		if len(countries) == 0 && len(ctx.proxyHints.DefaultCountries) > 0 {
+			countries = ctx.proxyHints.DefaultCountries
+		}
+		var stickyKey string
+		var stickyTTL time.Duration
+		if proxyOpts.session != "" {
+			stickyKey = "lua:" + ctx.providerID + ":" + proxyOpts.session
+			stickyTTL = 10 * time.Minute
+		}
+		c.routerTransport = ctx.proxyService.NewHTTPTransport(proxypool.HTTPTransportOptions{
+			ProviderID:      ctx.providerID,
+			PluginID:        ctx.pluginID,
+			TypeKey:         ctx.typeKey,
+			DirectTransport: directTransport,
+			Overrides: proxypool.ProxyRouteOverrides{
+				Countries:           countries,
+				Fallback:            proxyOpts.fallback,
+				AllowDirectFallback: ctx.proxyHints.AllowDirectFallback,
+				StickyKey:           stickyKey,
+				StickyTTL:           stickyTTL,
+				AllowList:           c.guard.allowList,
+				HasAllowList:        true,
+				IPv4Only:            c.ipv4Only,
+				DialTimeout:         timeout,
+			},
+			OnResolved: func(proxyURL string) {
+				c.lastProxyMu.Lock()
+				c.lastProxyURL = proxyURL
+				c.lastProxyMu.Unlock()
+			},
+		})
+		roundTripper = c.routerTransport
+	}
+
 	c.client = &http.Client{
 		Timeout:       timeout,
-		Transport:     transport,
+		Transport:     roundTripper,
 		CheckRedirect: c.checkRedirect,
 	}
 	return c
@@ -345,11 +455,43 @@ func (c *pluginHTTPClient) toLua(L *lua.LState) lua.LValue {
 	metatable := L.NewTypeMetatable("llm_router_http_client")
 	L.SetField(metatable, "__index", L.SetFuncs(L.NewTable(),
 		map[string]lua.LGFunction{
-			"request": c.luaRequest,
-			"stream":  c.luaStream,
+			"request":      c.luaRequest,
+			"stream":       c.luaStream,
+			"rotate_proxy": c.luaRotateProxy,
 		}))
 	L.SetMetatable(userData, metatable)
 	return userData
+}
+
+func (c *pluginHTTPClient) luaRotateProxy(L *lua.LState) int {
+	const defaultCooldown = 300 * time.Second
+	const maxCooldown = 86400
+	cooldown := defaultCooldown
+	if L.GetTop() >= 2 && L.Get(2) != lua.LNil {
+		opts, ok := L.Get(2).(*lua.LTable)
+		if !ok {
+			L.RaiseError("rotate_proxy: options must be a table")
+			return 0
+		}
+		if v := opts.RawGetString("cooldown_seconds"); v != lua.LNil {
+			n, ok := v.(lua.LNumber)
+			if !ok || float64(n) != float64(int(n)) || int(n) < 1 || int(n) > maxCooldown {
+				L.RaiseError("rotate_proxy: cooldown_seconds must be a whole number between 1 and %d", maxCooldown)
+				return 0
+			}
+			cooldown = time.Duration(int(n)) * time.Second
+		}
+	}
+	c.lastProxyMu.Lock()
+	lastURL := c.lastProxyURL
+	c.lastProxyMu.Unlock()
+	if lastURL == "" || c.routerTransport == nil {
+		L.Push(lua.LFalse)
+		return 1
+	}
+	c.routerTransport.AddAvoid(lastURL, cooldown)
+	L.Push(lua.LTrue)
+	return 1
 }
 
 func clientFromStack(L *lua.LState) *pluginHTTPClient {
@@ -721,6 +863,36 @@ func (c *pluginHTTPClient) pushFault(L *lua.LState, err error, direct bool) {
 	table := L.NewTable()
 	table.RawSetString("message", lua.LString(err.Error()))
 	table.RawSetString("code", lua.LString("server_error"))
+	switch {
+	case errors.Is(err, proxypoollib.ErrNoProxy):
+		table.RawSetString("transport", lua.LTrue)
+		table.RawSetString("reason", lua.LString("no_proxy"))
+		table.RawSetString("proxy_fault", lua.LTrue)
+		table.RawSetString("retryable", lua.LFalse)
+		L.Push(table)
+		return
+	case errors.Is(err, proxypoollib.ErrProxyDisabled):
+		table.RawSetString("transport", lua.LTrue)
+		table.RawSetString("reason", lua.LString("proxy_disabled"))
+		table.RawSetString("proxy_fault", lua.LTrue)
+		table.RawSetString("retryable", lua.LFalse)
+		L.Push(table)
+		return
+	case errors.Is(err, proxypoollib.ErrProxyTimeout):
+		table.RawSetString("transport", lua.LTrue)
+		table.RawSetString("reason", lua.LString("proxy_timeout"))
+		table.RawSetString("proxy_fault", lua.LTrue)
+		table.RawSetString("retryable", lua.LFalse)
+		L.Push(table)
+		return
+	case errors.Is(err, proxypoollib.ErrTargetBlocked):
+		table.RawSetString("transport", lua.LTrue)
+		table.RawSetString("reason", lua.LString("target_blocked"))
+		table.RawSetString("proxy_fault", lua.LFalse)
+		table.RawSetString("retryable", lua.LFalse)
+		L.Push(table)
+		return
+	}
 	if isNetworkFailure(err) && clientContext(c).Err() == nil {
 		reason := markDeadReason(err)
 		if reason == "" {

@@ -1,9 +1,7 @@
 package dockerhost
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,7 +10,6 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
-	"github.com/TheSlopMachine/llm-router/internal/dockergateway"
 )
 
 // Background and shutdown bounds.
@@ -37,6 +34,7 @@ func (service *Service) StopPlugin(ctx context.Context, pluginID string) error {
 	}
 	unlock := service.lockPlugin(pluginID)
 	defer unlock()
+	service.uplink.stopPlugin(pluginID)
 	listed, err := current.client.ContainerList(ctx, map[string]string{labelNamespace: current.namespace, labelPlugin: pluginID})
 	if err != nil {
 		return service.faultFromError(err, "list containers")
@@ -83,6 +81,7 @@ func firstName(summary dockerengine.ContainerSummary) string {
 // StopAll stops every running container of this router. The shutdown path
 // calls it after plugin deinitialize hooks.
 func (service *Service) StopAll(ctx context.Context) error {
+	service.uplink.stopAll()
 	current, err := service.session(ctx)
 	if err != nil {
 		if fault, ok := AsFault(err); ok && fault.Reason == ReasonUnconfigured {
@@ -113,6 +112,7 @@ func (service *Service) RemovePlugin(ctx context.Context, pluginID string) error
 	}
 	unlock := service.lockPlugin(pluginID)
 	defer unlock()
+	service.uplink.stopPlugin(pluginID)
 	err = service.removeOwned(ctx, current, pluginID)
 	if err == nil {
 		service.logInfo("Docker objects of plugin removed", "plugin_id", pluginID)
@@ -450,7 +450,6 @@ func (service *Service) RunBackground(ctx context.Context) {
 				sweep.Reset(sweepInterval)
 			case <-events.C:
 				callContext, cancel := context.WithTimeout(ctx, backgroundCallTimeout)
-				service.pollGatewayEvents(callContext)
 				if err := service.StopInactive(callContext); err != nil {
 					service.logWarn("Docker containers of inactive plugins not stopped", "error", err)
 				}
@@ -458,52 +457,6 @@ func (service *Service) RunBackground(ctx context.Context) {
 			}
 		}
 	}()
-}
-
-// pollGatewayEvents reads new gateway log lines of a live session and logs
-// every blocked egress host. It never connects on its own.
-func (service *Service) pollGatewayEvents(ctx context.Context) {
-	service.sessionMu.Lock()
-	current := service.current
-	service.sessionMu.Unlock()
-	if current == nil {
-		return
-	}
-	labels := current.namespaceLabels()
-	labels[labelRole] = roleGateway
-	gateways, err := current.client.ContainerList(ctx, labels)
-	if err != nil {
-		service.logDebug("Docker gateway poll fails", "error", err)
-		return
-	}
-	now := time.Now().Unix()
-	for _, summary := range gateways {
-		if summary.State != "running" {
-			continue
-		}
-		service.gatewayLogMu.Lock()
-		since, seen := service.gatewayLogSince[summary.ID]
-		service.gatewayLogMu.Unlock()
-		if !seen {
-			since = now - int64(gatewayEventInterval.Seconds())
-		}
-		stdout, _, err := current.client.ContainerLogs(ctx, summary.ID, 0, since, false, maximumLogBytes)
-		if err != nil && !errors.Is(err, dockerengine.ErrOutputLimit) {
-			service.logDebug("Docker gateway log read fails", "plugin_id", summary.Labels[labelPlugin], "error", err)
-			continue
-		}
-		service.gatewayLogMu.Lock()
-		service.gatewayLogSince[summary.ID] = now
-		service.gatewayLogMu.Unlock()
-		scanner := bufio.NewScanner(strings.NewReader(stdout))
-		for scanner.Scan() {
-			var event dockergateway.Event
-			if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Event != dockergateway.EventEgressBlocked {
-				continue
-			}
-			service.logWarn("Docker egress blocked", "plugin_id", summary.Labels[labelPlugin], "code", "docker_egress_blocked", "host", event.Host, "reason", event.Reason)
-		}
-	}
 }
 
 // PluginView is the dashboard view of one Docker plugin.

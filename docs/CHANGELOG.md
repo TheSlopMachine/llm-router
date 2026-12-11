@@ -2,6 +2,9 @@
 
 ## Done (2026-12-11, v1.3.0)
 
+- **Automatic proxy router.** Providers now expose unified proxy preferences (pool, countries, fallback policy, and sticky session duration) across `@plugin_api 1.11` Lua plugins, Docker plugins, and `custom` providers. `@plugin_api 1.11` `http_client` instances route through the selected pool automatically without opening host ports and support `rotate_proxy` for upstream IP blocks, while existing `proxies.query`/`require` and `proxy_url` APIs remain supported.
+- **Transparent Docker container proxy routing.** Docker plugin containers now route all outbound traffic transparently through a router-owned `netns` sidecar and persistent gateway uplink using pure-Go `nftables` and Fake-IP DNS, requiring no proxy configuration inside workload containers.
+
 - **Google Gemini API.** The router now serves Google Gemini endpoints under `/v1beta/models/...` and `/v1/models/...` (`:generateContent`, `:streamGenerateContent`, `:countTokens`, `:embedContent`, `:batchEmbedContents`, and model listing), along with Code Assist `/v1internal:*` routes (`generateContent`, `streamGenerateContent`, `countTokens`, `loadCodeAssist`, `fetchAvailableModels`). API routes accept `x-goog-api-key` and `?key=` credentials and return Google-format error envelopes for Google requests.
 - **Smaller release binaries.** Embedded dashboard assets, the Docker gateway payload, and the model ranking snapshot are compressed with zstd, and redundant web icon files were removed.
 - **Streaming tool call indexes.** Streaming tool call deltas did not preserve their tool index, so argument chunks could attach to the wrong tool call in Anthropic and Google streams. Tool call indexes are now preserved and routed to the matching tool block.

@@ -18,7 +18,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
-	proxypoollib "github.com/TheSlopMachine/proxypool"
+	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
 )
 
 var (
@@ -154,6 +154,8 @@ type Service struct {
 	poolDisabled bool // free pool switched off
 	maxChecks    int
 	imported     []proxypoollib.TaggedURL // imported proxies awaiting the next ingest
+
+	router *routerState
 }
 
 func (s *Service) currentLogger() *slog.Logger {
@@ -434,6 +436,7 @@ func (s *Service) flushLoop(ctx context.Context) {
 			s.flushCache()
 		case <-ctx.Done():
 			s.flushCache()
+			s.CloseRouter()
 			s.pool.Stop()
 			s.mu.Lock()
 			s.running = false

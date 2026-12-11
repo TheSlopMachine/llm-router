@@ -30,6 +30,9 @@ func TestEnsureReplacesContainerOnRemovedNetwork(t *testing.T) {
 	if err := current.client.ContainerStop(ctx, current.gatewayName(policy.PluginID), 1); err != nil {
 		t.Fatalf("stop gateway: %v", err)
 	}
+	if err := current.client.ContainerStop(ctx, current.netnsName(policy.PluginID, target{key: "web"}), 1); err != nil {
+		t.Fatalf("stop netns: %v", err)
+	}
 	if err := current.client.NetworkRemove(ctx, oldNetwork.ID); err != nil {
 		t.Fatalf("remove network under the created container: %v", err)
 	}

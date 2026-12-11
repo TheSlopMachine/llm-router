@@ -40,8 +40,9 @@ func (service *Service) dropTransports(match func(transportKey) bool) {
 	}
 }
 
-// containerAddress returns the container address on its plugin network.
-func (current *session) containerAddress(pluginID string, target target, details *dockerengine.ContainerDetails, port int) (string, error) {
+// containerAddress returns the container address on its plugin network,
+// checking the netns sidecar when the workload shares its network namespace.
+func (current *session) containerAddress(ctx context.Context, pluginID string, target target, details *dockerengine.ContainerDetails, port int) (string, error) {
 	project := ""
 	if target.service != "" {
 		project = target.key
@@ -49,15 +50,21 @@ func (current *session) containerAddress(pluginID string, target target, details
 	network := current.networkName(pluginID, project)
 	attachment, ok := details.NetworkSettings.Networks[network]
 	if !ok || attachment.IPAddress == "" {
+		if netnsDetails, err := current.client.ContainerInspect(ctx, current.netnsName(pluginID, target)); err == nil {
+			attachment, ok = netnsDetails.NetworkSettings.Networks[network]
+		}
+	}
+	if !ok || attachment.IPAddress == "" {
 		return "", newFault(ReasonNotRunning, nil, "container %s has no address on its plugin network", target)
 	}
 	return net.JoinHostPort(attachment.IPAddress, strconv.Itoa(port)), nil
 }
 
 // dialContainer opens one TCP stream to a container port: directly on the
-// host network in route mode, through the gateway relay in relay mode.
+// host network in route mode, through the gateway yamux uplink (or exec relay
+// fallback) in relay mode.
 func (service *Service) dialContainer(ctx context.Context, current *session, policy Policy, target target, details *dockerengine.ContainerDetails, port int) (net.Conn, error) {
-	address, err := current.containerAddress(policy.PluginID, target, details, port)
+	address, err := current.containerAddress(ctx, policy.PluginID, target, details, port)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +74,11 @@ func (service *Service) dialContainer(ctx context.Context, current *session, pol
 			return nil, newFault(ReasonNotRunning, err, "dial %s port %d: %v", target, port, err)
 		}
 		return conn, nil
+	}
+	if service.uplink != nil {
+		if conn, err := service.uplink.dialRelay(policy.PluginID, address); err == nil {
+			return conn, nil
+		}
 	}
 	session, err := current.client.ExecAttach(ctx, current.gatewayName(policy.PluginID), dockerengine.ExecConfig{
 		Cmd: []string{gatewayBinaryPath, "relay", address},

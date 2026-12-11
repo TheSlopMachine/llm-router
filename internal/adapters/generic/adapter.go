@@ -6,19 +6,25 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 )
 
 // Adapter implements the generic OpenAI-compatible backend for custom providers.
 type Adapter struct {
-	logger *slog.Logger
+	logger       *slog.Logger
+	proxyService *proxypool.Service
 }
 
 // SetLogger wires the logger for backend lines.
 func (a *Adapter) SetLogger(l *slog.Logger) { a.logger = l }
+
+// SetProxyService wires the proxy router for custom providers.
+func (a *Adapter) SetProxyService(service *proxypool.Service) { a.proxyService = service }
 
 func (a *Adapter) currentLogger() *slog.Logger {
 	if a == nil || a.logger == nil {
@@ -111,8 +117,21 @@ func withCredentialFailoverLogged[Response any](
 	return empty, lastErr
 }
 
-func (a *Adapter) clientFor(baseURL string) *Client {
-	client := newClient(baseURL)
+func (a *Adapter) clientFor(baseURL string, providerConfig map[string]any) *Client {
+	var transport http.RoundTripper
+	if a.proxyService != nil {
+		if cfg, err := models.ParseProviderProxyConfig(providerConfig); err == nil && cfg.Pool != "" {
+			transport = a.proxyService.NewHTTPTransport(proxypool.HTTPTransportOptions{
+				TypeKey:         provider.TypeCustom,
+				DirectTransport: newIPv4Transport(),
+				Overrides: proxypool.ProxyRouteOverrides{
+					ExplicitConfig: &cfg,
+					IPv4Only:       true,
+				},
+			})
+		}
+	}
+	client := newClientWithTransport(baseURL, transport)
 	client.SetLogger(a.currentLogger())
 	return client
 }
@@ -143,7 +162,7 @@ func (a *Adapter) Complete(
 		a.currentLogger().Debug("All credentials fail", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", err)
 		return nil, err
 	}
-	client := a.clientFor(baseURL)
+	client := a.clientFor(baseURL, providerConfig)
 	return withCredentialFailoverLogged(a.currentLogger(), request.Model.String(), "/chat/completions", credentials, func(apiKey string) (*models.ChatCompletionResponse, error) {
 		return client.ChatCompletion(ctx, apiKey, modelName, request)
 	})
@@ -176,7 +195,7 @@ func (a *Adapter) CompleteStream(
 		a.currentLogger().Debug("All credentials fail", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", fault)
 		return fault
 	}
-	client := a.clientFor(baseURL)
+	client := a.clientFor(baseURL, providerConfig)
 	_, err = withCredentialFailoverLogged(a.currentLogger(), request.Model.String(), "/chat/completions", credentials, func(apiKey string) (struct{}, error) {
 		return struct{}{}, client.ChatCompletionStream(ctx, apiKey, modelName, request, writer)
 	})
@@ -203,7 +222,7 @@ func (a *Adapter) GetModelInfos(
 	if credential != nil {
 		apiKey = credential.DataString("api_key")
 	}
-	client := a.clientFor(baseURL)
+	client := a.clientFor(baseURL, providerConfig)
 	infos, err := client.ListModels(ctx, apiKey)
 	if err != nil {
 		a.currentLogger().Debug("Model listing fails", "endpoint", "/models", "error", err)
@@ -240,7 +259,7 @@ func (a *Adapter) SubmitVideo(
 		a.currentLogger().Debug("All credentials fail", "endpoint", "/videos", "model", request.Model.String(), "count", 0, "error", fault)
 		return nil, fault
 	}
-	client := a.clientFor(baseURL)
+	client := a.clientFor(baseURL, providerConfig)
 	return withCredentialFailoverLogged(a.currentLogger(), request.Model.String(), "/videos", credentials, func(apiKey string) (*models.VideoGenerationResponse, error) {
 		return client.SubmitVideo(ctx, apiKey, modelName, request)
 	})
@@ -274,7 +293,7 @@ func (a *Adapter) PollVideo(
 		a.currentLogger().Debug("All credentials fail", "endpoint", "/videos", "model", model.String(), "count", 0, "error", fault)
 		return nil, fault
 	}
-	client := a.clientFor(baseURL)
+	client := a.clientFor(baseURL, providerConfig)
 	return withCredentialFailoverLogged(a.currentLogger(), model.String(), "/videos", credentials, func(apiKey string) (*models.VideoGenerationResponse, error) {
 		return client.PollVideo(ctx, apiKey, upstreamJobID)
 	})
@@ -309,7 +328,7 @@ func (a *Adapter) VideoContent(
 		a.currentLogger().Debug("All credentials fail", "endpoint", "/videos/content", "model", model.String(), "count", 0, "error", fault)
 		return nil, fault
 	}
-	client := a.clientFor(baseURL)
+	client := a.clientFor(baseURL, providerConfig)
 	return withCredentialFailoverLogged(a.currentLogger(), model.String(), "/videos/content", credentials, func(apiKey string) (*models.VideoContentResponse, error) {
 		return client.VideoContent(ctx, apiKey, upstreamJobID, index)
 	})

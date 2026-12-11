@@ -201,6 +201,8 @@ type Policy struct {
 	// enabled provider when it serves provider types. Only the policy
 	// source sets it.
 	Active bool `json:"-"`
+	// DefaultProviderID is the provider instance serving the current call.
+	DefaultProviderID string `json:"-"`
 }
 
 // ImageDeclared reports whether reference is listed in @docker.image.
