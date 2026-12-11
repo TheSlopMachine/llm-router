@@ -58,6 +58,9 @@ func TestEnsureCreatesNetnsSidecarAndUnprivilegedWorkload(t *testing.T) {
 	if workload.labels[labelRouteKey] != "prov-docker" {
 		t.Fatalf("workload route key=%q, want prov-docker", workload.labels[labelRouteKey])
 	}
+	if workload.labels[labelPorts] != "8080" {
+		t.Fatalf("workload ports=%q, want 8080", workload.labels[labelPorts])
+	}
 
 	// ContainerLimit=1 must still allow the single workload container (netns does not count).
 	if _, err := service.Ensure(ctx, policy, "web", ContainerSpec{Image: "node:20-alpine", Ports: []int{8080}}); err != nil {

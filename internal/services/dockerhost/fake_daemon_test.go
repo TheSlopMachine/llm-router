@@ -285,11 +285,28 @@ func (daemon *fakeDaemon) serveContainers(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, listed)
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "create":
 		var body struct {
-			Image      string
-			Labels     map[string]string
-			HostConfig struct{ NetworkMode string }
+			Hostname         string
+			Image            string
+			Labels           map[string]string
+			ExposedPorts     map[string]struct{}
+			HostConfig       struct{ NetworkMode string }
+			NetworkingConfig any
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if strings.HasPrefix(body.HostConfig.NetworkMode, "container:") {
+			if len(body.ExposedPorts) > 0 {
+				writeDaemonError(w, http.StatusBadRequest, "conflicting options: port exposing and the container type network mode")
+				return
+			}
+			if body.Hostname != "" {
+				writeDaemonError(w, http.StatusBadRequest, "conflicting options: hostname and the network mode")
+				return
+			}
+			if body.NetworkingConfig != nil {
+				writeDaemonError(w, http.StatusBadRequest, "conflicting options: networking config and the container type network mode")
+				return
+			}
+		}
 		name := r.URL.Query().Get("name")
 		if daemon.container(name) != nil {
 			writeDaemonError(w, http.StatusConflict, "container %s exists", name)

@@ -158,10 +158,8 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 		labels[labelRouteKey] = routeKey
 	}
 	ports := make([]string, 0, len(spec.Ports))
-	exposed := map[string]struct{}{}
 	for _, port := range spec.Ports {
 		ports = append(ports, strconv.Itoa(port))
-		exposed[strconv.Itoa(port)+"/tcp"] = struct{}{}
 	}
 	labels[labelPorts] = strings.Join(ports, ",")
 	if len(spec.DependsOn) > 0 {
@@ -209,16 +207,18 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 	if spec.GPUs > 0 {
 		host.DeviceRequests = []dockerengine.DeviceRequest{{Driver: "nvidia", Count: spec.GPUs, Capabilities: [][]string{{"gpu"}}}}
 	}
+	// ExposedPorts is omitted because Docker Engine rejects port exposing when
+	// HostConfig.NetworkMode shares another container's namespace ("container:<id>").
+	// OpenHTTP and Wait read declared ports from labels[labelPorts].
 	config := dockerengine.ContainerConfig{
-		User:         spec.User,
-		Env:          environment,
-		Cmd:          spec.Command,
-		Entrypoint:   spec.Entrypoint,
-		Image:        image,
-		WorkingDir:   spec.WorkingDirectory,
-		Labels:       labels,
-		ExposedPorts: exposed,
-		HostConfig:   host,
+		User:       spec.User,
+		Env:        environment,
+		Cmd:        spec.Command,
+		Entrypoint: spec.Entrypoint,
+		Image:      image,
+		WorkingDir: spec.WorkingDirectory,
+		Labels:     labels,
+		HostConfig: host,
 	}
 	if spec.Health != nil {
 		config.Healthcheck = &dockerengine.HealthConfig{
