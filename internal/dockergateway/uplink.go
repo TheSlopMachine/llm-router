@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -78,6 +79,11 @@ func NewUplinkServer(proxy *Proxy) *UplinkServer {
 func (u *UplinkServer) Serve(ctx context.Context, socketPath string) error {
 	if socketPath == "" {
 		socketPath = DefaultUplinkSocket
+	}
+	if dir := filepath.Dir(socketPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create uplink socket dir %s: %w", dir, err)
+		}
 	}
 	_ = os.Remove(socketPath)
 	ln, err := net.Listen("unix", socketPath)

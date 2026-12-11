@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -175,5 +176,36 @@ func TestUplinkServerPolicyAndRelay(t *testing.T) {
 	}
 	if string(out[:]) != "hi" {
 		t.Fatalf("got %q, want hi", string(out[:]))
+	}
+}
+
+func TestUplinkServeCreatesParentDirectory(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sockPath := filepath.Join(t.TempDir(), "nested", "uplink.sock")
+	uplink := NewUplinkServer(nil)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- uplink.Serve(ctx, sockPath)
+	}()
+
+	var conn net.Conn
+	var err error
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err = net.Dial("unix", sockPath)
+		if err == nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("dial unix %s: %v", sockPath, err)
+	}
+	conn.Close()
+	cancel()
+	if serveErr := <-errCh; serveErr != nil {
+		t.Fatalf("Serve: %v", serveErr)
 	}
 }
