@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -60,5 +62,37 @@ func TestBuildPlatformsStopsOnFailure(t *testing.T) {
 	}
 	if checksums != nil {
 		t.Fatalf("checksums = %v, expected none on failure", checksums)
+	}
+}
+
+func TestVerifyPrebuiltAssets_FailClosed(t *testing.T) {
+	root := t.TempDir()
+	if err := verifyPrebuiltAssets(root); err == nil {
+		t.Fatal("expected error when prebuilt assets are missing")
+	}
+
+	paths := []string{
+		shared.WebBundlePath(root),
+		shared.RankingSnapshotPath(root),
+		filepath.Join(shared.GatewayPayloadDirectory(root), "gateway-linux-amd64.zst"),
+		filepath.Join(shared.GatewayPayloadDirectory(root), "gateway-linux-arm64.zst"),
+	}
+	for _, path := range paths {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("ok"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := verifyPrebuiltAssets(root); err != nil {
+		t.Fatalf("expected prebuilt assets to validate, got: %v", err)
+	}
+
+	if err := os.WriteFile(paths[0], nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyPrebuiltAssets(root); err == nil {
+		t.Fatal("expected error when a prebuilt asset is empty")
 	}
 }

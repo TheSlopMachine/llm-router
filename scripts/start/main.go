@@ -87,7 +87,13 @@ func main() {
 			shared.Failf("%v", err)
 		}
 	}
+	if err := shared.EnsureEmbedStub(root, params.Host, vitePort); err != nil {
+		shared.Failf("%v", err)
+	}
 	if err := shared.EnsureGatewayPayload(root, false); err != nil {
+		shared.Failf("%v", err)
+	}
+	if err := shared.EnsureRankingSnapshot(root, false); err != nil {
 		shared.Failf("%v", err)
 	}
 
@@ -112,7 +118,7 @@ func main() {
 	}
 
 	frontend := kept
-	if frontend == nil {
+	if !backendOnly && frontend == nil {
 		shared.Stepf("Starting frontend (vite)...")
 		frontend = startFrontend(root, params, frontendLog)
 		if frontend == nil {
@@ -130,13 +136,21 @@ func main() {
 		shared.Failf("write params file: %v", err)
 	}
 
-	fmt.Printf("[OK] Backend runs, frontend PID %d\n", frontend.PID)
-	fmt.Printf("Dashboard (dev): http://%s:%s\n", params.Host, vitePort)
-	fmt.Printf("API: http://%s:%s/v1 (backend direct: http://%s:%s/v1)\n", params.Host, vitePort, params.Host, shared.DevBackendPort)
-	if params.AdminPort != "" {
-		fmt.Printf("Admin (loopback, no auth): http://127.0.0.1:%s\n", params.AdminPort)
+	if frontend != nil {
+		fmt.Printf("[OK] Backend runs, frontend PID %d\n", frontend.PID)
+		fmt.Printf("Dashboard (dev): http://%s:%s\n", params.Host, vitePort)
+		fmt.Printf("API: http://%s:%s/v1 (backend direct: http://%s:%s/v1)\n", params.Host, vitePort, params.Host, shared.DevBackendPort)
+		if params.AdminPort != "" {
+			fmt.Printf("Admin (loopback, no auth): http://127.0.0.1:%s\n", params.AdminPort)
+		}
+		fmt.Printf("Frontend log: %s\n", frontendLog)
+	} else {
+		fmt.Println("[OK] Backend runs (backend only)")
+		fmt.Printf("API: http://%s:%s/v1\n", params.Host, shared.DevBackendPort)
+		if params.AdminPort != "" {
+			fmt.Printf("Admin (loopback, no auth): http://127.0.0.1:%s\n", params.AdminPort)
+		}
 	}
-	fmt.Printf("Frontend log: %s\n", frontendLog)
 }
 
 // startFrontend spawns vite detached and returns its record, or nil when

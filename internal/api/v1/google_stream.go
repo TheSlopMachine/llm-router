@@ -31,7 +31,7 @@ type googleStreamWriter struct {
 	responseID     string
 	finishReason   string
 	usage          *models.ChatCompletionUsage
-	pendingTools   []googlePendingTool
+	pendingTools   []*googlePendingTool
 	wroteAny       bool
 	wroteArrayOpen bool
 	finished       bool
@@ -130,7 +130,11 @@ func (s *googleStreamWriter) handleDelta(choice models.StreamChunkChoice) error 
 		}
 	}
 
-	for toolIndex, toolCall := range delta.ToolCalls {
+	for i, toolCall := range delta.ToolCalls {
+		toolIndex := i
+		if toolCall.Index != nil {
+			toolIndex = *toolCall.Index
+		}
 		if toolCall.ID != "" {
 			if toolIndex < len(s.pendingTools) && s.pendingTools[toolIndex].id != "" && s.pendingTools[toolIndex].id != toolCall.ID {
 				flushed := s.drainPendingTools()
@@ -141,7 +145,7 @@ func (s *googleStreamWriter) handleDelta(choice models.StreamChunkChoice) error 
 				}
 			}
 			for len(s.pendingTools) <= toolIndex {
-				s.pendingTools = append(s.pendingTools, googlePendingTool{})
+				s.pendingTools = append(s.pendingTools, &googlePendingTool{})
 			}
 			s.pendingTools[toolIndex].id = toolCall.ID
 			s.pendingTools[toolIndex].name = toolCall.Function.Name
@@ -161,9 +165,8 @@ func (s *googleStreamWriter) drainPendingTools() []models.GooglePart {
 		return nil
 	}
 	parts := make([]models.GooglePart, 0, len(s.pendingTools))
-	for index := range s.pendingTools {
-		pending := &s.pendingTools[index]
-		if pending.id == "" && pending.name == "" {
+	for _, pending := range s.pendingTools {
+		if pending == nil || (pending.id == "" && pending.name == "") {
 			continue
 		}
 		args := map[string]any{}

@@ -2,57 +2,83 @@ name: release
 
 on:
   push:
-    tags: ['v*.*.*', 'v*.*']
+    tags:
+      - 'v*.*.*'
+      - 'v*.*'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  platforms:
+  prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
-      list: ${{ steps.list.outputs.list }}
+      platforms: ${{ steps.list.outputs.list }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: ./.github/actions/setup-go
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
 
       - name: List platforms
         id: list
         run: echo "list=$(make platforms | jq -R -c '[splits(" +")]')" >> "$GITHUB_OUTPUT"
 
-  # One runner per platform. The jobs run at the same time.
+      - name: Initialize project
+        run: make init
+
+      - name: Build release assets
+        run: make build BUILD_ASSETS_ONLY=1
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            internal/dashboard/build/web.tar.zst
+            internal/services/dockerhost/payload/gateway-linux-*.zst
+            internal/services/ranking/snapshot/models.csv.zst
+
   build:
-    needs: platforms
+    needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      fail-fast: true
       matrix:
-        platform: ${{ fromJSON(needs.platforms.outputs.list) }}
+        platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - name: Download release assets
+        uses: actions/download-artifact@v8
         with:
-          bun-version: latest
-
-      - name: Check build deps
-        run: make check-build-deps
+          name: release-assets
+          path: .
 
       - name: Build ${{ matrix.platform }}
-        run: make build VERSION=${{ github.ref_name }} PLATFORMS=${{ matrix.platform }}
+        run: make build VERSION=${{ github.ref_name }} PLATFORMS=${{ matrix.platform }} BUILD_SKIP_ASSETS=1
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ strategy.job-index }}
           retention-days: 1
@@ -63,10 +89,12 @@ jobs:
 
   publish:
     needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Download builds
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: build/release
@@ -79,7 +107,7 @@ jobs:
           cat checksums.txt
 
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           files: |

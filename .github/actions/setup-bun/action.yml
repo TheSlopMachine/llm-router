@@ -1,0 +1,22 @@
+name: Setup Bun
+description: Install Bun and cache web dependencies.
+outputs:
+  cache-hit:
+    description: Whether the Bun dependency cache matched.
+    value: ${{ steps.bun-cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: latest
+
+    - name: Cache Bun dependencies
+      id: bun-cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.bun/install/cache
+          web/node_modules
+        key: ${{ runner.os }}-bun-${{ hashFiles('web/bun.lock', 'web/package.json') }}

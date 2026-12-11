@@ -196,8 +196,17 @@ func (s *Service) CompleteStream(
 	if len(response.Choices) > 0 {
 		msg := response.Choices[0].Message
 		finish := response.Choices[0].FinishReason
+		var toolCalls []models.ChatToolCall
+		if len(msg.ToolCalls) > 0 {
+			toolCalls = make([]models.ChatToolCall, len(msg.ToolCalls))
+			for i, tc := range msg.ToolCalls {
+				index := i
+				tc.Index = &index
+				toolCalls[i] = tc
+			}
+		}
 		chunk.Choices = []models.StreamChunkChoice{{
-			Index: 0, Delta: models.ChatMessage{Role: msg.Role, Content: msg.Content, ToolCalls: msg.ToolCalls},
+			Index: 0, Delta: models.ChatMessage{Role: msg.Role, Content: msg.Content, ToolCalls: toolCalls},
 			FinishReason: &finish,
 		}}
 	}

@@ -54,3 +54,45 @@ func TestBuildArgumentsFlagsAndScopedPackages(t *testing.T) {
 		t.Fatalf("arguments = %v, want %v", arguments, want)
 	}
 }
+
+func TestFilterDiffFilesToPackages_SkipsNonMutatableFiles(t *testing.T) {
+	files := []string{
+		"internal/errors/errors_test.go",
+		"scripts/e2e/main.go",
+		"internal/testutil/testutil.go",
+		"internal/db/record/models.go",
+		"cmd/llm-router/main.go",
+		"internal/i18n/messages_en.go",
+	}
+	if got := filterDiffFilesToPackages(files, nil); len(got) != 0 {
+		t.Fatalf("expected empty package list, got %v", got)
+	}
+}
+
+func TestFilterDiffFilesToPackages_SelectsChangedRootPackages(t *testing.T) {
+	files := []string{
+		"internal/services/admin/gorm_service.go",
+		"internal/services/admin/gorm_service_test.go",
+		"scripts/e2e/main.go",
+		"internal/errors/errors.go",
+	}
+	got := filterDiffFilesToPackages(files, nil)
+	want := []string{"./internal/errors", "./internal/services/admin"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("packages = %v, want %v", got, want)
+	}
+}
+
+func TestFilterDiffFilesToPackages_IntersectsExplicitPackages(t *testing.T) {
+	files := []string{
+		"internal/services/admin/gorm_service.go",
+	}
+	if got := filterDiffFilesToPackages(files, []string{"./internal/errors"}); len(got) != 0 {
+		t.Fatalf("expected empty intersection, got %v", got)
+	}
+	got := filterDiffFilesToPackages(files, []string{"./internal/services/..."})
+	want := []string{"./internal/services/admin"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("packages = %v, want %v", got, want)
+	}
+}

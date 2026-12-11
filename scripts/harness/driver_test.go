@@ -466,3 +466,31 @@ func TestDriversPreferPublicURLAndAPIKey(t *testing.T) {
 		t.Fatalf("antigravity env: %v", env)
 	}
 }
+
+func TestCreateHarnessVirtualModel_DeletesStaleBeforeCreating(t *testing.T) {
+	var actions []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/llm-router/dashboard/virtual-models/claude-sonnet-4-5", func(writer http.ResponseWriter, request *http.Request) {
+		actions = append(actions, request.Method)
+		writer.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/api/llm-router/dashboard/virtual-models", func(writer http.ResponseWriter, request *http.Request) {
+		actions = append(actions, request.Method)
+		writeJSON(writer, map[string]any{"id": "claude-sonnet-4-5"})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	id, cleanup, err := createHarnessVirtualModel(server.URL, "claude-sonnet-4-5", []string{"p/limited", "p/claude-sonnet-4-5"})
+	if err != nil {
+		t.Fatalf("createHarnessVirtualModel: %v", err)
+	}
+	if id != "claude-sonnet-4-5" {
+		t.Fatalf("id = %q, want claude-sonnet-4-5", id)
+	}
+	cleanup()
+	want := []string{http.MethodDelete, http.MethodPost, http.MethodDelete}
+	if !reflect.DeepEqual(actions, want) {
+		t.Fatalf("actions = %v, want %v", actions, want)
+	}
+}

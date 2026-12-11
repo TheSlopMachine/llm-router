@@ -1,8 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/TheSlopMachine/llm-router/scripts/shared"
@@ -30,6 +33,20 @@ func main() {
 		shared.Failf("%v", err)
 	}
 	arguments, packages := buildArguments()
+	if diff := strings.TrimSpace(os.Getenv("MUTATION_DIFF")); diff != "" {
+		explicit := strings.Fields(os.Getenv("MUTATION_PKG"))
+		changed, err := resolveDiffPackages(root, diff, explicit)
+		if err != nil {
+			shared.Failf("resolve diff packages: %v", err)
+		}
+		if len(changed) == 0 {
+			shared.OKf("mutation-test skipped: no mutatable Go files changed since %s", diff)
+			return
+		}
+		packages = changed
+		arguments = replaceTrailingPackages(arguments, len(explicit), defaultMutationPackages, packages)
+	}
+
 	shared.Stepf("Running mutation tests (%s)...", strings.Join(packages, " "))
 
 	binary, prefix := resolveGremlinsBinary()
@@ -42,6 +59,101 @@ func main() {
 		shared.Failf("mutation-test: %v", err)
 	}
 	shared.OKf("mutation-test passed")
+}
+
+func replaceTrailingPackages(arguments []string, explicitCount int, defaults, replacement []string) []string {
+	tail := explicitCount
+	if tail == 0 {
+		tail = len(defaults)
+	}
+	if tail > len(arguments) {
+		tail = len(arguments)
+	}
+	base := append([]string{}, arguments[:len(arguments)-tail]...)
+	return append(base, replacement...)
+}
+
+func resolveDiffPackages(root, diffRef string, explicitPackages []string) ([]string, error) {
+	command := exec.Command("git", "diff", "--name-only", "--diff-filter=ACMR", diffRef, "--", "*.go")
+	command.Dir = root
+	output, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s: %w", diffRef, err)
+	}
+	var existing []string
+	for _, line := range strings.Split(string(output), "\n") {
+		relative := filepath.ToSlash(strings.TrimSpace(line))
+		if relative == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative))); err != nil {
+			continue
+		}
+		existing = append(existing, relative)
+	}
+	return filterDiffFilesToPackages(existing, explicitPackages), nil
+}
+
+func filterDiffFilesToPackages(files []string, explicitPackages []string) []string {
+	seen := make(map[string]struct{})
+	for _, raw := range files {
+		path := filepath.ToSlash(strings.TrimSpace(raw))
+		if path == "" || isExcludedMutationFile(path) {
+			continue
+		}
+		directory := filepath.ToSlash(filepath.Dir(path))
+		pkg := "."
+		if directory != "." && directory != "" {
+			pkg = "./" + strings.TrimPrefix(directory, "./")
+		}
+		if len(explicitPackages) > 0 && !packageMatchesExplicit(pkg, explicitPackages) {
+			continue
+		}
+		seen[pkg] = struct{}{}
+	}
+	packages := make([]string, 0, len(seen))
+	for pkg := range seen {
+		packages = append(packages, pkg)
+	}
+	sort.Strings(packages)
+	return packages
+}
+
+func isExcludedMutationFile(path string) bool {
+	if strings.HasSuffix(path, "_test.go") {
+		return true
+	}
+	for _, prefix := range []string{
+		"scripts/",
+		"internal/testutil/",
+		"internal/db/record/",
+		"cmd/",
+		"internal/i18n/messages_",
+	} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func packageMatchesExplicit(pkg string, explicitPackages []string) bool {
+	for _, candidate := range explicitPackages {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		if candidate == "./..." || candidate == pkg {
+			return true
+		}
+		if strings.HasSuffix(candidate, "/...") {
+			prefix := strings.TrimSuffix(candidate, "/...")
+			if pkg == prefix || strings.HasPrefix(pkg, prefix+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func resolveGremlinsBinary() (string, []string) {

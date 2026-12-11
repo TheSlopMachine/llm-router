@@ -339,3 +339,53 @@ func TestGoogleEmbeddingsEndToEnd(t *testing.T) {
 		t.Fatalf("batchResponse = %+v, err = %v", batchResponse, err)
 	}
 }
+
+func TestGoogleStreamWriter_RespectsExplicitToolCallIndex(t *testing.T) {
+	var out strings.Builder
+	writer := newGoogleStreamWriter(&out, nil, "test/model", true, false)
+	indexZero := 0
+	indexOne := 1
+	finish := "tool_calls"
+	chunks := []models.StreamChunk{
+		{
+			ID: "c1", Object: "chat.completion.chunk", Model: "test/model",
+			Choices: []models.StreamChunkChoice{{
+				Delta: models.ChatMessage{
+					Role: "assistant",
+					ToolCalls: []models.ChatToolCall{
+						{Index: &indexZero, ID: "call_0", Type: "function", Function: models.ChatToolFunction{Name: "tool_a", Arguments: `{"a":`}},
+						{Index: &indexOne, ID: "call_1", Type: "function", Function: models.ChatToolFunction{Name: "tool_b", Arguments: `{"b":`}},
+					},
+				},
+			}},
+		},
+		{
+			ID: "c2", Object: "chat.completion.chunk", Model: "test/model",
+			Choices: []models.StreamChunkChoice{{
+				Delta: models.ChatMessage{
+					ToolCalls: []models.ChatToolCall{
+						{Index: &indexOne, Function: models.ChatToolFunction{Arguments: `2}`}},
+						{Index: &indexZero, Function: models.ChatToolFunction{Arguments: `1}`}},
+					},
+				},
+				FinishReason: &finish,
+			}},
+		},
+	}
+	for _, chunk := range chunks {
+		encoded, err := json.Marshal(chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte("data: " + string(encoded) + "\n\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.Write([]byte("data: [DONE]\n\n")); err != nil {
+		t.Fatal(err)
+	}
+	result := out.String()
+	if !strings.Contains(result, `"name":"tool_a","args":{"a":1}`) || !strings.Contains(result, `"name":"tool_b","args":{"b":2}`) {
+		t.Fatalf("reassembled tool arguments mismatch: %s", result)
+	}
+}

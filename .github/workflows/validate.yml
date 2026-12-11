@@ -2,7 +2,10 @@ name: validate
 
 on:
   push:
-  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.agents/**'
   workflow_dispatch:
 
 permissions:
@@ -15,35 +18,22 @@ concurrency:
 jobs:
   setup:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Cache Bun dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.bun/install/cache
-            web/node_modules
-          key: ${{ runner.os }}-bun-${{ hashFiles('web/bun.lock', 'web/package.json') }}
+        uses: ./.github/actions/setup-bun
 
       - name: Initialize project
         run: make init
 
       - name: Upload generated files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: generated-files
           retention-days: 7
@@ -51,6 +41,8 @@ jobs:
             web/openapi.yaml
             web/src/lib/generated/api-types.ts
             internal/dashboard/build/web.tar.zst
+            internal/services/dockerhost/payload/gateway-linux-*.zst
+            internal/services/ranking/snapshot/models.csv.zst
 
       - name: Report milestone
         run: 'echo "setup: make init passed" >> "$GITHUB_STEP_SUMMARY"'
@@ -58,19 +50,16 @@ jobs:
   static:
     needs: setup
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: generated-files
           path: .
@@ -90,51 +79,46 @@ jobs:
   test:
     needs: setup
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: generated-files
           path: .
 
-      - name: Run go test
+      - name: Run Go tests
         run: make go-test
 
+      - name: Run scripts tests
+        run: cd scripts && GOWORK=off go test ./...
+
       - name: Report milestone
-        run: 'echo "test: make go-test passed" >> "$GITHUB_STEP_SUMMARY"'
+        run: 'echo "test: make go-test and scripts tests passed" >> "$GITHUB_STEP_SUMMARY"'
 
   windows-test:
     needs: setup
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: generated-files
           path: .
 
-      # The root module excludes the separate scripts module, which contains
-      # the harness driver tests. The harness workflow remains Ubuntu-only.
       - name: Run Go tests
         run: make go-test
 
@@ -142,21 +126,18 @@ jobs:
         run: '"windows-test: make go-test passed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append'
 
   race:
-    needs: test
+    needs: setup
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: generated-files
           path: .
@@ -170,38 +151,28 @@ jobs:
   frontend:
     needs: setup
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Cache Bun dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.bun/install/cache
-            web/node_modules
-          key: ${{ runner.os }}-bun-${{ hashFiles('web/bun.lock', 'web/package.json') }}
+        id: bun
+        uses: ./.github/actions/setup-bun
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: generated-files
           path: .
 
-      - name: Initialize project
-        run: make init
+      - name: Install Bun dependencies on cache miss
+        if: steps.bun.outputs.cache-hit != 'true'
+        working-directory: web
+        run: bun install --frozen-lockfile
 
       - name: Check frontend
         run: make check-frontend
@@ -212,19 +183,16 @@ jobs:
   e2e-mock:
     needs: setup
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Download generated files
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: generated-files
           path: .
@@ -237,6 +205,7 @@ jobs:
 
       - name: Router events on failure
         if: failure()
+        continue-on-error: true
         run: make log EVENTS_LIMIT=300
 
       - name: Stop router

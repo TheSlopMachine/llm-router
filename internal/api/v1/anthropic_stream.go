@@ -176,6 +176,9 @@ func (s *anthropicStreamWriter) handleDelta(choice models.StreamChunkChoice) err
 	}
 	for i, toolCall := range delta.ToolCalls {
 		toolIndex := i
+		if toolCall.Index != nil {
+			toolIndex = *toolCall.Index
+		}
 		if toolCall.ID != "" {
 			if mapped, ok := s.toolBlocks[toolIndex]; !ok || s.blockType != "tool_use" || s.openToolIndex != toolIndex || s.blockIndex != mapped {
 				if err := s.openBlock("tool_use", toolIndex, toolCall.ID, toolCall.Function.Name); err != nil {
@@ -183,13 +186,21 @@ func (s *anthropicStreamWriter) handleDelta(choice models.StreamChunkChoice) err
 				}
 			}
 		}
-		if toolCall.Function.Arguments != "" && s.blockType == "tool_use" {
-			if err := s.emit("content_block_delta", map[string]any{
-				"type":  "content_block_delta",
-				"index": s.blockIndex,
-				"delta": map[string]any{"type": "input_json_delta", "partial_json": toolCall.Function.Arguments},
-			}); err != nil {
-				return err
+		if toolCall.Function.Arguments != "" {
+			targetBlock := -1
+			if s.blockType == "tool_use" && s.openToolIndex == toolIndex {
+				targetBlock = s.blockIndex
+			} else if mapped, ok := s.toolBlocks[toolIndex]; ok {
+				targetBlock = mapped
+			}
+			if targetBlock >= 0 {
+				if err := s.emit("content_block_delta", map[string]any{
+					"type":  "content_block_delta",
+					"index": targetBlock,
+					"delta": map[string]any{"type": "input_json_delta", "partial_json": toolCall.Function.Arguments},
+				}); err != nil {
+					return err
+				}
 			}
 		}
 	}

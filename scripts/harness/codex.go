@@ -63,7 +63,7 @@ type codexEvent struct {
 }
 
 func (codexDriver) parseTurn(stdout []byte, expectedSessionID string) (turnOutcome, error) {
-	var threadID, finalText string
+	var threadID, finalText, lastError string
 	completed := false
 	scanner := bufio.NewScanner(bytes.NewReader(stdout))
 	scanner.Buffer(make([]byte, 1<<20), 16<<20)
@@ -87,14 +87,20 @@ func (codexDriver) parseTurn(stdout []byte, expectedSessionID string) (turnOutco
 			}
 		case "turn.completed":
 			completed = true
-		case "turn.failed", "error":
-			return turnOutcome{}, fmt.Errorf("codex reported %s: %s", event.Type, tailText(line, 400))
+		case "turn.failed":
+			return turnOutcome{}, fmt.Errorf("codex reported turn.failed: %s", tailText(line, 400))
+		case "error":
+			// Codex emits transient error events while retrying 429s before turn.completed.
+			lastError = tailText(line, 400)
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return turnOutcome{}, err
 	}
 	if !completed {
+		if lastError != "" {
+			return turnOutcome{}, fmt.Errorf("codex reported error: %s", lastError)
+		}
 		return turnOutcome{}, fmt.Errorf("codex turn did not complete")
 	}
 	if threadID == "" {

@@ -125,6 +125,8 @@ func createHarnessToken(base, name string, rules map[string]any) (id string, sec
 }
 
 func createHarnessVirtualModel(base, name string, members []string) (string, func(), error) {
+	// Best-effort cleanup of any leftover virtual model with the same ID from an interrupted run.
+	_ = requestJSON("DELETE", base+"/api/llm-router/dashboard/virtual-models/"+name, nil, nil)
 	entries := make([]map[string]any, 0, len(members))
 	for _, member := range members {
 		entries = append(entries, map[string]any{"model_id": member})

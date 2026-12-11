@@ -94,6 +94,34 @@ func TestCodexParseRejectsFailedTurn(t *testing.T) {
 	}
 }
 
+func TestCodexParseAllowsTransientReconnectErrorBeforeCompletion(t *testing.T) {
+	raw := strings.Join([]string{
+		`{"type":"thread.started","thread_id":"01a26219-6606-7562-8d7b-73b4f105f6b5"}`,
+		`{"type":"item.completed","item":{"id":"item_0","type":"error","message":"fallback warning"}}`,
+		`{"type":"turn.started"}`,
+		`{"type":"error","message":"Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)"}`,
+		`{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"RETRY-429-OK"}}`,
+		`{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}`,
+	}, "\n")
+	outcome, err := codexDriver{}.parseTurn([]byte(raw), "")
+	if err != nil {
+		t.Fatalf("transient error before turn.completed should succeed: %v", err)
+	}
+	if outcome.finalText != "RETRY-429-OK" {
+		t.Fatalf("outcome.finalText = %q, want RETRY-429-OK", outcome.finalText)
+	}
+}
+
+func TestCodexParseRejectsErrorWithoutCompletion(t *testing.T) {
+	raw := strings.Join([]string{
+		`{"type":"thread.started","thread_id":"t1"}`,
+		`{"type":"error","message":"terminal 400 failure"}`,
+	}, "\n")
+	if _, err := (codexDriver{}).parseTurn([]byte(raw), ""); err == nil || !strings.Contains(err.Error(), "terminal 400 failure") {
+		t.Fatalf("error without turn.completed must fail with error message, got %v", err)
+	}
+}
+
 func TestOpenCodeParseReadsSessionAndText(t *testing.T) {
 	outcome, err := opencodeDriver{}.parseTurn(readRecorded(t, "opencode-phase1.jsonl"), "")
 	if err != nil {

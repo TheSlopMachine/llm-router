@@ -7,8 +7,10 @@ on:
     paths:
       - '**/*.go'
       - 'go.mod'
+      - 'go.sum'
       - '.gremlins.yaml'
       - '.github/workflows/mutation.yml'
+      - '.github/actions/**'
   schedule:
     - cron: '0 3 * * 1'
   workflow_dispatch:
@@ -17,6 +19,19 @@ on:
         description: 'Space-separated packages to mutate (empty uses defaults)'
         required: false
         default: ''
+      diff:
+        description: 'Optional git diff base ref'
+        required: false
+        default: ''
+      threshold:
+        description: 'Minimum mutation efficacy threshold (0-100)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Run dry-run without executing tests'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -31,38 +46,77 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: ./.github/actions/setup-go
+
+      - name: Cache gremlins binary
+        id: gremlins-cache
+        uses: actions/cache@v6
         with:
-          go-version: '1.27.1'
-          cache: true
+          path: ~/go/bin/gremlins
+          key: ${{ runner.os }}-gremlins-v0.8.0-go-${{ hashFiles('go.mod') }}
+
+      - name: Install gremlins
+        if: steps.gremlins-cache.outputs.cache-hit != 'true'
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
+
+      - name: Expose Go bin on PATH
+        run: echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
       - name: Run mutation tests (diff on push)
         if: github.event_name == 'push'
         run: |
-          if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-            make mutation-test MUTATION_DIFF=HEAD~1 MUTATION_OUTPUT=mutation-report.json
+          BASE_REF="${{ github.event.before }}"
+          if [ -z "$BASE_REF" ] || [ "$BASE_REF" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_REF}^{commit}" 2>/dev/null; then
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE_REF="HEAD~1"
+            else
+              BASE_REF=""
+            fi
+          fi
+          if [ -n "$BASE_REF" ]; then
+            make mutation-test MUTATION_DIFF="$BASE_REF" MUTATION_OUTPUT=mutation-report.json
           else
             make mutation-test MUTATION_PKG=./internal/errors MUTATION_OUTPUT=mutation-report.json
           fi
 
-      - name: Run full core mutation sweep
+      - name: Run mutation sweep
         if: github.event_name != 'push'
-        run: make mutation-test MUTATION_PKG="${{ inputs.pkg }}" MUTATION_OUTPUT=mutation-report.json
+        run: make mutation-test MUTATION_PKG="${{ inputs.pkg }}" MUTATION_DIFF="${{ inputs.diff }}" MUTATION_THRESHOLD="${{ inputs.threshold }}" MUTATION_DRY_RUN="${{ inputs.dry_run }}" MUTATION_OUTPUT=mutation-report.json
 
       - name: Upload mutation report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mutation-report
           path: mutation-report.json
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Report milestone
+      - name: Report summary
         if: always()
-        run: 'echo "mutation: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"'
+        run: |
+          if [ -f mutation-report.json ]; then
+            {
+              echo "### Mutation testing (${{ job.status }})"
+              echo ""
+              echo "| Metric | Value |"
+              echo "|---|---|"
+              jq -r '
+                "| Efficacy | \((.test_efficacy // 0) | tostring)% |",
+                "| Mutator coverage | \((.mutations_coverage // 0) | tostring)% |",
+                "| Mutants total | \(.mutants_total // 0) |",
+                "| Mutants killed | \(.mutants_killed // 0) |",
+                "| Mutants lived | \(.mutants_lived // 0) |",
+                "| Not viable | \(.mutants_not_viable // 0) |",
+                "| Not covered | \(.mutants_not_covered // 0) |",
+                "| Elapsed | \((.elapsed_time // 0) | tostring)s |"
+              ' mutation-report.json
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mutation: ${{ job.status }} (no report generated)" >> "$GITHUB_STEP_SUMMARY"
+          fi

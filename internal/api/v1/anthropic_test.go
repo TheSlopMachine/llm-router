@@ -2,6 +2,7 @@ package v1
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -237,5 +238,53 @@ func TestAnthropicFinish(t *testing.T) {
 		if got := anthropicFinish(in); got != want {
 			t.Fatalf("%q: got %q want %q", in, got, want)
 		}
+	}
+}
+
+func TestAnthropicStreamWriter_RespectsExplicitToolCallIndex(t *testing.T) {
+	var out strings.Builder
+	writer := newAnthropicStreamWriter(&out, nil, "test/model")
+	indexZero := 0
+	indexOne := 1
+	chunks := []models.StreamChunk{
+		{
+			ID: "c1", Object: "chat.completion.chunk", Model: "test/model",
+			Choices: []models.StreamChunkChoice{{
+				Delta: models.ChatMessage{
+					Role: "assistant",
+					ToolCalls: []models.ChatToolCall{
+						{Index: &indexZero, ID: "call_0", Type: "function", Function: models.ChatToolFunction{Name: "tool_a", Arguments: `{"a":`}},
+						{Index: &indexOne, ID: "call_1", Type: "function", Function: models.ChatToolFunction{Name: "tool_b", Arguments: `{"b":`}},
+					},
+				},
+			}},
+		},
+		{
+			ID: "c2", Object: "chat.completion.chunk", Model: "test/model",
+			Choices: []models.StreamChunkChoice{{
+				Delta: models.ChatMessage{
+					ToolCalls: []models.ChatToolCall{
+						{Index: &indexZero, Function: models.ChatToolFunction{Arguments: `1}`}},
+					},
+				},
+			}},
+		},
+	}
+	for _, chunk := range chunks {
+		encoded, err := json.Marshal(chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte("data: " + string(encoded) + "\n\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.Write([]byte("data: [DONE]\n\n")); err != nil {
+		t.Fatal(err)
+	}
+	result := out.String()
+	// Tool block 0 received content_block_start index 0 and later delta `"index":0` for `"1}"`.
+	if !strings.Contains(result, `"delta":{"partial_json":"1}","type":"input_json_delta"},"index":0`) {
+		t.Fatalf("continuation delta for tool index 0 routed to wrong block: %s", result)
 	}
 }

@@ -31,6 +31,43 @@ func (target platform) String() string {
 }
 
 func main() {
+	root, err := shared.RootDir()
+	if err != nil {
+		shared.Failf("%v", err)
+	}
+
+	assetsOnly := isTruthyEnv("BUILD_ASSETS_ONLY")
+	skipAssets := isTruthyEnv("BUILD_SKIP_ASSETS")
+	if assetsOnly && skipAssets {
+		shared.Failf("BUILD_ASSETS_ONLY and BUILD_SKIP_ASSETS cannot both be set")
+	}
+
+	if !skipAssets {
+		// Strict: frontend build must succeed.
+		shared.Stepf("Building frontend (vite build)...")
+		if err := shared.RunViteBuild(root); err != nil {
+			shared.Failf("%v", err)
+		}
+
+		// Strict: the router embeds the Docker gateway built for linux.
+		if err := shared.EnsureGatewayPayload(root, true); err != nil {
+			shared.Failf("%v", err)
+		}
+
+		// Strict: the router embeds the model ranking of the build day.
+		if err := shared.EnsureRankingSnapshot(root, true); err != nil {
+			shared.Failf("%v", err)
+		}
+		if assetsOnly {
+			shared.OKf("Release assets built")
+			return
+		}
+	} else {
+		if err := verifyPrebuiltAssets(root); err != nil {
+			shared.Failf("%v", err)
+		}
+	}
+
 	version := shared.ResolveVersion()
 	platforms, err := parsePlatforms(shared.RequireEnv("PLATFORMS"))
 	if err != nil {
@@ -38,27 +75,6 @@ func main() {
 	}
 	workers, err := buildWorkers()
 	if err != nil {
-		shared.Failf("%v", err)
-	}
-
-	root, err := shared.RootDir()
-	if err != nil {
-		shared.Failf("%v", err)
-	}
-
-	// Strict: frontend build must succeed.
-	shared.Stepf("Building frontend (vite build)...")
-	if err := shared.RunViteBuild(root); err != nil {
-		shared.Failf("%v", err)
-	}
-
-	// Strict: the router embeds the Docker gateway built for linux.
-	if err := shared.EnsureGatewayPayload(root, true); err != nil {
-		shared.Failf("%v", err)
-	}
-
-	// Strict: the router embeds the model ranking of the build day.
-	if err := shared.EnsureRankingSnapshot(root, true); err != nil {
 		shared.Failf("%v", err)
 	}
 
@@ -255,4 +271,32 @@ func sha256File(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func isTruthyEnv(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func verifyPrebuiltAssets(root string) error {
+	required := []string{
+		shared.WebBundlePath(root),
+		shared.RankingSnapshotPath(root),
+	}
+	for _, architecture := range shared.GatewayArchitectures {
+		required = append(required, filepath.Join(shared.GatewayPayloadDirectory(root), "gateway-linux-"+architecture+".zst"))
+	}
+	for _, path := range required {
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("missing prebuilt release asset %s: %w", path, err)
+		}
+		if info.Size() == 0 {
+			return fmt.Errorf("prebuilt release asset %s is empty", path)
+		}
+	}
+	return nil
 }

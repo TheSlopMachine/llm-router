@@ -2,8 +2,43 @@ name: harness
 
 on:
   push:
-  pull_request:
+    branches:
+      - main
+    paths:
+      - 'cmd/**'
+      - 'internal/api/**'
+      - 'internal/errors/**'
+      - 'internal/models/**'
+      - 'internal/services/**'
+      - 'providers/**'
+      - 'scripts/harness/**'
+      - 'scripts/shared/**'
+      - 'scripts/start/**'
+      - 'scripts/stop/**'
+      - 'test/harness/**'
+      - 'Makefile'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/harness.yml'
+      - '.github/actions/**'
   workflow_dispatch:
+    inputs:
+      harness:
+        description: 'Harness to run'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - claude
+          - codex
+          - opencode
+          - antigravity
+      scenarios:
+        description: 'Comma-separated scenarios or all'
+        required: false
+        default: all
+        type: string
 
 permissions:
   contents: read
@@ -19,13 +54,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
+        uses: ./.github/actions/setup-go
 
       - name: Vet harness driver
         run: make go-vet PKG=scripts/harness/...
@@ -36,35 +68,47 @@ jobs:
       - name: Test harness mock plugin under gopher-lua
         run: make go-test PKG=./internal/testutil/harnessmock/...
 
-      - name: Check formatting of harness, Responses, and Google API code
-        run: make go-fmt-check PATHS="scripts/harness internal/testutil/harnessmock internal/models internal/services/router/responses.go internal/api/v1/compat_responses.go internal/api/v1/google.go internal/api/v1/google_internal.go internal/api/v1/google_stream.go"
+      - name: Check formatting of harness driver and mock plugin
+        run: make go-fmt-check PATHS="scripts/harness internal/testutil/harnessmock"
 
       - name: Report milestone
         run: 'echo "driver-tests: passed" >> "$GITHUB_STEP_SUMMARY"'
 
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.select.outputs.include }}
+    steps:
+      - name: Select harness matrix
+        id: select
+        env:
+          SELECTED: ${{ inputs.harness || 'all' }}
+        run: |
+          all='[
+            {"harness":"claude","binary":"claude","package":"@anthropic-ai/claude-code@2.1.296"},
+            {"harness":"codex","binary":"codex","package":"@openai/codex@0.162.1"},
+            {"harness":"opencode","binary":"opencode","package":"opencode-ai@1.19.0"},
+            {"harness":"antigravity","binary":"agy","package":""}
+          ]'
+          if [ "$SELECTED" = "all" ]; then
+            echo "include=$(echo "$all" | jq -c .)" >> "$GITHUB_OUTPUT"
+          else
+            echo "include=$(echo "$all" | jq -c --arg h "$SELECTED" '[.[] | select(.harness == $h)]')" >> "$GITHUB_OUTPUT"
+          fi
+
   harness:
     name: harness (${{ matrix.harness }})
+    needs: matrix
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - harness: claude
-            binary: claude
-            package: '@anthropic-ai/claude-code@2.1.296'
-          - harness: codex
-            binary: codex
-            package: '@openai/codex@0.162.1'
-          - harness: opencode
-            binary: opencode
-            package: 'opencode-ai@1.19.0'
-          - harness: antigravity
-            binary: agy
-            package: ''
+        include: ${{ fromJSON(needs.matrix.outputs.include) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set harness paths
         run: |
@@ -72,18 +116,11 @@ jobs:
           echo "PLUGIN_STORE=$RUNNER_TEMP/plugin-store" >> "$GITHUB_ENV"
 
       - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+        uses: ./.github/actions/setup-go
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        if: matrix.package != ''
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -100,8 +137,6 @@ jobs:
       - name: Record harness version
         run: ${{ matrix.binary }} --version
 
-      # make start runs make init first. SCOPE=backend skips the Vite dev
-      # server, which the harness never reaches; the admin listener serves the API.
       - name: Start router (backend only)
         run: make start SCOPE=backend
 
@@ -112,21 +147,18 @@ jobs:
           make upload-plugins UPLOAD_STORE_DIR="$PLUGIN_STORE"
 
       - name: Run harness
-        run: make harness-test HARNESS=${{ matrix.harness }}
+        run: make harness-test HARNESS=${{ matrix.harness }} HARNESS_SCENARIOS="${{ inputs.scenarios || 'all' }}"
 
       - name: Router events on failure
         if: failure()
+        continue-on-error: true
         run: make log EVENT_FILTERS="type=harness-mock" EVENTS_LIMIT=300
 
       - name: Upload run artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: harness-${{ matrix.harness }}
-          # Run root minus the heavy non-diagnostic trees: the Codex sandbox
-          # stages ~1GB of helper binaries under codex-home/tmp, OpenCode
-          # installs provider packages under xdg/config node_modules, and CLI
-          # caches under xdg/cache carry no failure signal.
           path: |
             ${{ env.HARNESS_RUN_ROOT }}
             !${{ env.HARNESS_RUN_ROOT }}/**/codex-home/tmp/**

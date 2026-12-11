@@ -14,6 +14,8 @@ export NO_SKIP
 
 PLATFORMS ?= windows/amd64 windows/386 windows/arm64 linux/amd64 linux/386 linux/arm64 linux/arm darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/386 freebsd/arm64
 BUILD_WORKERS ?=
+BUILD_ASSETS_ONLY ?=
+BUILD_SKIP_ASSETS ?=
 
 HOST      ?= localhost
 PORT      ?= 38080
@@ -51,7 +53,7 @@ HARNESS_SCENARIOS ?= all
 HARNESS_PUBLIC_URL ?=
 HARNESS_RUN_ROOT ?= ~/.cache/llm-router/harness
 HARNESS_PHASE_TIMEOUT ?= 5m
-export HOST PORT ADMIN_PORT SCOPE URL VERSION PLATFORMS BUILD_WORKERS LOG_LEVEL DB_PATH CACHE_PATH EVENTS_PATH EVENTS_RETENTION_DAYS LUA_POOL_BUCKET_SIZE CONFIGURATION_FILE PID_FILE PKG
+export HOST PORT ADMIN_PORT SCOPE URL VERSION PLATFORMS BUILD_WORKERS BUILD_ASSETS_ONLY BUILD_SKIP_ASSETS LOG_LEVEL DB_PATH CACHE_PATH EVENTS_PATH EVENTS_RETENTION_DAYS LUA_POOL_BUCKET_SIZE CONFIGURATION_FILE PID_FILE PKG
 export MUTATION_PKG MUTATION_DIFF MUTATION_DRY_RUN MUTATION_TEST_SELECTION MUTATION_THRESHOLD MUTATION_STATUSES MUTATION_DIFF_STATUSES MUTATION_MUTANT MUTATION_OUTPUT
 export E2E_MODE E2E_PLUGINS E2E_TARGETS E2E_SCENARIOS E2E_STORE_DIR E2E_ADMIN_URL E2E_PUBLIC_URL E2E_TIMEOUT
 export HARNESS HARNESS_SCENARIOS HARNESS_PUBLIC_URL HARNESS_RUN_ROOT HARNESS_PHASE_TIMEOUT
@@ -106,8 +108,13 @@ init-agents:
 init: init-agents check-frontend-deps
 	@cd scripts && GOWORK=off go run ./init
 
+ifeq ($(SCOPE),backend)
+start:
+	@cd scripts && GOWORK=off go run ./start
+else
 start: check-frontend-deps init
 	@cd scripts && GOWORK=off go run ./start
+endif
 
 stop:
 	@cd scripts && GOWORK=off go run ./stop
@@ -148,8 +155,13 @@ clean:
 	@cd scripts && GOWORK=off go run ./stop
 	@git clean -fdX -e .env -e .env.dev -e .env.local -e '*.sqlite*'
 
+ifeq ($(BUILD_SKIP_ASSETS),1)
+build:
+	@cd scripts && GOWORK=off go run ./build
+else
 build: check-build-deps init
 	@cd scripts && GOWORK=off go run ./build
+endif
 
 # Print PLATFORMS. The release workflow starts one build job per entry.
 platforms:
