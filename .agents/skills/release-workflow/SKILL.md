@@ -28,12 +28,20 @@ Allowed after approval: `git push origin main`, `git pull --rebase origin main` 
 
 Never run, even with approval: force-push, `reset`, `amend`, `checkout -f`, `clean`, or moving a tag. Deleting a tag is allowed only under `Failed release`.
 
+## Push, then release
+
+Every release in every repository follows this order. Never skip or reorder a step:
+
+1. Commit and push `main`.
+2. Wait for every CI run on that pushed commit to complete: `gh run list --commit <sha>`, then `gh run watch <id> --exit-status` for each run.
+3. Release (`make publish`, or `git tag -a` plus `git push origin vX.Y.Z`) only when all of those runs succeeded. If any run fails, stop, report it, fix it, and start again at step 1.
+
 ## Failed release
 
 A release failed when its tag CI failed and nothing was published from it: no GitHub release, no image, no package update. Never leave such a tag behind or skip its version:
 
 1. Delete the tag locally and on the remote: `git tag -d vX.Y.Z && git push origin --delete vX.Y.Z`.
-2. Fix the cause, commit, and push `main`.
+2. Fix the cause, commit, push `main`, and wait for its CI to pass.
 3. Release the same version again (`make publish VERSION=X.Y.Z`, or `git tag -a` plus `git push origin vX.Y.Z` where there is no `make publish`) and watch its CI.
 
 A tag that published anything is frozen: fix forward with the next version.
@@ -75,15 +83,15 @@ Work is not done while a dependent points at an unpublished or local-only versio
 
 Release in strict order (under the human approval gate):
 
-1. `../lifecycle`: push `main`, then create and push the release tag.
-2. `llm-router`: require the new `lifecycle` tag in `go.mod` and `scripts/go.mod`, drop `replace`, run `make go-tidy` and `make check`, commit, push, run `make publish`, and wait for CI with `gh run watch`.
+1. `../lifecycle`: push `main`, wait for its CI to pass, then create and push the release tag.
+2. `llm-router`: require the new `lifecycle` tag in `go.mod` and `scripts/go.mod`, drop `replace`, run `make go-tidy` and `make check`, commit, push, wait for CI on `main` to pass, run `make publish`, and wait for the tag CI with `gh run watch`.
 3. `../llm-packages`: `git pull --rebase origin main`, require the new `lifecycle` tag in `go.mod`, drop `replace`, run `go mod tidy`, `go test ./...`, `go run ./cmd/generate`, then commit and push.
 
 Never push a commit containing a `replace` directive.
 
 ### Asterisk bridge and plugin store
 
-1. `../llm-router-asterisk-bridge`: push `main`, then `git tag -a vX.Y.Z -m "Release vX.Y.Z"` and `git push origin vX.Y.Z`. Wait for the release run with `gh run watch`; it publishes one image per harness under that tag.
+1. `../llm-router-asterisk-bridge`: push `main`, wait for its CI to pass, then `git tag -a vX.Y.Z -m "Release vX.Y.Z"` and `git push origin vX.Y.Z`. Wait for the release run with `gh run watch`; it publishes one image per harness under that tag.
 2. Read the published digest: pull the image, then `docker inspect --format '{{json .RepoDigests}}' <image>:vX.Y.Z`.
 3. When a plugin declares a newer `@plugin_api`, release `llm-router` first. A plugin API major bump cuts off older plugins and requires reissuing all `../llm-router-store` plugins with a major `@version` bump and the new `@plugin_api`.
 4. `../llm-router-store`: pin `@docker.image` and the plugin's image constant to `<image>:vX.Y.Z@sha256:<digest>`, bump `@version`, commit, and push.
