@@ -51,6 +51,7 @@ Variables:
   E2E_TARGETS        Comma targets for e2e (or "all"). Default: text, protocol, dialogue and negative suites
   E2E_SCENARIOS      Comma dialogue/negative scenario filter for e2e (or "all"). Default: "all"
   E2E_STORE_DIR      Store dir for e2e live plugins. Default: "../../llm-router-store/llm-router-plugins"
+  E2E_TIMEOUT        Time budget of one e2e scenario, every model and retry included. Default: "60s"
   UPLOAD_STORE_DIR   Store dir for upload-plugins. Default: "../../llm-router-store/llm-router-plugins"
   HARNESS            Harness to validate (CI only): antigravity, claude, codex or opencode (required)
   HARNESS_SCENARIOS  Comma scenario filter for harness-test (or "all"). Default: "all"

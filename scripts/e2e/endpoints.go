@@ -46,10 +46,14 @@ func synthesizeWAV() []byte {
 	return output
 }
 
+// testImageSide is the side of the synthetic test image in pixels. Groq
+// refuses images under 32 pixels per side.
+const testImageSide = 64
+
 func synthesizePNG() []byte {
-	canvas := image.NewRGBA(image.Rect(0, 0, 16, 16))
-	for y := 0; y < 16; y++ {
-		for x := 0; x < 16; x++ {
+	canvas := image.NewRGBA(image.Rect(0, 0, testImageSide, testImageSide))
+	for y := 0; y < testImageSide; y++ {
+		for x := 0; x < testImageSide; x++ {
 			canvas.Set(x, y, color.RGBA{R: 220, G: 40, B: 40, A: 255})
 		}
 	}

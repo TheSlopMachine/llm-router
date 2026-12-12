@@ -8,6 +8,25 @@ import (
 	"strings"
 )
 
+// anthropicContent is the content of an Anthropic message. A reasoning model
+// puts a thinking block before its text, so the first block is not the
+// answer.
+type anthropicContent []struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// text joins the text blocks.
+func (content anthropicContent) text() string {
+	var builder strings.Builder
+	for _, block := range content {
+		if block.Type == "text" {
+			builder.WriteString(block.Text)
+		}
+	}
+	return builder.String()
+}
+
 func runPluginScenarios(client *httpClient, cfg configuration, pool *modelPool) {
 	if cfg.targets["dialogue"] {
 		if cfg.scenarios["multi-turn"] {
@@ -129,17 +148,15 @@ func sendDialogue(client *httpClient, cfg configuration, model string, proto pro
 			return "", err
 		}
 		var out struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
+			Content anthropicContent `json:"content"`
 		}
 		if err := requireOK(protocolAnthropic, resp, &out); err != nil {
 			return "", err
 		}
-		if len(out.Content) == 0 || out.Content[0].Text == "" {
+		if out.Content.text() == "" {
 			return "", errEmpty
 		}
-		return out.Content[0].Text, nil
+		return out.Content.text(), nil
 
 	case protocolGoogle:
 		var contents []map[string]any
@@ -389,18 +406,16 @@ func scenarioImageAttachment(client *httpClient, cfg configuration, model string
 			return err
 		}
 		var out struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
+			Content anthropicContent `json:"content"`
 		}
 		if err := requireOK(protocolAnthropic, resp, &out); err != nil {
 			return err
 		}
-		if len(out.Content) == 0 || out.Content[0].Text == "" {
+		if out.Content.text() == "" {
 			return errEmpty
 		}
-		if cfg.mode == modeMock && !strings.Contains(out.Content[0].Text, "IMAGE-VERIFIED") {
-			return fmt.Errorf("mock expected IMAGE-VERIFIED, got %q", out.Content[0].Text)
+		if cfg.mode == modeMock && !strings.Contains(out.Content.text(), "IMAGE-VERIFIED") {
+			return fmt.Errorf("mock expected IMAGE-VERIFIED, got %q", out.Content.text())
 		}
 		return nil
 

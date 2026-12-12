@@ -54,6 +54,8 @@ Configuration flows one way: `.env` file, then `Makefile` vars → env → scrip
 
 Drives all public request paths, authentication/token rules, multi-turn dialogue mutations, rewinds, image attachments, negative validation, and safety-filter scenarios black-box against the running dev stack, with no restart: fails fast when nothing answers (`make start` first, `make restart` after code changes). In `E2E_MODE=live` (default), plugin names discover from `E2E_STORE_DIR` (`llm_router.register` keys); missing credentials skip keyed plugins, non-backend plugins skip, and external quota/payment/rate/unavailable outcomes fall through or skip with reason. In `E2E_MODE=mock`, deterministic mock plugins under `test/e2e/plugins/` are installed and cleaned up automatically. Exit 0 means clean.
 
+Plugins run in parallel, and each plugin's checks run one after another, so no upstream sees more than one suite request at a time. Each check has an `E2E_TIMEOUT` budget (default 60 s) that covers every model it tries and every retry. A check past its budget fails as `timed out`, and the model that used the budget skips its later checks. After two timed out checks the whole provider stops: its models often share one account or page. The 60 s default comes from 586 passing checks: 99% ended within 44 s. Image checks run only on models whose input modalities include images, and tool checks only on models that declare tools. Checks try a provider's models from the bottom of its list up: with "Sort models automatically" on, the bottom holds the models ranked lowest, which are often cheaper.
+
 ## Caching (`NO_SKIP`)
 
 `init` caches three steps and skips them when up to date:

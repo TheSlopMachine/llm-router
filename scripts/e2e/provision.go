@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,10 +15,11 @@ import (
 )
 
 type modelView struct {
-	Name         string   `json:"name"`
-	Disabled     bool     `json:"disabled"`
-	Endpoints    []string `json:"endpoints"`
-	Capabilities []string `json:"capabilities"`
+	Name            string   `json:"name"`
+	Disabled        bool     `json:"disabled"`
+	Endpoints       []string `json:"endpoints"`
+	Capabilities    []string `json:"capabilities"`
+	InputModalities []string `json:"input_modalities"`
 }
 
 func (view modelView) serves(endpoint string) bool {
@@ -213,6 +215,9 @@ func findProvider(client *httpClient, testConfiguration configuration, pluginTyp
 	return "", fmt.Errorf("%w for type %q", errNoProvider, pluginType)
 }
 
+// listModels returns the provider's models bottom of the list first. With
+// "Sort models automatically" on the dashboard lists the best models first;
+// the ones at the bottom are often cheaper, so every check tries them first.
 func listModels(client *httpClient, testConfiguration configuration, providerID string) ([]modelView, error) {
 	response, err := client.doJSON(http.MethodGet, testConfiguration.adminURL+"/api/llm-router/dashboard/providers/"+providerID+"/models", nil, nil)
 	if err != nil {
@@ -222,6 +227,7 @@ func listModels(client *httpClient, testConfiguration configuration, providerID 
 	if err := requireOK(protocolOpenAI, response, &views); err != nil {
 		return nil, err
 	}
+	slices.Reverse(views)
 	return views, nil
 }
 

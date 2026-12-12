@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/scripts/shared"
@@ -22,7 +23,7 @@ func main() {
 	runStartedAt := time.Now().UTC().Add(-2 * time.Second)
 	cleanupStaleVirtualModels(client, testConfiguration)
 
-	report := &report{}
+	runReport := &report{}
 	type provisionedPlugin struct {
 		pluginType  string
 		providerID  string
@@ -38,25 +39,25 @@ func main() {
 		if err != nil {
 			cleanup()
 			if errors.Is(err, errNoCredential) {
-				report.add(pluginType, "-", "-", statusSkip, "no credential in db", 0)
+				runReport.add(pluginType, "-", "-", statusSkip, "no credential in db", 0)
 				continue
 			}
 			if errors.Is(err, errNoProvider) {
-				report.add(pluginType, "-", "-", statusSkip, "no provider instance after install", 0)
+				runReport.add(pluginType, "-", "-", statusSkip, "no provider instance after install", 0)
 				continue
 			}
-			report.add(pluginType, "-", "-", statusFail, fmt.Sprintf("provision: %v", err), 0)
+			runReport.add(pluginType, "-", "-", statusFail, fmt.Sprintf("provision: %v", err), 0)
 			continue
 		}
 		models, err := listModels(client, testConfiguration, providerID)
 		if err != nil {
 			cleanup()
-			report.add(pluginType, "-", "-", statusFail, fmt.Sprintf("models: %v", err), 0)
+			runReport.add(pluginType, "-", "-", statusFail, fmt.Sprintf("models: %v", err), 0)
 			continue
 		}
 		if len(models) == 0 {
 			cleanup()
-			report.add(pluginType, "-", "-", statusFail, "no models listed", 0)
+			runReport.add(pluginType, "-", "-", statusFail, "no models listed", 0)
 			continue
 		}
 		if sampleModel == "" {
@@ -81,20 +82,39 @@ func main() {
 		}
 	}()
 
-	runAuthAndModelSuites(client, testConfiguration, report, sampleModel)
+	runAuthAndModelSuites(client, testConfiguration, runReport, sampleModel)
 
-	for _, item := range provisioned {
-		pool := newModelPool(item.pluginType, item.providerID, item.models, report)
-		runPluginEndpoints(client, testConfiguration, report, pool, item.pluginType, item.providerID, item.credentials, item.models)
-		runPluginScenarios(client, testConfiguration, pool)
+	// Plugins run in parallel; each plugin's checks run one after another,
+	// so no upstream sees more than one request from the suite at a time.
+	pluginReports := make([]*report, len(provisioned))
+	var group sync.WaitGroup
+	for index, item := range provisioned {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			started := time.Now()
+			pluginReport := &report{}
+			pluginClient := client.scoped()
+			pluginConfiguration := testConfiguration
+			pluginConfiguration.virtualModelName = testConfiguration.virtualModelName + "-" + item.pluginType
+			pool := newModelPool(item.pluginType, item.providerID, item.models, pluginReport, pluginClient, testConfiguration.timeout)
+			runPluginEndpoints(pluginClient, pluginConfiguration, pluginReport, pool, item.pluginType, item.providerID, item.credentials, item.models)
+			runPluginScenarios(pluginClient, pluginConfiguration, pool)
+			pluginReports[index] = pluginReport
+			shared.Stepf("%s finished in %s", item.pluginType, time.Since(started).Round(time.Second))
+		}()
+	}
+	group.Wait()
+	for _, pluginReport := range pluginReports {
+		runReport.merge(pluginReport)
 	}
 
 	if err := checkRunPluginEvents(client, testConfiguration.adminURL, runStartedAt); err != nil {
-		report.add("router", "-", "event-log-faults", statusFail, err.Error(), 0)
+		runReport.add("router", "-", "event-log-faults", statusFail, err.Error(), 0)
 	}
 
-	report.print()
-	if report.failed() {
+	runReport.print()
+	if runReport.failed() {
 		os.Exit(1)
 	}
 	shared.OKf("e2e clean")

@@ -35,15 +35,18 @@ func isExhaustedCode(code string) bool {
 	return false
 }
 
-func classifyRetryEmpty(check func() error) (string, error) {
-	reason, err := classify(check)
+func classifyRetryEmpty(deadline time.Time, check func() error) (string, error) {
+	reason, err := classify(deadline, check)
 	if err == nil || !errors.Is(err, errEmpty) {
 		return reason, err
 	}
-	return classify(check)
+	return classify(deadline, check)
 }
 
-func classify(run func() error) (skipReason string, err error) {
+// classify runs one check and retries a rate limit or timeout once. A
+// Retry-After that would end after the scenario deadline is not waited out:
+// the limit counts as a skip.
+func classify(deadline time.Time, run func() error) (skipReason string, err error) {
 	err = run()
 	if err == nil {
 		return "", nil
@@ -58,6 +61,9 @@ func classify(run func() error) (skipReason string, err error) {
 	code := wireFailure.normalizedCode()
 	if code == "rate_limit" || code == "timeout" {
 		if wireFailure.retryAfter > 0 {
+			if !deadline.IsZero() && time.Now().Add(wireFailure.retryAfter).After(deadline) {
+				return code, nil
+			}
 			time.Sleep(wireFailure.retryAfter)
 		}
 		retryErr := run()

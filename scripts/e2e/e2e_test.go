@@ -75,7 +75,7 @@ func TestModelPoolFallThroughAndExhaustion(t *testing.T) {
 		{Name: "m1", Endpoints: []string{"chat/completions"}},
 		{Name: "m2", Endpoints: []string{"chat/completions"}},
 		{Name: "m3", Endpoints: []string{"chat/completions"}},
-	}, r)
+	}, r, newHTTPClient(time.Second), time.Minute)
 
 	tried := []string{}
 	chosen := pool.run("t1", "chat/completions", func(model string) error {
@@ -100,6 +100,165 @@ func TestModelPoolFallThroughAndExhaustion(t *testing.T) {
 	})
 	if chosen2 != "mock-1/m2" || len(tried2) != 1 || tried2[0] != "mock-1/m2" {
 		t.Fatalf("expected proven m2 first without m1, got chosen=%q tried=%v", chosen2, tried2)
+	}
+}
+
+func TestAnthropicContentSkipsThinking(t *testing.T) {
+	var out struct {
+		Content anthropicContent `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(`{"content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"pong"}]}`), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := out.Content.text(); got != "pong" {
+		t.Fatalf("text = %q, want pong", got)
+	}
+}
+
+func TestVisionCandidatesTakeImages(t *testing.T) {
+	pool := newModelPool("mock", "mock-1", []modelView{
+		{Name: "text-only", Endpoints: []string{"chat/completions"}, InputModalities: []string{"text"}},
+		{Name: "sees", Endpoints: []string{"chat/completions"}, InputModalities: []string{"image", "text"}},
+	}, &report{}, newHTTPClient(time.Second), time.Minute)
+	if got := pool.candidatesFor("vision"); len(got) != 1 || got[0] != "mock-1/sees" {
+		t.Fatalf("vision candidates = %v, want only the model that takes images", got)
+	}
+	textOnly := newModelPool("mock", "mock-1", []modelView{
+		{Name: "text-only", Endpoints: []string{"chat/completions"}, InputModalities: []string{"text"}},
+	}, &report{}, newHTTPClient(time.Second), time.Minute)
+	if got := textOnly.candidatesFor("vision"); len(got) != 0 {
+		t.Fatalf("vision candidates = %v, want none for a text-only provider", got)
+	}
+}
+
+func TestModelPoolBudgetEndsSlowScenario(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer server.Close()
+	r := &report{}
+	client := newHTTPClient(time.Minute).scoped()
+	pool := newModelPool("mock", "mock-1", []modelView{
+		{Name: "m1", Endpoints: []string{"chat/completions"}},
+		{Name: "m2", Endpoints: []string{"chat/completions"}},
+	}, r, client, 200*time.Millisecond)
+	started := time.Now()
+	pool.run("slow", "chat/completions", func(string) error {
+		_, err := client.do(http.MethodGet, server.URL, nil, nil)
+		return err
+	})
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("the scenario ran %s, past its 200ms budget", elapsed)
+	}
+	if len(r.results) != 1 || r.results[0].status != statusFail || !strings.Contains(r.results[0].reason, "timed out") {
+		t.Fatalf("results = %+v, want one timed out failure", r.results)
+	}
+	if !client.deadline.IsZero() {
+		t.Fatal("the budget outlives its scenario")
+	}
+}
+
+func TestTimedOutModelSkipsLaterChecks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	r := &report{}
+	client := newHTTPClient(time.Minute).scoped()
+	pool := newModelPool("mock", "mock-1", []modelView{
+		{Name: "slow", Endpoints: []string{"chat/completions"}},
+	}, r, client, 100*time.Millisecond)
+	calls := 0
+	check := func(string) error {
+		calls++
+		_, err := client.do(http.MethodGet, server.URL, nil, nil)
+		return err
+	}
+	pool.run("first", "chat/completions", check)
+	pool.run("second", "chat/completions", check)
+	if calls != 1 {
+		t.Fatalf("the timed out model ran %d checks, want 1", calls)
+	}
+	if len(r.results) != 2 || r.results[0].status != statusFail || r.results[1].status != statusSkip || !strings.Contains(r.results[1].reason, "timed out in an earlier check") {
+		t.Fatalf("results = %+v, want a timeout then a skip", r.results)
+	}
+}
+
+func TestListModelsStartsAtTheBottom(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"name":"best"},{"name":"middle"},{"name":"cheapest"}]`))
+	}))
+	defer server.Close()
+	views, err := listModels(newHTTPClient(time.Second), configuration{adminURL: server.URL}, "mock-1")
+	if err != nil {
+		t.Fatalf("listModels: %v", err)
+	}
+	if len(views) != 3 || views[0].Name != "cheapest" || views[2].Name != "best" {
+		t.Fatalf("order = %+v, want the bottom of the list first", views)
+	}
+	pool := newModelPool("mock", "mock-1", views, &report{}, newHTTPClient(time.Second), time.Minute)
+	if got := pool.candidatesFor("chat/completions"); got[0] != "mock-1/cheapest" {
+		t.Fatalf("first candidate = %q, want the bottom model", got[0])
+	}
+}
+
+func TestProviderStopsAfterTwoTimeouts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	r := &report{}
+	client := newHTTPClient(time.Minute).scoped()
+	pool := newModelPool("mock", "mock-1", []modelView{
+		{Name: "a", Endpoints: []string{"chat/completions"}},
+		{Name: "b", Endpoints: []string{"chat/completions"}},
+		{Name: "c", Endpoints: []string{"chat/completions"}},
+	}, r, client, 100*time.Millisecond)
+	calls := 0
+	check := func(string) error {
+		calls++
+		_, err := client.do(http.MethodGet, server.URL, nil, nil)
+		return err
+	}
+	for _, target := range []string{"first", "second", "third", "fourth"} {
+		pool.run(target, "chat/completions", check)
+	}
+	if calls != 2 {
+		t.Fatalf("the provider ran %d hanging checks, want 2", calls)
+	}
+	last := r.results[len(r.results)-1]
+	if last.status != statusSkip || !strings.Contains(last.reason, "provider stopped after 2 timed out checks") {
+		t.Fatalf("last result = %+v, want the provider stopped", last)
+	}
+}
+
+func TestToolChecksNeedToolModels(t *testing.T) {
+	r := &report{}
+	pool := newModelPool("mock", "mock-1", []modelView{
+		{Name: "plain", Endpoints: []string{"chat/completions"}},
+	}, r, newHTTPClient(time.Second), time.Minute)
+	ran := false
+	pool.run("dialogue-multi-turn-openai", "tools", func(string) error {
+		ran = true
+		return nil
+	})
+	if ran || len(r.results) != 1 || r.results[0].status != statusSkip {
+		t.Fatalf("ran=%v results=%+v, want a skip without a request", ran, r.results)
+	}
+}
+
+func TestClassifySkipsRetryAfterPastDeadline(t *testing.T) {
+	calls := 0
+	reason, err := classify(time.Now().Add(time.Second), func() error {
+		calls++
+		return &wireError{status: 429, protocol: protocolOpenAI, code: "rate_limit", retryAfter: time.Minute}
+	})
+	if err != nil || reason != "rate_limit" || calls != 1 {
+		t.Fatalf("reason=%q err=%v calls=%d, want a skip without waiting", reason, err, calls)
 	}
 }
 

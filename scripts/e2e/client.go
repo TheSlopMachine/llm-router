@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -87,12 +88,31 @@ func (e *wireError) normalizedCode() string {
 	return ""
 }
 
+// httpClient sends the suite's requests. Each plugin runs on its own copy,
+// so the scenario deadline of one plugin never cuts another plugin's
+// requests; the copies share one connection pool.
 type httpClient struct {
-	inner *http.Client
+	inner    *http.Client
+	deadline time.Time
 }
 
 func newHTTPClient(timeout time.Duration) *httpClient {
 	return &httpClient{inner: &http.Client{Timeout: timeout}}
+}
+
+// scoped returns a copy for one plugin's sequential checks.
+func (c *httpClient) scoped() *httpClient {
+	return &httpClient{inner: c.inner}
+}
+
+// startBudget bounds every request until endBudget to one shared deadline.
+func (c *httpClient) startBudget(budget time.Duration) time.Time {
+	c.deadline = time.Now().Add(budget)
+	return c.deadline
+}
+
+func (c *httpClient) endBudget() {
+	c.deadline = time.Time{}
 }
 
 type httpResponse struct {
@@ -103,7 +123,13 @@ type httpResponse struct {
 }
 
 func (c *httpClient) do(method, targetURL string, headers map[string]string, body io.Reader) (httpResponse, error) {
-	request, err := http.NewRequest(method, targetURL, body)
+	ctx := context.Background()
+	if !c.deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, c.deadline)
+		defer cancel()
+	}
+	request, err := http.NewRequestWithContext(ctx, method, targetURL, body)
 	if err != nil {
 		return httpResponse{}, err
 	}

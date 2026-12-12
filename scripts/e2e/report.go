@@ -37,6 +37,11 @@ func (r *report) add(provider, model, target, status, reason string, latency tim
 	})
 }
 
+// merge appends the results of another report.
+func (r *report) merge(other *report) {
+	r.results = append(r.results, other.results...)
+}
+
 func (r *report) skipReason(provider, target string) (string, bool) {
 	for _, item := range r.results {
 		if item.provider == provider && item.target == target && item.status == statusSkip {

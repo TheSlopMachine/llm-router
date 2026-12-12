@@ -92,7 +92,9 @@ func loadConfig() (configuration, error) {
 		return configuration{}, fmt.Errorf("unknown E2E_MODE %q (want %s or %s)", mode, modeLive, modeMock)
 	}
 
-	timeout := 120 * time.Second
+	// One scenario, every model it tries and every retry included, gets
+	// this budget. Measured over 586 passing checks: 99% end within 44 s.
+	timeout := 60 * time.Second
 	if rawTimeout := strings.TrimSpace(os.Getenv("E2E_TIMEOUT")); rawTimeout != "" {
 		parsed, err := time.ParseDuration(rawTimeout)
 		if err != nil || parsed <= 0 {
