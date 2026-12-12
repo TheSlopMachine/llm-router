@@ -23,17 +23,29 @@ func TestLoadConfigLiveAndMockModes(t *testing.T) {
 	t.Setenv("E2E_PLUGINS", "all")
 	t.Setenv("E2E_TARGETS", "")
 	t.Setenv("E2E_SCENARIOS", "all")
-	t.Setenv("E2E_MODE", "mock")
+	t.Setenv("E2E_MODE", "")
 
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatalf("loadConfig: %v", err)
 	}
 	if cfg.mode != modeMock || len(cfg.plugins) != 2 || cfg.plugins[0] != "alpha-type" || cfg.plugins[1] != "beta-type" {
-		t.Fatalf("unexpected config: %+v", cfg)
+		t.Fatalf("unset E2E_MODE should default to mock: %+v", cfg)
 	}
 	if !cfg.targets["media"] || !cfg.scenarios["rewind"] {
 		t.Fatalf("mock mode should enable media and all scenarios: targets=%v scenarios=%v", cfg.targets, cfg.scenarios)
+	}
+
+	t.Setenv("E2E_MODE", "live")
+	cfg, err = loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig live: %v", err)
+	}
+	if cfg.mode != modeLive || cfg.store != dir {
+		t.Fatalf("unexpected live config: %+v", cfg)
+	}
+	if cfg.targets["media"] || !cfg.targets["dialogue"] {
+		t.Fatalf("live mode should use the default live targets: %v", cfg.targets)
 	}
 
 	t.Setenv("E2E_MODE", "bogus")
@@ -128,6 +140,32 @@ func TestVisionCandidatesTakeImages(t *testing.T) {
 	}, &report{}, newHTTPClient(time.Second), time.Minute)
 	if got := textOnly.candidatesFor("vision"); len(got) != 0 {
 		t.Fatalf("vision candidates = %v, want none for a text-only provider", got)
+	}
+}
+
+func TestChatLimitsShapeCandidates(t *testing.T) {
+	noStreaming := false
+	pool := newModelPool("mock", "mock-1", []modelView{
+		{Name: "chat"},
+		{Name: "unary-only", Streaming: &noStreaming},
+		{Name: "classifier", Streaming: &noStreaming, MaxMessages: 1},
+	}, &report{}, newHTTPClient(time.Second), time.Minute)
+	if got := pool.candidatesFor("chat/completions"); len(got) != 2 || got[0] != "mock-1/chat" || got[1] != "mock-1/unary-only" {
+		t.Fatalf("chat candidates = %v, want every model without a message cap", got)
+	}
+	if got := pool.candidatesFor("capped chat"); len(got) != 1 || got[0] != "mock-1/classifier" || pool.messageCap(got[0]) != 1 {
+		t.Fatalf("capped chat candidates = %v", got)
+	}
+	if got := pool.candidatesFor("non-streaming chat"); len(got) != 2 {
+		t.Fatalf("non-streaming chat candidates = %v, want both non-streaming models", got)
+	}
+	var tried []string
+	pool.execute("stream", "chat/completions", statusPass, true, func(model string) error {
+		tried = append(tried, model)
+		return nil
+	})
+	if len(tried) != 1 || tried[0] != "mock-1/chat" {
+		t.Fatalf("stream check tried %v, want only the streaming model", tried)
 	}
 }
 

@@ -110,6 +110,8 @@ func modelInfoRecordFromModel(providerID string, model models.ModelInfo) (record
 		MaxTokens:           model.MaxTokens,
 		SupportedParameters: append([]string(nil), model.SupportedParameters...),
 		Reasoning:           reasoning,
+		Streaming:           model.Streaming,
+		MaxMessages:         model.MaxMessages,
 	}
 	capabilities := make([]record.ModelInfoCapability, 0, len(model.Capabilities))
 	for _, capability := range sortedUniqueStrings(model.Capabilities) {
@@ -170,6 +172,8 @@ func modelInfoFromRecord(row record.ModelInfo, capabilities, inputModalities, ou
 		SupportedParameters: append([]string(nil), row.SupportedParameters...),
 		Reasoning:           reasoning,
 		Endpoints:           endpoints,
+		Streaming:           row.Streaming,
+		MaxMessages:         row.MaxMessages,
 	}, nil
 }
 

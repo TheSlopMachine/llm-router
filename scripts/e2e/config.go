@@ -87,7 +87,7 @@ func publicBaseURL() string {
 }
 
 func loadConfig() (configuration, error) {
-	mode := strings.ToLower(strings.TrimSpace(getenv("E2E_MODE", modeLive)))
+	mode := strings.ToLower(strings.TrimSpace(getenv("E2E_MODE", modeMock)))
 	if mode != modeLive && mode != modeMock {
 		return configuration{}, fmt.Errorf("unknown E2E_MODE %q (want %s or %s)", mode, modeLive, modeMock)
 	}

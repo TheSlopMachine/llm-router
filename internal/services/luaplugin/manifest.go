@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 )
@@ -67,7 +68,7 @@ func ParseSemVer(text string) (SemVer, error) {
 //   - Major: cuts off backward compatibility (plugin major must equal served major).
 //   - Minor: allows backward compatibility (plugin minor must not exceed served minor).
 //   - Patch: allows backward and forward compatibility (any patch under matching major.minor passes).
-var PluginAPIVersion = SemVer{Major: 2, Minor: 2, Patch: 0}
+var PluginAPIVersion = SemVer{Major: 2, Minor: 3, Patch: 0}
 
 // subdomainAllowHostAPI is the first contract that serves "*.domain"
 // @allow_host values. Older routers accept the value but never match it, so
@@ -78,6 +79,38 @@ var subdomainAllowHostAPI = SemVer{Major: 2, Minor: 1, Patch: 0}
 // Older routers reject unknown proxy table keys at install, so a plugin that
 // declares it must target 2.2.0 or newer.
 var autoPoolPolicyAPI = SemVer{Major: 2, Minor: 2, Patch: 0}
+
+// chatLimitsAPI is the first contract that serves the streaming and
+// max_messages model card fields. Older routers ignore them in
+// get_model_infos and reject them in model_specs, so a plugin that sets
+// them must target 2.3.0 or newer.
+var chatLimitsAPI = SemVer{Major: 2, Minor: 3, Patch: 0}
+
+// validateChatLimits fails when a card sets a negative message cap, or sets
+// a chat limit while the plugin declares a contract older than
+// chatLimitsAPI.
+func validateChatLimits(pluginAPI string, cards []models.ModelInfo) error {
+	limited := false
+	for _, card := range cards {
+		if card.MaxMessages < 0 {
+			return fmt.Errorf("model %q: max_messages must not be negative", card.Name)
+		}
+		if card.Streaming != nil || card.MaxMessages != 0 {
+			limited = true
+		}
+	}
+	if !limited || pluginAPI == "" {
+		return nil
+	}
+	declared, err := ParseSemVer(pluginAPI)
+	if err != nil {
+		return fmt.Errorf("invalid @plugin_api %q: %w", pluginAPI, err)
+	}
+	if declared.Major == chatLimitsAPI.Major && declared.Minor < chatLimitsAPI.Minor {
+		return fmt.Errorf("model card fields streaming and max_messages need @plugin_api %s or newer", chatLimitsAPI)
+	}
+	return nil
+}
 
 // APICompatError reports a plugin API mismatch with a machine-readable
 // Reason for the dashboard toast: "too_new", "too_old", "no_api_version".

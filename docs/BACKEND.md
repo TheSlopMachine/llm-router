@@ -445,7 +445,7 @@ One owner logs a failure at its real level: the layer that handles it. A service
 
 ## E2E suite
 
-`scripts/e2e/` drives the public API, auth/token rules, dialogue scenarios, negative validation, and safety checks black-box against a dev stack (`make e2e` runs it against the running stack with no restart). Quota (`quota_exceeded`, `insufficient_quota`), payment, rate, missing-model, and fallback outcomes fall through or skip with reason; router/plugin faults fail. Set `E2E_MODE=mock` for deterministic CI runs against `test/e2e/plugins/`. Exit 0 means clean.
+`scripts/e2e/` drives the public API, auth/token rules, dialogue scenarios, negative validation, and safety checks black-box against a dev stack (`make e2e` runs it against the running stack with no restart). Quota (`quota_exceeded`, `insufficient_quota`), payment, rate, missing-model, and fallback outcomes fall through or skip with reason; router/plugin faults fail. It runs the deterministic mock plugins in `test/e2e/plugins/` by default; set `E2E_MODE=live` to run store plugins against real upstreams. Exit 0 means clean.
 
 ## Where a change goes
 

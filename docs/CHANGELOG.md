@@ -1,7 +1,8 @@
 # Changelog
 
-## Done (2026-12-12, v2.2.1)
+## Done (2026-12-12, v2.3.0)
 
+- **Model chat limits.** Plugin API `2.3.0` adds two optional model card fields: `streaming = false` for a model that cannot stream chat, and `max_messages` for a model that takes only a few messages per request. The router rejects a stream to such a model with `endpoint_not_supported`, and a request with too many messages with `invalid_request_error`, before the upstream is called. A virtual model then moves on to its next member.
 - **Settings section order.** Moved the Update section before Appearance on the Settings page.
 - **Simpler Network page.** Each network now shows its nodes, open invites and shared providers together. The node table has three columns: node with its address, status, and sharing. Create Network asks only for the network name and Join Network only for the invite code. The node takes the host name, and you can rename it with the edit button on its row. Invite Node shows a single-use code right away. Saving a new public address checks it from a connected node.
 - **Smaller network API.** Every invite admits one node, so `single_use` is gone. Create and join take no `node_name`; the node takes the host name. Network views no longer carry `reachable`, member `free_keys`, `served`, `sent` and `admitted_by`, share `free_keys`, invite `uses_left`, or the reachability `checker`. Share `total_keys` now counts every key of the provider, so picked keys read as a part of it. The cache drops the `network_peer_traffic` table.

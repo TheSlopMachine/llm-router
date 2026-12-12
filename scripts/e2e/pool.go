@@ -14,7 +14,13 @@ type modelPool struct {
 	byEndpoint map[string][]string
 	vision     []string
 	tools      []string
-	exhausted  map[string]bool
+	// nonStreaming holds chat models whose card says they cannot stream:
+	// stream checks pass them over. messageCaps holds chat models whose card
+	// caps the messages of a request. The general chat checks send system
+	// prompts and history, so capped models only run the check of the cap.
+	nonStreaming []string
+	messageCaps  map[string]int64
+	exhausted    map[string]bool
 	// timedOut holds models that used up a scenario budget. Their later
 	// checks skip at once, so one hanging model cannot hold up the run.
 	timedOut map[string]bool
@@ -26,14 +32,15 @@ type modelPool struct {
 
 func newModelPool(pluginType, providerID string, models []modelView, r *report, client *httpClient, budget time.Duration) *modelPool {
 	pool := &modelPool{
-		pluginType: pluginType,
-		report:     r,
-		client:     client,
-		budget:     budget,
-		byEndpoint: map[string][]string{},
-		exhausted:  map[string]bool{},
-		timedOut:   map[string]bool{},
-		proven:     map[string]string{},
+		pluginType:  pluginType,
+		report:      r,
+		client:      client,
+		budget:      budget,
+		byEndpoint:  map[string][]string{},
+		messageCaps: map[string]int64{},
+		exhausted:   map[string]bool{},
+		timedOut:    map[string]bool{},
+		proven:      map[string]string{},
 	}
 	endpoints := []string{
 		"chat/completions", "audio/transcriptions", "audio/speech",
@@ -44,12 +51,23 @@ func newModelPool(pluginType, providerID string, models []modelView, r *report, 
 			continue
 		}
 		fullID := providerID + "/" + view.Name
+		chat := view.serves("chat/completions")
+		capped := chat && view.MaxMessages > 0
+		if capped {
+			pool.messageCaps[fullID] = view.MaxMessages
+		}
+		if chat && view.Streaming != nil && !*view.Streaming {
+			pool.nonStreaming = append(pool.nonStreaming, fullID)
+		}
 		for _, endpoint := range endpoints {
+			if endpoint == "chat/completions" && capped {
+				continue
+			}
 			if view.serves(endpoint) {
 				pool.byEndpoint[endpoint] = append(pool.byEndpoint[endpoint], fullID)
 			}
 		}
-		if view.serves("chat/completions") {
+		if chat && !capped {
 			if slices.Contains(view.Capabilities, "vision") || slices.Contains(view.InputModalities, "image") {
 				pool.vision = append(pool.vision, fullID)
 			}
@@ -71,6 +89,13 @@ func (p *modelPool) modelsFor(capability string) []string {
 		raw = p.vision
 	case "tools":
 		raw = p.tools
+	case "non-streaming chat":
+		raw = p.nonStreaming
+	case "capped chat":
+		for model := range p.messageCaps {
+			raw = append(raw, model)
+		}
+		slices.Sort(raw)
 	case "moderations":
 		if len(p.byEndpoint["moderations"]) > 0 {
 			raw = p.byEndpoint["moderations"]
@@ -112,17 +137,22 @@ func (p *modelPool) markTimedOut(model string) {
 }
 
 func (p *modelPool) run(target, capability string, check func(model string) error) string {
-	return p.execute(target, capability, statusPass, check)
+	return p.execute(target, capability, statusPass, false, check)
 }
 
 func (p *modelPool) runExpectedReject(target, capability string, check func(model string) error) string {
-	return p.execute(target, capability, statusExpectedReject, check)
+	return p.execute(target, capability, statusExpectedReject, false, check)
 }
 
-func (p *modelPool) execute(target, capability, okStatus string, check func(model string) error) string {
+func (p *modelPool) execute(target, capability, okStatus string, stream bool, check func(model string) error) string {
 	candidates := p.candidatesFor(capability)
+	served := capability
+	if stream {
+		candidates = slices.DeleteFunc(candidates, func(model string) bool { return slices.Contains(p.nonStreaming, model) })
+		served += " streams"
+	}
 	if len(candidates) == 0 {
-		reason := "no available model serves " + capability
+		reason := "no available model serves " + served
 		if p.timeouts >= maxProviderTimeouts {
 			reason = fmt.Sprintf("provider stopped after %d timed out checks", p.timeouts)
 		}
@@ -181,5 +211,10 @@ func (p *modelPool) runStream(target, baseTarget, capability string, check func(
 		p.report.add(p.pluginType, "-", target, statusSkip, "unary skipped: "+reason, 0)
 		return
 	}
-	p.run(target, capability, check)
+	p.execute(target, capability, statusPass, true, check)
+}
+
+// messageCap returns the message cap of a capped chat model, 0 when none.
+func (p *modelPool) messageCap(model string) int64 {
+	return p.messageCaps[model]
 }

@@ -279,42 +279,51 @@ func (s *Service) gateCredentials(ctx context.Context, resolved *provider.Resolv
 // endpoint list excluding the target. Models absent from the cache pass:
 // gating acts on declared data only, never on guesses.
 func (s *Service) checkEndpoint(ctx context.Context, providerID, modelName, endpoint string) error {
-	for _, info := range s.modelInfoService.PeekModelInfos(ctx, providerID) {
-		if info.Name != modelName {
-			continue
-		}
-		if !info.SupportsEndpoint(endpoint) {
-			return fmt.Errorf("%w: model %s/%s does not serve %s",
-				apierrors.ErrEndpointNotSupported, providerID, modelName, endpoint)
-		}
-		return nil
+	info, found := s.peekModelInfo(ctx, providerID, modelName)
+	if found && !info.SupportsEndpoint(endpoint) {
+		return fmt.Errorf("%w: model %s/%s does not serve %s",
+			apierrors.ErrEndpointNotSupported, providerID, modelName, endpoint)
 	}
 	return nil
 }
 
-// checkInputModalities rejects a chat request carrying image, audio or file
-// parts when the cached model card lists input modalities without that one.
-// Models absent from the cache, or cards without a modality list, pass:
-// gating acts on declared data only, never on guesses.
-func (s *Service) checkInputModalities(ctx context.Context, providerID, modelName string, request *models.ChatCompletionRequest) error {
-	used := request.InputModalities()
-	if len(used) == 0 {
+// peekModelInfo returns the cached card of one model, without an upstream
+// fetch. found is false when the cache has no card for it.
+func (s *Service) peekModelInfo(ctx context.Context, providerID, modelName string) (models.ModelInfo, bool) {
+	for _, info := range s.modelInfoService.PeekModelInfos(ctx, providerID) {
+		if info.Name == modelName {
+			return info, true
+		}
+	}
+	return models.ModelInfo{}, false
+}
+
+// checkChatRequest rejects a chat request the cached model card says the
+// model cannot take: image, audio or file parts outside its input
+// modalities, more messages than its cap, or a stream when it cannot
+// stream. Models absent from the cache, and limits a card does not declare,
+// pass: gating acts on declared data only, never on guesses.
+func (s *Service) checkChatRequest(ctx context.Context, providerID, modelName string, request *models.ChatCompletionRequest, stream bool) error {
+	info, found := s.peekModelInfo(ctx, providerID, modelName)
+	if !found {
 		return nil
 	}
-	for _, info := range s.modelInfoService.PeekModelInfos(ctx, providerID) {
-		if info.Name != modelName {
-			continue
-		}
-		if len(info.InputModalities) == 0 {
-			return nil
-		}
-		for _, modality := range used {
-			if !slices.Contains(info.InputModalities, modality) {
-				return fmt.Errorf("%w: model %s/%s does not accept %s input",
-					apierrors.ErrInputNotSupported, providerID, modelName, modality)
-			}
-		}
+	if stream && !info.SupportsStreaming() {
+		return fmt.Errorf("%w: model %s/%s does not stream",
+			apierrors.ErrEndpointNotSupported, providerID, modelName)
+	}
+	if info.MaxMessages > 0 && int64(len(request.Messages)) > info.MaxMessages {
+		return fmt.Errorf("%w: model %s/%s takes at most %d messages, the request has %d",
+			apierrors.ErrInputNotSupported, providerID, modelName, info.MaxMessages, len(request.Messages))
+	}
+	if len(info.InputModalities) == 0 {
 		return nil
+	}
+	for _, modality := range request.InputModalities() {
+		if !slices.Contains(info.InputModalities, modality) {
+			return fmt.Errorf("%w: model %s/%s does not accept %s input",
+				apierrors.ErrInputNotSupported, providerID, modelName, modality)
+		}
 	}
 	return nil
 }
@@ -429,7 +438,7 @@ func (s *Service) complete(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkInputModalities(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request); err != nil {
+	if err := s.checkChatRequest(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request, false); err != nil {
 		return nil, err
 	}
 	resolved := resolvedRequest.resolved
@@ -477,7 +486,7 @@ func (s *Service) CompleteStream(
 	if err != nil {
 		return err
 	}
-	if err := s.checkInputModalities(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request); err != nil {
+	if err := s.checkChatRequest(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request, true); err != nil {
 		return err
 	}
 	resolved := resolvedRequest.resolved

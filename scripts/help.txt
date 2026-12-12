@@ -46,11 +46,11 @@ Variables:
   LUA_POOL_BUCKET_SIZE  Idle Lua states stored per plugin bucket. Default: the configuration file, else "16"
   CONFIGURATION_FILE Configuration file for the server. Default: "~/.config/llm-router/.env.dev"
   PID_FILE           Pidfile of the dev frontend. Default: "~/.local/state/llm-router/llm-router-frontend.dev.pid"
-  E2E_MODE           E2E mode: "live" (default) or "mock" (deterministic mock plugins)
+  E2E_MODE           E2E mode: "mock" (default, deterministic mock plugins) or "live" (store plugins)
   E2E_PLUGINS        Comma plugin names for e2e (or "all"). Default: "all"
-  E2E_TARGETS        Comma targets for e2e (or "all"). Default: text, protocol, dialogue and negative suites
+  E2E_TARGETS        Comma targets for e2e (or "all"). Default: "all" in mock mode; text, protocol, dialogue and negative suites in live mode
   E2E_SCENARIOS      Comma dialogue/negative scenario filter for e2e (or "all"). Default: "all"
-  E2E_STORE_DIR      Store dir for e2e live plugins. Default: "../../llm-router-store/llm-router-plugins"
+  E2E_STORE_DIR      Plugin dir for e2e. Default: "../test/e2e/plugins" in mock mode, "../../llm-router-store/llm-router-plugins" in live mode
   E2E_TIMEOUT        Time budget of one e2e scenario, every model and retry included. Default: "60s"
   UPLOAD_STORE_DIR   Store dir for upload-plugins. Default: "../../llm-router-store/llm-router-plugins"
   HARNESS            Harness to validate (CI only): antigravity, claude, codex or opencode (required)

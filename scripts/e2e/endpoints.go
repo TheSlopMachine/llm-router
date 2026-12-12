@@ -382,6 +382,12 @@ func runPluginEndpoints(client *httpClient, testConfiguration configuration, rep
 		pool.runExpectedReject("gate-video", "chat/completions", func(model string) error {
 			return checkEndpointGateVideo(client, testConfiguration, model)
 		})
+		pool.runExpectedReject("gate-stream", "non-streaming chat", func(model string) error {
+			return checkStreamGate(client, testConfiguration, model)
+		})
+		pool.runExpectedReject("gate-message-cap", "capped chat", func(model string) error {
+			return checkMessageCapGate(client, testConfiguration, model, pool.messageCap(model))
+		})
 	}
 
 	if testConfiguration.targets["virtual"] {
@@ -1160,6 +1166,44 @@ func checkEndpointGateVideo(client *httpClient, cfg configuration, chatModel str
 		return wire
 	}
 	return fmt.Errorf("video submit on chat-only model must not succeed")
+}
+
+func checkStreamGate(client *httpClient, cfg configuration, model string) error {
+	resp, err := client.doJSON(http.MethodPost, cfg.adminURL+"/v1/chat/completions", nil, chatBody(model, true))
+	if err != nil {
+		return err
+	}
+	if resp.status < 200 || resp.status >= 300 {
+		wire := decodeWireError(protocolOpenAI, resp)
+		if wire.code == "endpoint_not_supported" {
+			return nil
+		}
+		return wire
+	}
+	return fmt.Errorf("stream to a model whose card says it cannot stream must not succeed")
+}
+
+// checkMessageCapGate sends one message more than the card allows. The
+// router rejects it before the plugin runs, so no upstream answers.
+func checkMessageCapGate(client *httpClient, cfg configuration, model string, messageCap int64) error {
+	messages := make([]any, 0, messageCap+1)
+	for i := int64(0); i <= messageCap; i++ {
+		messages = append(messages, map[string]any{"role": "user", "content": "Reply with: ok"})
+	}
+	resp, err := client.doJSON(http.MethodPost, cfg.adminURL+"/v1/chat/completions", nil, map[string]any{
+		"model": model, "messages": messages, "max_tokens": 64,
+	})
+	if err != nil {
+		return err
+	}
+	if resp.status < 200 || resp.status >= 300 {
+		wire := decodeWireError(protocolOpenAI, resp)
+		if wire.normalizedCode() == "invalid_request_error" {
+			return nil
+		}
+		return wire
+	}
+	return fmt.Errorf("%d messages to a model capped at %d must not succeed", messageCap+1, messageCap)
 }
 
 func jsonStringPretty(value any) string {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -725,6 +727,11 @@ func evaluateRegistrations(ctx *executionContext, source []byte, manifest *Manif
 			parsed, err := parseModelSpecifications(specificationTable, k)
 			if err != nil {
 				return nil, err
+			}
+			if manifest != nil {
+				if err := validateChatLimits(manifest.PluginAPI, slices.Collect(maps.Values(parsed))); err != nil {
+					return nil, fmt.Errorf("plugin type %q: model_specs %w", k, err)
+				}
 			}
 			out.specifications[k] = parsed
 		}

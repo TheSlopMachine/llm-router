@@ -20,6 +20,8 @@ type modelView struct {
 	Endpoints       []string `json:"endpoints"`
 	Capabilities    []string `json:"capabilities"`
 	InputModalities []string `json:"input_modalities"`
+	Streaming       *bool    `json:"streaming"`
+	MaxMessages     int64    `json:"max_messages"`
 }
 
 func (view modelView) serves(endpoint string) bool {

@@ -124,7 +124,8 @@ restart:
 
 # E2E harness: run the request paths and dialogue scenarios against the
 # running dev stack (no restart; run `make start` first, `make restart` after
-# code changes). Set E2E_MODE=mock for deterministic mock plugins.
+# code changes). Runs the mock plugins by default; set E2E_MODE=live for
+# real upstreams from the plugin store.
 e2e:
 	@cd scripts && GOWORK=off go run ./e2e
 

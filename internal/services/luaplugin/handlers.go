@@ -716,6 +716,10 @@ func (s *Service) GetModelInfos(
 			s.recordCrash(record.ID, typeKey, "get_model_infos schema violation: "+uerr.Error())
 			return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "get_model_infos schema violation: " + uerr.Error()}
 		}
+		if verr := validateChatLimits(record.PluginAPI, out); verr != nil {
+			s.recordCrash(record.ID, typeKey, "get_model_infos schema violation: "+verr.Error())
+			return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "get_model_infos schema violation: " + verr.Error()}
+		}
 		modelInfos = out
 		return nil
 	}, nil)

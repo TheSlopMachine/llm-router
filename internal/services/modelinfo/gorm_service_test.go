@@ -68,7 +68,9 @@ func fullGormModel() models.ModelInfo {
 			DefaultEffort:    "low",
 			DefaultEnabled:   true,
 		},
-		Endpoints: []string{"chat/completions", "embeddings"},
+		Endpoints:   []string{"chat/completions", "embeddings"},
+		Streaming:   new(bool),
+		MaxMessages: 1,
 	}
 }
 
@@ -295,8 +297,14 @@ func TestGormPutGetSnapshotRoundTrip(t *testing.T) {
 	if len(alpha.Endpoints) != 2 || alpha.Endpoints[0] != "chat/completions" || alpha.Endpoints[1] != "embeddings" {
 		t.Fatalf("endpoints: %+v", alpha.Endpoints)
 	}
+	if alpha.Streaming == nil || *alpha.Streaming || alpha.MaxMessages != 1 {
+		t.Fatalf("chat limits: streaming=%v max messages=%d", alpha.Streaming, alpha.MaxMessages)
+	}
 	if fetched[1].Reasoning != nil || len(fetched[1].Capabilities) != 0 || len(fetched[1].Endpoints) != 0 {
 		t.Fatalf("sparse model must keep empty lists: %+v", fetched[1])
+	}
+	if fetched[1].Streaming != nil || fetched[1].MaxMessages != 0 {
+		t.Fatalf("sparse model must keep chat limits unset: %+v", fetched[1])
 	}
 	if _, _, err := service.GetSnapshot(ctx, "missing"); !stdErrors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("get miss: got %v want not found", err)

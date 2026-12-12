@@ -101,6 +101,8 @@ type ModelInfo struct {
 	MaxTokens           int64             `gorm:"not null"`
 	SupportedParameters []string          `gorm:"serializer:json"`
 	Reasoning           []byte            `gorm:""`
+	Streaming           *bool             `gorm:""`
+	MaxMessages         int64             `gorm:"not null;default:0"`
 }
 
 // TableName pins the model infos table name.

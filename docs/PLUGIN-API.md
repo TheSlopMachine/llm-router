@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **2.2.0** (`luaplugin.PluginAPIVersion`).
+Plugin API: **2.3.0** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 2.2.0
+--- @plugin_api 2.3.0
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -938,12 +938,17 @@ fields:
 | `supported_parameters` | Optional string array of request parameters the model takes. |
 | `reasoning` | Optional table following OpenRouter: `supported_efforts` (highest first), `default_effort`, `default_enabled`, `mandatory`, `supports_max_tokens` (the model takes `reasoning.max_tokens` as a thinking budget). |
 | `endpoints` | Optional string array of served endpoints: `chat/completions`, `audio/transcriptions`, `audio/translations`, `audio/speech`, `images/generations`, `embeddings`, `videos`, `moderations`, `responses`. Empty or absent means `chat/completions` only. |
+| `streaming` | Optional boolean. `false` means the model cannot stream chat. Absent means it can. Needs `@plugin_api 2.3.0` or newer. |
+| `max_messages` | Optional whole number. The most chat messages one request may carry, system messages included. Absent or `0` means no cap. Needs `@plugin_api 2.3.0` or newer. |
 
 The router rejects a request with `endpoint_not_supported` when the cached
 card declares `endpoints` without the target endpoint. Chat-pipeline routes
 (`/v1/messages`, responses, conversations, assistants, threads, runs,
-moderations) gate on `chat/completions`. A model absent from the cache passes
-the gate. A fresh result refreshes known cards and adds new ones; cards the
+moderations) gate on `chat/completions`. A chat stream to a card with
+`streaming = false` fails with `endpoint_not_supported`, and a chat request
+with more messages than `max_messages` fails with `invalid_request_error`.
+Both checks run before the plugin is called. A model absent from the cache
+passes every gate. A fresh result refreshes known cards and adds new ones; cards the
 result omits stay until a request reports the model `not_found`. A field of
 the wrong type is a schema violation. The result is cached for one hour.
 

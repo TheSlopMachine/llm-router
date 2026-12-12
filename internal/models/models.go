@@ -751,6 +751,19 @@ type ModelInfo struct {
 	// Endpoints lists the served endpoint identifiers (Endpoint* constants).
 	// Empty means chat/completions only.
 	Endpoints []string `json:"endpoints,omitempty"`
+
+	// Streaming is false for a model that cannot stream chat. A pointer
+	// because absent must mean streaming works: legacy cards never set it.
+	Streaming *bool `json:"streaming,omitempty"`
+	// MaxMessages caps the chat messages of one request, system messages
+	// included. Zero means no cap.
+	MaxMessages int64 `json:"max_messages,omitempty"`
+}
+
+// SupportsStreaming reports whether the model streams chat. A card that
+// does not say streams.
+func (m *ModelInfo) SupportsStreaming() bool {
+	return m.Streaming == nil || *m.Streaming
 }
 
 // ModelArchitecture carries OpenRouter-style modality details on a model card.

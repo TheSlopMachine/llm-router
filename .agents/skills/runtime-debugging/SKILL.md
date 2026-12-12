@@ -13,7 +13,7 @@ Follow this order: state and logs, then direct reproduction, then fix, restart, 
 
 1. Check stack state and recent logs together: `make status && make log EVENTS_LIMIT=100` (add `EVENT_FILTERS="..."` for targeted triage).
 2. Send one direct HTTP request per affected path.
-3. Fix the code, then restart and run scoped e2e in one pass: `make restart && make e2e E2E_PLUGINS=<name>`.
+3. Fix the code, then restart and run scoped e2e in one pass: `make restart && make e2e` (mock plugins), or `make restart && make e2e E2E_MODE=live E2E_PLUGINS=<name>` for a store plugin.
 4. Repeat the direct HTTP checks on the restarted stack.
 
 ## Dev listeners and auth
@@ -38,8 +38,9 @@ Follow this order: state and logs, then direct reproduction, then fix, restart, 
 ## Black-box e2e suite (`make e2e`)
 
 - `make e2e` targets the running stack and never restarts it. Run `make restart` after code edits before running e2e.
-- Accounts come from the dev database, never env. Missing credentials skip a plugin rather than failing it.
-- Model matrix policy: `quota_exceeded`, `payment_required`, `rate_limit`, `not_found`, `model_unavailable`, and `invalid_request_error` fall through to the next model; `auth_error` fails only when all credentials fail; exhaustion skips with a reason.
+- `make e2e` runs the mock plugins in `test/e2e/plugins/` by default. `E2E_MODE=live` runs store plugins against real upstreams.
+- In live mode, accounts come from the dev database, never env. Missing credentials skip a plugin rather than failing it.
+- Model matrix policy: `quota_exceeded`, `payment_required`, `rate_limit`, `not_found`, and `model_unavailable` fall through to the next model; `invalid_request_error` fails the check, since the router may have built a bad request; `auth_error` fails only when all credentials fail; exhaustion skips with a reason.
 - Streams assert chunk delivery and `[DONE]` / `message_stop` terminators, dashboard chat asserts non-empty `choices`, and unary calls assert non-empty content.
-- Diagnose failures from debug logs: `make e2e E2E_PLUGINS=<name> LOG_LEVEL=debug`.
+- Diagnose failures from debug logs: `make e2e E2E_MODE=live E2E_PLUGINS=<name> LOG_LEVEL=debug`.
 - If e2e fails after your change, reproduce on a clean baseline first (scoped run, temporary `git stash` on a clean tree, or separate worktree) before fixing.

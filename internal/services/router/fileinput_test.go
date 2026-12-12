@@ -73,3 +73,37 @@ func TestRouterService_InputModalityGate(t *testing.T) {
 		t.Fatalf("text request on text-only model: %v", err)
 	}
 }
+
+func TestRouterService_ChatLimitGate(t *testing.T) {
+	service, credentialService, modelInfoService, mock := setupSpeechRouter(t)
+	addTranscribeCred(t, credentialService, "Cred 1")
+	noStreaming := false
+	mock.infos = []models.ModelInfo{
+		{Name: "classifier", Streaming: &noStreaming, MaxMessages: 1},
+		{Name: "undeclared"},
+	}
+	ctx := context.Background()
+	if _, err := modelInfoService.GetModelInfos(ctx, "mock"); err != nil {
+		t.Fatalf("warm model cache: %v", err)
+	}
+	request := func(model string, messages ...string) *models.ChatCompletionRequest {
+		chat := &models.ChatCompletionRequest{Model: models.ModelId(model)}
+		for _, content := range messages {
+			chat.Messages = append(chat.Messages, models.ChatMessage{Role: "user", Content: content})
+		}
+		return chat
+	}
+
+	if err := service.CompleteStream(ctx, request("mock/classifier", "hi"), io.Discard, nil); !errors.Is(err, apierrors.ErrEndpointNotSupported) {
+		t.Fatalf("stream to non-streaming model: got %v, want ErrEndpointNotSupported", err)
+	}
+	if _, err := service.Complete(ctx, request("mock/classifier", "hi", "again"), nil); !errors.Is(err, apierrors.ErrInputNotSupported) {
+		t.Fatalf("two messages to one-message model: got %v, want ErrInputNotSupported", err)
+	}
+	if _, err := service.Complete(ctx, request("mock/classifier", "hi"), nil); err != nil {
+		t.Fatalf("one message to one-message model: %v", err)
+	}
+	if _, err := service.Complete(ctx, request("mock/undeclared", "hi", "again", "more"), nil); err != nil {
+		t.Fatalf("model without a message cap: %v", err)
+	}
+}

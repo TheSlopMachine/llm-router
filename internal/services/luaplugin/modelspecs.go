@@ -130,6 +130,12 @@ func overlayModelInfo(target *models.ModelInfo, source models.ModelInfo) {
 	if len(source.Endpoints) > 0 {
 		target.Endpoints = source.Endpoints
 	}
+	if source.Streaming != nil {
+		target.Streaming = source.Streaming
+	}
+	if source.MaxMessages != 0 {
+		target.MaxMessages = source.MaxMessages
+	}
 }
 
 // applyModelSpecifications overlays specification rows onto discovered rows by name. Specifications

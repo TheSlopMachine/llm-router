@@ -3,7 +3,26 @@ package luaplugin
 import (
 	"strings"
 	"testing"
+
+	"github.com/TheSlopMachine/llm-router/internal/models"
 )
+
+func TestValidateChatLimits(t *testing.T) {
+	limited := []models.ModelInfo{{Name: "classifier", Streaming: new(bool), MaxMessages: 1}}
+	plain := []models.ModelInfo{{Name: "chat"}}
+	if err := validateChatLimits("2.2.0", limited); err == nil || !strings.Contains(err.Error(), "2.3.0") {
+		t.Fatalf("chat limits under 2.2.0 must fail naming 2.3.0, got %v", err)
+	}
+	if err := validateChatLimits("2.3.0", limited); err != nil {
+		t.Fatalf("chat limits under 2.3.0: %v", err)
+	}
+	if err := validateChatLimits("2.2.0", plain); err != nil {
+		t.Fatalf("cards without chat limits under 2.2.0: %v", err)
+	}
+	if err := validateChatLimits("2.3.0", []models.ModelInfo{{Name: "broken", MaxMessages: -1}}); err == nil {
+		t.Fatal("negative max_messages must fail")
+	}
+}
 
 func TestParseSemVerAcceptsMinorOnly(t *testing.T) {
 	cases := []struct {

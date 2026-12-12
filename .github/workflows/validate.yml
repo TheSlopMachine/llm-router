@@ -201,7 +201,7 @@ jobs:
         run: make start SCOPE=backend
 
       - name: Run mock e2e suite
-        run: make e2e E2E_MODE=mock
+        run: make e2e
 
       - name: Router events on failure
         if: failure()
