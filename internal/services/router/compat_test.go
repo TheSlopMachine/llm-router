@@ -313,3 +313,74 @@ func TestRouter_Conversations(t *testing.T) {
 		t.Fatalf("deleted must 404, got %v", err)
 	}
 }
+
+func TestRouter_ResponsesAndVideoGrantDenies(t *testing.T) {
+	service := setupCompatRouter(t, nil)
+	ctx := context.Background()
+	output, err := service.CreateResponse(ctx, responseRequest("mock/m", "hi"), nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	denyProvider := &models.Grant{
+		Subject:   models.GrantSubjectToken,
+		SubjectID: "tok_other",
+		Rules: models.AccessRules{
+			AllowedProviders: []string{"other"},
+			AllowedModels:    []models.ModelId{"other/m"},
+		},
+	}
+
+	if _, err := service.GetResponse(ctx, output.ID, denyProvider); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("GetResponse err = %v, want ErrProviderNotAllowed", err)
+	}
+	if _, err := service.ListResponseInputItems(ctx, output.ID, denyProvider); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("ListResponseInputItems err = %v, want ErrProviderNotAllowed", err)
+	}
+	if _, err := service.CancelResponse(ctx, output.ID, denyProvider); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("CancelResponse err = %v, want ErrProviderNotAllowed", err)
+	}
+	if _, err := service.CompactResponse(ctx, output.ID, denyProvider); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("CompactResponse err = %v, want ErrProviderNotAllowed", err)
+	}
+
+	assistant, err := service.CreateAssistant(ctx, &models.AssistantRequest{Model: "mock/m", Name: "helper"})
+	if err != nil {
+		t.Fatalf("create assistant: %v", err)
+	}
+	if _, err := service.GetAssistant(ctx, assistant.ID, denyProvider); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("GetAssistant err = %v, want ErrProviderNotAllowed", err)
+	}
+	if _, err := service.UpdateAssistant(ctx, assistant.ID, denyProvider, &models.AssistantRequest{Name: "renamed"}); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("UpdateAssistant err = %v, want ErrProviderNotAllowed", err)
+	}
+	thread, err := service.CreateThread(ctx, nil)
+	if err != nil {
+		t.Fatalf("create thread: %v", err)
+	}
+	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "user", Content: json.RawMessage(`"hi"`)}); err != nil {
+		t.Fatalf("create message: %v", err)
+	}
+	run, err := service.CreateRun(ctx, thread.ID, &models.RunRequest{AssistantID: assistant.ID, Model: "mock/m"}, nil)
+	if err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+	if _, err := service.GetRun(ctx, thread.ID, run.ID, denyProvider); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("GetRun err = %v, want ErrProviderNotAllowed", err)
+	}
+
+	denyModelOnly := &models.Grant{
+		Subject:   models.GrantSubjectToken,
+		SubjectID: "tok_model",
+		Rules: models.AccessRules{
+			AllowedProviders: []string{"mock"},
+			AllowedModels:    []models.ModelId{"mock/other"},
+		},
+	}
+	if err := service.grantDenies(denyProvider, "mock/m", "job_1"); !errors.Is(err, apierrors.ErrProviderNotAllowed) {
+		t.Fatalf("grantDenies provider = %v, want ErrProviderNotAllowed", err)
+	}
+	if err := service.grantDenies(denyModelOnly, "mock/m", "job_1"); !errors.Is(err, apierrors.ErrModelNotAllowed) {
+		t.Fatalf("grantDenies model = %v, want ErrModelNotAllowed", err)
+	}
+}

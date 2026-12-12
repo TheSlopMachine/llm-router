@@ -82,4 +82,13 @@ func TestLinkURL(t *testing.T) {
 	if _, err := linkURL("router.example.com", "n"); err == nil {
 		t.Error("an address without a scheme is accepted")
 	}
+	if got, err := NormalizeAddress("  https://router.example.com/  "); err != nil || got != "https://router.example.com" {
+		t.Errorf("NormalizeAddress = %q, %v", got, err)
+	}
+	if got, err := NormalizeAddress("   "); err != nil || got != "" {
+		t.Errorf("NormalizeAddress empty = %q, %v", got, err)
+	}
+	if _, err := NormalizeAddress("ftp://router.example.com"); err == nil {
+		t.Error("NormalizeAddress accepted ftp")
+	}
 }

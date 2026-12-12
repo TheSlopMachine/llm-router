@@ -384,3 +384,29 @@ func TestModelInfo_ProbeEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantTokenIDAndLogAttribute(t *testing.T) {
+	var nilGrant *Grant
+	if nilGrant.TokenID() != "" {
+		t.Fatalf("nil Grant.TokenID = %q", nilGrant.TokenID())
+	}
+	if attr := nilGrant.LogAttribute(); attr.Key != "token_id" || attr.Value.String() != "" {
+		t.Fatalf("nil Grant.LogAttribute = %+v", attr)
+	}
+
+	tokenGrant := (&RouterToken{ID: "tok-1"}).Grant()
+	if tokenGrant.TokenID() != "tok-1" {
+		t.Fatalf("token Grant.TokenID = %q", tokenGrant.TokenID())
+	}
+	if attr := tokenGrant.LogAttribute(); attr.Key != "token_id" || attr.Value.String() != "tok-1" {
+		t.Fatalf("token Grant.LogAttribute = %+v", attr)
+	}
+
+	networkGrant := &Grant{Subject: GrantSubjectNetwork, SubjectID: "net-1"}
+	if networkGrant.TokenID() != "" {
+		t.Fatalf("network Grant.TokenID = %q", networkGrant.TokenID())
+	}
+	if attr := networkGrant.LogAttribute(); attr.Key != "network_id" || attr.Value.String() != "net-1" {
+		t.Fatalf("network Grant.LogAttribute = %+v", attr)
+	}
+}

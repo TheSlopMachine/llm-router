@@ -578,3 +578,27 @@ func TestImportPluginConflictAndOlderVersionWarnings(t *testing.T) {
 		t.Errorf("missing section: want ErrInvalidInput, got %v", err)
 	}
 }
+
+func TestImportReplacePreservesNetworkProvider(t *testing.T) {
+	ctx := context.Background()
+	source := newDataStack(t)
+	if _, err := source.providers.Create(ctx, provider.CreateOptions{Name: "Custom", TypeKey: provider.TypeCustom, Config: map[string]any{"base_url": "https://example.com/v1"}}); err != nil {
+		t.Fatalf("create custom: %v", err)
+	}
+	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone, Sections: []Section{SectionProviders}})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+
+	target := newDataStack(t)
+	networkProviderID, err := target.providers.EnsureNetworkProvider(ctx, "lab", "Lab", "net-1")
+	if err != nil {
+		t.Fatalf("ensure network provider: %v", err)
+	}
+	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportRestore, Sections: []Section{SectionProviders}}); err != nil {
+		t.Fatalf("restore import: %v", err)
+	}
+	if _, err := target.providers.Get(ctx, networkProviderID); err != nil {
+		t.Fatalf("network provider must be preserved after replace import: %v", err)
+	}
+}

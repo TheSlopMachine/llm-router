@@ -1,6 +1,8 @@
 package httpkit
 
 import (
+	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -48,5 +50,37 @@ func TestJSONStreamWriterSetsJSONContentType(t *testing.T) {
 	}
 	if recorder.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("Content-Type = %q, want application/json", recorder.Header().Get("Content-Type"))
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+
+func TestFirstByteGate(t *testing.T) {
+	var buffer bytes.Buffer
+	gate := NewFirstByteGate(&buffer)
+	if gate.Written() {
+		t.Fatal("initial Written() must be false")
+	}
+	if n, err := gate.Write(nil); err != nil || n != 0 {
+		t.Fatalf("empty write: n=%d err=%v", n, err)
+	}
+	if gate.Written() {
+		t.Fatal("0-byte write must keep Written() false")
+	}
+	if n, err := gate.Write([]byte("hi")); err != nil || n != 2 {
+		t.Fatalf("non-empty write: n=%d err=%v", n, err)
+	}
+	if !gate.Written() || buffer.String() != "hi" {
+		t.Fatalf("after write: written=%v buf=%q", gate.Written(), buffer.String())
+	}
+
+	failing := NewFirstByteGate(failingWriter{})
+	if _, err := failing.Write([]byte("hi")); err == nil {
+		t.Fatal("expected write error propagation")
+	}
+	if failing.Written() {
+		t.Fatal("failing 0-byte write must keep Written() false")
 	}
 }

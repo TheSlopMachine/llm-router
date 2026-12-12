@@ -221,3 +221,23 @@ func TestRosterDigestReportsGaps(t *testing.T) {
 		t.Fatalf("missing = %d records, want every record of the gapped signer", len(missing))
 	}
 }
+
+func TestRosterValidationAndEdgeCases(t *testing.T) {
+	founder := mustIdentity(t)
+	fixture := newRosterFixture(t, founder)
+
+	if _, err := fixture.roster.add(SignedRecord{Body: []byte("{bad")}); err == nil {
+		t.Fatal("invalid JSON record must fail")
+	}
+	wrongNet, _ := signRecord(founder, RosterRecord{NetworkID: "other", SignerNodeID: founder.NodeID, SignerSequence: 2, Action: RosterAdmit, SubjectNodeID: founder.NodeID})
+	if _, err := fixture.roster.add(wrongNet); err == nil {
+		t.Fatal("wrong network record must fail")
+	}
+	badAction, _ := signRecord(founder, RosterRecord{NetworkID: fixture.networkID, SignerNodeID: founder.NodeID, SignerSequence: 2, Action: "unknown", SubjectNodeID: founder.NodeID})
+	if _, err := fixture.roster.add(badAction); err == nil {
+		t.Fatal("unknown action must fail")
+	}
+	if _, err := newRoster("missing").members(); err == nil {
+		t.Fatal("empty roster without genesis must fail")
+	}
+}

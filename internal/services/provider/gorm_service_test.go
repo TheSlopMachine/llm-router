@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"log/slog"
 	"reflect"
 	"testing"
 	"time"
@@ -568,5 +569,96 @@ func TestGormEnsureSeededCreatesVirtualRow(t *testing.T) {
 	}
 	if len(listed) != 1 {
 		t.Errorf("reseed must stay idempotent, got %d rows", len(listed))
+	}
+}
+
+func TestNetworkProviderSchemasAndCapabilities(t *testing.T) {
+	service, _, _ := setupGormProvider(t)
+
+	for _, typeKey := range []string{TypeCustom, TypeVirtual, TypeNetwork} {
+		configNodes, err := service.ConfigSchema(typeKey, "en")
+		if err != nil {
+			t.Fatalf("ConfigSchema(%q): %v", typeKey, err)
+		}
+		credentialNodes, err := service.CredentialSchema(typeKey, "en")
+		if err != nil {
+			t.Fatalf("CredentialSchema(%q): %v", typeKey, err)
+		}
+		settingsNodes, err := service.SettingsSchema(typeKey, "en")
+		if err != nil {
+			t.Fatalf("SettingsSchema(%q): %v", typeKey, err)
+		}
+		proxyNodes, err := service.ProxySchema(typeKey, "en")
+		if err != nil {
+			t.Fatalf("ProxySchema(%q): %v", typeKey, err)
+		}
+
+		switch typeKey {
+		case TypeCustom:
+			if len(configNodes) == 0 || len(credentialNodes) == 0 {
+				t.Fatalf("TypeCustom expected non-empty config and credential schemas")
+			}
+			if settingsNodes != nil || proxyNodes != nil {
+				t.Fatalf("TypeCustom expected nil settings/proxy schemas")
+			}
+			if !service.CredentialsEnabled(typeKey) || !service.ProxiesEnabled(typeKey) {
+				t.Fatalf("TypeCustom expected CredentialsEnabled and ProxiesEnabled true")
+			}
+		case TypeVirtual:
+			if configNodes != nil || len(credentialNodes) == 0 || settingsNodes != nil || proxyNodes != nil {
+				t.Fatalf("TypeVirtual schemas mismatch: config=%v cred=%v settings=%v proxy=%v", configNodes, credentialNodes, settingsNodes, proxyNodes)
+			}
+			if service.CredentialsEnabled(typeKey) || service.ProxiesEnabled(typeKey) {
+				t.Fatalf("TypeVirtual expected CredentialsEnabled and ProxiesEnabled false")
+			}
+		case TypeNetwork:
+			if configNodes != nil || credentialNodes != nil || settingsNodes != nil || proxyNodes != nil {
+				t.Fatalf("TypeNetwork expected all nil schemas")
+			}
+			if service.CredentialsEnabled(typeKey) || service.ProxiesEnabled(typeKey) {
+				t.Fatalf("TypeNetwork expected CredentialsEnabled and ProxiesEnabled false")
+			}
+		}
+	}
+}
+
+func TestEnsureNetworkProviderAndPinSettings(t *testing.T) {
+	service, _, ctx := setupGormProvider(t)
+	service.SetLogger(slog.Default())
+
+	if got := NetworkProviderID("lab"); got != "network:lab" {
+		t.Fatalf("NetworkProviderID = %q, want network:lab", got)
+	}
+	pinned := PinNetworkSettings(map[string]any{"test_imported_models": true, "disable_failed_models": true, "network_id": "n1"})
+	if pinned["test_imported_models"] != false || pinned["disable_failed_models"] != false || pinned["network_id"] != "n1" {
+		t.Fatalf("PinNetworkSettings = %+v", pinned)
+	}
+
+	identifier, err := service.EnsureNetworkProvider(ctx, "lab", "Lab", "net-1")
+	if err != nil || identifier != "network:lab" {
+		t.Fatalf("EnsureNetworkProvider = %q, err=%v", identifier, err)
+	}
+	second, err := service.EnsureNetworkProvider(ctx, "lab", "Lab", "net-1")
+	if err != nil || second != identifier {
+		t.Fatalf("second EnsureNetworkProvider = %q, err=%v", second, err)
+	}
+	row, err := service.Get(ctx, identifier)
+	if err != nil {
+		t.Fatalf("Get(%q): %v", identifier, err)
+	}
+	if !row.IsUIReadonly || row.TypeKey != TypeNetwork || row.Config[NetworkIDSettingKey] != "net-1" {
+		t.Fatalf("row = %+v", row)
+	}
+	if row.Config["test_imported_models"] != false || row.Config["disable_failed_models"] != false {
+		t.Fatalf("row config not pinned: %+v", row.Config)
+	}
+}
+
+func TestRouterManaged(t *testing.T) {
+	if !RouterManaged(TypeVirtual) || !RouterManaged(TypeNetwork) {
+		t.Fatal("TypeVirtual and TypeNetwork must be RouterManaged")
+	}
+	if RouterManaged(TypeCustom) || RouterManaged("openai") {
+		t.Fatal("TypeCustom and plugin types must not be RouterManaged")
 	}
 }

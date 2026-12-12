@@ -4,11 +4,17 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/adapters/generic"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
+	"github.com/TheSlopMachine/llm-router/internal/services/healthcheck"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
 func TestSharesRefuseRouterManagedProviders(t *testing.T) {
@@ -85,5 +91,120 @@ func TestShareGrantAndCascades(t *testing.T) {
 	}
 	if _, err := node.service.store.share(ctx, created.ID, share.ID); !errors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("share after provider delete = %v, want not found", err)
+	}
+}
+
+func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
+	database := testutil.SetupTestSQLite(t)
+	ctx := context.Background()
+	providers := provider.NewGorm(database)
+	providers.RegisterGoAdapter(&generic.Adapter{})
+	credentials := credential.NewGorm(database, providers)
+	modelInfo := modelinfo.NewGorm(database, providers, credentials, time.Hour)
+	health := healthcheck.NewGormService(database, nil, credentials, providers)
+	service := New(Dependencies{
+		Database:      database,
+		Providers:     providers,
+		Credentials:   credentials,
+		Health:        health,
+		ModelInfo:     modelInfo,
+		RouterVersion: "test",
+	})
+	if err := service.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(service.Stop)
+
+	created, err := service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	if err != nil {
+		t.Fatalf("create network: %v", err)
+	}
+	instance, err := providers.Create(ctx, provider.CreateOptions{Name: "pool", TypeKey: provider.TypeCustom, Config: map[string]any{"base_url": "https://upstream.example/v1"}})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	other, err := providers.Create(ctx, provider.CreateOptions{Name: "other", TypeKey: provider.TypeCustom, Config: map[string]any{"base_url": "https://other.example/v1"}})
+	if err != nil {
+		t.Fatalf("create other provider: %v", err)
+	}
+	foreignCred, err := credentials.Add(ctx, credential.AddOptions{ProviderID: other.ID, Label: "foreign", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0099"}})
+	if err != nil {
+		t.Fatalf("add foreign cred: %v", err)
+	}
+
+	invalidInputs := []models.NetworkShareInput{
+		{ProviderID: "  "},
+		{ProviderID: "custom:missing"},
+		{ProviderID: instance.ID, AllModels: true, AllCredentials: true, MaxConcurrent: -1},
+		{ProviderID: instance.ID, AllModels: false, Models: []string{" "}, AllCredentials: true},
+		{ProviderID: instance.ID, AllModels: true, AllCredentials: false, CredentialIDs: []string{foreignCred.ID}},
+		{ProviderID: instance.ID, AllModels: true, AllCredentials: false},
+	}
+	for index, input := range invalidInputs {
+		if _, err := service.CreateShare(ctx, created.ID, input); err == nil {
+			t.Errorf("invalid input %d succeeded, want error", index)
+		}
+	}
+
+	healthy, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "healthy", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0010"}})
+	if err != nil {
+		t.Fatalf("add healthy: %v", err)
+	}
+	disabled, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "disabled", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0011"}})
+	if err != nil {
+		t.Fatalf("add disabled: %v", err)
+	}
+	disabledFlag := true
+	if err := credentials.UpdateDetails(ctx, disabled.ID, nil, &disabledFlag, nil); err != nil {
+		t.Fatalf("disable cred: %v", err)
+	}
+	parked, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "parked", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0012"}})
+	if err != nil {
+		t.Fatalf("add parked: %v", err)
+	}
+	if err := credentials.Park(ctx, parked.ID, time.Hour, "rate_limit"); err != nil {
+		t.Fatalf("park cred: %v", err)
+	}
+	unhealthy, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "unhealthy", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0013"}})
+	if err != nil {
+		t.Fatalf("add unhealthy: %v", err)
+	}
+	if err := health.Stamp(ctx, unhealthy.ID, string(luaplugin.HealthUnhealthy)); err != nil {
+		t.Fatalf("stamp unhealthy: %v", err)
+	}
+
+	createdShare, err := service.CreateShare(ctx, created.ID, models.NetworkShareInput{
+		ProviderID:     instance.ID,
+		AllModels:      true,
+		AllCredentials: true,
+		MaxConcurrent:  2,
+	})
+	if err != nil {
+		t.Fatalf("create share: %v", err)
+	}
+	if createdShare.TotalKeys != 4 || createdShare.FreeKeys != 1 {
+		t.Fatalf("keys = free %d / total %d, want 1 / 4", createdShare.FreeKeys, createdShare.TotalKeys)
+	}
+
+	updatedShare, err := service.UpdateShare(ctx, created.ID, createdShare.ID, models.NetworkShareInput{
+		ProviderID:    other.ID, // ignored; provider never changes
+		Models:        []string{"m1"},
+		CredentialIDs: []string{healthy.ID, healthy.ID},
+		MaxConcurrent: 5,
+	})
+	if err != nil {
+		t.Fatalf("update share: %v", err)
+	}
+	if updatedShare.ProviderID != instance.ID || updatedShare.MaxConcurrent != 5 || len(updatedShare.Models) != 1 || len(updatedShare.CredentialIDs) != 1 {
+		t.Fatalf("updatedShare = %+v", updatedShare)
+	}
+	if _, err := service.UpdateShare(ctx, created.ID, "missing-share", models.NetworkShareInput{AllModels: true, AllCredentials: true}); !errors.Is(err, apierrors.ErrNotFound) {
+		t.Fatalf("update missing share = %v, want ErrNotFound", err)
+	}
+	if err := service.DeleteShare(ctx, created.ID, createdShare.ID); err != nil {
+		t.Fatalf("delete share: %v", err)
+	}
+	if err := service.DeleteShare(ctx, created.ID, createdShare.ID); !errors.Is(err, apierrors.ErrNotFound) {
+		t.Fatalf("delete missing share = %v, want ErrNotFound", err)
 	}
 }
