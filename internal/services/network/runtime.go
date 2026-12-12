@@ -381,7 +381,7 @@ func (rt *runtime) applyState(signed SignedState, from string) bool {
 		}
 	}
 	if fetch {
-		rt.spawn(func() { rt.fetchCatalog(from, state.CatalogDigest) })
+		rt.spawn(func() { rt.fetchCatalog(from, state.NodeID, state.CatalogDigest) })
 	}
 	if from != "" {
 		if addressChanged {

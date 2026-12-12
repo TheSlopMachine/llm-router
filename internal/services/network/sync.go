@@ -30,6 +30,7 @@ func (rt *runtime) syncLoop() {
 				}
 			})
 		}
+		rt.fetchMissingCatalogs()
 	}
 }
 
@@ -96,37 +97,94 @@ func (rt *runtime) answerSync(peerID string, stream net.Conn) error {
 	return nil
 }
 
-// fetchCatalog loads a catalog by digest from a neighbor.
-func (rt *runtime) fetchCatalog(from, digest string) {
+// fetchCatalog loads a catalog by digest, trying the forwarding neighbor first,
+// then the publishing node, then any connected peer.
+func (rt *runtime) fetchCatalog(from, owner, digest string) {
 	defer func() {
 		rt.mutex.Lock()
 		delete(rt.fetching, digest)
 		rt.mutex.Unlock()
 	}()
-	stream, err := rt.openStream(rt.ctx, from, streamCatalog)
-	if err != nil {
+	candidates := make([]string, 0, 2+len(rt.linkedPeers()))
+	seen := map[string]bool{"": true, rt.identity.NodeID: true}
+	addCandidate := func(peerID string) {
+		if seen[peerID] {
+			return
+		}
+		seen[peerID] = true
+		candidates = append(candidates, peerID)
+	}
+	addCandidate(from)
+	addCandidate(owner)
+	for _, peerID := range rt.linkedPeers() {
+		addCandidate(peerID)
+	}
+	for _, peerID := range candidates {
+		catalog, ok := rt.fetchCatalogFrom(peerID, digest)
+		if !ok {
+			continue
+		}
+		rt.mutex.Lock()
+		rt.catalogs[digest] = catalog
+		rt.mutex.Unlock()
+		rt.service.catalogChanged(rt)
 		return
+	}
+}
+
+func (rt *runtime) fetchCatalogFrom(peerID, digest string) (Catalog, bool) {
+	stream, err := rt.openStream(rt.ctx, peerID, streamCatalog)
+	if err != nil {
+		return Catalog{}, false
 	}
 	defer stream.Close()
 	if err := stream.SetDeadline(time.Now().Add(time.Minute)); err != nil {
-		return
+		return Catalog{}, false
 	}
 	if err := writeFrame(stream, catalogRequest{Digest: digest}); err != nil {
-		return
+		return Catalog{}, false
 	}
 	var reply catalogReply
 	if err := readFrame(stream, &reply); err != nil || !reply.Found {
-		return
+		return Catalog{}, false
 	}
 	computed, err := reply.Catalog.digest()
 	if err != nil || computed != digest {
-		rt.service.logger.Debug("Catalog digest mismatches", "network_id", rt.id, "peer_node_id", from)
-		return
+		rt.service.logger.Debug("Catalog digest mismatches", "network_id", rt.id, "peer_node_id", peerID)
+		return Catalog{}, false
+	}
+	return reply.Catalog, true
+}
+
+// fetchMissingCatalogs retries any state catalog not yet held locally.
+func (rt *runtime) fetchMissingCatalogs() {
+	type missingCatalog struct {
+		owner  string
+		digest string
 	}
 	rt.mutex.Lock()
-	rt.catalogs[digest] = reply.Catalog
+	missing := []missingCatalog{}
+	for nodeID, entry := range rt.states {
+		if nodeID == rt.identity.NodeID {
+			continue
+		}
+		if member, ok := rt.members[nodeID]; !ok || member.Removed {
+			continue
+		}
+		digest := entry.state.CatalogDigest
+		if digest == "" {
+			continue
+		}
+		if _, have := rt.catalogs[digest]; have || rt.fetching[digest] {
+			continue
+		}
+		rt.fetching[digest] = true
+		missing = append(missing, missingCatalog{owner: nodeID, digest: digest})
+	}
 	rt.mutex.Unlock()
-	rt.service.catalogChanged(rt)
+	for _, item := range missing {
+		rt.spawn(func() { rt.fetchCatalog("", item.owner, item.digest) })
+	}
 }
 
 func (rt *runtime) answerCatalog(stream net.Conn) {

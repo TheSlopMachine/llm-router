@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -205,7 +206,11 @@ func dispatchOnce(t *testing.T, origin *testNode, networkID, catalogKey, modelNa
 		}
 		defer response.Body.Close()
 		if response.StatusCode != http.StatusOK {
-			return Next{Continue: true, Mute: time.Second}, &models.ProviderError{StatusCode: response.StatusCode, Code: "peer", Message: response.Status}
+			mute := time.Second
+			if seconds, parseErr := strconv.Atoi(response.Header.Get("Retry-After")); parseErr == nil && seconds > 0 {
+				mute = time.Duration(seconds) * time.Second
+			}
+			return Next{Continue: true, Mute: mute}, &models.ProviderError{StatusCode: response.StatusCode, Code: "peer", Message: response.Status}
 		}
 		return Next{}, nil
 	})
@@ -281,7 +286,7 @@ func TestNetworkFailsOverAndHonorsLimits(t *testing.T) {
 	testutil.Eventually(t, 30*time.Second, func() bool {
 		return len(gamma.service.runtime(networkID).candidates("custom:pool", "model")) == 2
 	}, "both offers reach the origin")
-	for range 4 {
+	for attempt := 0; attempt < 64 && len(gamma.service.runtime(networkID).candidates("custom:pool", "model")) != 1; attempt++ {
 		chosen, err := dispatchOnce(t, gamma, networkID, "custom:pool", "model")
 		if err != nil {
 			t.Fatalf("dispatch: %v", err)
@@ -292,6 +297,21 @@ func TestNetworkFailsOverAndHonorsLimits(t *testing.T) {
 	}
 	if candidates := gamma.service.runtime(networkID).candidates("custom:pool", "model"); len(candidates) != 1 {
 		t.Fatalf("candidates = %d, want the rate-limited offer muted", len(candidates))
+	}
+	if beta.callCount() != 1 {
+		t.Fatalf("beta calls = %d, want 1", beta.callCount())
+	}
+	for range 4 {
+		chosen, err := dispatchOnce(t, gamma, networkID, "custom:pool", "model")
+		if err != nil {
+			t.Fatalf("dispatch after mute: %v", err)
+		}
+		if chosen.NodeID != alpha.nodeID(networkID) {
+			t.Fatalf("ran on %s, want alpha", chosen.NodeID)
+		}
+	}
+	if beta.callCount() != 1 {
+		t.Fatalf("beta calls after mute = %d, want 1", beta.callCount())
 	}
 }
 

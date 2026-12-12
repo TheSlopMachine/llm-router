@@ -225,3 +225,39 @@ func TestPickRelayAndServePeerHTTP(t *testing.T) {
 	}()
 	networkRuntime.handleStream("peer", serverConn)
 }
+
+func TestFetchCatalogFallsBackWhenNeighborLacksCatalog(t *testing.T) {
+	networkID, nodes := buildNetwork(t)
+	alpha, gamma, delta := nodes[0], nodes[2], nodes[3]
+	delta.share(t, networkID, "shared", "model-d", 0)
+
+	alphaID := alpha.nodeID(networkID)
+	deltaID := delta.nodeID(networkID)
+	deltaRuntime := delta.service.runtime(networkID)
+	testutil.Eventually(t, 10*time.Second, func() bool {
+		state, ok := deltaRuntime.stateOf(deltaID)
+		return ok && state.CatalogDigest != ""
+	}, "delta publishes catalog digest")
+
+	state, _ := deltaRuntime.stateOf(deltaID)
+	digest := state.CatalogDigest
+
+	alphaRuntime := alpha.service.runtime(networkID)
+	alphaRuntime.mutex.Lock()
+	delete(alphaRuntime.catalogs, digest)
+	alphaRuntime.mutex.Unlock()
+
+	gammaRuntime := gamma.service.runtime(networkID)
+	gammaRuntime.mutex.Lock()
+	delete(gammaRuntime.catalogs, digest)
+	gammaRuntime.mutex.Unlock()
+
+	gammaRuntime.fetchCatalog(alphaID, deltaID, digest)
+
+	gammaRuntime.mutex.RLock()
+	_, found := gammaRuntime.catalogs[digest]
+	gammaRuntime.mutex.RUnlock()
+	if !found {
+		t.Fatalf("gamma did not fall back to delta for catalog %s", digest)
+	}
+}

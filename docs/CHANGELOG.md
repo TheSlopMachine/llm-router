@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-12, v2.1.1)
+
+- **Network catalog delivery.** A router that received a peer's updated state before its forwarding neighbor finished downloading the matching model catalog could drop that catalog permanently. Catalog fetches now fall back to the publishing node and other connected peers and retry missing catalogs during sync.
+
 ## Done (2026-12-11, v2.1.0)
 
 - **Router networks.** Routers can now share provider capacity with each other. A new Network page creates a network, invites nodes with a one-paste code, and lists members with how each one is connected. Routers without a public address take part through routers that have one. Each network appears as a provider whose models run on the node with the most free keys, this router included, and move to the next node when one hits a rate limit. Members are equal: any member can invite or remove another.
