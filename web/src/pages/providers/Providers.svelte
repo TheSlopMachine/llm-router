@@ -4,6 +4,7 @@
   import { openFormModal } from '$lib/modal-helpers'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
+  import { providerSubtitle } from '$lib/format'
   import { createListResource } from '$lib/list-resource.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
   import type { Provider, ProviderStats } from '$lib/types'
@@ -58,7 +59,7 @@
   {#snippet providerToggle()}{@render toggle(provider)}{/snippet}
   <ListRow
     title={provider.name}
-    subtitle={provider.type + (provider.qualifier ? ':' + provider.qualifier : '')}
+    subtitle={providerSubtitle(provider)}
     image={provider.icon_url}
     icon={PROVIDERS_ICON}
     trailing={withToggle ? providerToggle : undefined}

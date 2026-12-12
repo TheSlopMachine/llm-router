@@ -6,8 +6,12 @@ import (
 	"sort"
 	"strings"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/util"
@@ -20,7 +24,10 @@ import (
 // virtual-models row is additionally UI-hidden.
 func (s *GormService) EnsureSeeded(ctx context.Context) error {
 	ensure := func(identifier, name, typeKey string) error {
-		if _, err := s.Get(ctx, identifier); err == nil {
+		if existing, err := s.Get(ctx, identifier); err == nil {
+			if existing.TypeKey == TypeNetwork && typeKey != TypeNetwork {
+				return s.adoptSeed(ctx, identifier, name, typeKey)
+			}
 			if s.logger != nil {
 				s.logger.Debug("Provider seed skipped", "provider_id", identifier, "type", typeKey)
 			}
@@ -94,57 +101,142 @@ func (s *GormService) EnsureSeeded(ctx context.Context) error {
 	return nil
 }
 
+// adoptSeed turns the network-backed row of a newly installed plugin type
+// into its seeded local row.
+func (s *GormService) adoptSeed(ctx context.Context, identifier, name, typeKey string) error {
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		row, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
+		if err != nil {
+			return db.Translate(err)
+		}
+		if row.TypeKey != TypeNetwork {
+			return nil
+		}
+		_, err = adoptInTransaction(ctx, transaction, row, &models.ProviderInstance{Name: name, TypeKey: typeKey, Config: map[string]any{}, IsUIReadonly: true})
+		return err
+	}); err != nil {
+		return err
+	}
+	if s.logger != nil {
+		s.logger.Info("Provider adopted", "provider_id", identifier, "type", typeKey)
+	}
+	s.notifyChanged(Change{ProviderID: identifier, DiscoveryChanged: true})
+	return nil
+}
+
 // SyncDefaultProviders seeds the built-in provider rows. Runtime plugin
 // changes call it so newly installed types gain their default rows.
 func (s *GormService) SyncDefaultProviders(ctx context.Context) error {
 	return s.EnsureSeeded(ctx)
 }
 
-// NetworkIDSettingKey is the setting of a network provider that names its
-// network, so the backend can find the network from the provider config.
-const NetworkIDSettingKey = "network_id"
-
-// PinNetworkSettings stores the model import probes of a network provider
-// off: each probe would spend a peer's limits. Every write of a network
-// provider configuration passes through it.
+// PinNetworkSettings stores the model automation of a network-backed
+// provider off: it has no upstream of its own, and each probe would spend a
+// peer's limits. Every write of a network-backed configuration passes
+// through it.
 func PinNetworkSettings(configuration map[string]any) map[string]any {
+	configuration[ModelsAutoSyncKey] = false
 	configuration["test_imported_models"] = false
 	configuration["disable_failed_models"] = false
 	return configuration
 }
 
-// NetworkProviderID returns the provider id that serves a network slug.
-func NetworkProviderID(slug string) string {
-	return TypeNetwork + ":" + slug
+// SetNetworkOffers sets the check of whether a network peer offers a
+// provider id (called once from server.New). Delete keeps the row of such
+// a provider, so token rules and virtual members that reference it stay.
+func (s *GormService) SetNetworkOffers(offered func(providerID string) bool) {
+	s.networkOffers = offered
 }
 
-// EnsureNetworkProvider creates the read-only provider row of a network
-// when it is missing.
-func (s *GormService) EnsureNetworkProvider(ctx context.Context, slug, name, networkID string) (string, error) {
-	identifier := NetworkProviderID(slug)
+func (s *GormService) offeredByNetwork(providerID string) bool {
+	return s.networkOffers != nil && s.networkOffers(providerID)
+}
+
+// EnsureNetworkBacked creates the network-backed row of a provider id a
+// peer offers when no row has that id.
+func (s *GormService) EnsureNetworkBacked(ctx context.Context, identifier, name string) error {
 	if _, err := s.Get(ctx, identifier); err == nil {
-		return identifier, nil
+		return nil
 	} else if !stdErrors.Is(err, apierrors.ErrNotFound) {
-		return "", err
+		return err
+	}
+	if strings.TrimSpace(name) == "" {
+		name = identifier
 	}
 	now := util.Now()
 	candidate := &models.ProviderInstance{
 		ID:           identifier,
 		Name:         name,
 		TypeKey:      TypeNetwork,
-		Config:       PinNetworkSettings(map[string]any{NetworkIDSettingKey: networkID}),
+		Config:       PinNetworkSettings(map[string]any{}),
 		IsUIReadonly: true,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
 	if err := s.createSeedRow(ctx, candidate); err != nil {
-		return "", err
+		if stdErrors.Is(err, apierrors.ErrAlreadyExists) {
+			return nil
+		}
+		return err
 	}
 	if s.logger != nil {
 		s.logger.Info("Provider created", "provider_id", identifier, "type", TypeNetwork)
 	}
 	s.notifyChanged(Change{ProviderID: identifier})
-	return identifier, nil
+	return nil
+}
+
+// adoptInTransaction turns a network-backed row into a local row of
+// another type in place. Token rules, model overrides and virtual members
+// keep pointing at it.
+func adoptInTransaction(ctx context.Context, transaction *gorm.DB, row record.ProviderInstance, instance *models.ProviderInstance) (*models.ProviderInstance, error) {
+	adopted := *instance
+	adopted.ID = row.ID
+	adopted.Disabled = row.Disabled
+	adopted.DisabledBy = row.DisabledBy
+	adopted.DisabledReason = row.DisabledReason
+	adopted.DisabledAt = row.DisabledAt
+	adopted.CreatedAt = row.CreatedAt
+	adopted.UpdatedAt = util.Now()
+	replacement := providerRecordFromModel(&adopted)
+	rows := []record.ProviderInstance{replacement}
+	if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
+		return nil, db.Translate(err)
+	}
+	return providerModelFromRecord(replacement), nil
+}
+
+// releaseInTransaction turns a local row back into a network-backed row:
+// its keys, configuration and network shares go, its id and the rules that
+// reference it stay.
+func releaseInTransaction(ctx context.Context, transaction *gorm.DB, row record.ProviderInstance) error {
+	if _, err := query.Delete[record.NetworkShare](ctx, transaction, clause.Eq{Column: "provider_id", Value: row.ID}); err != nil {
+		return db.Translate(err)
+	}
+	if _, err := query.Delete[record.Credential](ctx, transaction, clause.Eq{Column: "provider_id", Value: row.ID}); err != nil {
+		return db.Translate(err)
+	}
+	released := &models.ProviderInstance{
+		ID:             row.ID,
+		Name:           row.Name,
+		TypeKey:        TypeNetwork,
+		Config:         PinNetworkSettings(map[string]any{}),
+		Disabled:       row.Disabled,
+		DisabledBy:     row.DisabledBy,
+		DisabledReason: row.DisabledReason,
+		DisabledAt:     row.DisabledAt,
+		IsUIReadonly:   true,
+		CreatedAt:      row.CreatedAt,
+		UpdatedAt:      util.Now(),
+	}
+	rows := []record.ProviderInstance{providerRecordFromModel(released)}
+	if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
+		return db.Translate(err)
+	}
+	return nil
 }
 
 // createSeedRow inserts a seed row with its UI flags verbatim. The public

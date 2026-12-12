@@ -5,18 +5,18 @@ import "time"
 // NetworkView is one router network this router belongs to, as the Network
 // page shows it.
 type NetworkView struct {
-	ID            string              `json:"id"`
-	Name          string              `json:"name"`
-	Slug          string              `json:"slug"`
-	ProviderID    string              `json:"provider_id"`
-	NodeID        string              `json:"node_id"`
-	NodeName      string              `json:"node_name"`
-	PublicAddress string              `json:"public_address"`
-	ModelCount    int                 `json:"model_count"`
-	JoinedAt      time.Time           `json:"joined_at"`
-	Members       []NetworkMember     `json:"members"`
-	Shares        []NetworkShare      `json:"shares"`
-	Invites       []NetworkInviteView `json:"invites"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Slug          string `json:"slug"`
+	NodeID        string `json:"node_id"`
+	NodeName      string `json:"node_name"`
+	PublicAddress string `json:"public_address"`
+	// ModelCount counts the provider models other members offer.
+	ModelCount int                 `json:"model_count"`
+	JoinedAt   time.Time           `json:"joined_at"`
+	Members    []NetworkMember     `json:"members"`
+	Shares     []NetworkShare      `json:"shares"`
+	Invites    []NetworkInviteView `json:"invites"`
 	// RemovedBy names the member that removed this node; empty while the
 	// node is a member.
 	RemovedBy string `json:"removed_by,omitempty"`

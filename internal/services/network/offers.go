@@ -49,7 +49,7 @@ func (rt *runtime) buildOffers(ctx context.Context) ([]Offer, Catalog, error) {
 		if unshareable(instance.TypeKey) || instance.Disabled {
 			continue
 		}
-		upstream, catalogKey, ok := rt.service.upstreamOf(instance)
+		upstream, ok := rt.service.upstreamOf(instance)
 		if !ok {
 			continue
 		}
@@ -69,39 +69,47 @@ func (rt *runtime) buildOffers(ctx context.Context) ([]Offer, Catalog, error) {
 		for _, info := range infos {
 			names = append(names, info.Name)
 		}
+		// Peers rank the offer by the load on its keys: the requests this
+		// node runs for the network and for its own clients.
 		rt.mutex.RLock()
 		inFlight := rt.inFlight[stored.ID]
 		rt.mutex.RUnlock()
+		inFlight += rt.service.localLoad(instance.ID)
 		offers = append(offers, Offer{
-			ShareID:    stored.ID,
-			ProviderID: instance.ID,
-			Upstream:   upstream,
-			CatalogKey: catalogKey,
-			Models:     names,
-			Weight:     weight,
-			InFlight:   inFlight,
+			ShareID:      stored.ID,
+			ProviderID:   instance.ID,
+			ProviderName: instance.Name,
+			Upstream:     upstream,
+			Models:       names,
+			Weight:       weight,
+			InFlight:     inFlight,
 		})
 		catalog.Shares[stored.ID] = infos
 	}
 	return offers, catalog, nil
 }
 
-// upstreamOf names the service behind a provider across routers. A type
-// key alone is unique only inside one router, so plugin providers add the
-// plugin identity. Custom providers merge by provider id.
-func (s *Service) upstreamOf(instance *models.ProviderInstance) (string, string, bool) {
+// upstreamOf names the service behind a local provider across routers. A
+// type key alone is unique only inside one router, so plugin providers add
+// the plugin identity. Custom providers pool only when their base URLs
+// match. Network-backed and virtual rows have no upstream of their own.
+func (s *Service) upstreamOf(instance *models.ProviderInstance) (string, bool) {
+	if unshareable(instance.TypeKey) {
+		return "", false
+	}
 	if instance.TypeKey == provider.TypeCustom {
-		return "custom:" + instance.ID, instance.ID, true
+		baseURL, _ := instance.Config["base_url"].(string)
+		return instance.ID + "@" + baseURL, true
 	}
 	luaService := s.providers.LuaService()
 	if luaService == nil {
-		return "", "", false
+		return "", false
 	}
 	plugin, err := luaService.Lookup(instance.TypeKey)
 	if err != nil {
-		return "", "", false
+		return "", false
 	}
-	return "plugin:" + plugin.ID + "#" + instance.TypeKey, instance.TypeKey, true
+	return "plugin:" + plugin.ID + "#" + instance.TypeKey, true
 }
 
 // sharedModels returns the enabled models of a provider the share covers.
@@ -210,7 +218,7 @@ func (rt *runtime) publishLocalState(ctx context.Context) error {
 			return err
 		}
 	}
-	rt.service.catalogChanged(rt)
+	rt.service.offersMoved()
 	rt.notifyChanged()
 	return nil
 }

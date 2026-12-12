@@ -94,8 +94,11 @@ var (
 	// has a public address.
 	ErrNetworkNoReachableMember = errors.New("no member of the network has a public address")
 	// ErrProviderUnshareable marks a share of a provider type that can never
-	// be offered: virtual and network providers.
-	ErrProviderUnshareable = errors.New("virtual and network providers cannot be shared")
+	// be offered: virtual and network-backed providers.
+	ErrProviderUnshareable = errors.New("virtual and network-backed providers cannot be shared")
+	// ErrProviderOfferedByNetwork marks a delete of a network-backed
+	// provider that a network peer still offers.
+	ErrProviderOfferedByNetwork = errors.New("a network node still offers this provider; disable it to stop using it")
 
 	// ErrAutoProxyPoolRejected is returned when a provider's plugin type rejects
 	// the built-in auto proxy pool.

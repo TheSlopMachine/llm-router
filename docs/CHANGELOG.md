@@ -1,5 +1,12 @@
 # Changelog
 
+## Done (2026-12-13, v3.0.0)
+
+- **Pooled network capacity.** A network no longer appears as its own provider. Keys that members share now add capacity to the provider they belong to: `kiro/glm-5` runs on this router's own kiro keys and on the kiro keys other members share, balanced by free keys, and moves on when one side hits a rate limit. A router without its own kiro provider still serves `kiro/glm-5` through the network. That provider shows up on the Providers page with the number of nodes that offer it, and token rules and virtual models can name it like any other. It stays while members are offline. Leaving the last network that offers it removes it, with the token rules and virtual model members that name it.
+- **Breaking: no more `network:<slug>` model ids.** Clients that call `network:<slug>/<provider>/<model>` must call `<provider>/<model>`. On upgrade, token model rules, virtual model members and model settings that named a network model move to the plain id. Token rules that allowed a whole network provider are removed: allow the providers you want instead. All routers in a network need this version; older ones show as incompatible.
+- **Network models in model lists.** A provider's model list includes the models other members offer under the same provider, marked with the nodes that offer them. Model import tests and disables only this router's own models.
+- **Token key limits stay local.** A token limited to some keys of a provider still uses the capacity other members share for that provider. Disabling a model or a provider on this router blocks it for this router's clients on every node.
+
 ## Done (2026-12-12, v2.3.0)
 
 - **Model chat limits.** Plugin API `2.3.0` adds two optional model card fields: `streaming = false` for a model that cannot stream chat, and `max_messages` for a model that takes only a few messages per request. The router rejects a stream to such a model with `endpoint_not_supported`, and a request with too many messages with `invalid_request_error`, before the upstream is called. A virtual model then moves on to its next member.

@@ -7,35 +7,49 @@ import (
 	"net"
 	"net/http"
 	"sort"
-	"strings"
+	"strconv"
 	"time"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
-	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 )
 
-// Target is one place a network request can run.
+// Target is one place a pooled request runs: the local leg of this router,
+// or one offer of a peer.
 type Target struct {
+	Local      bool
+	NetworkID  string
 	NodeID     string
 	ShareID    string
 	ProviderID string
-	Local      bool
 	client     *http.Client
 }
 
 // Client returns an HTTP client whose every connection is a request stream
-// to the target node. The local node is reached through an in-memory pipe
-// and the same peer server, so it runs requests exactly as a peer would.
+// to the target node. The local leg has none.
 func (target Target) Client() *http.Client {
 	return target.client
 }
 
-// Next tells the dispatcher what to do after a failed attempt.
+// Pin names the peer offer that holds state for a request, such as a video
+// job. Later requests for that state run on the same offer.
+type Pin struct {
+	NetworkID string
+	NodeID    string
+	ShareID   string
+}
+
+// Pin returns the pin of a peer target.
+func (target Target) Pin() Pin {
+	return Pin{NetworkID: target.NetworkID, NodeID: target.NodeID, ShareID: target.ShareID}
+}
+
+// Next tells the pool what to do after a failed attempt.
 type Next struct {
-	// Continue tries the next offer.
+	// Continue tries the next candidate.
 	Continue bool
-	// Mute skips this offer until the duration passes.
+	// Mute skips this candidate until the duration passes.
 	Mute time.Duration
 	// Stale skips this offer until its node publishes a new state.
 	Stale bool
@@ -46,7 +60,15 @@ type Next struct {
 // AttemptFunc runs one request on one target.
 type AttemptFunc func(ctx context.Context, target Target) (Next, error)
 
+// LocalLeg is this router's own capacity for a pooled request. Weight is
+// the count of usable keys the request may use, 1 for keyless providers.
+type LocalLeg struct {
+	Weight int
+}
+
 type candidate struct {
+	// runtime is nil for the local leg.
+	runtime *runtime
 	nodeID  string
 	version int64
 	offer   Offer
@@ -57,29 +79,55 @@ func offerKey(nodeID, shareID string) string {
 	return nodeID + "/" + shareID
 }
 
-// errNetworkNotRunning answers requests for a network whose runtime is not
-// up: during startup, or after the node left.
-func errNetworkNotRunning(providerID string) error {
-	return &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: apierrors.CodeModelUnavailable, Message: fmt.Sprintf("The network of %s is not running.", providerID)}
+// Offered reports whether a peer offers a model of a provider: one that
+// can run it now, or one muted after a rate limit.
+func (s *Service) Offered(providerID, modelName string) bool {
+	for _, rt := range s.runtimeList() {
+		usable, mutedUntil := rt.candidates(providerID, modelName)
+		if len(usable) > 0 || !mutedUntil.IsZero() {
+			return true
+		}
+	}
+	return false
 }
 
-// Dispatch runs a request of a network model on the ranked offers, each at
-// most once, until one succeeds or the attempt says to stop.
-func (s *Service) Dispatch(ctx context.Context, providerID, catalogKey, modelName string, attempt AttemptFunc) error {
-	rt := s.runtimeByProvider(providerID)
-	if rt == nil {
-		return errNetworkNotRunning(providerID)
+// Run runs a request on the pool of a provider model: the local leg, when
+// given, and the offers of every network this router is in. Each candidate
+// runs at most once, in rank order, until one succeeds or an attempt says
+// to stop.
+func (s *Service) Run(ctx context.Context, providerID, modelName string, local *LocalLeg, attempt AttemptFunc) error {
+	pool := []candidate{}
+	soonest := time.Time{}
+	for _, rt := range s.runtimeList() {
+		usable, mutedUntil := rt.candidates(providerID, modelName)
+		pool = append(pool, usable...)
+		if !mutedUntil.IsZero() && (soonest.IsZero() || mutedUntil.Before(soonest)) {
+			soonest = mutedUntil
+		}
 	}
-	ranked := rt.rank(rt.candidates(catalogKey, modelName))
+	if local != nil && local.Weight > 0 && (len(pool) == 0 || !s.localMuted(providerID)) {
+		pool = append(pool, candidate{offer: Offer{ProviderID: providerID, Weight: local.Weight}})
+	}
+	ranked := s.rank(pool)
 	if len(ranked) == 0 {
-		return &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: apierrors.CodeModelUnavailable, Message: fmt.Sprintf("No node offers %s/%s.", catalogKey, modelName)}
+		if !soonest.IsZero() {
+			seconds := max(1, int(time.Until(soonest).Round(time.Second)/time.Second))
+			return &models.ProviderError{StatusCode: http.StatusTooManyRequests, Code: apierrors.CodeRateLimit, Message: fmt.Sprintf("Every node that offers %s/%s is at its rate limit.", providerID, modelName), Headers: map[string]string{"Retry-After": strconv.Itoa(seconds)}}
+		}
+		return &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: apierrors.CodeModelUnavailable, Message: fmt.Sprintf("No node offers %s/%s.", providerID, modelName)}
 	}
 	var lastErr error
 	for _, chosen := range ranked {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		next, err := rt.try(ctx, chosen, attempt)
+		var next Next
+		var err error
+		if chosen.runtime == nil {
+			next, err = s.tryLocal(ctx, providerID, attempt)
+		} else {
+			next, err = chosen.runtime.try(ctx, chosen, attempt)
+		}
 		if err == nil {
 			return nil
 		}
@@ -91,29 +139,66 @@ func (s *Service) Dispatch(ctx context.Context, providerID, catalogKey, modelNam
 	return lastErr
 }
 
-// DispatchTo runs a request on one pinned offer, such as the node that
-// holds a video job.
-func (s *Service) DispatchTo(ctx context.Context, providerID, nodeID, shareID string, attempt AttemptFunc) error {
-	rt := s.runtimeByProvider(providerID)
+// RunOn runs a request on one pinned offer.
+func (s *Service) RunOn(ctx context.Context, pin Pin, attempt AttemptFunc) error {
+	rt := s.runtime(pin.NetworkID)
 	if rt == nil {
-		return errNetworkNotRunning(providerID)
+		return &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: "node_unavailable", Message: "This router is no longer in the network that holds this job."}
 	}
-	state, ok := rt.stateOf(nodeID)
+	state, ok := rt.stateOf(pin.NodeID)
 	if !ok {
 		return &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: "node_unavailable", Message: "The node that holds this job is not known."}
 	}
 	for _, offer := range state.Offers {
-		if offer.ShareID == shareID {
-			_, err := rt.try(ctx, candidate{nodeID: nodeID, version: state.Version, offer: offer}, attempt)
+		if offer.ShareID == pin.ShareID {
+			_, err := rt.try(ctx, candidate{runtime: rt, nodeID: pin.NodeID, version: state.Version, offer: offer}, attempt)
 			return err
 		}
 	}
 	return &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: "node_unavailable", Message: "The node that holds this job no longer shares the provider."}
 }
 
-// try runs one attempt and records its outcome for later ranking.
+func (s *Service) runtimeList() []*runtime {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	output := make([]*runtime, 0, len(s.runtimes))
+	for _, rt := range s.runtimes {
+		output = append(output, rt)
+	}
+	sort.Slice(output, func(i, j int) bool { return output[i].id < output[j].id })
+	return output
+}
+
+func (s *Service) localMuted(providerID string) bool {
+	s.balanceMutex.Lock()
+	defer s.balanceMutex.Unlock()
+	return time.Now().Before(s.localMutes[providerID])
+}
+
+// tryLocal runs the local leg and records its outcome for later ranking.
+func (s *Service) tryLocal(ctx context.Context, providerID string, attempt AttemptFunc) (Next, error) {
+	s.balanceMutex.Lock()
+	s.localOpen[providerID]++
+	s.balanceMutex.Unlock()
+	next, err := attempt(ctx, Target{Local: true, ProviderID: providerID})
+	s.balanceMutex.Lock()
+	defer s.balanceMutex.Unlock()
+	s.localOpen[providerID]--
+	if s.localOpen[providerID] <= 0 {
+		delete(s.localOpen, providerID)
+	}
+	if err == nil {
+		delete(s.localMutes, providerID)
+		return next, nil
+	}
+	if next.Mute > 0 {
+		s.localMutes[providerID] = time.Now().Add(next.Mute)
+	}
+	return next, err
+}
+
+// try runs one attempt on a peer offer and records its outcome.
 func (rt *runtime) try(ctx context.Context, chosen candidate, attempt AttemptFunc) (Next, error) {
-	local := chosen.nodeID == rt.identity.NodeID
 	key := offerKey(chosen.nodeID, chosen.offer.ShareID)
 	rt.mutex.Lock()
 	rt.open[key]++
@@ -126,7 +211,7 @@ func (rt *runtime) try(ctx context.Context, chosen candidate, attempt AttemptFun
 		}
 		rt.mutex.Unlock()
 	}()
-	target := Target{NodeID: chosen.nodeID, ShareID: chosen.offer.ShareID, ProviderID: chosen.offer.ProviderID, Local: local, client: rt.clientFor(chosen.nodeID)}
+	target := Target{NetworkID: rt.id, NodeID: chosen.nodeID, ShareID: chosen.offer.ShareID, ProviderID: chosen.offer.ProviderID, client: rt.clientFor(chosen.nodeID)}
 	next, err := attempt(ctx, target)
 	rt.mutex.Lock()
 	defer rt.mutex.Unlock()
@@ -141,103 +226,101 @@ func (rt *runtime) try(ctx context.Context, chosen candidate, attempt AttemptFun
 	if next.Stale {
 		rt.stale[chosen.nodeID] = chosen.version
 	}
-	if next.Path && !local {
+	if next.Path {
 		delay := min(max(time.Second, rt.pathDelay[chosen.nodeID]*2), 30*time.Second)
 		rt.pathDelay[chosen.nodeID] = delay
 		rt.pathMutes[chosen.nodeID] = time.Now().Add(delay)
 	}
-	rt.service.logger.Debug("Network attempt fails", "network_id", rt.id, "node_id", chosen.nodeID, "offer_provider_id", chosen.offer.ProviderID, "error", err)
+	rt.service.logger.Debug("Network attempt fails", "network_id", rt.id, "peer_node_id", chosen.nodeID, "offer_provider_id", chosen.offer.ProviderID, "error", err)
 	return next, err
 }
 
-// clientFor returns an HTTP client that reaches a node.
+// clientFor returns an HTTP client that reaches a peer node.
 func (rt *runtime) clientFor(nodeID string) *http.Client {
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
-		if nodeID == rt.identity.NodeID {
-			originSide, peerSide := net.Pipe()
-			if err := rt.peerListener.push(&peerConn{Conn: peerSide, peerID: nodeID}); err != nil {
-				originSide.Close()
-				return nil, err
-			}
-			return originSide, nil
-		}
 		return rt.openStream(ctx, nodeID, streamRequest)
 	}
 	return &http.Client{Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true}}
 }
 
-// candidates lists the usable offers of a model across every node, this
-// one included, after the upstream identity check.
-func (rt *runtime) candidates(catalogKey, modelName string) []candidate {
-	type stateCopy struct {
-		nodeID string
-		state  NodeState
-	}
+// peerStates copies the states of current members other than this node.
+func (rt *runtime) peerStates() map[string]NodeState {
 	rt.mutex.RLock()
-	states := make([]stateCopy, 0, len(rt.states))
+	defer rt.mutex.RUnlock()
+	output := make(map[string]NodeState, len(rt.states))
 	for nodeID, entry := range rt.states {
+		if nodeID == rt.identity.NodeID {
+			continue
+		}
 		if member, ok := rt.members[nodeID]; !ok || member.Removed {
 			continue
 		}
-		states = append(states, stateCopy{nodeID: nodeID, state: entry.state})
-	}
-	rt.mutex.RUnlock()
-	chosenUpstream := rt.chooseUpstreams()[catalogKey]
-	now := time.Now()
-	output := []candidate{}
-	for _, entry := range states {
-		if entry.nodeID != rt.identity.NodeID {
-			if route, _, _ := rt.routeOf(entry.nodeID); route == "offline" {
-				continue
-			}
-		}
-		rt.mutex.RLock()
-		pathMuted := now.Before(rt.pathMutes[entry.nodeID])
-		staleVersion, stale := rt.stale[entry.nodeID]
-		rt.mutex.RUnlock()
-		if pathMuted || (stale && staleVersion >= entry.state.Version) {
-			continue
-		}
-		for _, offer := range entry.state.Offers {
-			if offer.CatalogKey != catalogKey || offer.Upstream != chosenUpstream || offer.Weight <= 0 || !containsString(offer.Models, modelName) {
-				continue
-			}
-			rt.mutex.RLock()
-			muted := now.Before(rt.mutes[offerKey(entry.nodeID, offer.ShareID)])
-			rt.mutex.RUnlock()
-			if muted {
-				continue
-			}
-			output = append(output, candidate{nodeID: entry.nodeID, version: entry.state.Version, offer: offer})
-		}
+		output[nodeID] = entry.state
 	}
 	return output
 }
 
-// chooseUpstreams picks one upstream identity per catalog key: the one this
-// router has installed itself, else the one most nodes offer, then the
-// lower identity.
-func (rt *runtime) chooseUpstreams() map[string]string {
-	counts := map[string]map[string]int{}
-	rt.mutex.RLock()
-	for _, entry := range rt.states {
-		seen := map[string]bool{}
-		for _, offer := range entry.state.Offers {
-			if seen[offer.Upstream] {
+// candidates lists the usable peer offers of a model in this network after
+// the upstream identity check, and the soonest end of a rate-limit mute
+// among the others (zero when none is muted).
+func (rt *runtime) candidates(providerID, modelName string) ([]candidate, time.Time) {
+	states := rt.peerStates()
+	chosenUpstream := rt.chooseUpstreams(states)[providerID]
+	now := time.Now()
+	output := []candidate{}
+	soonest := time.Time{}
+	for nodeID, state := range states {
+		if route, _, _ := rt.routeOf(nodeID); route == "offline" {
+			continue
+		}
+		rt.mutex.RLock()
+		pathMuted := now.Before(rt.pathMutes[nodeID])
+		staleVersion, stale := rt.stale[nodeID]
+		rt.mutex.RUnlock()
+		if pathMuted || (stale && staleVersion >= state.Version) {
+			continue
+		}
+		for _, offer := range state.Offers {
+			if offer.ProviderID != providerID || offer.Upstream != chosenUpstream || offer.Weight <= 0 || !containsString(offer.Models, modelName) {
 				continue
 			}
-			seen[offer.Upstream] = true
-			if counts[offer.CatalogKey] == nil {
-				counts[offer.CatalogKey] = map[string]int{}
+			rt.mutex.RLock()
+			mutedUntil := rt.mutes[offerKey(nodeID, offer.ShareID)]
+			rt.mutex.RUnlock()
+			if now.Before(mutedUntil) {
+				if soonest.IsZero() || mutedUntil.Before(soonest) {
+					soonest = mutedUntil
+				}
+				continue
 			}
-			counts[offer.CatalogKey][offer.Upstream]++
+			output = append(output, candidate{runtime: rt, nodeID: nodeID, version: state.Version, offer: offer})
 		}
 	}
-	rt.mutex.RUnlock()
+	return output, soonest
+}
+
+// chooseUpstreams picks one upstream identity per provider id: the one this
+// router serves itself, else the one most nodes offer, then the lower
+// identity.
+func (rt *runtime) chooseUpstreams(states map[string]NodeState) map[string]string {
+	counts := map[string]map[string]int{}
+	for _, state := range states {
+		seen := map[string]bool{}
+		for _, offer := range state.Offers {
+			if seen[offer.ProviderID+"\x00"+offer.Upstream] {
+				continue
+			}
+			seen[offer.ProviderID+"\x00"+offer.Upstream] = true
+			if counts[offer.ProviderID] == nil {
+				counts[offer.ProviderID] = map[string]int{}
+			}
+			counts[offer.ProviderID][offer.Upstream]++
+		}
+	}
 	output := make(map[string]string, len(counts))
-	for catalogKey, upstreams := range counts {
-		if installed, ok := rt.service.installedUpstream(catalogKey); ok && upstreams[installed] > 0 {
-			output[catalogKey] = installed
+	for providerID, upstreams := range counts {
+		if installed, ok := rt.service.installedUpstream(providerID); ok {
+			output[providerID] = installed
 			continue
 		}
 		best, bestCount := "", -1
@@ -246,42 +329,32 @@ func (rt *runtime) chooseUpstreams() map[string]string {
 				best, bestCount = upstream, count
 			}
 		}
-		output[catalogKey] = best
+		output[providerID] = best
 	}
 	return output
 }
 
-// installedUpstream returns the upstream identity this router serves under
-// a catalog key, if any.
-func (s *Service) installedUpstream(catalogKey string) (string, bool) {
-	if strings.HasPrefix(catalogKey, provider.TypeCustom+":") {
-		return "custom:" + catalogKey, true
-	}
-	luaService := s.providers.LuaService()
-	if luaService == nil {
-		return "", false
-	}
-	plugin, err := luaService.Lookup(catalogKey)
+// installedUpstream returns the upstream identity of the local provider row
+// with this id, if this router serves it itself.
+func (s *Service) installedUpstream(providerID string) (string, bool) {
+	instance, err := s.providers.Get(s.ctx, providerID)
 	if err != nil {
 		return "", false
 	}
-	return "plugin:" + plugin.ID + "#" + catalogKey, true
+	return s.upstreamOf(instance)
 }
 
-// rank orders candidates. Load per capacity unit is the score. Two offers
-// drawn at random by weight lead, the lower score first; the rest follow by
-// score. Random draws keep many origins from all picking the same idle
-// offer while gossiped load is still a little old.
-func (rt *runtime) rank(candidates []candidate) []candidate {
+// rank orders candidates. Load per capacity unit is the score. Two
+// candidates drawn at random by weight lead, the lower score first; the
+// rest follow by score. Random draws keep many origins from all picking the
+// same idle offer while gossiped load is still a little old.
+func (s *Service) rank(candidates []candidate) []candidate {
 	if len(candidates) == 0 {
 		return candidates
 	}
-	rt.mutex.RLock()
 	for i := range candidates {
-		estimate := max(candidates[i].offer.InFlight, rt.open[offerKey(candidates[i].nodeID, candidates[i].offer.ShareID)])
-		candidates[i].score = float64(estimate+1) / float64(candidates[i].offer.Weight)
+		candidates[i].score = float64(s.estimateOpen(candidates[i])+1) / float64(candidates[i].offer.Weight)
 	}
-	rt.mutex.RUnlock()
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score < candidates[j].score })
 	if len(candidates) < 2 {
 		return candidates
@@ -298,6 +371,47 @@ func (rt *runtime) rank(candidates []candidate) []candidate {
 		}
 	}
 	return output
+}
+
+// estimateOpen is the load of a candidate. The local leg counts exactly:
+// this router's own requests plus the ones it runs for peers on the same
+// keys. A peer offer takes the larger of the gossiped count and this
+// router's own open requests on it.
+func (s *Service) estimateOpen(chosen candidate) int {
+	if chosen.runtime == nil {
+		return s.localLoad(chosen.offer.ProviderID) + s.sharedLoad(chosen.offer.ProviderID)
+	}
+	chosen.runtime.mutex.RLock()
+	defer chosen.runtime.mutex.RUnlock()
+	return max(chosen.offer.InFlight, chosen.runtime.open[offerKey(chosen.nodeID, chosen.offer.ShareID)])
+}
+
+// localLoad counts the requests this router's clients run on its own keys
+// of a provider.
+func (s *Service) localLoad(providerID string) int {
+	s.balanceMutex.Lock()
+	defer s.balanceMutex.Unlock()
+	return s.localOpen[providerID]
+}
+
+// sharedLoad counts the requests this router runs for peers on its own
+// keys of a provider, across every network.
+func (s *Service) sharedLoad(providerID string) int {
+	total := 0
+	for _, rt := range s.runtimeList() {
+		state, ok := rt.stateOf(rt.identity.NodeID)
+		if !ok {
+			continue
+		}
+		rt.mutex.RLock()
+		for _, offer := range state.Offers {
+			if offer.ProviderID == providerID {
+				total += rt.inFlight[offer.ShareID]
+			}
+		}
+		rt.mutex.RUnlock()
+	}
+	return total
 }
 
 // weightedPick draws one index by offer weight, skipping one index.
@@ -330,70 +444,103 @@ func containsString(values []string, wanted string) bool {
 	return false
 }
 
-// Models returns the merged model list of a network: one entry
-// per catalog key and model that any node offers.
-func (s *Service) Models(networkID string) ([]models.ModelInfo, error) {
-	rt := s.runtime(networkID)
-	if rt == nil {
-		return nil, apierrors.NewNotFoundError("network", networkID)
-	}
-	return rt.mergedModels(), nil
-}
-
-func (rt *runtime) mergedModels() []models.ModelInfo {
-	upstreams := rt.chooseUpstreams()
-	rt.mutex.RLock()
-	nodeIDs := make([]string, 0, len(rt.states))
-	for nodeID := range rt.states {
-		nodeIDs = append(nodeIDs, nodeID)
-	}
-	sort.Strings(nodeIDs)
-	merged := map[string]models.ModelInfo{}
-	nodes := map[string]map[string]bool{}
-	for _, nodeID := range nodeIDs {
-		entry := rt.states[nodeID]
-		catalog, ok := rt.catalogs[entry.state.CatalogDigest]
-		if !ok {
-			continue
+// PeerModels returns the models peers offer under a provider id across
+// every network, each with the number of nodes that offer it. Offline
+// nodes count: their offers come back with them.
+func (s *Service) PeerModels(providerID string) []modelinfo.PeerModel {
+	merged := map[string]modelinfo.PeerModel{}
+	for _, rt := range s.runtimeList() {
+		states := rt.peerStates()
+		chosen := rt.chooseUpstreams(states)[providerID]
+		nodeIDs := make([]string, 0, len(states))
+		for nodeID := range states {
+			nodeIDs = append(nodeIDs, nodeID)
 		}
-		for _, offer := range entry.state.Offers {
-			if offer.Upstream != upstreams[offer.CatalogKey] {
+		sort.Strings(nodeIDs)
+		for _, nodeID := range nodeIDs {
+			state := states[nodeID]
+			rt.mutex.RLock()
+			catalog, ok := rt.catalogs[state.CatalogDigest]
+			rt.mutex.RUnlock()
+			if !ok {
 				continue
 			}
-			for _, info := range catalog.Shares[offer.ShareID] {
-				name := offer.CatalogKey + "/" + info.Name
-				if _, exists := merged[name]; !exists {
-					copied := info
-					copied.Name = name
-					merged[name] = copied
+			seen := map[string]bool{}
+			for _, offer := range state.Offers {
+				if offer.ProviderID != providerID || offer.Upstream != chosen {
+					continue
 				}
-				if nodes[name] == nil {
-					nodes[name] = map[string]bool{}
+				for _, info := range catalog.Shares[offer.ShareID] {
+					if seen[info.Name] {
+						continue
+					}
+					seen[info.Name] = true
+					entry, exists := merged[info.Name]
+					if !exists {
+						entry = modelinfo.PeerModel{ModelInfo: info}
+					}
+					entry.Nodes++
+					merged[info.Name] = entry
 				}
-				nodes[name][nodeID] = true
 			}
 		}
 	}
-	rt.mutex.RUnlock()
-	output := make([]models.ModelInfo, 0, len(merged))
-	for name, info := range merged {
-		count := len(nodes[name])
-		info.Description = fmt.Sprintf("Offered by %d %s in %s.", count, plural(count, "node", "nodes"), rt.currentName())
-		output = append(output, info)
+	output := make([]modelinfo.PeerModel, 0, len(merged))
+	for _, entry := range merged {
+		output = append(output, entry)
 	}
 	sort.Slice(output, func(i, j int) bool { return output[i].Name < output[j].Name })
 	return output
 }
 
-func plural(count int, one, many string) string {
-	if count == 1 {
-		return one
+// OfferedProviders returns every provider id a peer offers, held states of
+// offline nodes included, with the provider name the lowest node id gives.
+func (s *Service) OfferedProviders() map[string]string {
+	output := map[string]string{}
+	for _, rt := range s.runtimeList() {
+		states := rt.peerStates()
+		upstreams := rt.chooseUpstreams(states)
+		nodeIDs := make([]string, 0, len(states))
+		for nodeID := range states {
+			nodeIDs = append(nodeIDs, nodeID)
+		}
+		sort.Strings(nodeIDs)
+		for _, nodeID := range nodeIDs {
+			for _, offer := range states[nodeID].Offers {
+				if offer.Upstream != upstreams[offer.ProviderID] {
+					continue
+				}
+				if _, ok := output[offer.ProviderID]; !ok {
+					output[offer.ProviderID] = offer.ProviderName
+				}
+			}
+		}
 	}
-	return many
+	return output
 }
 
-func (rt *runtime) currentName() string {
-	rt.mutex.RLock()
-	defer rt.mutex.RUnlock()
-	return rt.name
+// OffersProvider reports whether a peer offers a provider id, held states
+// of offline nodes included.
+func (s *Service) OffersProvider(providerID string) bool {
+	_, ok := s.OfferedProviders()[providerID]
+	return ok
+}
+
+// NodesOffering counts the peer nodes that offer a provider id across
+// every network.
+func (s *Service) NodesOffering(providerID string) int {
+	count := 0
+	for _, rt := range s.runtimeList() {
+		states := rt.peerStates()
+		chosen := rt.chooseUpstreams(states)[providerID]
+		for _, state := range states {
+			for _, offer := range state.Offers {
+				if offer.ProviderID == providerID && offer.Upstream == chosen {
+					count++
+					break
+				}
+			}
+		}
+	}
+	return count
 }

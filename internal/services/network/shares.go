@@ -27,9 +27,10 @@ type share struct {
 	credentials []string
 }
 
-// unshareable reports provider types that can never be offered: a network
-// provider would route into a network again, and a virtual model can list
-// network models as members.
+// unshareable reports provider types that can never be offered: a
+// network-backed row has no keys of its own, so offering it would resell a
+// peer's capacity, and a virtual model routes to members that may pool
+// peers.
 func unshareable(typeKey string) bool {
 	return typeKey == provider.TypeNetwork || typeKey == provider.TypeVirtual
 }
@@ -315,8 +316,7 @@ func (s *Service) providerKeyCount(ctx context.Context, providerID string) (int,
 	return len(all), nil
 }
 
-// usableKeys counts the keys a share covers that are usable now: enabled,
-// not expired, not parked and not reported unhealthy. It weighs the offer.
+// usableKeys counts the usable keys a share covers. It weighs the offer.
 func (s *Service) usableKeys(ctx context.Context, instance *models.ProviderInstance, stored share) (int, error) {
 	all, err := s.credentials.ListByProvider(ctx, instance.ID)
 	if err != nil {
@@ -326,12 +326,22 @@ func (s *Service) usableKeys(ctx context.Context, instance *models.ProviderInsta
 	for _, credentialID := range stored.credentials {
 		picked[credentialID] = true
 	}
+	covered := make([]*models.Credential, 0, len(all))
+	for _, credential := range all {
+		if stored.AllCredentials || picked[credential.ID] {
+			covered = append(covered, credential)
+		}
+	}
+	return s.UsableKeys(ctx, covered)
+}
+
+// UsableKeys counts the keys that can take a request now: enabled, not
+// expired, not parked and not reported unhealthy. It weighs offers and the
+// local leg of a pool alike.
+func (s *Service) UsableKeys(ctx context.Context, credentials []*models.Credential) (int, error) {
 	usable := 0
 	now := time.Now()
-	for _, credential := range all {
-		if !stored.AllCredentials && !picked[credential.ID] {
-			continue
-		}
+	for _, credential := range credentials {
 		if credential.Disabled || credential.IsExpired() {
 			continue
 		}

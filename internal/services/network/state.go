@@ -12,17 +12,19 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
-// Offer is what a node advertises for one share.
+// Offer is what a node advertises for one share. The provider id is the
+// pool key: every router serves the offer's models under the same id.
 type Offer struct {
-	ShareID    string `json:"share_id"`
-	ProviderID string `json:"provider_id"`
+	ShareID      string `json:"share_id"`
+	ProviderID   string `json:"provider_id"`
+	ProviderName string `json:"provider_name"`
 	// Upstream names the service behind the provider across routers:
-	// "plugin:<author>/<plugin>#<type key>" or "custom:<provider id>".
-	Upstream   string   `json:"upstream"`
-	CatalogKey string   `json:"catalog_key"`
-	Models     []string `json:"models"`
-	Weight     int      `json:"weight"`
-	InFlight   int      `json:"in_flight"`
+	// "plugin:<author>/<plugin>#<type key>" or "<provider id>@<base URL>"
+	// for custom providers.
+	Upstream string   `json:"upstream"`
+	Models   []string `json:"models"`
+	Weight   int      `json:"weight"`
+	InFlight int      `json:"in_flight"`
 }
 
 // OpenInvite is an invite a node issued and still honors.

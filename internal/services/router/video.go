@@ -4,13 +4,37 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
+
+// videoPin is the peer offer that holds a video job.
+func videoPin(job *models.VideoJob) network.Pin {
+	return network.Pin{NetworkID: job.NetworkID, NodeID: job.NodeID, ShareID: job.ShareID}
+}
+
+// runPinned runs one request on the peer offer that holds its state.
+func runPinned[Response any](s *Service, ctx context.Context, pin network.Pin, peer peerLeg[Response]) (Response, error) {
+	var result Response
+	if s.network == nil {
+		return result, &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: "node_unavailable", Message: "Router networks are not running."}
+	}
+	err := s.network.RunOn(ctx, pin, func(ctx context.Context, target network.Target) (network.Next, error) {
+		output, next, err := peer(ctx, target)
+		if err != nil {
+			return next, err
+		}
+		result = output
+		return network.Next{}, nil
+	})
+	return result, err
+}
 
 // grantDenies enforces grant provider/model rules for one model: routed
 // requests (including virtual-model members, through the ctx snapshot) and
@@ -105,6 +129,7 @@ func (s *Service) submitVideo(
 			"reason", "store_not_wired", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
+	var previous *models.VideoJob
 	if request.PreviousJobID != "" {
 		prev, err := s.videoJobsService.Get(ctx, request.PreviousJobID)
 		if err != nil {
@@ -126,6 +151,7 @@ func (s *Service) submitVideo(
 		continued := *request
 		continued.PreviousJobID = prev.UpstreamJobID
 		request = &continued
+		previous = prev
 	}
 	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointVideos)
 	if err != nil {
@@ -151,19 +177,47 @@ func (s *Service) submitVideo(
 			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return nil, err
+	// A job lives on the leg that took it: a continuation runs there, and
+	// the pin sends later polls there too.
+	var pin network.Pin
+	var response *models.VideoGenerationResponse
+	switch {
+	case previous != nil && previous.NodeID != "":
+		pin = network.Pin{NetworkID: previous.NetworkID, NodeID: previous.NodeID, ShareID: previous.ShareID}
+		response, err = runPinned(s, ctx, pin, func(ctx context.Context, target network.Target) (*models.VideoGenerationResponse, network.Next, error) {
+			return network.RemoteSubmitVideo(ctx, target, request)
+		})
+	case previous != nil:
+		var allowed []string
+		var credentials []*models.Credential
+		allowed, credentials, err = s.gateCredentials(ctx, resolved, request.Model, grant)
+		if err != nil {
+			return nil, err
+		}
+		response, _, err = s.submitVideoOne(ctx, resolved, credentials, allowed, request)
+		s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
+	default:
+		response, err = pooled(s, ctx, resolvedRequest, request.Model, grant, nil,
+			func(ctx context.Context, attempt BackendAttempt) (*models.VideoGenerationResponse, error) {
+				output, _, err := s.submitVideoOne(ctx, attempt.Resolved, attempt.Creds, attempt.Allowed, request)
+				if err == nil {
+					pin = network.Pin{}
+				}
+				return output, err
+			},
+			func(ctx context.Context, target network.Target) (*models.VideoGenerationResponse, network.Next, error) {
+				output, next, err := network.RemoteSubmitVideo(ctx, target, request)
+				if err == nil {
+					pin = target.Pin()
+				}
+				return output, next, err
+			})
 	}
-	response, _, err := s.submitVideoOne(ctx, resolved, credentials, allowed, request)
 	if err != nil {
 		s.debugFailure("Video submit request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
 			grant.LogAttribute(), "error", err)
-	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
-	if err != nil {
 		return nil, err
 	}
 	job := &models.VideoJob{
@@ -174,6 +228,9 @@ func (s *Service) submitVideo(
 		TypeKey:       resolved.Instance.TypeKey,
 		UpstreamJobID: response.ID,
 		Status:        response.Status,
+		NetworkID:     pin.NetworkID,
+		NodeID:        pin.NodeID,
+		ShareID:       pin.ShareID,
 	}
 	if err := s.videoJobsService.Create(ctx, job); err != nil {
 		s.debugFailure("Persisting video job fails",
@@ -244,19 +301,24 @@ func (s *Service) PollVideo(
 		return nil, err
 	}
 	resolved := resolvedRequest.resolved
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
-	if err != nil {
-		return nil, err
+	var response *models.VideoGenerationResponse
+	if job.NodeID != "" {
+		response, err = runPinned(s, ctx, videoPin(job), func(ctx context.Context, target network.Target) (*models.VideoGenerationResponse, network.Next, error) {
+			return network.RemotePollVideo(ctx, target, job.UpstreamJobID)
+		})
+	} else {
+		allowed, credentials, gateErr := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
+		if gateErr != nil {
+			return nil, gateErr
+		}
+		response, _, err = s.pollVideoOne(ctx, resolved, credentials, allowed, job.BackendModel, job.UpstreamJobID)
+		s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	}
-	response, _, err := s.pollVideoOne(ctx, resolved, credentials, allowed, job.BackendModel, job.UpstreamJobID)
 	if err != nil {
 		s.debugFailure("Video poll request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", job.BackendModel.String(), "endpoint", models.EndpointVideos,
 			grant.LogAttribute(), "job", job.ID, "error", err)
-	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
-	if err != nil {
 		return nil, err
 	}
 	if response.Status != job.Status {
@@ -327,19 +389,24 @@ func (s *Service) VideoContent(
 		return nil, err
 	}
 	resolved := resolvedRequest.resolved
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
-	if err != nil {
-		return nil, err
+	var response *models.VideoContentResponse
+	if job.NodeID != "" {
+		response, err = runPinned(s, ctx, videoPin(job), func(ctx context.Context, target network.Target) (*models.VideoContentResponse, network.Next, error) {
+			return network.RemoteVideoContent(ctx, target, job.UpstreamJobID, index)
+		})
+	} else {
+		allowed, credentials, gateErr := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
+		if gateErr != nil {
+			return nil, gateErr
+		}
+		response, _, err = s.videoContentOne(ctx, resolved, credentials, allowed, job.BackendModel, job.UpstreamJobID, index)
+		s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	}
-	response, _, err := s.videoContentOne(ctx, resolved, credentials, allowed, job.BackendModel, job.UpstreamJobID, index)
 	if err != nil {
 		s.debugFailure("Video content request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", job.BackendModel.String(), "endpoint", models.EndpointVideos,
 			grant.LogAttribute(), "job", job.ID, "error", err)
-	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
-	if err != nil {
 		return nil, err
 	}
 	if response.ContentType == "" {

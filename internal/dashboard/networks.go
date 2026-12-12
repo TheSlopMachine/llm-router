@@ -21,6 +21,7 @@ const (
 	errorCodeNetworkNodeRemoved       = "network_node_removed"
 	errorCodeNetworkNoReachableMember = "network_no_reachable_member"
 	errorCodeProviderUnshareable      = "provider_unshareable"
+	errorCodeProviderOfferedByNetwork = "provider_offered_by_network"
 )
 
 // networkErrorCodes maps network sentinels to their status and UI code.

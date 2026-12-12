@@ -66,6 +66,8 @@ export interface Provider {
   disabled_by?: 'admin' | 'system' | null
   disabled_reason?: string | null
   disabled_at?: string | null
+  /** network nodes that offer this provider id */
+  network_nodes: number
 }
 
 export interface ModelOverride {
@@ -105,6 +107,10 @@ export interface ProviderModel {
   custom: boolean
   /** place in the model ranking; absent when unranked */
   rank?: number
+  /** this router serves the model with its own keys */
+  local: boolean
+  /** network nodes that offer the model under the same provider id */
+  nodes: number
 }
 
 /** One model import: the merged list, the tests of the new models, and the models it disabled. */
@@ -882,7 +888,6 @@ export interface Network {
   id: string
   name: string
   slug: string
-  provider_id: string
   node_id: string
   node_name: string
   public_address: string

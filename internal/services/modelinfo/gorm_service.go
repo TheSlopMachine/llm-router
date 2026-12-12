@@ -37,6 +37,7 @@ type GormService struct {
 	cacheTTL          time.Duration
 	logger            *slog.Logger
 	ranking           *ranking.Service
+	peerCatalog       func(providerID string) []PeerModel
 
 	mu       sync.RWMutex
 	cache    map[string]cacheEntry

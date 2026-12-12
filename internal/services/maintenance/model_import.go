@@ -88,7 +88,8 @@ func (s *GormService) importLock(providerID string) *sync.Mutex {
 	return lock
 }
 
-// importNewModels handles the listed models that no import handled yet.
+// importNewModels handles the listed local models that no import handled
+// yet.
 // With test_imported_models on, it probes each enabled one, except priced
 // image and video generations. With disable_failed_models on, it disables
 // the models the probe reports unavailable and marks them in views. Every
@@ -107,7 +108,9 @@ func (s *GormService) importNewModels(ctx context.Context, instance *models.Prov
 	var fresh []string
 	var probes []modelinfo.ModelView
 	for _, view := range views {
-		if view.Custom || imported[view.Name] {
+		// A model only peers offer is theirs to check: a probe would spend
+		// their limits.
+		if view.Custom || !view.Local || imported[view.Name] {
 			continue
 		}
 		fresh = append(fresh, view.Name)

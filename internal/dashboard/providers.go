@@ -3,9 +3,11 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -27,6 +29,17 @@ type providerView struct {
 	DisabledBy       string         `json:"disabled_by,omitempty"`
 	DisabledReason   string         `json:"disabled_reason,omitempty"`
 	DisabledAt       *time.Time     `json:"disabled_at,omitempty"`
+	// NetworkNodes counts the network peers that offer this provider id.
+	NetworkNodes int `json:"network_nodes"`
+}
+
+// providerView renders a provider with the count of peers that offer it.
+func (h *Handler) providerView(instance *models.ProviderInstance) providerView {
+	view := toProviderView(instance, h.gormProviderService)
+	if h.networkService != nil {
+		view.NetworkNodes = h.networkService.NodesOffering(instance.ID)
+	}
+	return view
 }
 
 func toProviderView(provider *models.ProviderInstance, providerService *provider.GormService) providerView {
@@ -89,7 +102,7 @@ func (h *Handler) apiProvidersList(w http.ResponseWriter, r *http.Request) {
 	providers = h.visibleProviders(providers)
 	out := make([]providerView, 0, len(providers))
 	for _, provider := range providers {
-		out = append(out, toProviderView(provider, h.gormProviderService))
+		out = append(out, h.providerView(provider))
 	}
 	h.json(w, http.StatusOK, out)
 }
@@ -181,7 +194,7 @@ func (h *Handler) apiProvidersCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.logInfo("Provider created", "provider_id", instance.ID)
-	h.json(w, http.StatusOK, toProviderView(instance, h.gormProviderService))
+	h.json(w, http.StatusOK, h.providerView(instance))
 }
 
 // apiProvidersUpdate updates an existing provider instance.
@@ -259,7 +272,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.syncUpdatedProvider(r.Context(), id, body.Disabled)
-		h.json(w, http.StatusOK, toProviderView(instance, h.gormProviderService))
+		h.json(w, http.StatusOK, h.providerView(instance))
 		return
 	}
 
@@ -271,7 +284,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.syncUpdatedProvider(r.Context(), id, body.Disabled)
-	h.json(w, http.StatusOK, toProviderView(instance, h.gormProviderService))
+	h.json(w, http.StatusOK, h.providerView(instance))
 }
 
 // syncUpdatedProvider logs a provider update and rebuilds its managed
@@ -312,12 +325,17 @@ func (h *Handler) apiProvidersDelete(w http.ResponseWriter, r *http.Request) {
 		h.jsonErr(w, http.StatusNotFound, "provider not found")
 		return
 	}
-	if existing.IsUIReadonly {
+	// A network-backed row is deletable once no node offers it any more.
+	if existing.IsUIReadonly && existing.TypeKey != provider.TypeNetwork {
 		h.jsonErr(w, http.StatusForbidden, "provider is managed automatically")
 		return
 	}
 
 	if err := h.gormProviderService.Delete(r.Context(), id); err != nil {
+		if errors.Is(err, apierrors.ErrProviderOfferedByNetwork) {
+			h.jsonErrCode(w, http.StatusConflict, errorCodeProviderOfferedByNetwork, err.Error())
+			return
+		}
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -127,7 +127,7 @@ func (rt *runtime) fetchCatalog(from, owner, digest string) {
 		rt.mutex.Lock()
 		rt.catalogs[digest] = catalog
 		rt.mutex.Unlock()
-		rt.service.catalogChanged(rt)
+		rt.service.offersMoved()
 		return
 	}
 }

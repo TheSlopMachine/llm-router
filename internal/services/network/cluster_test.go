@@ -55,6 +55,8 @@ func newTestNode(t *testing.T, name string, public bool) *testNode {
 	node := &testNode{name: name, providers: providers, creds: creds, modelInfo: modelInfo}
 	node.service = New(Dependencies{Database: database, Providers: providers, Credentials: creds, ModelInfo: modelInfo, RouterVersion: "test", NodeName: name})
 	node.service.SetPeerHandler(http.HandlerFunc(node.handlePeer))
+	providers.SetNetworkOffers(node.service.OffersProvider)
+	modelInfo.SetPeerCatalog(node.service.PeerModels)
 	if public {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET "+LinkPath, node.service.HandleLink)
@@ -189,12 +191,21 @@ func buildNetwork(t *testing.T) (string, []*testNode) {
 	return networkID, nodes
 }
 
-func dispatchOnce(t *testing.T, origin *testNode, networkID, catalogKey, modelName string) (Target, error) {
+// dispatchOnce runs one pooled request with no local leg and returns the
+// peer offer that answered.
+func dispatchOnce(t *testing.T, origin *testNode, providerID, modelName string) (Target, error) {
 	t.Helper()
-	providerID := origin.service.runtime(networkID).providerID
+	return dispatchPooled(t, origin, providerID, modelName, nil)
+}
+
+func dispatchPooled(t *testing.T, origin *testNode, providerID, modelName string, local *LocalLeg) (Target, error) {
+	t.Helper()
 	var chosen Target
-	err := origin.service.Dispatch(context.Background(), providerID, catalogKey, modelName, func(ctx context.Context, target Target) (Next, error) {
+	err := origin.service.Run(context.Background(), providerID, modelName, local, func(ctx context.Context, target Target) (Next, error) {
 		chosen = target
+		if target.Local {
+			return Next{}, nil
+		}
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://peer/v1/chat/completions", strings.NewReader(`{"model":"`+target.ProviderID+"/"+modelName+`"}`))
 		if err != nil {
 			return Next{}, err
@@ -223,27 +234,25 @@ func TestNetworkRoutesEveryPairing(t *testing.T) {
 	delta.share(t, networkID, "shared", "model-d", 0)
 	beta.share(t, networkID, "beta-only", "model-b", 0)
 	testutil.Eventually(t, 30*time.Second, func() bool {
-		models, err := gamma.service.Models(networkID)
-		return err == nil && len(models) == 2
-	}, "the merged catalog reaches the outbound-only node")
+		return len(gamma.service.PeerModels("custom:shared")) == 1 && len(gamma.service.PeerModels("custom:beta-only")) == 1
+	}, "the peer catalogs reach the outbound-only node")
 
 	cases := []struct {
 		name       string
 		origin     *testNode
 		executor   *testNode
-		catalogKey string
+		providerID string
 		model      string
 	}{
 		{"reachable to reachable", alpha, beta, "custom:beta-only", "model-b"},
 		{"reachable to outbound only", alpha, delta, "custom:shared", "model-d"},
 		{"outbound only to reachable", gamma, beta, "custom:beta-only", "model-b"},
 		{"outbound only to outbound only", gamma, delta, "custom:shared", "model-d"},
-		{"local offer", delta, delta, "custom:shared", "model-d"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			before := testCase.executor.callCount()
-			chosen, err := dispatchOnce(t, testCase.origin, networkID, testCase.catalogKey, testCase.model)
+			chosen, err := dispatchOnce(t, testCase.origin, testCase.providerID, testCase.model)
 			if err != nil {
 				t.Fatalf("dispatch: %v", err)
 			}
@@ -270,6 +279,65 @@ func TestNetworkRoutesEveryPairing(t *testing.T) {
 	if route := gamma.memberView(t, networkID, delta.nodeID(networkID)); route.Connection != "relayed" {
 		t.Fatalf("outbound-only nodes connect %q, want relayed", route.Connection)
 	}
+	if err := delta.service.Run(context.Background(), "custom:shared", "model-d", nil, func(context.Context, Target) (Next, error) {
+		t.Fatal("a router pools its own offer as a peer")
+		return Next{}, nil
+	}); err == nil {
+		t.Fatal("a router with no peer offer and no local leg ran a request")
+	}
+}
+
+// The router that has its own provider pools its keys with the peer offers
+// under the same id: both legs take requests.
+func TestNetworkPoolsLocalKeysWithPeers(t *testing.T) {
+	networkID, nodes := buildNetwork(t)
+	alpha, gamma := nodes[0], nodes[2]
+	alpha.share(t, networkID, "pool", "model", 0)
+	testutil.Eventually(t, 30*time.Second, func() bool { return gamma.service.Offered("custom:pool", "model") }, "the offer reaches the origin")
+	local, peer := 0, 0
+	for range 40 {
+		chosen, err := dispatchPooled(t, gamma, "custom:pool", "model", &LocalLeg{Weight: 1})
+		if err != nil {
+			t.Fatalf("dispatch: %v", err)
+		}
+		if chosen.Local {
+			local++
+		} else if chosen.NodeID == alpha.nodeID(networkID) {
+			peer++
+		}
+	}
+	if local == 0 || peer == 0 {
+		t.Fatalf("local runs = %d, peer runs = %d, want both legs used", local, peer)
+	}
+}
+
+// A router without the provider gets a network-backed row for the id a
+// peer offers, lists the peer's models under it, and drops the row when it
+// leaves the network.
+func TestNetworkBackedProviderRow(t *testing.T) {
+	networkID, nodes := buildNetwork(t)
+	alpha, gamma := nodes[0], nodes[2]
+	alpha.share(t, networkID, "pool", "model", 0)
+	testutil.Eventually(t, 30*time.Second, func() bool {
+		instance, err := gamma.providers.Get(context.Background(), "custom:pool")
+		return err == nil && instance.TypeKey == provider.TypeNetwork
+	}, "the origin creates the network-backed row")
+	views, err := gamma.modelInfo.PeekMergedView(context.Background(), "custom:pool")
+	if err != nil {
+		t.Fatalf("merged view: %v", err)
+	}
+	if len(views) != 1 || views[0].Name != "model" || views[0].Local || views[0].Nodes != 1 {
+		t.Fatalf("merged view = %+v, want the peer model on one node", views)
+	}
+	if err := gamma.providers.Delete(context.Background(), "custom:pool"); err == nil {
+		t.Fatal("a network-backed row a peer offers was deleted")
+	}
+	if err := gamma.service.Leave(context.Background(), networkID); err != nil {
+		t.Fatalf("leave: %v", err)
+	}
+	if _, err := gamma.providers.Get(context.Background(), "custom:pool"); err == nil {
+		t.Fatal("leaving the network keeps the network-backed row")
+	}
 }
 
 func TestNetworkFailsOverAndHonorsLimits(t *testing.T) {
@@ -283,11 +351,13 @@ func TestNetworkFailsOverAndHonorsLimits(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}
 	beta.mutex.Unlock()
-	testutil.Eventually(t, 30*time.Second, func() bool {
-		return len(gamma.service.runtime(networkID).candidates("custom:pool", "model")) == 2
-	}, "both offers reach the origin")
-	for attempt := 0; attempt < 64 && len(gamma.service.runtime(networkID).candidates("custom:pool", "model")) != 1; attempt++ {
-		chosen, err := dispatchOnce(t, gamma, networkID, "custom:pool", "model")
+	usable := func() int {
+		candidates, _ := gamma.service.runtime(networkID).candidates("custom:pool", "model")
+		return len(candidates)
+	}
+	testutil.Eventually(t, 30*time.Second, func() bool { return usable() == 2 }, "both offers reach the origin")
+	for attempt := 0; attempt < 64 && usable() != 1; attempt++ {
+		chosen, err := dispatchOnce(t, gamma, "custom:pool", "model")
 		if err != nil {
 			t.Fatalf("dispatch: %v", err)
 		}
@@ -295,14 +365,14 @@ func TestNetworkFailsOverAndHonorsLimits(t *testing.T) {
 			t.Fatalf("ran on %s, want the node with free limits", chosen.NodeID)
 		}
 	}
-	if candidates := gamma.service.runtime(networkID).candidates("custom:pool", "model"); len(candidates) != 1 {
-		t.Fatalf("candidates = %d, want the rate-limited offer muted", len(candidates))
+	if count := usable(); count != 1 {
+		t.Fatalf("candidates = %d, want the rate-limited offer muted", count)
 	}
 	if beta.callCount() != 1 {
 		t.Fatalf("beta calls = %d, want 1", beta.callCount())
 	}
 	for range 4 {
-		chosen, err := dispatchOnce(t, gamma, networkID, "custom:pool", "model")
+		chosen, err := dispatchOnce(t, gamma, "custom:pool", "model")
 		if err != nil {
 			t.Fatalf("dispatch after mute: %v", err)
 		}
@@ -327,15 +397,16 @@ func TestNetworkConcurrencyLimit(t *testing.T) {
 	alpha.mutex.Unlock()
 	alpha.share(t, networkID, "limited", "model", 1)
 	testutil.Eventually(t, 30*time.Second, func() bool {
-		return len(gamma.service.runtime(networkID).candidates("custom:limited", "model")) == 1
+		candidates, _ := gamma.service.runtime(networkID).candidates("custom:limited", "model")
+		return len(candidates) == 1
 	}, "the limited offer reaches the origin")
 	done := make(chan error, 1)
 	go func() {
-		_, err := dispatchOnce(t, gamma, networkID, "custom:limited", "model")
+		_, err := dispatchOnce(t, gamma, "custom:limited", "model")
 		done <- err
 	}()
 	testutil.Eventually(t, 10*time.Second, func() bool { return alpha.callCount() == 1 }, "the first request runs")
-	_, err := dispatchOnce(t, gamma, networkID, "custom:limited", "model")
+	_, err := dispatchOnce(t, gamma, "custom:limited", "model")
 	if err == nil {
 		t.Fatal("a second request passes a limit of one")
 	}
@@ -376,9 +447,6 @@ func TestNetworkRemovalAndLeave(t *testing.T) {
 		}
 		return true
 	}, "members drop the node that left")
-	if _, err := beta.providers.Get(context.Background(), provider.NetworkProviderID("lab")); err == nil {
-		t.Fatal("leaving keeps the network provider")
-	}
 }
 
 func TestNetworkInviteSingleUse(t *testing.T) {

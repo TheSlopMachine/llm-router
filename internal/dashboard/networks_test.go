@@ -40,7 +40,7 @@ func setupNetworkDashboardHandler(t *testing.T) (*Handler, *provider.GormService
 		t.Fatalf("start network service: %v", err)
 	}
 	t.Cleanup(networkService.Stop)
-	providers.RegisterGoAdapter(networkadapter.New(networkService))
+	providers.RegisterGoAdapter(networkadapter.New())
 
 	handler := &Handler{
 		gormProviderService: providers,
@@ -333,20 +333,32 @@ func TestNetworkDashboardRoutesHappyAndErrorPaths(t *testing.T) {
 		t.Fatalf("share delete missing status=%d", rec.Code)
 	}
 
-	// apiProvidersUpdate pins network settings on TypeNetwork providers.
-	provUpdateReq := httptest.NewRequest(http.MethodPut, "/api/llm-router/dashboard/providers/"+created.ProviderID, strings.NewReader(`{"config":{"test_imported_models":true,"disable_failed_models":true}}`))
-	provUpdateReq.SetPathValue("id", created.ProviderID)
+	// apiProvidersUpdate pins the model automation of network-backed rows.
+	if err := providers.EnsureNetworkBacked(ctx, "kiro", "Kiro"); err != nil {
+		t.Fatalf("network-backed row: %v", err)
+	}
+	provUpdateReq := httptest.NewRequest(http.MethodPut, "/api/llm-router/dashboard/providers/kiro", strings.NewReader(`{"config":{"test_imported_models":true,"disable_failed_models":true,"models_auto_sync":true}}`))
+	provUpdateReq.SetPathValue("id", "kiro")
 	rec = httptest.NewRecorder()
 	handler.apiProvidersUpdate(rec, provUpdateReq)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("provider update status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	updatedProvider, err := providers.Get(ctx, created.ProviderID)
+	updatedProvider, err := providers.Get(ctx, "kiro")
 	if err != nil {
 		t.Fatalf("get updated provider: %v", err)
 	}
-	if updatedProvider.Config["test_imported_models"] != false || updatedProvider.Config["disable_failed_models"] != false {
-		t.Fatalf("network provider settings not pinned: %+v", updatedProvider.Config)
+	if updatedProvider.Config["test_imported_models"] != false || updatedProvider.Config["disable_failed_models"] != false || updatedProvider.Config["models_auto_sync"] != false {
+		t.Fatalf("network-backed settings not pinned: %+v", updatedProvider.Config)
+	}
+
+	// A network-backed row no peer offers can be deleted from the dashboard.
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/api/llm-router/dashboard/providers/kiro", nil)
+	deleteReq.SetPathValue("id", "kiro")
+	rec = httptest.NewRecorder()
+	handler.apiProvidersDelete(rec, deleteReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("network-backed delete status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// Leave network (happy + 404).

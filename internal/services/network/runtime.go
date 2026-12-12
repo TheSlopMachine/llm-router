@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
-	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
 // stateEntry is the latest verified state of one node.
@@ -27,11 +26,9 @@ type stateEntry struct {
 // catalogs, links, offers and balancing state. Its mutex guards every map;
 // network calls never run while it is held.
 type runtime struct {
-	service    *Service
-	id         string
-	slug       string
-	providerID string
-	identity   Identity
+	service  *Service
+	id       string
+	identity Identity
 
 	mutex          sync.RWMutex
 	name           string
@@ -87,8 +84,6 @@ func newRuntime(service *Service, row record.Network, identity Identity, records
 	rt := &runtime{
 		service:        service,
 		id:             row.ID,
-		slug:           row.Slug,
-		providerID:     provider.NetworkProviderID(row.Slug),
 		identity:       identity,
 		name:           row.Name,
 		nodeName:       row.NodeName,
@@ -376,6 +371,7 @@ func (rt *runtime) applyState(signed SignedState, from string) bool {
 			rt.notifyDial()
 		}
 		rt.notifyChanged()
+		rt.service.offersMoved()
 	}
 	return true
 }

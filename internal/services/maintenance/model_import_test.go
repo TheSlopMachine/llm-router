@@ -37,7 +37,7 @@ func (s *stubProber) probedModels() []string {
 }
 
 func modelView(name, probeEndpoint string) modelinfo.ModelView {
-	return modelinfo.ModelView{ModelInfo: models.ModelInfo{Name: name}, ProbeEndpoint: probeEndpoint}
+	return modelinfo.ModelView{ModelInfo: models.ModelInfo{Name: name}, ProbeEndpoint: probeEndpoint, Local: true}
 }
 
 // importStack builds a maintenance service over one provider with the given
@@ -73,8 +73,9 @@ func TestImportModelsProbesOnlyNewModels(t *testing.T) {
 		modelView("busy", models.ProbeChat),
 		modelView("painter", models.ProbeImage),
 		modelView("director", models.ProbeVideo),
-		{ModelInfo: models.ModelInfo{Name: "custom"}, Custom: true, ProbeEndpoint: models.ProbeChat},
-		{ModelInfo: models.ModelInfo{Name: "off"}, Disabled: true, ProbeEndpoint: models.ProbeChat},
+		{ModelInfo: models.ModelInfo{Name: "custom"}, Custom: true, ProbeEndpoint: models.ProbeChat, Local: true},
+		{ModelInfo: models.ModelInfo{Name: "off"}, Disabled: true, ProbeEndpoint: models.ProbeChat, Local: true},
+		{ModelInfo: models.ModelInfo{Name: "peer-only"}, ProbeEndpoint: models.ProbeChat, Nodes: 2},
 	}
 	service, catalog, prober := importStack(t, allAutomation(), views, "known")
 

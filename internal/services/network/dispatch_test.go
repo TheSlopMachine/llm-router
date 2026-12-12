@@ -13,77 +13,52 @@ import (
 	"github.com/hashicorp/yamux"
 )
 
-func TestDispatchErrorsAndBackoff(t *testing.T) {
+func TestRunErrorsAndBackoff(t *testing.T) {
 	node := newTestNode(t, "alpha", false)
 	ctx := context.Background()
 
-	err := node.service.Dispatch(ctx, "network:missing", "custom:pool", "m1", func(context.Context, Target) (Next, error) {
+	err := node.service.Run(ctx, "custom:pool", "m1", nil, func(context.Context, Target) (Next, error) {
 		return Next{}, nil
 	})
 	var providerErr *models.ProviderError
 	if !errors.As(err, &providerErr) || providerErr.StatusCode != http.StatusServiceUnavailable || providerErr.Code != apierrors.CodeModelUnavailable {
-		t.Fatalf("missing runtime Dispatch = %v", err)
+		t.Fatalf("no candidate Run = %v", err)
 	}
 
-	err = node.service.DispatchTo(ctx, "network:missing", "n1", "s1", func(context.Context, Target) (Next, error) {
+	err = node.service.RunOn(ctx, Pin{NetworkID: "missing", NodeID: "n1", ShareID: "s1"}, func(context.Context, Target) (Next, error) {
 		return Next{}, nil
 	})
-	if !errors.As(err, &providerErr) || providerErr.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("missing runtime DispatchTo = %v", err)
+	if !errors.As(err, &providerErr) || providerErr.Code != "node_unavailable" {
+		t.Fatalf("missing network RunOn = %v", err)
 	}
 
 	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	networkID := created.ID
-	networkRuntime := node.service.runtime(networkID)
+	networkRuntime := node.service.runtime(created.ID)
 
-	err = node.service.Dispatch(ctx, created.ProviderID, "custom:pool", "m1", func(context.Context, Target) (Next, error) {
-		return Next{}, nil
-	})
-	if !errors.As(err, &providerErr) || providerErr.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("empty candidates Dispatch = %v", err)
-	}
-
-	err = node.service.DispatchTo(ctx, created.ProviderID, "unknown-node", "s1", func(context.Context, Target) (Next, error) {
+	err = node.service.RunOn(ctx, Pin{NetworkID: created.ID, NodeID: "unknown-node", ShareID: "s1"}, func(context.Context, Target) (Next, error) {
 		return Next{}, nil
 	})
 	if !errors.As(err, &providerErr) || providerErr.Code != "node_unavailable" {
-		t.Fatalf("unknown node DispatchTo = %v", err)
+		t.Fatalf("unknown node RunOn = %v", err)
 	}
 
-	err = node.service.DispatchTo(ctx, created.ProviderID, created.NodeID, "missing-share", func(context.Context, Target) (Next, error) {
+	// The local leg runs alone when no peer offers the model.
+	var local Target
+	err = node.service.Run(ctx, "custom:pool", "m1", &LocalLeg{Weight: 2}, func(_ context.Context, target Target) (Next, error) {
+		local = target
 		return Next{}, nil
 	})
-	if !errors.As(err, &providerErr) || providerErr.Code != "node_unavailable" {
-		t.Fatalf("unshared DispatchTo = %v", err)
-	}
-
-	node.share(t, networkID, "pool", "m1", 0)
-	if err := networkRuntime.publishLocalState(ctx); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	state, ok := networkRuntime.stateOf(created.NodeID)
-	if !ok || len(state.Offers) != 1 {
-		t.Fatalf("expected 1 offer, got %+v", state)
-	}
-	shareID := state.Offers[0].ShareID
-
-	// DispatchTo hits the pinned local offer.
-	var hitShare string
-	err = node.service.DispatchTo(ctx, created.ProviderID, created.NodeID, shareID, func(_ context.Context, target Target) (Next, error) {
-		hitShare = target.ShareID
-		return Next{}, nil
-	})
-	if err != nil || hitShare != shareID {
-		t.Fatalf("DispatchTo hitShare=%q err=%v", hitShare, err)
+	if err != nil || !local.Local || local.ProviderID != "custom:pool" {
+		t.Fatalf("local leg target=%+v err=%v", local, err)
 	}
 
 	// Next{Continue: false} stops immediately.
 	sentinel := errors.New("bad request")
 	calls := 0
-	err = node.service.Dispatch(ctx, created.ProviderID, "custom:pool", "m1", func(context.Context, Target) (Next, error) {
+	err = node.service.Run(ctx, "custom:pool", "m1", &LocalLeg{Weight: 1}, func(context.Context, Target) (Next, error) {
 		calls++
 		return Next{Continue: false}, sentinel
 	})
@@ -91,38 +66,36 @@ func TestDispatchErrorsAndBackoff(t *testing.T) {
 		t.Fatalf("stop early: err=%v calls=%d", err, calls)
 	}
 
-	// Canceled context stops before invoking attempt.
+	// A canceled context stops before invoking the attempt.
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
 	calls = 0
-	err = node.service.Dispatch(canceledCtx, created.ProviderID, "custom:pool", "m1", func(context.Context, Target) (Next, error) {
+	err = node.service.Run(canceledCtx, "custom:pool", "m1", &LocalLeg{Weight: 1}, func(context.Context, Target) (Next, error) {
 		calls++
 		return Next{}, nil
 	})
 	if !errors.Is(err, context.Canceled) || calls != 0 {
-		t.Fatalf("canceled Dispatch: err=%v calls=%d", err, calls)
+		t.Fatalf("canceled Run: err=%v calls=%d", err, calls)
 	}
 
-	// Next{Stale: true} suppresses the offer until version advances.
-	err = node.service.Dispatch(ctx, created.ProviderID, "custom:pool", "m1", func(context.Context, Target) (Next, error) {
-		return Next{Continue: true, Stale: true}, sentinel
+	// A muted local leg still runs when it is the only candidate.
+	err = node.service.Run(ctx, "custom:pool", "m1", &LocalLeg{Weight: 1}, func(context.Context, Target) (Next, error) {
+		return Next{Continue: true, Mute: time.Minute}, sentinel
 	})
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("stale attempt err=%v", err)
+	if !errors.Is(err, sentinel) || !node.service.localMuted("custom:pool") {
+		t.Fatalf("local mute: err=%v muted=%v", err, node.service.localMuted("custom:pool"))
 	}
-	if remaining := networkRuntime.candidates("custom:pool", "m1"); len(remaining) != 0 {
-		t.Fatalf("stale offer still listed: %+v", remaining)
-	}
-	networkRuntime.mutex.Lock()
-	networkRuntime.states[created.NodeID].state.Version++
-	networkRuntime.mutex.Unlock()
-	if remaining := networkRuntime.candidates("custom:pool", "m1"); len(remaining) != 1 {
-		t.Fatalf("offer did not return after version bump: %+v", remaining)
+	calls = 0
+	if err := node.service.Run(ctx, "custom:pool", "m1", &LocalLeg{Weight: 1}, func(context.Context, Target) (Next, error) {
+		calls++
+		return Next{}, nil
+	}); err != nil || calls != 1 || node.service.localMuted("custom:pool") {
+		t.Fatalf("muted only leg: err=%v calls=%d muted=%v", err, calls, node.service.localMuted("custom:pool"))
 	}
 
-	// Next{Path: true} on a remote node sets exponential pathDelay and clears on success.
+	// Next{Path: true} on a peer sets exponential pathDelay and clears on success.
 	remoteID := "remotepathnode000000000000"
-	chosen := candidate{nodeID: remoteID, version: 1, offer: Offer{ShareID: "rs", ProviderID: "p"}}
+	chosen := candidate{runtime: networkRuntime, nodeID: remoteID, version: 1, offer: Offer{ShareID: "rs", ProviderID: "p"}}
 	_, err = networkRuntime.try(ctx, chosen, func(context.Context, Target) (Next, error) {
 		return Next{Continue: true, Path: true}, errors.New("dial failed")
 	})
@@ -175,32 +148,30 @@ func TestCandidatesRankAndUpstreams(t *testing.T) {
 		return &link{peerID: peerID, session: session, done: make(chan struct{})}
 	}
 
+	const upstream = "plugin:a/openai#openai"
 	networkRuntime.mutex.Lock()
 	networkRuntime.members[peerA.NodeID] = &Member{NodeID: peerA.NodeID, PublicKey: peerA.Public, Name: "peerA"}
 	networkRuntime.members[peerB.NodeID] = &Member{NodeID: peerB.NodeID, PublicKey: peerB.Public, Name: "peerB"}
 	networkRuntime.members[peerRemoved.NodeID] = &Member{NodeID: peerRemoved.NodeID, PublicKey: peerRemoved.Public, Name: "removed", Removed: true}
-	// Make peerA and peerB reachable via direct links.
 	networkRuntime.links[peerA.NodeID] = newDummyLink(peerA.NodeID)
 	networkRuntime.links[peerB.NodeID] = newDummyLink(peerB.NodeID)
-
-	// Seed states: peerA offers u1 (2 nodes -> majority with peerB), peerB offers u1 + zero weight + muted.
 	networkRuntime.states[peerA.NodeID] = &stateEntry{state: NodeState{
 		NodeID: peerA.NodeID, Version: 1, CatalogDigest: "cat-a",
 		Offers: []Offer{
-			{ShareID: "s1", ProviderID: "p1", CatalogKey: "openai", Upstream: "plugin:a/openai#openai", Models: []string{"gpt-4o"}, Weight: 3, InFlight: 0},
-			{ShareID: "s0", ProviderID: "p0", CatalogKey: "openai", Upstream: "plugin:a/openai#openai", Models: []string{"gpt-4o"}, Weight: 0},
+			{ShareID: "s1", ProviderID: "openai", ProviderName: "OpenAI", Upstream: upstream, Models: []string{"gpt-4o"}, Weight: 3},
+			{ShareID: "s0", ProviderID: "openai", Upstream: upstream, Models: []string{"gpt-4o"}, Weight: 0},
 		},
 	}}
 	networkRuntime.states[peerB.NodeID] = &stateEntry{state: NodeState{
 		NodeID: peerB.NodeID, Version: 1, CatalogDigest: "missing-cat",
 		Offers: []Offer{
-			{ShareID: "s2", ProviderID: "p2", CatalogKey: "openai", Upstream: "plugin:a/openai#openai", Models: []string{"gpt-4o"}, Weight: 1, InFlight: 2},
-			{ShareID: "s-muted", ProviderID: "p3", CatalogKey: "openai", Upstream: "plugin:a/openai#openai", Models: []string{"gpt-4o"}, Weight: 5},
+			{ShareID: "s2", ProviderID: "openai", Upstream: upstream, Models: []string{"gpt-4o"}, Weight: 1, InFlight: 2},
+			{ShareID: "s-muted", ProviderID: "openai", Upstream: upstream, Models: []string{"gpt-4o"}, Weight: 5},
 		},
 	}}
 	networkRuntime.states[peerRemoved.NodeID] = &stateEntry{state: NodeState{
 		NodeID: peerRemoved.NodeID, Version: 1,
-		Offers: []Offer{{ShareID: "sr", ProviderID: "pr", CatalogKey: "openai", Upstream: "plugin:z/openai#openai", Models: []string{"gpt-4o"}, Weight: 5}},
+		Offers: []Offer{{ShareID: "sr", ProviderID: "openai", Upstream: "plugin:z/openai#openai", Models: []string{"gpt-4o"}, Weight: 5}},
 	}}
 	networkRuntime.mutes[offerKey(peerB.NodeID, "s-muted")] = time.Now().Add(time.Minute)
 	networkRuntime.catalogs["cat-a"] = Catalog{Shares: map[string][]models.ModelInfo{
@@ -208,26 +179,43 @@ func TestCandidatesRankAndUpstreams(t *testing.T) {
 	}}
 	networkRuntime.mutex.Unlock()
 
-	candidates := networkRuntime.candidates("openai", "gpt-4o")
-	if len(candidates) != 2 {
-		t.Fatalf("candidates = %d, want 2: %+v", len(candidates), candidates)
+	candidates, mutedUntil := networkRuntime.candidates("openai", "gpt-4o")
+	if len(candidates) != 2 || mutedUntil.IsZero() {
+		t.Fatalf("candidates = %d muted=%v, want 2 and a muted offer: %+v", len(candidates), mutedUntil, candidates)
 	}
-	ranked := networkRuntime.rank(candidates)
-	if len(ranked) != 2 {
-		t.Fatalf("ranked = %d, want 2", len(ranked))
+	ranked := node.service.rank(append(candidates, candidate{offer: Offer{ProviderID: "openai", Weight: 2}}))
+	if len(ranked) != 3 {
+		t.Fatalf("ranked = %d, want 3", len(ranked))
 	}
-	if empty := networkRuntime.rank(nil); len(empty) != 0 {
+	if empty := node.service.rank(nil); len(empty) != 0 {
 		t.Fatalf("empty rank = %+v", empty)
 	}
-	if single := networkRuntime.rank(candidates[:1]); len(single) != 1 {
-		t.Fatalf("single rank = %+v", single)
+
+	peerModels := node.service.PeerModels("openai")
+	if len(peerModels) != 1 || peerModels[0].Name != "gpt-4o" || peerModels[0].Nodes != 1 {
+		t.Fatalf("peer models = %+v", peerModels)
+	}
+	if offered := node.service.OfferedProviders(); offered["openai"] != "OpenAI" || len(offered) != 1 {
+		t.Fatalf("offered providers = %+v", offered)
+	}
+	if nodes := node.service.NodesOffering("openai"); nodes != 2 {
+		t.Fatalf("nodes offering = %d, want 2", nodes)
 	}
 
-	merged := networkRuntime.mergedModels()
-	if len(merged) != 1 || merged[0].Name != "openai/gpt-4o" {
-		t.Fatalf("merged = %+v", merged)
+	// Every offer muted: the pool answers with a rate limit and a retry delay.
+	networkRuntime.mutex.Lock()
+	networkRuntime.mutes[offerKey(peerA.NodeID, "s1")] = time.Now().Add(30 * time.Second)
+	networkRuntime.mutes[offerKey(peerB.NodeID, "s2")] = time.Now().Add(30 * time.Second)
+	networkRuntime.mutex.Unlock()
+	if !node.service.Offered("openai", "gpt-4o") {
+		t.Fatal("muted offers no longer count as offered")
 	}
-	if plural(1, "node", "nodes") != "node" || plural(2, "node", "nodes") != "nodes" {
-		t.Fatal("plural helper mismatch")
+	err = node.service.Run(ctx, "openai", "gpt-4o", nil, func(context.Context, Target) (Next, error) {
+		t.Fatal("a muted offer ran")
+		return Next{}, nil
+	})
+	var providerErr *models.ProviderError
+	if !errors.As(err, &providerErr) || providerErr.StatusCode != http.StatusTooManyRequests || providerErr.Headers["Retry-After"] == "" {
+		t.Fatalf("all muted Run = %v", err)
 	}
 }

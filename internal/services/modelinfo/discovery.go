@@ -36,12 +36,60 @@ type inflightCall struct {
 // ModelView is a model merged with its admin override state. ProbeEndpoint
 // is the endpoint a model test uses, chosen from the merged modalities.
 // Rank is the model's place in the model ranking, 0 when unranked.
+// Local reports that this router serves the model itself; Nodes counts the
+// network peers that offer it under the same provider id.
 type ModelView struct {
 	models.ModelInfo
 	Disabled      bool   `json:"disabled"`
 	Custom        bool   `json:"custom"`
 	ProbeEndpoint string `json:"probe_endpoint"`
 	Rank          int    `json:"rank,omitempty"`
+	Local         bool   `json:"local"`
+	Nodes         int    `json:"nodes"`
+}
+
+// PeerModel is a model network peers offer under a provider id, with the
+// number of nodes that offer it.
+type PeerModel struct {
+	models.ModelInfo
+	Nodes int
+}
+
+// SetPeerCatalog sets the source of the models peers offer (called once
+// from server.New). Merged views list them beside the local models.
+func (s *GormService) SetPeerCatalog(catalog func(providerID string) []PeerModel) {
+	s.peerCatalog = catalog
+}
+
+// peerModels returns the models peers offer under a provider id.
+func (s *GormService) peerModels(providerID string) []PeerModel {
+	if s.peerCatalog == nil {
+		return nil
+	}
+	return s.peerCatalog(providerID)
+}
+
+// PeekCard returns the card of one model without an upstream fetch: the
+// local card first, else the card a peer offers.
+func (s *GormService) PeekCard(ctx context.Context, providerID, modelName string) (models.ModelInfo, bool) {
+	for _, info := range s.PeekModelInfos(ctx, providerID) {
+		if info.Name == modelName {
+			return info, true
+		}
+	}
+	for _, peer := range s.peerModels(providerID) {
+		if peer.Name == modelName {
+			return peer.ModelInfo, true
+		}
+	}
+	return models.ModelInfo{}, false
+}
+
+// networkBacked reports a provider row that only network peers serve: it
+// has no local model list.
+func (s *GormService) networkBacked(ctx context.Context, providerID string) bool {
+	instance, err := s.providerService.Get(ctx, providerID)
+	return err == nil && instance.TypeKey == provider.TypeNetwork
 }
 
 // wireDiscovery attaches the discovery dependencies of the GORM service:
@@ -547,9 +595,12 @@ func (s *GormService) mergeRetained(ctx context.Context, providerID string, fres
 // disabled models are flagged, custom models appended, display metadata applied.
 // Hydrates from the persisted snapshot first and fetches from the upstream on
 // cache miss or expiry only when config.models_auto_sync is enabled.
+//
+// The view lists the models network peers offer under the same provider id
+// too: Local and Nodes say who serves each one.
 func (s *GormService) MergedView(ctx context.Context, providerID string) ([]ModelView, error) {
 	var modelList []models.ModelInfo
-	if !s.awaitingCredentials(ctx, providerID) {
+	if !s.networkBacked(ctx, providerID) && !s.awaitingCredentials(ctx, providerID) {
 		list, err := s.GetModelInfos(ctx, providerID)
 		if err != nil {
 			return nil, err
@@ -560,7 +611,7 @@ func (s *GormService) MergedView(ctx context.Context, providerID string) ([]Mode
 	if err != nil {
 		return nil, err
 	}
-	return s.rankViews(ctx, providerID, mergeModelViews(modelList, overrides))
+	return s.rankViews(ctx, providerID, mergeModelViews(modelList, s.peerModels(providerID), overrides))
 }
 
 // PeekMergedView is MergedView over the cache (stale entries count) with no
@@ -571,17 +622,43 @@ func (s *GormService) PeekMergedView(ctx context.Context, providerID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	return s.rankViews(ctx, providerID, mergeModelViews(s.PeekModelInfos(ctx, providerID), overrides))
+	var modelList []models.ModelInfo
+	if !s.networkBacked(ctx, providerID) {
+		modelList = s.PeekModelInfos(ctx, providerID)
+	}
+	return s.rankViews(ctx, providerID, mergeModelViews(modelList, s.peerModels(providerID), overrides))
 }
 
-func mergeModelViews(modelList []models.ModelInfo, overrides []*models.ModelOverride) []ModelView {
+// mergeModelViews lists the local models, then the models only peers offer,
+// with the admin overrides applied to both.
+func mergeModelViews(modelList []models.ModelInfo, peers []PeerModel, overrides []*models.ModelOverride) []ModelView {
 	byName := make(map[string]*models.ModelOverride, len(overrides))
 	for _, override := range overrides {
 		byName[override.Name] = override
 	}
-	views := make([]ModelView, 0, len(modelList)+len(overrides))
+	nodes := make(map[string]int, len(peers))
+	for _, peer := range peers {
+		nodes[peer.Name] = peer.Nodes
+	}
+	type listed struct {
+		info  models.ModelInfo
+		local bool
+	}
+	combined := make([]listed, 0, len(modelList)+len(peers))
+	localNames := make(map[string]bool, len(modelList))
 	for _, model := range modelList {
-		view := ModelView{ModelInfo: model}
+		combined = append(combined, listed{info: model, local: true})
+		localNames[model.Name] = true
+	}
+	for _, peer := range peers {
+		if !localNames[peer.Name] {
+			combined = append(combined, listed{info: peer.ModelInfo})
+		}
+	}
+	views := make([]ModelView, 0, len(combined)+len(overrides))
+	for _, entry := range combined {
+		model := entry.info
+		view := ModelView{ModelInfo: model, Local: entry.local, Nodes: nodes[model.Name]}
 		if override, ok := byName[model.Name]; ok {
 			view.Disabled = override.Disabled
 			view.Custom = override.Custom
@@ -617,6 +694,7 @@ func mergeModelViews(modelList []models.ModelInfo, overrides []*models.ModelOver
 			Disabled:      override.Disabled,
 			Custom:        true,
 			ProbeEndpoint: model.ProbeEndpoint(),
+			Local:         true,
 		})
 	}
 	return views

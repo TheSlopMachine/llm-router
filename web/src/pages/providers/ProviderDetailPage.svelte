@@ -3,7 +3,7 @@
   import { api } from '../../lib/api'
   import { modal, toast, ContentUnavailable, ProgressView, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
   import { hasUiNodes } from '$lib/ui-helpers'
-  import { getErrorMessage } from '../../lib/errors'
+  import { errorCode, getErrorMessage } from '../../lib/errors'
   import type { Credential, Provider, ProxyPool, TestResult, UINode } from '../../lib/types'
   import EditCredentialLabel from './components/EditCredentialLabel.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
@@ -15,7 +15,7 @@
   import ExportWizard from '../settings/ExportWizard.svelte'
   import { t, tx } from '$lib/i18n.svelte'
   import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
-  import { formatDisableReason } from '$lib/format'
+  import { formatDisableReason, providerSubtitle } from '$lib/format'
 
   let { providerId }: { providerId: string } = $props()
 
@@ -147,11 +147,14 @@
 
   function detailActions(p: Provider): HeaderAction[] {
     const exportAction: HeaderAction = { id: 'export', text: t('data.export.action'), icon: 'download', onclick: () => void openExport(p) }
+    const deleteAction: HeaderAction = { id: 'delete', text: t('common.actions.delete'), icon: 'delete', tint: 'danger', onclick: () => void confirmDeleteProvider() }
+    // A network-backed provider goes once no node offers it any more.
+    if (p.type_key === 'network') return p.network_nodes === 0 ? [exportAction, deleteAction] : [exportAction]
     if (p.is_ui_readonly) return [exportAction]
     return [
       { id: 'edit', text: t('common.actions.edit'), icon: 'edit', onclick: openEditProvider },
       exportAction,
-      { id: 'delete', text: t('common.actions.delete'), icon: 'delete', tint: 'danger', onclick: () => void confirmDeleteProvider() },
+      deleteAction,
     ]
   }
 
@@ -175,7 +178,7 @@
       await api.providers.delete(provider.id)
       back()
     } catch (e) {
-      error = getErrorMessage(e)
+      error = errorCode(e) === 'provider_offered_by_network' ? t('providers.network.delete_offered') : getErrorMessage(e)
     } finally {
       deletingProvider = false
     }
@@ -498,7 +501,7 @@
   <ContentUnavailable title={t('providers.detail.not_found')} action={backAction} />
 {:else}
   {@const p = provider}
-  <Header title={p.name} subtitle={p.type_key} back={{ label: t('providers.list.title'), href: '#/providers' }} actions={detailActions(p)} primary={detailEnable(p)} />
+  <Header title={p.name} subtitle={providerSubtitle(p)} back={{ label: t('providers.list.title'), href: '#/providers' }} actions={detailActions(p)} primary={detailEnable(p)} />
 
   {#if error}
     <Banner tint="danger" text={error} />

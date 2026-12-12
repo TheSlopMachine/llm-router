@@ -14,15 +14,13 @@ import (
 // by its link, never by this header.
 const ShareHeader = "X-LLM-Router-Share"
 
-// servePeerHTTP runs one request a member sent, or one the local node sent
-// to its own offer, under the grant of the named share.
+// servePeerHTTP runs one request a member sent under the grant of the named
+// share.
 func (rt *runtime) servePeerHTTP(w http.ResponseWriter, r *http.Request) {
 	peerID := peerFromContext(r.Context())
-	if peerID != rt.identity.NodeID {
-		if _, ok := rt.memberKey(peerID); !ok {
-			writePeerError(w, http.StatusForbidden, "network_not_member", "The sender is not a member of this network.")
-			return
-		}
+	if _, ok := rt.memberKey(peerID); !ok || peerID == rt.identity.NodeID {
+		writePeerError(w, http.StatusForbidden, "network_not_member", "The sender is not a member of this network.")
+		return
 	}
 	handler := rt.service.peerHandler()
 	if handler == nil {

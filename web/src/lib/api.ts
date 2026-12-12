@@ -29,6 +29,7 @@ function toProvider(raw: Record<string, unknown>): Provider {
     is_ui_readonly: (r.is_ui_readonly as boolean) ?? false,
     is_ui_hidden: (r.is_ui_hidden as boolean) ?? false,
     disabled: (r.disabled as boolean) ?? false,
+    network_nodes: r.network_nodes as number,
   }
 }
 
@@ -92,6 +93,8 @@ function toProviderModel(r: Record<string, unknown>): ProviderModel {
     probe_endpoint: r.probe_endpoint as string,
     disabled: (r.disabled as boolean) ?? false,
     custom: (r.custom as boolean) ?? false,
+    local: r.local as boolean,
+    nodes: r.nodes as number,
   }
 }
 

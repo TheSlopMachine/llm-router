@@ -8,7 +8,7 @@
   import AddCustomModelModal from './AddCustomModelModal.svelte'
   import { toast, Button, DeleteButton, Grid, Label, Section, SelectionBar, HStack, VStack, Text, Toggle, Checkbox, Picker, SearchField, Toolbar, ToolbarItem, Banner, ContentUnavailable, RelativeTime, Chip, confirmAt, type IconName } from '@fuckyouryan/fui'
   import { modalityIcon, modalityTint } from '$lib/modalities'
-  import { t, tb, tx, type TranslationKey } from '$lib/i18n.svelte'
+  import { t, tb, tx, n, type TranslationKey } from '$lib/i18n.svelte'
   import { getErrorMessage } from '$lib/errors'
   import { CAPABILITY_META, hasModalities } from '$lib/capabilities'
   import { filterByFields } from '$lib/filter'
@@ -24,6 +24,8 @@
     waitingText?: string
   } = $props()
   const providerId = $derived(provider.id)
+  // A network-backed provider has no upstream of its own: nothing to import, check or automate.
+  const networkBacked = $derived(provider.type_key === 'network')
 
   let error = $state('')
   let models = $state.raw<ProviderModel[]>([])
@@ -321,6 +323,8 @@
       let failedCount = 0
       for (const m of only ?? models) {
         if (testAllCancel) break
+        // A model only network nodes offer is theirs to check.
+        if (!m.local) continue
         if (!only) {
           if (m.disabled) continue
           // Test all skips priced media generations: each video job bills on render, each image
@@ -381,7 +385,9 @@
 {#snippet modelActions(m: ProviderModel)}
   {@const icon = testIcon(modelTestResults[m.name])}
   <HStack>
-    <Button icon={{ name: icon.icon }} title={icon.title} ariaLabel={icon.title} disabled={modelTestResults[m.name] === 'loading'} onclick={() => testModel(m)} />
+    {#if m.local}
+      <Button icon={{ name: icon.icon }} title={icon.title} ariaLabel={icon.title} disabled={modelTestResults[m.name] === 'loading'} onclick={() => testModel(m)} />
+    {/if}
     {#if m.custom}
       <DeleteButton label={t('models.actions.delete_custom')} onclick={(e) => void deleteCustomModel(m, e.currentTarget as HTMLElement)} />
     {/if}
@@ -402,8 +408,11 @@
       {/if}
       <Text size="xs" foregroundStyle="tertiary"><RelativeTime date={check.at} /></Text>
     </VStack>
-  {:else}
+  {:else if m.nodes === 0}
     <Text size="sm" foregroundStyle="tertiary">—</Text>
+  {/if}
+  {#if m.nodes > 0}
+    <Text size="xs" foregroundStyle="secondary">{m.local ? tx('providers.network.runs_here_and', { nodes: n(m.nodes, 'units.node.one', 'units.node.many') }) : n(m.nodes, 'units.node.one', 'units.node.many')}</Text>
   {/if}
 {/snippet}
 
@@ -415,9 +424,12 @@
   {#snippet addCustomModelAction()}
     <Button buttonStyle="prominent" icon={{ name: 'add' }} text={t('models.actions.add_custom')} onclick={openAddCustomModel} />
   {/snippet}
-  <Section title={t('models.list.available')} actions={addCustomModelAction}>
+  <Section title={t('models.list.available')} actions={networkBacked ? undefined : addCustomModelAction}>
     {#if error}
       <Banner tint="danger" text={error} />
+    {/if}
+    {#if networkBacked}
+      <Banner tint="info" text={t('providers.network.backed_hint')} />
     {/if}
 
     <Toolbar overflow="wrap">
@@ -431,31 +443,35 @@
         ariaLabel={t('models.filter.visibility')}
         onchange={(next) => void saveModelsFilter(next as ModelFilter)}
       />
-      <ToolbarItem priority={2}>
-        <Button
-          icon={{ name: importing ? 'sync' : 'download' }}
-          text={importing ? t('providers.detail.importing') : t('providers.detail.import_models')}
-          onclick={importModels}
-          disabled={importing}
-        />
-      </ToolbarItem>
-      <ToolbarItem priority={1}>
-        <Button
-          icon={{ name: testingAll ? 'stop' : 'network_check' }}
-          text={testingAll ? t('credentials.testing_click_cancel') : t('credentials.test_all')}
-          onclick={() => void testAllModels()}
-        />
-      </ToolbarItem>
+      {#if !networkBacked}
+        <ToolbarItem priority={2}>
+          <Button
+            icon={{ name: importing ? 'sync' : 'download' }}
+            text={importing ? t('providers.detail.importing') : t('providers.detail.import_models')}
+            onclick={importModels}
+            disabled={importing}
+          />
+        </ToolbarItem>
+        <ToolbarItem priority={1}>
+          <Button
+            icon={{ name: testingAll ? 'stop' : 'network_check' }}
+            text={testingAll ? t('credentials.testing_click_cancel') : t('credentials.test_all')}
+            onclick={() => void testAllModels()}
+          />
+        </ToolbarItem>
+      {/if}
     </Toolbar>
 
     <!-- label | switch pairs: the switches line up after the longest label -->
     <Grid cols="max-content max-content" valign="center">
-      <Text>{t('providers.detail.disable_failing')}</Text>
-      <Toggle checked={disableFailedModels} ariaLabel={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />
-      <Text>{t('providers.detail.auto_sync')}</Text>
-      <Toggle checked={autoSyncModels} ariaLabel={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
-      <Text>{t('providers.detail.test_imported')}</Text>
-      <Toggle checked={testImportedModels} ariaLabel={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
+      {#if !networkBacked}
+        <Text>{t('providers.detail.disable_failing')}</Text>
+        <Toggle checked={disableFailedModels} ariaLabel={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />
+        <Text>{t('providers.detail.auto_sync')}</Text>
+        <Toggle checked={autoSyncModels} ariaLabel={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
+        <Text>{t('providers.detail.test_imported')}</Text>
+        <Toggle checked={testImportedModels} ariaLabel={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
+      {/if}
       <Text>{t('models.sort.auto.label')}</Text>
       <Toggle checked={sortModels} ariaLabel={t('models.sort.auto.label')} onchange={(next) => void saveSortModels(next)} />
     </Grid>

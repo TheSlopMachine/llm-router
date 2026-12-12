@@ -42,8 +42,9 @@ type GormService struct {
 	mutex      sync.RWMutex
 	goAdapters map[string]GoAdapter
 
-	onChanged func(Change)
-	logger    *slog.Logger
+	onChanged     func(Change)
+	networkOffers func(providerID string) bool
+	logger        *slog.Logger
 }
 
 // NewGorm constructs a GORM-backed provider service on the SQLite handle.
@@ -171,8 +172,9 @@ func (s *GormService) requireHandle() (*db.Database, error) {
 // identifier. Validation mirrors the previous path: name and type key are
 // required, the type key carries no slash or colon, custom rows normalize
 // base_url. Singleton plugin types reuse the existing bare row instead of
-// creating a duplicate. One transaction holds the reuse check, the
-// uniqueness loop, and the insert on the transaction handle only.
+// creating a duplicate. A network-backed row with the new provider's id
+// becomes that provider in place. One transaction holds the reuse check,
+// the uniqueness loop, and the insert on the transaction handle only.
 func (s *GormService) Create(ctx context.Context, options CreateOptions) (*models.ProviderInstance, error) {
 	name := strings.TrimSpace(options.Name)
 	typeKey := strings.TrimSpace(options.TypeKey)
@@ -205,27 +207,10 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 		return nil, err
 	}
 	var result *models.ProviderInstance
+	adopted := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if typeKey != TypeCustom && qualifier == "" {
-			existing, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: typeKey})
-			if err == nil {
-				if s.logger != nil {
-					s.logger.Debug("Provider singleton reused", "provider_id", existing.ID, "type", typeKey)
-				}
-				result = providerModelFromRecord(existing)
-				return nil
-			}
-			if !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
-				return db.Translate(err)
-			}
-		}
-		identifier, err := s.uniqueProviderIDInTransaction(ctx, transaction, typeKey, qualifier, name)
-		if err != nil {
-			return err
-		}
 		now := util.Now()
 		candidate := &models.ProviderInstance{
-			ID:        identifier,
 			Name:      name,
 			TypeKey:   typeKey,
 			Qualifier: qualifier,
@@ -234,6 +219,27 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
+		base := baseProviderID(typeKey, qualifier, name)
+		existing, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: base})
+		switch {
+		case err == nil && existing.TypeKey == TypeNetwork:
+			result, err = adoptInTransaction(ctx, transaction, existing, candidate)
+			adopted = true
+			return err
+		case err == nil && typeKey != TypeCustom && qualifier == "":
+			if s.logger != nil {
+				s.logger.Debug("Provider singleton reused", "provider_id", existing.ID, "type", typeKey)
+			}
+			result = providerModelFromRecord(existing)
+			return nil
+		case err != nil && !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound):
+			return db.Translate(err)
+		}
+		identifier, err := s.uniqueProviderIDInTransaction(ctx, transaction, typeKey, qualifier, name)
+		if err != nil {
+			return err
+		}
+		candidate.ID = identifier
 		row := providerRecordFromModel(candidate)
 		if err := query.Create(ctx, transaction, &row); err != nil {
 			return db.Translate(err)
@@ -247,9 +253,13 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 		return nil, err
 	}
 	if s.logger != nil {
-		s.logger.Info("Provider created", "provider_id", result.ID, "type", typeKey)
+		if adopted {
+			s.logger.Info("Provider adopted", "provider_id", result.ID, "type", typeKey)
+		} else {
+			s.logger.Info("Provider created", "provider_id", result.ID, "type", typeKey)
+		}
 	}
-	s.notifyChanged(Change{ProviderID: result.ID})
+	s.notifyChanged(Change{ProviderID: result.ID, DiscoveryChanged: adopted})
 	return result, nil
 }
 
@@ -591,11 +601,17 @@ func (s *GormService) DeleteWithoutBackend(ctx context.Context) ([]string, error
 // from the foreign keys; cached park, health, and model info rows reference the provider
 // softly across files and clear explicitly after the durable delete
 // succeeds. A zero-row delete reports the not-found sentinel.
+//
+// A provider a network peer still offers keeps its row: a local row loses
+// its keys and configuration and turns network-backed, so the rules that
+// reference it stay. A network-backed row a peer offers cannot be deleted.
 func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
 	trimmed := strings.TrimSpace(identifier)
+	offered := s.offeredByNetwork(trimmed)
+	released := false
 	var deletedSnapshot *models.ProviderInstance
 	var credentialIDs []string
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
@@ -610,8 +626,15 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		if err != nil {
 			return db.Translate(err)
 		}
+		if offered && row.TypeKey == TypeNetwork {
+			return fmt.Errorf("provider %q: %w", trimmed, apierrors.ErrProviderOfferedByNetwork)
+		}
 		if !row.Disabled {
 			deletedSnapshot = providerModelFromRecord(row)
+		}
+		if offered && row.TypeKey != TypeVirtual {
+			released = true
+			return releaseInTransaction(ctx, transaction, row)
 		}
 		affected, err := query.Delete[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
@@ -632,7 +655,11 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		s.logger.Info("Provider cache cleanup succeeded", "provider_id", trimmed, "count", len(credentialIDs))
 	}
 	if s.logger != nil {
-		s.logger.Info("Provider deleted", "provider_id", trimmed)
+		if released {
+			s.logger.Info("Provider released to network", "provider_id", trimmed)
+		} else {
+			s.logger.Info("Provider deleted", "provider_id", trimmed)
+		}
 	}
 	s.notifyChanged(Change{ProviderID: trimmed, DiscoveryChanged: true})
 	if deletedSnapshot != nil {
@@ -688,15 +715,7 @@ func (s *GormService) clearProviderCache(ctx context.Context, providerID string,
 // qualifier slug when present, the custom name slug for custom rows, else
 // the bare type key, with a numeric suffix on collision.
 func (s *GormService) uniqueProviderIDInTransaction(ctx context.Context, transaction *gorm.DB, typeKey, qualifier, name string) (string, error) {
-	var base string
-	switch {
-	case qualifier != "":
-		base = typeKey + ":" + util.SlugifyOrDefault(qualifier, "provider")
-	case typeKey == TypeCustom:
-		base = "custom:" + util.SlugifyOrDefault(name, "provider")
-	default:
-		base = typeKey
-	}
+	base := baseProviderID(typeKey, qualifier, name)
 	identifier := base
 	for counter := 2; ; counter++ {
 		_, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
@@ -710,6 +729,20 @@ func (s *GormService) uniqueProviderIDInTransaction(ctx context.Context, transac
 		if s != nil && s.logger != nil {
 			s.logger.Debug("Provider identifier deduped", "provider_id", identifier, "type", typeKey, "count", counter)
 		}
+	}
+}
+
+// baseProviderID is the identifier a new provider takes before a numeric
+// suffix: the qualifier slug when present, the custom name slug for custom
+// rows, else the bare type key.
+func baseProviderID(typeKey, qualifier, name string) string {
+	switch {
+	case qualifier != "":
+		return typeKey + ":" + util.SlugifyOrDefault(qualifier, "provider")
+	case typeKey == TypeCustom:
+		return "custom:" + util.SlugifyOrDefault(name, "provider")
+	default:
+		return typeKey
 	}
 }
 

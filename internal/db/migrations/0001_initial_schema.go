@@ -35,6 +35,7 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 19, Name: "provider_proxy_preferences", Up: upProviderProxyPreferences},
 	{Version: 20, Name: "networks", Up: upNetworks},
 	{Version: 21, Name: "drop_cluster_node", Up: upDropClusterNode},
+	{Version: 22, Name: "pooled_network", Up: upPooledNetwork},
 }
 
 type instanceSettingSnapshot struct {

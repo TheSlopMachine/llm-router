@@ -27,7 +27,10 @@ func TestSharesRefuseRouterManagedProviders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	for _, providerID := range []string{provider.TypeVirtual, created.ProviderID} {
+	if err := node.providers.EnsureNetworkBacked(ctx, "kiro", "Kiro"); err != nil {
+		t.Fatalf("network-backed row: %v", err)
+	}
+	for _, providerID := range []string{provider.TypeVirtual, "kiro"} {
 		_, err := node.service.CreateShare(ctx, created.ID, models.NetworkShareInput{ProviderID: providerID, AllModels: true, AllCredentials: true})
 		if !errors.Is(err, apierrors.ErrProviderUnshareable) {
 			t.Errorf("share of %s = %v, want unshareable", providerID, err)

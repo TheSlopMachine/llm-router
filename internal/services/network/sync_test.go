@@ -175,8 +175,25 @@ func TestPickRelayAndServePeerHTTP(t *testing.T) {
 		t.Fatalf("non-member status = %d, want 403", rec.Code)
 	}
 
+	// A request that names this node as its sender is refused: no stream
+	// ever reaches a node from itself.
+	selfReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	selfReq = selfReq.WithContext(context.WithValue(selfReq.Context(), peerContextKey{}, created.NodeID))
+	rec = httptest.NewRecorder()
+	networkRuntime.servePeerHTTP(rec, selfReq)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("self status = %d, want 403", rec.Code)
+	}
+
+	peerKey, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("peer key: %v", err)
+	}
+	networkRuntime.mutex.Lock()
+	networkRuntime.members["peer-node"] = &Member{NodeID: "peer-node", PublicKey: peerKey}
+	networkRuntime.mutex.Unlock()
 	localReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	localReq = localReq.WithContext(context.WithValue(localReq.Context(), peerContextKey{}, created.NodeID))
+	localReq = localReq.WithContext(context.WithValue(localReq.Context(), peerContextKey{}, "peer-node"))
 
 	// Nil peer handler -> 503.
 	node.service.SetPeerHandler(nil)

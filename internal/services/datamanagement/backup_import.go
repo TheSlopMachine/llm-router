@@ -680,7 +680,16 @@ func (planner *importPlanner) planProviders(ctx context.Context) error {
 	}
 	for _, entry := range planner.content.providers {
 		instance := *entry.instance
-		if instance.TypeKey != provider.TypeCustom && !slices.Contains(planner.servedTypes, instance.TypeKey) {
+		// A network-backed row only anchors the rules that name it. A row of
+		// the same id on this router serves that purpose already.
+		if instance.TypeKey == provider.TypeNetwork {
+			if slices.ContainsFunc(providers, func(stored *models.ProviderInstance) bool { return stored.ID == instance.ID }) {
+				if !slices.Contains(planner.providerIDs, instance.ID) {
+					planner.providerIDs = append(planner.providerIDs, instance.ID)
+				}
+				continue
+			}
+		} else if instance.TypeKey != provider.TypeCustom && !slices.Contains(planner.servedTypes, instance.TypeKey) {
 			planner.warn(SectionProviders, WarningMissingPlugin, instance.Name, instance.TypeKey)
 			continue
 		}

@@ -8,6 +8,7 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
@@ -70,17 +71,18 @@ func (s *Service) moderate(
 			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return nil, err
-	}
-	response, err := s.moderateOne(ctx, resolved, credentials, allowed, request)
+	response, err := pooled(s, ctx, resolvedRequest, request.Model, grant, nil,
+		func(ctx context.Context, attempt BackendAttempt) (*models.ModerationResponse, error) {
+			return s.moderateOne(ctx, attempt.Resolved, attempt.Creds, attempt.Allowed, request)
+		},
+		func(ctx context.Context, target network.Target) (*models.ModerationResponse, network.Next, error) {
+			return network.RemoteModerate(ctx, target, request)
+		})
 	if err != nil {
 		s.debugFailure("Moderation request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointModerations,
 			grant.LogAttribute(), "error", err)
 	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err
 }

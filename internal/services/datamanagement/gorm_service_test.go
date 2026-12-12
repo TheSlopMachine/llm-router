@@ -591,14 +591,35 @@ func TestImportReplacePreservesNetworkProvider(t *testing.T) {
 	}
 
 	target := newDataStack(t)
-	networkProviderID, err := target.providers.EnsureNetworkProvider(ctx, "lab", "Lab", "net-1")
-	if err != nil {
-		t.Fatalf("ensure network provider: %v", err)
+	if err := target.providers.EnsureNetworkBacked(ctx, "kiro", "Kiro"); err != nil {
+		t.Fatalf("ensure network-backed provider: %v", err)
 	}
 	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportRestore, Sections: []Section{SectionProviders}}); err != nil {
 		t.Fatalf("restore import: %v", err)
 	}
-	if _, err := target.providers.Get(ctx, networkProviderID); err != nil {
-		t.Fatalf("network provider must be preserved after replace import: %v", err)
+	if _, err := target.providers.Get(ctx, "kiro"); err != nil {
+		t.Fatalf("network-backed provider must be preserved after replace import: %v", err)
+	}
+}
+
+// Network-backed rows travel in backups, so the rules that name them
+// survive a restore on a router that is not in the network yet.
+func TestBackupCarriesNetworkBackedProvider(t *testing.T) {
+	ctx := context.Background()
+	source := newDataStack(t)
+	if err := source.providers.EnsureNetworkBacked(ctx, "kiro", "Kiro"); err != nil {
+		t.Fatalf("ensure network-backed provider: %v", err)
+	}
+	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone, Sections: []Section{SectionProviders}})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	target := newDataStack(t)
+	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge, Sections: []Section{SectionProviders}}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	restored, err := target.providers.Get(ctx, "kiro")
+	if err != nil || restored.TypeKey != provider.TypeNetwork {
+		t.Fatalf("restored = %+v, err=%v, want the network-backed row", restored, err)
 	}
 }

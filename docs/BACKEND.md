@@ -17,7 +17,7 @@ internal/server/         HTTP server: public listener (HOST, PORT) + optional lo
 internal/services/
   token/                 router-token issue/validate; a token yields its `models.Grant`
   router/                ModelId → backend, grant allow-list gate, single pass, no repeats
-  network/               router networks: node identities, signed roster, invites, peer links (WebSocket, TLS, yamux), membership sync, offers, balancing, shares; "Router networks" below
+  network/               router networks: node identities, signed roster, invites, peer links (WebSocket, TLS, yamux), membership sync, offers, pool dispatch, peer requests, shares; "Router networks" below
   provider/              ProviderInstance CRUD (all types, one path) + schema/capability delegation
   credential/            credential storage + admin mutation + plugin lifecycle writes (no ordering, no usage)
   virtual/               virtual models (fall-through lists + instruction). `auto_sort` orders a manual model's members by rank on every read. Provider-managed ones: one per endpoint, members are the provider's enabled models in its list order, resynced on model import, toggles, provider updates and a changed ranking. Per-provider switch (`provider_virtual_settings`, no row = off): off holds no managed rows and keeps which endpoints were switched off; on creates the rest enabled
@@ -56,7 +56,7 @@ internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one sourc
 internal/config/         settings schema, configuration migrations and the Config the server runs with
 internal/adapters/generic/ built-in custom backend (Go, single pass over gated pool)
 providers/virtual/       built-in virtual-models backend (Go, list-order fall-through + first-byte gate)
-providers/network/       built-in network backend (Go, ranked offers over peer streams, OpenAI-shaped peer requests)
+providers/network/       backend of network-backed rows (Go stub: no local capacity; the router pool runs their requests on peers)
 web/                     Svelte SPA (web/openapi.yaml and src/lib/generated/ are generated, never hand-edited)
 scripts/                 separate Go module: build and dev helpers, never imported by the main module
 scripts/e2e/             black-box e2e suite (live upstreams and deterministic mock mode)
@@ -134,10 +134,35 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
 
 ## Router networks
 
-Routers in a network share provider capacity. Each joined network is one
-read-only provider row, `network:<slug>` of type `network`, whose models
-read `network:<slug>/<catalog key>/<model>`.
+Routers in a network share provider capacity. A model id names one upstream
+on every router: `kiro/glm-5` runs on this router's own kiro keys and on
+the kiro keys peers share, pooled under that id. No id names a network.
 
+- Pool (`router/pool.go`, `network/dispatch.go`): after `resolveRequest`,
+  every endpoint (chat, stream, embeddings, images, audio, moderations,
+  video submit) runs through `pooled`. Without a peer offer for the provider
+  id and model, or under the network execution mark, the request takes the
+  local path unchanged. Otherwise `network.Service.Run` ranks the local leg
+  (weight: usable gated keys, 1 when keyless) with the offers of every
+  joined network and tries each once. The local leg exists only when the
+  local catalog names the model, an override adds it, or the catalog is not
+  cached yet. Token key scopes filter the local leg only: peers stay
+  available. A local gate failure drops the local leg. `network.Classify`
+  applies the peer failover rules to local errors. When every offer is
+  muted the pool answers 429 with the soonest `Retry-After`.
+- Network-backed rows (`provider.TypeNetwork`, `providers/network` stub
+  adapter): the network service creates a row for every offered provider id
+  that has no row, so token rules, overrides and virtual members can name
+  it. Rows stay while peers are offline and go when the router leaves the
+  last network. Creating a local provider with that id (custom create,
+  plugin seeding) takes the row over in place. Deleting a local provider a
+  peer offers turns it back into a network-backed row and drops its keys
+  and shares. A network-backed row a peer offers cannot be deleted
+  (`provider_offered_by_network`). Backups carry these rows.
+- Models (`modelinfo`): merged views list local models, then models only
+  peers offer under the same id (`Local`, `Nodes` on each view).
+  `PeekCard` gates requests on the local card, else a peer's. Model import
+  probes local models only.
 - Grants: the router checks a `models.Grant` (subject, subject id,
   `AccessRules`), never a token. A router token yields one; a share yields
   one narrowed to its provider, models and keys. `nil` stays the admin
@@ -171,29 +196,31 @@ read `network:<slug>/<catalog key>/<model>`.
   Only the origin routes. A relay splices one unrelayed stream to a direct
   neighbor; the relayed stream runs TLS again end to end, so the relay sees
   ciphertext and the target authorizes the far end, never the relay.
-- Offers (`offers.go`): rebuilt every 2 s from the shares, the cached model
-  lists and the credential state (enabled, not expired, not parked, not
-  unhealthy). Weight is the free key count, 1 for providers without
-  credentials. Upstream identity is `plugin:<plugin id>#<type key>` or
-  `custom:<provider id>`; per catalog key the origin uses the identity it
-  has installed, else the one most nodes offer.
-- Dispatch (`dispatch.go`, `providers/network`): score is (open requests +
-  1) / weight; two offers drawn by weight lead, the rest follow by score;
-  each offer runs at most once. Rate limits and `network_busy` mute the
-  offer until `Retry-After`, stale offers wait for a new state, link
-  failures back off the node. Streams fail over only before the first byte
-  (`httpkit.FirstByteGate`). The local offer runs through an in-memory pipe
-  into the same peer server. Video jobs pin `<node>~<share>~<job>`.
+- Offers (`offers.go`): rebuilt every 2 s from the shares, the cached local
+  model lists and the credential state (`UsableKeys`: enabled, not expired,
+  not parked, not unhealthy). Weight is the free key count, 1 for providers
+  without credentials. In-flight counts the node's own client requests on
+  those keys too. Upstream identity is `plugin:<plugin id>#<type key>` or
+  `<provider id>@<base URL>`; per provider id the origin uses the identity
+  it serves itself, else the one most nodes offer.
+- Dispatch (`dispatch.go`, `remote.go`): score is (open requests + 1) /
+  weight; two candidates drawn by weight lead, the rest follow by score.
+  Rate limits and `network_busy` mute the candidate until `Retry-After`,
+  stale offers wait for a new state, link failures back off the node.
+  Streams fail over only before the first byte (`httpkit.FirstByteGate`).
+  Peer legs send the OpenAI shape with the same model id. Video jobs store
+  the peer offer that took them (`video_jobs.network_id`, `node_id`,
+  `share_id`); polls, downloads and continuations go there.
 - Peer requests (`peer.go`, `httpapi.BuildPeerMux`): the stateless `/v1`
   routes only. The middleware checks membership, loads the share named in
   `X-LLM-Router-Share`, enforces its concurrency limit (429
   `network_busy`) and sets `requestsource.ContextWithPeerGrant`, which also
-  marks the request as running for a network. `resolveRequest` refuses a
-  `network` provider under that mark (`ErrNetworkReentry`, 508).
-  `virtual` and `network` providers are never shareable.
-- The network provider stores `test_imported_models` and
-  `disable_failed_models` off (`provider.PinNetworkSettings`), and the
-  service drops its model cache when the merged catalog changes.
+  marks the request as running for a network. Under that mark the pool runs
+  the local leg only and `resolveRequest` refuses a network-backed row
+  (`ErrNetworkReentry`, 508). `virtual` and network-backed rows are never
+  shareable, so a router never offers capacity it gets from peers.
+- Network-backed rows store their model automation off
+  (`provider.PinNetworkSettings`).
 
 ## Plugin execution
 

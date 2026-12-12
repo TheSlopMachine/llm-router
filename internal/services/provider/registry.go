@@ -79,14 +79,16 @@ type VideoGenerator interface {
 const (
 	TypeCustom  = "custom"
 	TypeVirtual = "virtual"
-	// TypeNetwork serves the models of one router network. Rows are created
-	// and removed with the membership, never by the operator.
+	// TypeNetwork marks a network-backed row: a provider id that network
+	// peers offer and this router does not serve itself. The network
+	// service creates the rows; creating a local provider with the same id
+	// takes the row over.
 	TypeNetwork = "network"
 )
 
-// RouterManaged reports provider types every router builds for itself:
-// the virtual models row and the rows of its network memberships. Backups
-// never carry them.
+// RouterManaged reports provider types every router builds for itself and
+// that hold no keys: the virtual models row and the network-backed rows. A
+// backup import never removes them.
 func RouterManaged(typeKey string) bool {
 	return typeKey == TypeVirtual || typeKey == TypeNetwork
 }

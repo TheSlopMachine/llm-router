@@ -623,35 +623,92 @@ func TestNetworkProviderSchemasAndCapabilities(t *testing.T) {
 	}
 }
 
-func TestEnsureNetworkProviderAndPinSettings(t *testing.T) {
+func TestEnsureNetworkBackedAndPinSettings(t *testing.T) {
 	service, _, ctx := setupGormProvider(t)
 	service.SetLogger(slog.Default())
 
-	if got := NetworkProviderID("lab"); got != "network:lab" {
-		t.Fatalf("NetworkProviderID = %q, want network:lab", got)
-	}
-	pinned := PinNetworkSettings(map[string]any{"test_imported_models": true, "disable_failed_models": true, "network_id": "n1"})
-	if pinned["test_imported_models"] != false || pinned["disable_failed_models"] != false || pinned["network_id"] != "n1" {
+	pinned := PinNetworkSettings(map[string]any{"test_imported_models": true, "disable_failed_models": true, ModelsAutoSyncKey: true, "other": "kept"})
+	if pinned["test_imported_models"] != false || pinned["disable_failed_models"] != false || pinned[ModelsAutoSyncKey] != false || pinned["other"] != "kept" {
 		t.Fatalf("PinNetworkSettings = %+v", pinned)
 	}
 
-	identifier, err := service.EnsureNetworkProvider(ctx, "lab", "Lab", "net-1")
-	if err != nil || identifier != "network:lab" {
-		t.Fatalf("EnsureNetworkProvider = %q, err=%v", identifier, err)
+	if err := service.EnsureNetworkBacked(ctx, "kiro", "Kiro"); err != nil {
+		t.Fatalf("EnsureNetworkBacked: %v", err)
 	}
-	second, err := service.EnsureNetworkProvider(ctx, "lab", "Lab", "net-1")
-	if err != nil || second != identifier {
-		t.Fatalf("second EnsureNetworkProvider = %q, err=%v", second, err)
+	if err := service.EnsureNetworkBacked(ctx, "kiro", "Kiro again"); err != nil {
+		t.Fatalf("second EnsureNetworkBacked: %v", err)
 	}
-	row, err := service.Get(ctx, identifier)
+	row, err := service.Get(ctx, "kiro")
 	if err != nil {
-		t.Fatalf("Get(%q): %v", identifier, err)
+		t.Fatalf("Get: %v", err)
 	}
-	if !row.IsUIReadonly || row.TypeKey != TypeNetwork || row.Config[NetworkIDSettingKey] != "net-1" {
+	if !row.IsUIReadonly || row.TypeKey != TypeNetwork || row.Name != "Kiro" {
 		t.Fatalf("row = %+v", row)
 	}
-	if row.Config["test_imported_models"] != false || row.Config["disable_failed_models"] != false {
+	if row.Config["test_imported_models"] != false || row.Config["disable_failed_models"] != false || row.Config[ModelsAutoSyncKey] != false {
 		t.Fatalf("row config not pinned: %+v", row.Config)
+	}
+}
+
+// Creating a provider whose id a network-backed row holds turns that row
+// into the new provider in place, so rules that reference it stay.
+func TestCreateAdoptsNetworkBackedRow(t *testing.T) {
+	service, database, ctx := setupGormProvider(t)
+	if err := service.EnsureNetworkBacked(ctx, "custom:pool", "pool"); err != nil {
+		t.Fatalf("EnsureNetworkBacked: %v", err)
+	}
+	override := record.ModelOverride{ProviderID: "custom:pool", ModelName: "m1", Disabled: true}
+	if err := query.Create(ctx, database.Handle, &override); err != nil {
+		t.Fatalf("override: %v", err)
+	}
+	created, err := service.Create(ctx, CreateOptions{Name: "Pool", TypeKey: TypeCustom, Config: map[string]any{"base_url": "https://api.example.com/v1"}})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if created.ID != "custom:pool" || created.TypeKey != TypeCustom || created.IsUIReadonly {
+		t.Fatalf("created = %+v, want the adopted custom row", created)
+	}
+	overrides, err := query.Count[record.ModelOverride](ctx, database.Handle, clause.Eq{Column: "provider_id", Value: "custom:pool"})
+	if err != nil || overrides != 1 {
+		t.Fatalf("overrides after adopt = %d, err=%v, want 1", overrides, err)
+	}
+}
+
+// Deleting a provider a peer still offers keeps the row network-backed; a
+// network-backed row a peer offers refuses the delete.
+func TestDeleteReleasesOfferedProvider(t *testing.T) {
+	service, database, ctx := setupGormProvider(t)
+	offered := true
+	service.SetNetworkOffers(func(providerID string) bool { return offered && providerID == "custom:pool" })
+	created, err := service.Create(ctx, CreateOptions{Name: "Pool", TypeKey: TypeCustom, Config: map[string]any{"base_url": "https://api.example.com/v1"}})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	now := util.Now()
+	key := record.Credential{ID: "key-1", ProviderID: created.ID, Label: "key", Data: map[string]any{"api_key": "x"}, CreatedAt: now, UpdatedAt: now}
+	if err := query.Create(ctx, database.Handle, &key); err != nil {
+		t.Fatalf("credential: %v", err)
+	}
+	if err := service.Delete(ctx, created.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	row, err := service.Get(ctx, created.ID)
+	if err != nil || row.TypeKey != TypeNetwork || !row.IsUIReadonly {
+		t.Fatalf("released row = %+v, err=%v, want network-backed", row, err)
+	}
+	keys, err := query.Count[record.Credential](ctx, database.Handle, clause.Eq{Column: "provider_id", Value: created.ID})
+	if err != nil || keys != 0 {
+		t.Fatalf("keys after release = %d, err=%v, want 0", keys, err)
+	}
+	if err := service.Delete(ctx, created.ID); !stdErrors.Is(err, apierrors.ErrProviderOfferedByNetwork) {
+		t.Fatalf("Delete offered network-backed row = %v, want refused", err)
+	}
+	offered = false
+	if err := service.Delete(ctx, created.ID); err != nil {
+		t.Fatalf("Delete unoffered network-backed row: %v", err)
+	}
+	if _, err := service.Get(ctx, created.ID); !stdErrors.Is(err, apierrors.ErrNotFound) {
+		t.Fatalf("Get after delete = %v, want not found", err)
 	}
 }
 

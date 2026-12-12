@@ -15,11 +15,13 @@ import (
 	"slices"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/responses"
 	"github.com/TheSlopMachine/llm-router/internal/services/videojobs"
@@ -33,7 +35,10 @@ type Service struct {
 	videoJobsService  *videojobs.Service
 	responseService   *responses.GormService
 	batchService      *batches.SQLiteService
-	logger            *slog.Logger
+	// network adds the capacity of network peers to every provider id they
+	// offer. Nil keeps routing local.
+	network PeerCapacity
+	logger  *slog.Logger
 }
 
 // New constructs a new router Service. videoJobsService may be nil (video
@@ -288,14 +293,10 @@ func (s *Service) checkEndpoint(ctx context.Context, providerID, modelName, endp
 }
 
 // peekModelInfo returns the cached card of one model, without an upstream
-// fetch. found is false when the cache has no card for it.
+// fetch: the local card first, else the card a network peer offers. found
+// is false when neither has a card for it.
 func (s *Service) peekModelInfo(ctx context.Context, providerID, modelName string) (models.ModelInfo, bool) {
-	for _, info := range s.modelInfoService.PeekModelInfos(ctx, providerID) {
-		if info.Name == modelName {
-			return info, true
-		}
-	}
-	return models.ModelInfo{}, false
+	return s.modelInfoService.PeekCard(ctx, providerID, modelName)
 }
 
 // checkChatRequest rejects a chat request the cached model card says the
@@ -456,18 +457,19 @@ func (s *Service) complete(
 		}
 		return response, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return nil, err
-	}
-	response, err := s.completeOne(ctx, BackendAttempt{Resolved: resolved, Creds: credentials, Allowed: allowed}, request)
+	response, err := pooled(s, ctx, resolvedRequest, request.Model, grant, nil,
+		func(ctx context.Context, attempt BackendAttempt) (*models.ChatCompletionResponse, error) {
+			return s.completeOne(ctx, attempt, request)
+		},
+		func(ctx context.Context, target network.Target) (*models.ChatCompletionResponse, network.Next, error) {
+			return network.RemoteComplete(ctx, target, request)
+		})
 	if err != nil {
 		s.debugFailure("Chat completion request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
 			grant.LogAttribute(), "error", err)
 	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	if response != nil {
 		response.Model = request.Model.String()
 	}
@@ -500,20 +502,26 @@ func (s *Service) CompleteStream(
 		}
 		return err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return err
-	}
-	stamped := newModelStampWriter(w, request.Model.String())
-	err = s.completeStreamOne(ctx, BackendAttempt{Resolved: resolved, Creds: credentials, Allowed: allowed}, request, stamped)
-	stamped.Flush()
+	// Every leg writes through one gate: once a byte reached the client the
+	// stream belongs to that leg and the pool stops failing over.
+	gate := httpkit.NewFirstByteGate(w)
+	_, err = pooled(s, ctx, resolvedRequest, request.Model, grant, gate.Written,
+		func(ctx context.Context, attempt BackendAttempt) (struct{}, error) {
+			stamped := newModelStampWriter(gate, request.Model.String())
+			err := s.completeStreamOne(ctx, attempt, request, stamped)
+			stamped.Flush()
+			return struct{}{}, err
+		},
+		func(ctx context.Context, target network.Target) (struct{}, network.Next, error) {
+			next, err := network.RemoteCompleteStream(ctx, target, request, gate)
+			return struct{}{}, next, err
+		})
 	if err != nil {
 		s.debugFailure("Chat stream request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
 			grant.LogAttribute(), "error", err)
 	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return err
 }
 
@@ -588,18 +596,19 @@ func (s *Service) transcribe(
 			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return nil, err
-	}
-	response, err := s.transcribeOne(ctx, resolved, credentials, allowed, request)
+	response, err := pooled(s, ctx, resolvedRequest, request.Model, grant, nil,
+		func(ctx context.Context, attempt BackendAttempt) (*models.TranscriptionResponse, error) {
+			return s.transcribeOne(ctx, attempt.Resolved, attempt.Creds, attempt.Allowed, request)
+		},
+		func(ctx context.Context, target network.Target) (*models.TranscriptionResponse, network.Next, error) {
+			return network.RemoteTranscribe(ctx, target, request)
+		})
 	if err != nil {
 		s.debugFailure("Audio request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", endpoint,
 			grant.LogAttribute(), "error", err)
 	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err
 }
 
@@ -662,18 +671,19 @@ func (s *Service) speech(
 			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return nil, err
-	}
-	response, err := s.speechOne(ctx, resolved, credentials, allowed, request)
+	response, err := pooled(s, ctx, resolvedRequest, request.Model, grant, nil,
+		func(ctx context.Context, attempt BackendAttempt) (*models.SpeechResponse, error) {
+			return s.speechOne(ctx, attempt.Resolved, attempt.Creds, attempt.Allowed, request)
+		},
+		func(ctx context.Context, target network.Target) (*models.SpeechResponse, network.Next, error) {
+			return network.RemoteSpeech(ctx, target, request)
+		})
 	if err != nil {
 		s.debugFailure("Audio speech request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointAudioSpeech,
 			grant.LogAttribute(), "error", err)
 	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err
 }
 
@@ -736,18 +746,19 @@ func (s *Service) generateImage(
 			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return nil, err
-	}
-	response, err := s.generateImageOne(ctx, resolved, credentials, allowed, request)
+	response, err := pooled(s, ctx, resolvedRequest, request.Model, grant, nil,
+		func(ctx context.Context, attempt BackendAttempt) (*models.ImageGenerationResponse, error) {
+			return s.generateImageOne(ctx, attempt.Resolved, attempt.Creds, attempt.Allowed, request)
+		},
+		func(ctx context.Context, target network.Target) (*models.ImageGenerationResponse, network.Next, error) {
+			return network.RemoteGenerateImage(ctx, target, request)
+		})
 	if err != nil {
 		s.debugFailure("Image generation request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointImagesGenerations,
 			grant.LogAttribute(), "error", err)
 	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err
 }
 
@@ -811,18 +822,19 @@ func (s *Service) embed(
 			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
-	if err != nil {
-		return nil, err
-	}
-	response, err := s.embedOne(ctx, resolved, credentials, allowed, request)
+	response, err := pooled(s, ctx, resolvedRequest, request.Model, grant, nil,
+		func(ctx context.Context, attempt BackendAttempt) (*models.EmbeddingsResponse, error) {
+			return s.embedOne(ctx, attempt.Resolved, attempt.Creds, attempt.Allowed, request)
+		},
+		func(ctx context.Context, target network.Target) (*models.EmbeddingsResponse, network.Next, error) {
+			return network.RemoteEmbed(ctx, target, request)
+		})
 	if err != nil {
 		s.debugFailure("Embeddings request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointEmbeddings,
 			grant.LogAttribute(), "error", err)
 	}
-	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	if response != nil {
 		response.Model = request.Model.String()
 	}

@@ -202,15 +202,16 @@ models switched`, `Provider virtual models switch fails`) and
 Emitted by `internal/services/network` (`Peer link opens`, `Peer link
 closes`, `Peer link fails`, `Membership sync fails`, `Roster record
 rejects`, `Network attempt fails`, `Node is removed from network`, ...) and
-by the router for peer requests (`Denying network reentry`).
+by the router for pooled and peer requests (`Routing request to network
+peer`, `Pooling without local keys`, `Denying network reentry`).
 
 | Key | Meaning | Example filter |
 |---|---|---|
-| `network_id` | Network the event belongs to; on routed requests, the network whose share grant the request runs under | `EVENT_FILTERS="network_id=<network-id>"` |
-| `node_id` | Node of this router, or the node an attempt or relay targets | `EVENT_FILTERS="node_id=<node-id>"` |
-| `peer_node_id` | Member on the other end of a link, sync, join or request | `EVENT_FILTERS="peer_node_id=<node-id>"` |
+| `network_id` | Network the event belongs to; on a pooled request, the network of the peer that ran it; on a peer request, the network whose share grant it runs under | `EVENT_FILTERS="network_id=<network-id>"` |
+| `node_id` | Node of this router, or the node a relay targets | `EVENT_FILTERS="node_id=<node-id>"` |
+| `peer_node_id` | Member on the other end of a link, sync, join, request or pooled attempt | `EVENT_FILTERS="peer_node_id=<node-id>"` |
 | `relay_node_id` | Node that relays a stream between two outbound-only members | `EVENT_FILTERS="relay_node_id"` |
-| `offer_provider_id` | Provider on the executing node that a network attempt targeted | `EVENT_FILTERS="offer_provider_id=custom:pool"` |
+| `offer_provider_id` | Provider id a pooled attempt on a peer targeted | `EVENT_FILTERS="offer_provider_id=custom:pool"` |
 | `share_id` | Share a dashboard action changed | `EVENT_FILTERS="share_id=<share-id>"` |
 
 ## Model ranking

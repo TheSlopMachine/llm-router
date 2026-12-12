@@ -7,6 +7,8 @@ import (
 // VideoJob persists one router-side video generation job: the local ID
 // handed to the client plus the upstream job it polls. The provider column
 // is a soft history reference, deliberately without a foreign key.
+// NetworkID, NodeID and ShareID name the peer offer that runs the job; they
+// stay empty for jobs this router runs itself.
 type VideoJob struct {
 	ID            string    `gorm:"primaryKey"`
 	Model         string    `gorm:"not null"`
@@ -14,6 +16,9 @@ type VideoJob struct {
 	ProviderID    string    `gorm:"not null"`
 	TypeKey       string    `gorm:"not null"`
 	UpstreamJobID string    `gorm:"not null"`
+	NetworkID     string    `gorm:"not null;default:''"`
+	NodeID        string    `gorm:"not null;default:''"`
+	ShareID       string    `gorm:"not null;default:''"`
 	Status        string    `gorm:"not null;index"`
 	CreatedAt     time.Time `gorm:"not null"`
 	UpdatedAt     time.Time `gorm:"not null"`

@@ -62,7 +62,8 @@
     loadingModels = true
     try {
       const models = await api.models.forProvider(id)
-      if (providerId === id) modelNames = models.map((model) => model.name)
+      // Only this router's own models can be shared: the ones peers offer are theirs.
+      if (providerId === id) modelNames = models.filter((model) => model.local).map((model) => model.name)
     } catch (e) {
       error = networkErrorMessage(e)
     } finally {

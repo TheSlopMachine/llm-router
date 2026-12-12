@@ -19,6 +19,7 @@ export type ApiErrorCode =
   | 'network_node_removed'
   | 'network_no_reachable_member'
   | 'provider_unshareable'
+  | 'provider_offered_by_network'
   | 'auto_proxy_pool_rejected'
 
 /** A failed dashboard request: the server's message, its HTTP status and its code when it sent one. */

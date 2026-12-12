@@ -1335,15 +1335,20 @@ type VideoModelsListResponse struct {
 // original request model (token authorization on every poll); BackendModel
 // is the model polled upstream (differs for virtual fan-out winners).
 type VideoJob struct {
-	ID            string    `json:"id"`
-	Model         ModelId   `json:"model"`
-	BackendModel  ModelId   `json:"backend_model"`
-	ProviderID    string    `json:"provider_id"`
-	TypeKey       string    `json:"type_key"`
-	UpstreamJobID string    `json:"upstream_job_id"`
-	Status        string    `json:"status"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID            string  `json:"id"`
+	Model         ModelId `json:"model"`
+	BackendModel  ModelId `json:"backend_model"`
+	ProviderID    string  `json:"provider_id"`
+	TypeKey       string  `json:"type_key"`
+	UpstreamJobID string  `json:"upstream_job_id"`
+	// NetworkID, NodeID and ShareID name the peer offer that runs the job.
+	// Empty for jobs this router runs itself.
+	NetworkID string    `json:"network_id,omitempty"`
+	NodeID    string    `json:"node_id,omitempty"`
+	ShareID   string    `json:"share_id,omitempty"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // NewVideoJobID mints a router-local video job ID in the OpenRouter

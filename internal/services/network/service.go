@@ -54,12 +54,19 @@ type Service struct {
 	nodeName      string
 	logger        *slog.Logger
 
-	mutex       sync.RWMutex
-	runtimes    map[string]*runtime
-	peerAPI     http.Handler
-	catalogSums map[string]string
-	ctx         context.Context
-	cancel      context.CancelFunc
+	mutex    sync.RWMutex
+	runtimes map[string]*runtime
+	peerAPI  http.Handler
+	ctx      context.Context
+	cancel   context.CancelFunc
+
+	// balanceMutex guards the load of the local legs: open requests and
+	// mutes per provider id.
+	balanceMutex sync.Mutex
+	localOpen    map[string]int
+	localMutes   map[string]time.Time
+
+	providersDirty chan struct{}
 }
 
 // New builds the service. Start loads the memberships.
@@ -74,18 +81,20 @@ func New(dependencies Dependencies) *Service {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
-		store:         store{database: dependencies.Database},
-		providers:     dependencies.Providers,
-		credentials:   dependencies.Credentials,
-		health:        dependencies.Health,
-		modelInfo:     dependencies.ModelInfo,
-		routerVersion: dependencies.RouterVersion,
-		nodeName:      nodeName,
-		logger:        logger,
-		runtimes:      map[string]*runtime{},
-		catalogSums:   map[string]string{},
-		ctx:           ctx,
-		cancel:        cancel,
+		store:          store{database: dependencies.Database},
+		providers:      dependencies.Providers,
+		credentials:    dependencies.Credentials,
+		health:         dependencies.Health,
+		modelInfo:      dependencies.ModelInfo,
+		routerVersion:  dependencies.RouterVersion,
+		nodeName:       nodeName,
+		logger:         logger,
+		runtimes:       map[string]*runtime{},
+		ctx:            ctx,
+		cancel:         cancel,
+		localOpen:      map[string]int{},
+		localMutes:     map[string]time.Time{},
+		providersDirty: make(chan struct{}, 1),
 	}
 }
 
@@ -111,14 +120,40 @@ func (s *Service) Start(ctx context.Context) error {
 		return fmt.Errorf("load networks: %w", err)
 	}
 	for _, row := range rows {
-		if _, err := s.providers.EnsureNetworkProvider(ctx, row.Slug, row.Name, row.ID); err != nil {
-			return fmt.Errorf("ensure network provider: %w", err)
-		}
 		if err := s.startRuntime(ctx, row); err != nil {
 			s.logger.Error("Network start fails", "network_id", row.ID, "error", err)
 		}
 	}
+	go s.providerLoop()
+	s.offersMoved()
 	return nil
+}
+
+// offersMoved asks the provider loop to check the network-backed provider
+// rows soon.
+func (s *Service) offersMoved() {
+	select {
+	case s.providersDirty <- struct{}{}:
+	default:
+	}
+}
+
+// providerLoop keeps a network-backed provider row for every provider id a
+// peer offers that has no row here. Rows of ids no node offers any more
+// stay: token rules and virtual members reference them.
+func (s *Service) providerLoop() {
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.providersDirty:
+		}
+		for providerID, name := range s.OfferedProviders() {
+			if err := s.providers.EnsureNetworkBacked(s.ctx, providerID, name); err != nil && !errors.Is(err, context.Canceled) {
+				s.logger.Warn("Network-backed provider create fails", "provider_id", providerID, "error", err)
+			}
+		}
+	}
 }
 
 // Stop closes every link.
@@ -174,17 +209,6 @@ func (s *Service) runtime(networkID string) *runtime {
 	return s.runtimes[networkID]
 }
 
-func (s *Service) runtimeByProvider(providerID string) *runtime {
-	s.mutex.RLock()
-	defer s.mutex.RUnlock()
-	for _, rt := range s.runtimes {
-		if rt.providerID == providerID {
-			return rt
-		}
-	}
-	return nil
-}
-
 // requireMember returns the runtime of a network this node is still in.
 func (s *Service) requireMember(networkID string) (*runtime, error) {
 	rt := s.runtime(networkID)
@@ -203,42 +227,14 @@ func (s *Service) offersChanged(networkID string) {
 	}
 }
 
-// catalogChanged drops the cached model list of the network provider when
-// the merged catalog changed, so the 1 h model cache never delays it.
-func (s *Service) catalogChanged(rt *runtime) {
-	merged := rt.mergedModels()
-	names := make([]string, 0, len(merged))
-	for _, info := range merged {
-		names = append(names, info.Name+"\x00"+info.Description)
-	}
-	signature := strings.Join(names, "\n")
-	s.mutex.Lock()
-	unchanged := s.catalogSums[rt.providerID] == signature
-	s.catalogSums[rt.providerID] = signature
-	s.mutex.Unlock()
-	if unchanged {
-		return
-	}
-	if providerInstance, err := s.providers.Get(rt.ctx, rt.providerID); err == nil {
-		if autoSync, _ := providerInstance.Config[provider.ModelsAutoSyncKey].(bool); !autoSync {
-			return
-		}
-	}
-	if err := s.modelInfo.InvalidateProvider(rt.ctx, rt.providerID); err != nil {
-		s.logger.Debug("Network model cache invalidation fails", "network_id", rt.id, "provider_id", rt.providerID, "error", err)
-	}
-}
-
-// uniqueSlug returns a provider-safe slug that no local network uses.
+// uniqueSlug returns a slug that no local network uses.
 func (s *Service) uniqueSlug(ctx context.Context, name string) (string, error) {
 	base := util.SlugifyOrDefault(name, "network")
 	candidate := base
 	for counter := 2; ; counter++ {
 		_, err := s.store.networkBySlug(ctx, candidate)
 		if errors.Is(err, apierrors.ErrNotFound) {
-			if _, err := s.providers.Get(ctx, provider.NetworkProviderID(candidate)); errors.Is(err, apierrors.ErrNotFound) {
-				return candidate, nil
-			}
+			return candidate, nil
 		} else if err != nil {
 			return "", err
 		}
@@ -295,9 +291,6 @@ func (s *Service) Create(ctx context.Context, input models.NetworkCreateInput) (
 		JoinedAt:   util.Now(),
 	}
 	if err := s.store.createNetwork(ctx, row, []SignedRecord{genesis}); err != nil {
-		return nil, err
-	}
-	if _, err := s.providers.EnsureNetworkProvider(ctx, slug, name, row.ID); err != nil {
 		return nil, err
 	}
 	if err := s.startRuntime(ctx, row); err != nil {
@@ -401,12 +394,10 @@ func (s *Service) Join(ctx context.Context, input models.NetworkJoinInput) (*mod
 			return nil, err
 		}
 	}
-	if _, err := s.providers.EnsureNetworkProvider(ctx, slug, name, row.ID); err != nil {
-		return nil, err
-	}
 	if err := s.startRuntime(ctx, row); err != nil {
 		return nil, err
 	}
+	s.offersMoved()
 	s.logger.Info("Network joined", "network_id", row.ID, "node_id", identity.NodeID)
 	return s.Get(ctx, row.ID)
 }
@@ -546,16 +537,34 @@ func (s *Service) Leave(ctx context.Context, networkID string) error {
 	}
 	s.mutex.Lock()
 	delete(s.runtimes, networkID)
-	delete(s.catalogSums, rt.providerID)
 	s.mutex.Unlock()
 	rt.stop()
-	if err := s.providers.Delete(ctx, rt.providerID); err != nil && !errors.Is(err, apierrors.ErrNotFound) {
-		return err
-	}
 	if err := s.store.deleteNetwork(ctx, networkID); err != nil {
 		return err
 	}
+	if err := s.dropUnofferedProviders(ctx); err != nil {
+		return err
+	}
 	s.logger.Info("Network left", "network_id", networkID)
+	return nil
+}
+
+// dropUnofferedProviders deletes the network-backed provider rows that no
+// remaining network offers.
+func (s *Service) dropUnofferedProviders(ctx context.Context) error {
+	backed, err := s.providers.GetByType(ctx, provider.TypeNetwork)
+	if err != nil {
+		return err
+	}
+	offered := s.OfferedProviders()
+	for _, instance := range backed {
+		if _, ok := offered[instance.ID]; ok {
+			continue
+		}
+		if err := s.providers.Delete(ctx, instance.ID); err != nil && !errors.Is(err, apierrors.ErrNotFound) {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -670,7 +679,6 @@ func (s *Service) view(ctx context.Context, row record.Network) (*models.Network
 		ID:            row.ID,
 		Name:          row.Name,
 		Slug:          row.Slug,
-		ProviderID:    provider.NetworkProviderID(row.Slug),
 		NodeID:        row.NodeID,
 		NodeName:      row.NodeName,
 		PublicAddress: row.PublicAddress,
@@ -684,7 +692,7 @@ func (s *Service) view(ctx context.Context, row record.Network) (*models.Network
 		return view, nil
 	}
 	view.Members = rt.memberViews()
-	view.ModelCount = len(rt.mergedModels())
+	view.ModelCount = rt.offeredModelCount()
 	rt.mutex.RLock()
 	view.RemovedBy = rt.memberNameLocked(rt.removedBy)
 	view.Name = rt.name
@@ -717,9 +725,27 @@ func (rt *runtime) memberNameLocked(nodeID string) string {
 	return nodeID
 }
 
+// offeredModelCount counts the provider models peers offer in this network.
+func (rt *runtime) offeredModelCount() int {
+	states := rt.peerStates()
+	upstreams := rt.chooseUpstreams(states)
+	offered := map[string]bool{}
+	for _, state := range states {
+		for _, offer := range state.Offers {
+			if offer.Upstream != upstreams[offer.ProviderID] {
+				continue
+			}
+			for _, name := range offer.Models {
+				offered[offer.ProviderID+"/"+name] = true
+			}
+		}
+	}
+	return len(offered)
+}
+
 // memberViews renders the members table. Removed members stay out.
 func (rt *runtime) memberViews() []models.NetworkMember {
-	upstreams := rt.chooseUpstreams()
+	upstreams := rt.chooseUpstreams(rt.peerStates())
 	type routeInfo struct {
 		connection string
 		relay      string
@@ -759,8 +785,8 @@ func (rt *runtime) memberViews() []models.NetworkMember {
 			providers := map[string]bool{}
 			for _, offer := range entry.state.Offers {
 				providers[offer.ProviderID] = true
-				if chosen, ok := upstreams[offer.CatalogKey]; ok && chosen != offer.Upstream {
-					view.Problem = "other_plugin:" + offer.CatalogKey
+				if chosen, ok := upstreams[offer.ProviderID]; ok && chosen != offer.Upstream {
+					view.Problem = "other_plugin:" + offer.ProviderID
 				}
 			}
 			view.Providers = len(providers)

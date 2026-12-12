@@ -189,7 +189,10 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		RouterVersion: applicationConfig.Version,
 		Logger:        logger,
 	})
-	providerService.RegisterGoAdapter(networkadapter.New(networkService))
+	providerService.RegisterGoAdapter(networkadapter.New())
+	providerService.SetNetworkOffers(networkService.OffersProvider)
+	modelInfoService.SetPeerCatalog(networkService.PeerModels)
+	routerService.SetNetwork(networkService)
 	luaService.SetHealthTrigger(healthService)
 	luaService.SetMarkDead(proxyService.MarkDead)
 	luaService.SetProxyQuery(proxyService.Query)

@@ -10,7 +10,7 @@ import (
 
 // ProtocolVersion is the link protocol this router speaks. Peers with
 // another version refuse the link with a reason the Network page shows.
-const ProtocolVersion = 1
+const ProtocolVersion = 2
 
 // maxFrameBytes bounds one control frame. Catalogs are the largest frames.
 const maxFrameBytes = 32 << 20

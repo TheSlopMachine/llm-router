@@ -1,5 +1,14 @@
 // Display formatting helpers owned by lib, not by page markup.
-import { locale } from './i18n/index'
+import { locale, n, t } from './i18n/index'
+import type { Provider } from './types'
+
+/** a provider's type with the network nodes that add capacity to it: "kiro · +2 nodes", or "Network · 2 nodes" for a provider only nodes serve */
+export function providerSubtitle(provider: Provider): string {
+  const nodes = n(provider.network_nodes, 'units.node.one', 'units.node.many')
+  if (provider.type_key === 'network') return `${t('providers.network.label')} · ${nodes}`
+  const type = provider.type + (provider.qualifier ? ':' + provider.qualifier : '')
+  return provider.network_nodes > 0 ? `${type} · +${nodes}` : type
+}
 
 /** a count in the UI locale, shortened from ten thousand on: 12345 as 12.3K */
 export function formatCount(value: number): string {
