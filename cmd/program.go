@@ -31,27 +31,30 @@ import (
 const backupSuffix = ".pre-update.bak"
 
 // Program returns llm-router for build.
-func Program(build lifecycle.Build) lifecycle.Program {
-	return lifecycle.Program{
-		Name:        "llm-router",
-		Summary:     "root.short",
-		Repository:  "TheSlopMachine/llm-router",
-		HomebrewTap: "theslopmachine/packages",
-		Build:       build,
-		Settings:    config.Schema,
-		Migrations:  config.Migrations,
-		Text:        i18n.Catalog,
-		Serve:       serve,
-		Commands: []lifecycle.Command{
-			{Group: lifecycle.GroupConfigure, New: newPasswordCommand},
-			{Group: lifecycle.GroupMaintain, New: newLogsCommand},
-		},
-		Hooks: lifecycle.Hooks{
-			InstanceLock: config.LockPath,
-			BeforeUpdate: backupBeforeUpdate,
-			Status:       dashboardStatus,
-		},
-	}
+func Program(build lifecycle.Build) *lifecycle.Program {
+	app := lifecycle.New("llm-router").
+		Build(build).
+		Summary("root.short").
+		Text(i18n.Catalog)
+
+	app.Configure(config.Schema).
+		Migrations(config.Migrations...)
+
+	app.Serve(serve).
+		Daemon().
+		Lock(func(current *lifecycle.Context) (string, error) {
+			return config.LockPath(current.Values()), nil
+		}).
+		Status(dashboardStatus)
+
+	app.Update("TheSlopMachine/llm-router").
+		HomebrewTap("theslopmachine/packages").
+		Before(backupBeforeUpdate)
+
+	app.Command(newPasswordCommand).Group(lifecycle.GroupConfigure)
+	app.Command(newLogsCommand).Group(lifecycle.GroupMaintain)
+
+	return app
 }
 
 // routerConfig returns the Config of the instance a command acts on.
@@ -61,17 +64,17 @@ func routerConfig(command *cobra.Command) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	applicationConfig.Version = current.Program.Build.Version
+	applicationConfig.Version = current.Build.Version
 	return applicationConfig, nil
 }
 
 func serve(ctx context.Context, run lifecycle.Run) error {
-	applicationConfig, err := config.FromValues(run.Values, run.Context.Layout())
+	applicationConfig, err := config.FromValues(run.Values(), run.Layout())
 	if err != nil {
 		slog.Default().Error("Configuration fails to load", "operation", "run_server", "error", err)
 		return err
 	}
-	applicationConfig.Version = run.Context.Program.Build.Version
+	applicationConfig.Version = run.Build.Version
 
 	// The logger persists to the events database once the server wires it;
 	// before that it renders stderr only.
@@ -117,7 +120,7 @@ func openAdminService(command *cobra.Command, applicationConfig *config.Config) 
 	lock, err := instance.Acquire(lockPath, instance.Info{
 		Mode:       instance.ModeMaintenance,
 		Executable: current.Installation.Executable,
-		Version:    current.Program.Build.Version,
+		Version:    current.Build.Version,
 	})
 	serverRunning := false
 	var held *instance.HeldError

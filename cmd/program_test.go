@@ -11,7 +11,7 @@ import (
 	"github.com/TheSlopMachine/lifecycle/lifecycletest"
 )
 
-func release() lifecycle.Program {
+func release() *lifecycle.Program {
 	return Program(lifecycle.Build{Version: "1.0.0", Commit: "test", Time: "now"})
 }
 

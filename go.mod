@@ -3,7 +3,7 @@ module github.com/TheSlopMachine/llm-router
 go 1.27.1
 
 require (
-	github.com/TheSlopMachine/lifecycle v0.2.0
+	github.com/TheSlopMachine/lifecycle v1.0.0
 	github.com/TheSlopMachine/proxypool/v2 v2.1.0
 	github.com/coder/websocket v1.8.14
 	github.com/glebarez/go-sqlite v1.23.0

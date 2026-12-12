@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/TheSlopMachine/lifecycle"
-	"github.com/TheSlopMachine/lifecycle/version"
 
 	"github.com/TheSlopMachine/llm-router/cmd"
 )
@@ -15,9 +14,5 @@ var (
 )
 
 func main() {
-	display := Version
-	if parsed, err := version.Parse(Version); err == nil {
-		display = parsed.String()
-	}
-	lifecycle.Execute(cmd.Program(lifecycle.Build{Version: display, Commit: GitCommit, Time: BuildTime}))
+	cmd.Program(lifecycle.Build{Version: Version, Commit: GitCommit, Time: BuildTime}).Execute()
 }
