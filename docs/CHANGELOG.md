@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-12, v2.2.1)
+
+- **Settings section order.** Moved the Update section before Appearance on the Settings page.
+
 ## Done (2026-12-12, v2.2.0)
 
 - **Plugin opt-out from the auto proxy pool.** Plugins can declare `proxy.allow_auto_pool = false` (Plugin API `2.2.0`) to reject the built-in public proxy pool while still allowing custom proxy pools or direct connections. Providers for such plugins hide the auto pool in the dashboard, reject `"auto"` in configuration updates, and fail closed at runtime.

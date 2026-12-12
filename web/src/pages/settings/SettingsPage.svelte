@@ -5,8 +5,8 @@
   import { getErrorMessage } from '$lib/errors'
   import { Button, Card, TextField, Banner, Header, Field, Form, List } from '@fuckyouryan/fui'
   import type { SectionStats } from '$lib/types'
-  import AppearanceCard from './AppearanceCard.svelte'
   import UpdateCard from './UpdateCard.svelte'
+  import AppearanceCard from './AppearanceCard.svelte'
   import DockerCard from './DockerCard.svelte'
   import DataCard from './DataCard.svelte'
 
@@ -58,9 +58,9 @@
 
 <Header title={t('settings.title')} subtitle={t('settings.subtitle')} />
 
-<AppearanceCard />
-
 <UpdateCard />
+
+<AppearanceCard />
 
 {#snippet changePasswordAction()}
   <Button buttonStyle="prominent" onclick={updatePassword} disabled={!isPasswordFormValid}>
