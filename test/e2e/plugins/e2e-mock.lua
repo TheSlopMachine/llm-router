@@ -1,6 +1,6 @@
 --- @plugin E2E Mock
 --- @author llm-router
---- @version 2.1.0
+--- @version 2.2.0
 --- @plugin_api 2.3.0
 --- @allow_host example.com
 --- @description Deterministic multi-capability mock plugin for E2E tests. No network use.
@@ -287,7 +287,7 @@ llm_router.register("e2e-mock", {
 
   get_model_infos = function(ctx)
     return {
-      { name = "e2e-chat", display_name = "E2E Chat", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
+      { name = "e2e-chat", display_name = "E2E Chat", endpoints = { "chat/completions" }, capabilities = { "tools", "reasoning" }, input_modalities = { "text", "image" } },
       { name = "e2e-transcribe", display_name = "E2E Transcribe", endpoints = { "audio/transcriptions", "audio/translations" } },
       { name = "e2e-speech", display_name = "E2E Speech", endpoints = { "audio/speech" } },
       { name = "e2e-image", display_name = "E2E Image", endpoints = { "images/generations" } },
