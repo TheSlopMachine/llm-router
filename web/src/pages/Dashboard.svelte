@@ -12,6 +12,7 @@
   import Models from './models/Models.svelte'
   import Providers from './providers/Providers.svelte'
   import Tokens from './tokens/Tokens.svelte'
+  import Network from './network/Network.svelte'
   import SettingsPage from './settings/SettingsPage.svelte'
   import type { PluginsTab } from './plugins/Plugins.svelte'
   import type { ProxyTab } from './proxy/ProxyPage.svelte'
@@ -23,7 +24,7 @@
   let { onlogout }: { onlogout: () => void } = $props()
 
   // One source of truth: the tuple drives both the type and the runtime validation below.
-  const PANELS = ['metrics', 'providers', 'models', 'virtual', 'tokens', 'plugins', 'proxy', 'settings'] as const
+  const PANELS = ['metrics', 'providers', 'models', 'virtual', 'tokens', 'network', 'plugins', 'proxy', 'settings'] as const
   type PanelId = (typeof PANELS)[number]
 
   interface NavItem {
@@ -92,6 +93,7 @@
     { id: 'models',       label: 'models.list.title',       icon: 'view_list' },
     { id: 'plugins',      label: 'plugins.title',      icon: PLUGINS_ICON },
     { id: 'tokens',       label: 'tokens.list.title',       icon: 'key' },
+    { id: 'network',      label: 'network.title',      icon: 'hub' },
     { id: 'proxy',        label: 'proxy.title',      icon: PROXIES_ICON },
   ]
 
@@ -167,6 +169,8 @@
         <VirtualModelEditorPage vmId={routeSegments[0] === 'new' ? null : routeSegments[0]} />
       {:else if panel === 'tokens'}
         <Tokens />
+      {:else if panel === 'network'}
+        <Network />
       {:else if panel === 'plugins'}
         <Plugins tab={pluginsTab} ontabchange={selectPluginsTab} />
       {:else if panel === 'proxy'}

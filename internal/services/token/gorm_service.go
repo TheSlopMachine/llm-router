@@ -30,7 +30,7 @@ type GormService struct {
 // CreateOptions holds the parameters for issuing a new token.
 type CreateOptions struct {
 	Name  string
-	Rules models.TokenRules
+	Rules models.AccessRules
 }
 
 // NewGorm constructs a GORM-backed token service on the SQLite handle.
@@ -265,7 +265,7 @@ func (s *GormService) Restore(ctx context.Context, token *models.RouterToken) er
 }
 
 // UpdateRules replaces allow flags and every join row in one transaction.
-func (s *GormService) UpdateRules(ctx context.Context, identifier string, rules models.TokenRules) error {
+func (s *GormService) UpdateRules(ctx context.Context, identifier string, rules models.AccessRules) error {
 	providers, modelRows, credentials, scopes, scopeCredentials, err := tokenRulesToJoinRows(identifier, rules)
 	if err != nil {
 		if s.logger != nil {
@@ -360,34 +360,34 @@ func (s *GormService) Regenerate(ctx context.Context, identifier string) (*model
 
 // loadTokenRules rebuilds rules for one token from the five join tables on
 // the transaction handle. Finds read empty as empty, never as not-found.
-func loadTokenRules(ctx context.Context, transaction *gorm.DB, tokenID string) (models.TokenRules, error) {
+func loadTokenRules(ctx context.Context, transaction *gorm.DB, tokenID string) (models.AccessRules, error) {
 	providers, err := query.Find[record.TokenAllowedProvider](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
-		return models.TokenRules{}, db.Translate(err)
+		return models.AccessRules{}, db.Translate(err)
 	}
 	modelRows, err := query.Find[record.TokenAllowedModel](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
-		return models.TokenRules{}, db.Translate(err)
+		return models.AccessRules{}, db.Translate(err)
 	}
 	credentials, err := query.Find[record.TokenAllowedCredential](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
-		return models.TokenRules{}, db.Translate(err)
+		return models.AccessRules{}, db.Translate(err)
 	}
 	scopes, err := query.Find[record.TokenCredentialScope](ctx, transaction, clause.Eq{Column: "token_id", Value: tokenID})
 	if err != nil {
-		return models.TokenRules{}, db.Translate(err)
+		return models.AccessRules{}, db.Translate(err)
 	}
 	scopeCredentials := []record.TokenScopeCredential{}
 	for _, scope := range scopes {
 		pinned, err := query.Find[record.TokenScopeCredential](ctx, transaction, clause.Eq{Column: "scope_id", Value: scope.ID})
 		if err != nil {
-			return models.TokenRules{}, db.Translate(err)
+			return models.AccessRules{}, db.Translate(err)
 		}
 		scopeCredentials = append(scopeCredentials, pinned...)
 	}
 	base, err := query.First[record.RouterToken](ctx, transaction, clause.Eq{Column: "id", Value: tokenID})
 	if err != nil {
-		return models.TokenRules{}, db.Translate(err)
+		return models.AccessRules{}, db.Translate(err)
 	}
 	return tokenRulesFromJoinRows(base, providers, modelRows, credentials, scopes, scopeCredentials), nil
 }

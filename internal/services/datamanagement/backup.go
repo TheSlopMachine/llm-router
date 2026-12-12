@@ -197,11 +197,11 @@ type credentialEntry struct {
 }
 
 type tokenEntry struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	Hash      SecretValue       `json:"hash"`
-	Rules     models.TokenRules `json:"rules"`
-	CreatedAt time.Time         `json:"created_at"`
+	ID        string             `json:"id"`
+	Name      string             `json:"name"`
+	Hash      SecretValue        `json:"hash"`
+	Rules     models.AccessRules `json:"rules"`
+	CreatedAt time.Time          `json:"created_at"`
 }
 
 // ExportOptions selects what an export holds. ProviderIDs limits the

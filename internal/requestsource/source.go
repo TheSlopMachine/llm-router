@@ -9,6 +9,8 @@ package requestsource
 import (
 	"context"
 	"net/http"
+
+	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
 // RequestSource is the listener that served a request.
@@ -20,22 +22,67 @@ const (
 	// RequestSourcePrivate answers without authentication or
 	// bootstrapping. It binds loopback only; the bind is the protection.
 	RequestSourcePrivate
+	// RequestSourcePeer is a request a member of a router network sent over
+	// an authenticated link. It runs under the network grant the peer
+	// middleware resolved, never unrestricted.
+	RequestSourcePeer
 )
 
 // contextKey carries the RequestSource. Unexported: callers use
 // ContextWithSource and SourceFromContext only.
 type contextKey struct{}
 
-// ContextWithSource returns ctx carrying source.
+// peerGrantKey carries the grant of a peer request.
+type peerGrantKey struct{}
+
+// ContextWithSource returns ctx carrying source. The peer source is set only
+// through ContextWithPeerGrant, which also carries its grant.
 func ContextWithSource(ctx context.Context, source RequestSource) context.Context {
+	if source == RequestSourcePeer {
+		return ctx
+	}
 	return context.WithValue(ctx, contextKey{}, source)
+}
+
+// networkExecutionKey marks a request that runs for a router network.
+type networkExecutionKey struct{}
+
+// ContextWithPeerGrant marks ctx as a peer request running under grant. A
+// nil grant leaves ctx unmarked, so the request faces public authentication.
+// A peer request always runs for a network, so the mark comes with it.
+func ContextWithPeerGrant(ctx context.Context, grant *models.Grant) context.Context {
+	if grant == nil {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, contextKey{}, RequestSourcePeer)
+	ctx = context.WithValue(ctx, peerGrantKey{}, grant)
+	return context.WithValue(ctx, networkExecutionKey{}, true)
+}
+
+// RunsForNetwork reports whether ctx runs a request for a router network.
+// The router refuses network providers under this mark: only the node that
+// received the client request routes into a network.
+func RunsForNetwork(ctx context.Context) bool {
+	marked, _ := ctx.Value(networkExecutionKey{}).(bool)
+	return marked
+}
+
+// PeerGrantFromContext returns the grant of a peer request, or nil.
+func PeerGrantFromContext(ctx context.Context) *models.Grant {
+	if SourceFromContext(ctx) != RequestSourcePeer {
+		return nil
+	}
+	grant, _ := ctx.Value(peerGrantKey{}).(*models.Grant)
+	return grant
 }
 
 // SourceFromContext returns the RequestSource in ctx, defaulting to
 // RequestSourcePublic when absent so unknown callers face authentication.
+// Only an exact private or peer value reads as such.
 func SourceFromContext(ctx context.Context) RequestSource {
-	if source, ok := ctx.Value(contextKey{}).(RequestSource); ok && source == RequestSourcePrivate {
-		return RequestSourcePrivate
+	source, ok := ctx.Value(contextKey{}).(RequestSource)
+	if ok && (source == RequestSourcePrivate || source == RequestSourcePeer) {
+		return source
 	}
 	return RequestSourcePublic
 }

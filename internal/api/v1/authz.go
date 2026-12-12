@@ -20,12 +20,12 @@ type authorizationDeny struct {
 // Wire only: callers record "Request denied by token rules" via
 // logDenyFailure with endpoint, code, model and provider_id before writing
 // the deny, keeping the 403 envelope unchanged.
-func authorizeModel(token *models.RouterToken, model models.ModelId) *authorizationDeny {
-	if token == nil || model == "" {
+func authorizeModel(grant *models.Grant, model models.ModelId) *authorizationDeny {
+	if grant == nil || model == "" {
 		return nil
 	}
 	providerID, _, _ := model.Parse()
-	if providerID != "" && !token.Rules.AllowsProvider(providerID) {
+	if providerID != "" && !grant.Rules.AllowsProvider(providerID) {
 		return &authorizationDeny{
 			status:    http.StatusForbidden,
 			code:      "provider_not_allowed",
@@ -33,7 +33,7 @@ func authorizeModel(token *models.RouterToken, model models.ModelId) *authorizat
 			parameter: stringPointer("model"),
 		}
 	}
-	if !token.Rules.Allows(model) {
+	if !grant.Rules.Allows(model) {
 		return &authorizationDeny{
 			status:    http.StatusForbidden,
 			code:      "model_not_allowed",

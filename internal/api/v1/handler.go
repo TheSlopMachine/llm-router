@@ -43,6 +43,26 @@ type Handler struct {
 	logger       *slog.Logger
 }
 
+// RegisterPeer registers the routes members of a router network may call:
+// the stateless pipeline routes only. Responses, threads, assistants and
+// batches store records on the node that runs them, so peers never reach
+// them; the origin converts those requests to chat before they leave it.
+func (h *Handler) RegisterPeer(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/chat/completions", h.auth(h.chatCompletions))
+	mux.HandleFunc("POST /v1/embeddings", h.auth(h.embeddings))
+	mux.HandleFunc("POST /v1/images/generations", h.auth(h.imageGenerations))
+	mux.HandleFunc("POST /v1/images/edits", h.auth(h.imageEdits))
+	mux.HandleFunc("POST /v1/images/variations", h.auth(h.imageVariations))
+	mux.HandleFunc("POST /v1/audio/transcriptions", h.auth(h.audioTranscriptions))
+	mux.HandleFunc("POST /v1/audio/translations", h.auth(h.audioTranslations))
+	mux.HandleFunc("POST /v1/audio/speech", h.auth(h.audioSpeech))
+	mux.HandleFunc("POST /v1/moderations", h.auth(h.moderations))
+	mux.HandleFunc("POST /v1/videos", h.auth(h.submitVideo))
+	mux.HandleFunc("GET /v1/videos/{jobId}", h.auth(h.pollVideo))
+	mux.HandleFunc("GET /v1/videos/{jobId}/content", h.auth(h.videoContent))
+	mux.HandleFunc("/", h.notFound)
+}
+
 // Register mounts all /v1 routes onto mux. Every route requires a valid
 // router token: discovery endpoints included, so anonymous listing can no
 // longer leak provider inventory.
@@ -148,7 +168,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Security     BearerAuth
 // @Router       /v1/chat/completions [post]
-func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.ChatCompletionRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -167,25 +187,25 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request, token 
 		return
 	}
 
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
 
 	if request.Stream {
-		h.handleStreamWithMetrics(w, r, &request, token, start)
+		h.handleStreamWithMetrics(w, r, &request, grant, start)
 		return
 	}
 
-	response, err := h.router.Complete(r.Context(), &request, token)
+	response, err := h.router.Complete(r.Context(), &request, grant)
 	duration := time.Since(start)
 
 	var usage *models.ChatCompletionUsage
 	if err == nil && response != nil {
 		usage = &response.Usage
 	}
-	h.recordRouteMetric(r.Context(), start, answeredModel(request.Model, response), token, duration, err, usage)
+	h.recordRouteMetric(r.Context(), start, answeredModel(request.Model, response), grant, duration, err, usage)
 
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
@@ -215,18 +235,18 @@ const maxAudioUploadBytes = 32 << 20
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/audio/transcriptions [post]
 // @Security     BearerAuth
-func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
-	request, ok := h.readTranscriptionRequest(w, r, token)
+	request, ok := h.readTranscriptionRequest(w, r, grant)
 	if !ok {
 		return
 	}
 
 	request.Task = "transcribe"
-	response, err := h.router.Transcribe(r.Context(), request, token)
+	response, err := h.router.Transcribe(r.Context(), request, grant)
 	duration := time.Since(start)
 
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
@@ -239,14 +259,14 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request, to
 // readTranscriptionRequest parses an STT body, applies the token rules and
 // only then loads deferred URL audio. It writes the error response itself;
 // ok=false means the handler stops.
-func (h *Handler) readTranscriptionRequest(w http.ResponseWriter, r *http.Request, token *models.RouterToken) (*models.TranscriptionRequest, bool) {
+func (h *Handler) readTranscriptionRequest(w http.ResponseWriter, r *http.Request, grant *models.Grant) (*models.TranscriptionRequest, bool) {
 	request, loadAudio, err := parseTranscriptionRequest(r)
 	if err != nil {
 		h.logValidationFailure(r, "", "invalid_request_error")
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
 		return nil, false
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return nil, false
@@ -381,7 +401,7 @@ func (h *Handler) writeTranscriptionResponse(w http.ResponseWriter, format strin
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/audio/speech [post]
 // @Security     BearerAuth
-func (h *Handler) audioSpeech(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) audioSpeech(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.SpeechRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -412,16 +432,16 @@ func (h *Handler) audioSpeech(w http.ResponseWriter, r *http.Request, token *mod
 		return
 	}
 
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
 
-	response, err := h.router.Speech(r.Context(), &request, token)
+	response, err := h.router.Speech(r.Context(), &request, grant)
 	duration := time.Since(start)
 
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
@@ -450,7 +470,7 @@ func (h *Handler) audioSpeech(w http.ResponseWriter, r *http.Request, token *mod
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/images/generations [post]
 // @Security     BearerAuth
-func (h *Handler) imageGenerations(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) imageGenerations(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.ImageGenerationRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -476,16 +496,16 @@ func (h *Handler) imageGenerations(w http.ResponseWriter, r *http.Request, token
 		return
 	}
 
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
 
-	response, err := h.router.GenerateImage(r.Context(), &request, token)
+	response, err := h.router.GenerateImage(r.Context(), &request, grant)
 	duration := time.Since(start)
 
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
@@ -512,7 +532,7 @@ func (h *Handler) imageGenerations(w http.ResponseWriter, r *http.Request, token
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/embeddings [post]
 // @Security     BearerAuth
-func (h *Handler) embeddings(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) embeddings(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.EmbeddingsRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -545,16 +565,16 @@ func (h *Handler) embeddings(w http.ResponseWriter, r *http.Request, token *mode
 		return
 	}
 
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
 
-	response, err := h.router.Embed(r.Context(), &request, token)
+	response, err := h.router.Embed(r.Context(), &request, grant)
 	duration := time.Since(start)
 
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
@@ -600,7 +620,7 @@ func (h *Handler) embeddings(w http.ResponseWriter, r *http.Request, token *mode
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/messages [post]
 // @Security     BearerAuth
-func (h *Handler) anthropicMessages(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) anthropicMessages(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request anthropicRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -630,25 +650,25 @@ func (h *Handler) anthropicMessages(w http.ResponseWriter, r *http.Request, toke
 		return
 	}
 
-	if deny := authorizeModel(token, chatRequest.Model); deny != nil {
+	if deny := authorizeModel(grant, chatRequest.Model); deny != nil {
 		h.logDenyFailure(r, chatRequest.Model, deny)
 		h.writeCompatError(w, r, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
 
 	if request.Stream {
-		h.anthropicStream(w, r, chatRequest, token, start)
+		h.anthropicStream(w, r, chatRequest, grant, start)
 		return
 	}
 
-	response, err := h.router.Complete(r.Context(), chatRequest, token)
+	response, err := h.router.Complete(r.Context(), chatRequest, grant)
 	duration := time.Since(start)
 
 	var usage *models.ChatCompletionUsage
 	if err == nil && response != nil {
 		usage = &response.Usage
 	}
-	h.recordRouteMetric(r.Context(), start, answeredModel(chatRequest.Model, response), token, duration, err, usage)
+	h.recordRouteMetric(r.Context(), start, answeredModel(chatRequest.Model, response), grant, duration, err, usage)
 
 	if err != nil {
 		h.logRouterFailure(r, chatRequest.Model, err)
@@ -663,7 +683,7 @@ func (h *Handler) anthropicMessages(w http.ResponseWriter, r *http.Request, toke
 
 // anthropicStream serves POST /v1/messages with stream=true: the OpenAI
 // chunk stream is translated into Anthropic events.
-func (h *Handler) anthropicStream(w http.ResponseWriter, r *http.Request, chatRequest *models.ChatCompletionRequest, token *models.RouterToken, start time.Time) {
+func (h *Handler) anthropicStream(w http.ResponseWriter, r *http.Request, chatRequest *models.ChatCompletionRequest, grant *models.Grant, start time.Time) {
 	stream, ok := h.openStream(w, r, chatRequest.Model)
 	if !ok {
 		return
@@ -671,9 +691,9 @@ func (h *Handler) anthropicStream(w http.ResponseWriter, r *http.Request, chatRe
 	// Order: router -> usage tap (OpenAI frames) -> Anthropic translator -> stream.
 	translatedWriter := newAnthropicStreamWriter(stream, stream, chatRequest.Model.String())
 	tap := NewStreamMetricsTap(translatedWriter, stream)
-	err := h.router.CompleteStream(r.Context(), chatRequest, tap, token)
+	err := h.router.CompleteStream(r.Context(), chatRequest, tap, grant)
 	if err != nil && !stream.Started() {
-		h.recordRouteMetric(r.Context(), start, chatRequest.Model, token, time.Since(start), err, nil)
+		h.recordRouteMetric(r.Context(), start, chatRequest.Model, grant, time.Since(start), err, nil)
 		h.logRouterFailure(r, chatRequest.Model, err)
 		h.handleCompatRouterError(w, r, err)
 		return
@@ -685,21 +705,21 @@ func (h *Handler) anthropicStream(w http.ResponseWriter, r *http.Request, chatRe
 			"error": map[string]any{"type": "api_error", "message": WireMessage(err)},
 		})
 	}
-	h.recordStreamMetric(r, start, tap.Model(chatRequest.Model), token, err, tap.Usage())
+	h.recordStreamMetric(r, start, tap.Model(chatRequest.Model), grant, err, tap.Usage())
 }
 
 // handleStreamWithMetrics serves POST /v1/chat/completions with stream=true.
 // A failure before the first byte answers with its real status and JSON
 // envelope; after that it arrives as an SSE error frame.
-func (h *Handler) handleStreamWithMetrics(w http.ResponseWriter, r *http.Request, request *models.ChatCompletionRequest, token *models.RouterToken, start time.Time) {
+func (h *Handler) handleStreamWithMetrics(w http.ResponseWriter, r *http.Request, request *models.ChatCompletionRequest, grant *models.Grant, start time.Time) {
 	stream, ok := h.openStream(w, r, request.Model)
 	if !ok {
 		return
 	}
 	tap := NewStreamMetricsTap(stream, stream)
-	err := h.router.CompleteStream(r.Context(), request, tap, token)
+	err := h.router.CompleteStream(r.Context(), request, tap, grant)
 	if err != nil && !stream.Started() {
-		h.recordRouteMetric(r.Context(), start, request.Model, token, time.Since(start), err, nil)
+		h.recordRouteMetric(r.Context(), start, request.Model, grant, time.Since(start), err, nil)
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
 		return
@@ -708,7 +728,7 @@ func (h *Handler) handleStreamWithMetrics(w http.ResponseWriter, r *http.Request
 		h.logStreamFailure(r, request.Model, err)
 		WriteOpenAIStreamError(stream, stream, err)
 	}
-	h.recordStreamMetric(r, start, tap.Model(request.Model), token, err, tap.Usage())
+	h.recordStreamMetric(r, start, tap.Model(request.Model), grant, err, tap.Usage())
 }
 
 // openStream wraps w in the deferred-commit stream writer. A writer that
@@ -743,12 +763,9 @@ func (h *Handler) logStreamFailure(r *http.Request, model models.ModelId, err er
 }
 
 // recordStreamMetric records one committed stream with the usage it carried.
-func (h *Handler) recordStreamMetric(r *http.Request, start time.Time, model models.ModelId, token *models.RouterToken, err error, usage *models.ChatCompletionUsage) {
+func (h *Handler) recordStreamMetric(r *http.Request, start time.Time, model models.ModelId, grant *models.Grant, err error, usage *models.ChatCompletionUsage) {
 	providerID, _ := h.router.GetProviderIDForModel(r.Context(), model)
-	tokenID := ""
-	if token != nil {
-		tokenID = token.ID
-	}
+	tokenID := grant.TokenID()
 	h.metrics.RecordRequest(BuildStreamMetricEvent(start, model, providerID, tokenID, time.Since(start), err, usage))
 }
 
@@ -781,7 +798,7 @@ func modelEntryFromView(providerInstance *models.ProviderInstance, modelView mod
 	return entry
 }
 
-func (h *Handler) collectVisibleModels(r *http.Request, token *models.RouterToken) []visibleModelRecord {
+func (h *Handler) collectVisibleModels(r *http.Request, grant *models.Grant) []visibleModelRecord {
 	var records []visibleModelRecord
 	// byFullID indexes the already-fetched member views for virtual-model
 	// resolution below: no second lookup pass.
@@ -927,11 +944,11 @@ func (h *Handler) collectVisibleModels(r *http.Request, token *models.RouterToke
 		}
 	}
 	sort.Slice(records, func(i, j int) bool { return records[i].entry.ID < records[j].entry.ID })
-	if token != nil {
+	if grant != nil {
 		beforeFilter := len(records)
 		kept := records[:0]
 		for _, record := range records {
-			if token.Rules.Allows(models.ModelId(record.entry.ID)) {
+			if grant.Rules.Allows(models.ModelId(record.entry.ID)) {
 				kept = append(kept, record)
 			}
 		}
@@ -957,7 +974,7 @@ func (h *Handler) collectVisibleModels(r *http.Request, token *models.RouterToke
 // Entries the token rules deny are omitted silently. With anthropic-version
 // present the same entries serialize in the Anthropic models shape.
 // @Summary      List models
-// @Description  Lists routable models as provider/model ids. TokenRules filter the
+// @Description  Lists routable models as provider/model ids. AccessRules filter the
 // @Description  listing: denied models are omitted, never error. Dual-serves the
 // @Description  Anthropic models shape when anthropic-version is present.
 // @Tags         OpenAI API
@@ -969,8 +986,8 @@ func (h *Handler) collectVisibleModels(r *http.Request, token *models.RouterToke
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/models [get]
 // @Security     BearerAuth
-func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
-	records := h.collectVisibleModels(r, token)
+func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
+	records := h.collectVisibleModels(r, grant)
 	entries := make([]models.ModelEntry, 0, len(records))
 	for _, record := range records {
 		entries = append(entries, record.entry)
@@ -983,13 +1000,13 @@ func (h *Handler) listModels(w http.ResponseWriter, r *http.Request, token *mode
 	h.writeJSON(w, http.StatusOK, models.ModelListResponse{Object: "list", Data: entries})
 }
 
-// filterModelsByToken omits entries the token rules deny. Synthetic custom
+// filterModelsByGrant omits entries the token rules deny. Synthetic custom
 // "provider/*" cards survive only under AllowAllModels: a literal wildcard
 // never equals a listed model.
-func filterModelsByToken(token *models.RouterToken, entries []models.ModelEntry) []models.ModelEntry {
+func filterModelsByGrant(grant *models.Grant, entries []models.ModelEntry) []models.ModelEntry {
 	kept := entries[:0]
 	for _, entry := range entries {
-		if token.Rules.Allows(models.ModelId(entry.ID)) {
+		if grant.Rules.Allows(models.ModelId(entry.ID)) {
 			kept = append(kept, entry)
 		}
 	}
@@ -1043,7 +1060,7 @@ type visibleModelLookup struct {
 	virtualMetadata virtual.Metadata
 }
 
-func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, token *models.RouterToken, modelPath string) (visibleModelLookup, bool) {
+func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, grant *models.Grant, modelPath string) (visibleModelLookup, bool) {
 	modelPath = strings.TrimSuffix(modelPath, "/")
 	if modelPath == "" {
 		h.logValidationFailure(r, "", "invalid_request_error")
@@ -1057,7 +1074,7 @@ func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, tok
 		h.writeCompatError(w, r, http.StatusNotFound, "not_found", fmt.Sprintf("The model '%s' does not exist", modelPath), nil)
 		return visibleModelLookup{}, false
 	}
-	if token != nil && !token.Rules.Allows(modelID) {
+	if grant != nil && !grant.Rules.Allows(modelID) {
 		if h.logger != nil {
 			h.logger.Debug("Retrieve model hidden by token rules",
 				"endpoint", endpointFromRequest(r),
@@ -1205,14 +1222,14 @@ func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, tok
 	}, true
 }
 
-func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) retrieveModel(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	modelPath := strings.TrimPrefix(r.URL.Path, "/v1/models/")
 	if modelPath == "" || modelPath == r.URL.Path {
 		if pathValue := r.PathValue("model"); pathValue != "" {
 			modelPath = pathValue
 		}
 	}
-	lookup, ok := h.lookupVisibleModel(w, r, token, modelPath)
+	lookup, ok := h.lookupVisibleModel(w, r, grant, modelPath)
 	if !ok {
 		return
 	}
@@ -1310,16 +1327,27 @@ func (h *Handler) notFoundWithModelFallback(w http.ResponseWriter, r *http.Reque
 // Middleware
 // ─────────────────────────────────────────────
 
-type authenticatedHandler func(w http.ResponseWriter, r *http.Request, token *models.RouterToken)
+type authenticatedHandler func(w http.ResponseWriter, r *http.Request, grant *models.Grant)
 
-// auth extracts and validates the router token. Authorization: Bearer
-// llmr_* and the x-api-key: llmr_* alias (Anthropic SDK style) both work on
-// every /v1 route. Requests from the admin listener skip validation and
-// route with a nil token; every public request needs a valid token.
+// auth resolves the grant of a request. Authorization: Bearer llmr_* and
+// the x-api-key: llmr_* alias (Anthropic SDK style) both work on every /v1
+// route. Requests from the admin listener skip validation and route with a
+// nil grant. Peer requests run under the network grant their link resolved
+// and never read a bearer header. Every public request needs a valid token.
 func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if requestsource.SourceFromContext(r.Context()) == requestsource.RequestSourcePrivate {
+		switch requestsource.SourceFromContext(r.Context()) {
+		case requestsource.RequestSourcePrivate:
 			next(w, r, nil)
+			return
+		case requestsource.RequestSourcePeer:
+			grant := requestsource.PeerGrantFromContext(r.Context())
+			if grant == nil {
+				h.logAuthenticationFailure(r, "invalid_request_error")
+				h.writeError(w, http.StatusUnauthorized, "invalid_request_error", "The peer request carries no network grant.", nil)
+				return
+			}
+			next(w, r, grant)
 			return
 		}
 		raw := extractToken(r)
@@ -1353,7 +1381,7 @@ func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 			return
 		}
 
-		next(w, r, token)
+		next(w, r, token.Grant())
 	}
 }
 

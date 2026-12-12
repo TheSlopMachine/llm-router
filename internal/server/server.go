@@ -35,6 +35,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -45,6 +46,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/token"
 	"github.com/TheSlopMachine/llm-router/internal/services/videojobs"
 	"github.com/TheSlopMachine/llm-router/internal/services/virtual"
+	networkadapter "github.com/TheSlopMachine/llm-router/providers/network"
 	virtualadapter "github.com/TheSlopMachine/llm-router/providers/virtual"
 )
 
@@ -66,6 +68,7 @@ type Server struct {
 	eventsService      *events.Service
 	dockerService      *dockerhost.Service
 	rankingService     *ranking.Service
+	networkService     *network.Service
 }
 
 // New builds the full Server from config. The SQLite file at DBPath owns
@@ -170,6 +173,16 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	providerService.RegisterGoAdapter(virtualAdapter)
 	healthService := healthcheck.NewGormService(sqliteDatabase, luaService, credentialService, providerService)
 	healthService.SetLogger(logger)
+	networkService := network.New(network.Dependencies{
+		Database:      sqliteDatabase,
+		Providers:     providerService,
+		Credentials:   credentialService,
+		Health:        healthService,
+		ModelInfo:     modelInfoService,
+		RouterVersion: applicationConfig.Version,
+		Logger:        logger,
+	})
+	providerService.RegisterGoAdapter(networkadapter.New(networkService))
 	luaService.SetHealthTrigger(healthService)
 	luaService.SetMarkDead(proxyService.MarkDead)
 	luaService.SetProxyQuery(proxyService.Query)
@@ -281,6 +294,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		DockerSvc:      dockerService,
 		PerformanceSvc: performanceService,
 		RankingSvc:     rankingService,
+		NetworkSvc:     networkService,
 		Updater:        updater,
 		Logger:         logger,
 		Version:        applicationConfig.Version,
@@ -297,10 +311,11 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		ProviderSvc: providerService, ModelInfoSvc: modelInfoService,
 		VirtualSvc: virtualService, Logger: logger,
 	})
+	networkService.SetPeerHandler(httpapi.BuildPeerMux(apiV1))
 
 	// Both listeners mount the same route tables; the source in the
 	// request context selects authenticated vs bypass behavior.
-	publicMux := httpapi.BuildPublicMux(apiV1, dashboardHandler)
+	publicMux := httpapi.BuildPublicMux(apiV1, dashboardHandler, http.HandlerFunc(networkService.HandleLink))
 	if err := verifySPAMux(publicMux, applicationConfig.DevUIRedirect); err != nil {
 		_ = sqliteDatabase.Close()
 		return nil, err
@@ -345,6 +360,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		eventsService:      eventsService,
 		dockerService:      dockerService,
 		rankingService:     rankingService,
+		networkService:     networkService,
 	}, nil
 }
 
@@ -469,6 +485,11 @@ func shutdownListeners(publicServer *http.Server, adminServer *http.Server, logg
 // lifecycle order, so its handlers' Docker calls wait for them. The
 // maintenance loop and the Docker sweep start after them.
 func (s *Server) runStartup(ctx context.Context) {
+	// Network links need no plugin: they come up first, so peers reach this
+	// node while slow plugin initializers still run.
+	if err := s.networkService.Start(ctx); err != nil && s.logger != nil {
+		s.logger.Error("Network start fails", "error", err)
+	}
 	if err := s.dockerService.ResumeConnection(ctx); err != nil && s.logger != nil {
 		s.logger.Warn("Docker connection not resumed", "subsystem", "docker", "error", err)
 	}
@@ -559,6 +580,7 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 	graceful := func() {
 		cancelServices()
 		<-startupDone
+		s.networkService.Stop()
 		s.runShutdownHooks()
 		s.performanceService.Stop()
 		s.stopContainers()

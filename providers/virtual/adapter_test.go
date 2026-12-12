@@ -38,36 +38,36 @@ func attempt[Response any](f *fakeMemberRouter, model models.ModelId, response R
 	return empty, fmt.Errorf("fake failure for %s", model)
 }
 
-func (f *fakeMemberRouter) Complete(_ context.Context, request *models.ChatCompletionRequest, _ *models.RouterToken) (*models.ChatCompletionResponse, error) {
+func (f *fakeMemberRouter) Complete(_ context.Context, request *models.ChatCompletionRequest, _ *models.Grant) (*models.ChatCompletionResponse, error) {
 	return attempt(f, request.Model, &models.ChatCompletionResponse{})
 }
 
-func (f *fakeMemberRouter) CompleteStream(_ context.Context, request *models.ChatCompletionRequest, _ io.Writer, _ *models.RouterToken) error {
+func (f *fakeMemberRouter) CompleteStream(_ context.Context, request *models.ChatCompletionRequest, _ io.Writer, _ *models.Grant) error {
 	_, err := attempt(f, request.Model, struct{}{})
 	return err
 }
 
-func (f *fakeMemberRouter) Transcribe(_ context.Context, request *models.TranscriptionRequest, _ *models.RouterToken) (*models.TranscriptionResponse, error) {
+func (f *fakeMemberRouter) Transcribe(_ context.Context, request *models.TranscriptionRequest, _ *models.Grant) (*models.TranscriptionResponse, error) {
 	return attempt(f, request.Model, &models.TranscriptionResponse{})
 }
 
-func (f *fakeMemberRouter) Speech(_ context.Context, request *models.SpeechRequest, _ *models.RouterToken) (*models.SpeechResponse, error) {
+func (f *fakeMemberRouter) Speech(_ context.Context, request *models.SpeechRequest, _ *models.Grant) (*models.SpeechResponse, error) {
 	return attempt(f, request.Model, &models.SpeechResponse{})
 }
 
-func (f *fakeMemberRouter) GenerateImage(_ context.Context, request *models.ImageGenerationRequest, _ *models.RouterToken) (*models.ImageGenerationResponse, error) {
+func (f *fakeMemberRouter) GenerateImage(_ context.Context, request *models.ImageGenerationRequest, _ *models.Grant) (*models.ImageGenerationResponse, error) {
 	return attempt(f, request.Model, &models.ImageGenerationResponse{})
 }
 
-func (f *fakeMemberRouter) Embed(_ context.Context, request *models.EmbeddingsRequest, _ *models.RouterToken) (*models.EmbeddingsResponse, error) {
+func (f *fakeMemberRouter) Embed(_ context.Context, request *models.EmbeddingsRequest, _ *models.Grant) (*models.EmbeddingsResponse, error) {
 	return attempt(f, request.Model, &models.EmbeddingsResponse{})
 }
 
-func (f *fakeMemberRouter) Moderate(_ context.Context, request *models.ModerationRequest, _ *models.RouterToken) (*models.ModerationResponse, error) {
+func (f *fakeMemberRouter) Moderate(_ context.Context, request *models.ModerationRequest, _ *models.Grant) (*models.ModerationResponse, error) {
 	return attempt(f, request.Model, &models.ModerationResponse{})
 }
 
-func (f *fakeMemberRouter) SubmitVideo(_ context.Context, request *models.VideoGenerationRequest, _ *models.RouterToken) (*models.VideoGenerationResponse, error) {
+func (f *fakeMemberRouter) SubmitVideo(_ context.Context, request *models.VideoGenerationRequest, _ *models.Grant) (*models.VideoGenerationResponse, error) {
 	return attempt(f, request.Model, &models.VideoGenerationResponse{ID: "job-1", PollingURL: "/v1/videos/job-1", Status: models.VideoStatusCompleted})
 }
 

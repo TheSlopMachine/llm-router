@@ -42,8 +42,8 @@ func (h *Handler) apiTokensList(w http.ResponseWriter, r *http.Request) {
 // @Router       /api/llm-router/dashboard/tokens [post]
 func (h *Handler) apiTokensCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name  string            `json:"name"`
-		Rules models.TokenRules `json:"rules"`
+		Name  string             `json:"name"`
+		Rules models.AccessRules `json:"rules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
@@ -78,7 +78,7 @@ func (h *Handler) apiTokensCreate(w http.ResponseWriter, r *http.Request) {
 // @Router       /api/llm-router/dashboard/tokens/{id} [put]
 func (h *Handler) apiTokensUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Rules models.TokenRules `json:"rules"`
+		Rules models.AccessRules `json:"rules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		h.jsonErr(w, http.StatusBadRequest, "invalid request body")

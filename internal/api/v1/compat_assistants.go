@@ -57,7 +57,7 @@ func (h *Handler) requireOpenAIPathPair(w http.ResponseWriter, r *http.Request, 
 // @Failure      403 {object} models.OpenAIError "Forbidden - model not allowed by token rules"
 // @Router       /v1/assistants [post]
 // @Security     BearerAuth
-func (h *Handler) createAssistant(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createAssistant(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	var request models.AssistantRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
 		h.writeDecodeError(w, r, err)
@@ -68,7 +68,7 @@ func (h *Handler) createAssistant(w http.ResponseWriter, r *http.Request, token 
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", "missing required field 'model'", stringPointer("model"))
 		return
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
@@ -92,8 +92,8 @@ func (h *Handler) createAssistant(w http.ResponseWriter, r *http.Request, token 
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/assistants [get]
 // @Security     BearerAuth
-func (h *Handler) listAssistants(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
-	_ = token
+func (h *Handler) listAssistants(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
+	_ = grant
 	items, err := h.router.ListAssistants(r.Context())
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -115,12 +115,12 @@ func (h *Handler) listAssistants(w http.ResponseWriter, r *http.Request, token *
 // @Failure      404 {object} models.OpenAIError "Unknown assistant"
 // @Router       /v1/assistants/{assistant_id} [get]
 // @Security     BearerAuth
-func (h *Handler) getAssistant(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getAssistant(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "assistant_id", "assistant")
 	if !ok {
 		return
 	}
-	output, err := h.router.GetAssistant(r.Context(), id, token)
+	output, err := h.router.GetAssistant(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -142,7 +142,7 @@ func (h *Handler) getAssistant(w http.ResponseWriter, r *http.Request, token *mo
 // @Failure      404 {object} models.OpenAIError "Unknown assistant"
 // @Router       /v1/assistants/{assistant_id} [post]
 // @Security     BearerAuth
-func (h *Handler) updateAssistant(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) updateAssistant(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "assistant_id", "assistant")
 	if !ok {
 		return
@@ -153,13 +153,13 @@ func (h *Handler) updateAssistant(w http.ResponseWriter, r *http.Request, token 
 		return
 	}
 	if request.Model != "" {
-		if deny := authorizeModel(token, request.Model); deny != nil {
+		if deny := authorizeModel(grant, request.Model); deny != nil {
 			h.logDenyFailure(r, request.Model, deny)
 			h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 			return
 		}
 	}
-	output, err := h.router.UpdateAssistant(r.Context(), id, token, &request)
+	output, err := h.router.UpdateAssistant(r.Context(), id, grant, &request)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -180,12 +180,12 @@ func (h *Handler) updateAssistant(w http.ResponseWriter, r *http.Request, token 
 // @Failure      404 {object} models.OpenAIError "Unknown assistant"
 // @Router       /v1/assistants/{assistant_id} [delete]
 // @Security     BearerAuth
-func (h *Handler) deleteAssistant(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) deleteAssistant(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "assistant_id", "assistant")
 	if !ok {
 		return
 	}
-	_ = token
+	_ = grant
 	if err := h.router.DeleteAssistant(r.Context(), id); err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -209,7 +209,7 @@ func (h *Handler) deleteAssistant(w http.ResponseWriter, r *http.Request, token 
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/threads [post]
 // @Security     BearerAuth
-func (h *Handler) createThread(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createThread(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	var body struct {
 		Metadata map[string]string `json:"metadata"`
 	}
@@ -217,7 +217,7 @@ func (h *Handler) createThread(w http.ResponseWriter, r *http.Request, token *mo
 		h.writeDecodeError(w, r, err)
 		return
 	}
-	_ = token
+	_ = grant
 	output, err := h.router.CreateThread(r.Context(), body.Metadata)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -239,12 +239,12 @@ func (h *Handler) createThread(w http.ResponseWriter, r *http.Request, token *mo
 // @Failure      404 {object} models.OpenAIError "Unknown thread"
 // @Router       /v1/threads/{thread_id} [get]
 // @Security     BearerAuth
-func (h *Handler) getThread(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getThread(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "thread_id", "thread")
 	if !ok {
 		return
 	}
-	output, err := h.router.GetThread(r.Context(), id, token)
+	output, err := h.router.GetThread(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -266,7 +266,7 @@ func (h *Handler) getThread(w http.ResponseWriter, r *http.Request, token *model
 // @Failure      404 {object} models.OpenAIError "Unknown thread"
 // @Router       /v1/threads/{thread_id} [post]
 // @Security     BearerAuth
-func (h *Handler) updateThread(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) updateThread(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "thread_id", "thread")
 	if !ok {
 		return
@@ -278,7 +278,7 @@ func (h *Handler) updateThread(w http.ResponseWriter, r *http.Request, token *mo
 		h.writeDecodeError(w, r, err)
 		return
 	}
-	_ = token
+	_ = grant
 	output, err := h.router.UpdateThread(r.Context(), id, body.Metadata)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -301,12 +301,12 @@ func (h *Handler) updateThread(w http.ResponseWriter, r *http.Request, token *mo
 // @Failure      404 {object} models.OpenAIError "Unknown thread"
 // @Router       /v1/threads/{thread_id} [delete]
 // @Security     BearerAuth
-func (h *Handler) deleteThread(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) deleteThread(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "thread_id", "thread")
 	if !ok {
 		return
 	}
-	_ = token
+	_ = grant
 	if err := h.router.DeleteThread(r.Context(), id); err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -330,7 +330,7 @@ func (h *Handler) deleteThread(w http.ResponseWriter, r *http.Request, token *mo
 // @Failure      404 {object} models.OpenAIError "Unknown thread"
 // @Router       /v1/threads/{thread_id}/messages [post]
 // @Security     BearerAuth
-func (h *Handler) createThreadMessage(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createThreadMessage(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "thread_id", "thread")
 	if !ok {
 		return
@@ -340,7 +340,7 @@ func (h *Handler) createThreadMessage(w http.ResponseWriter, r *http.Request, to
 		h.writeDecodeError(w, r, err)
 		return
 	}
-	_ = token
+	_ = grant
 	output, err := h.router.CreateThreadMessage(r.Context(), id, &request)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -362,12 +362,12 @@ func (h *Handler) createThreadMessage(w http.ResponseWriter, r *http.Request, to
 // @Failure      404 {object} models.OpenAIError "Unknown thread"
 // @Router       /v1/threads/{thread_id}/messages [get]
 // @Security     BearerAuth
-func (h *Handler) listThreadMessages(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) listThreadMessages(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "thread_id", "thread")
 	if !ok {
 		return
 	}
-	_ = token
+	_ = grant
 	items, err := h.router.ListThreadMessages(r.Context(), id)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -390,12 +390,12 @@ func (h *Handler) listThreadMessages(w http.ResponseWriter, r *http.Request, tok
 // @Failure      404 {object} models.OpenAIError "Unknown message"
 // @Router       /v1/threads/{thread_id}/messages/{message_id} [get]
 // @Security     BearerAuth
-func (h *Handler) getThreadMessage(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getThreadMessage(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	threadID, messageID, ok := h.requireOpenAIPathPair(w, r, "thread_id", "message_id", "thread and message ids are required")
 	if !ok {
 		return
 	}
-	_ = token
+	_ = grant
 	output, err := h.router.GetThreadMessage(r.Context(), threadID, messageID)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -430,7 +430,7 @@ func (h *Handler) getThreadMessage(w http.ResponseWriter, r *http.Request, token
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/threads/{thread_id}/runs [post]
 // @Security     BearerAuth
-func (h *Handler) createRun(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createRun(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	threadID, ok := h.requireOpenAIPathID(w, r, "thread_id", "thread")
 	if !ok {
@@ -447,15 +447,15 @@ func (h *Handler) createRun(w http.ResponseWriter, r *http.Request, token *model
 		return
 	}
 	if request.Model != "" {
-		if deny := authorizeModel(token, request.Model); deny != nil {
+		if deny := authorizeModel(grant, request.Model); deny != nil {
 			h.logDenyFailure(r, request.Model, deny)
 			h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 			return
 		}
 	}
-	run, err := h.router.CreateRun(r.Context(), threadID, &request, token)
+	run, err := h.router.CreateRun(r.Context(), threadID, &request, grant)
 	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -510,12 +510,12 @@ func (h *Handler) streamRun(w http.ResponseWriter, r *http.Request, run *models.
 // @Failure      404 {object} models.OpenAIError "Unknown thread"
 // @Router       /v1/threads/{thread_id}/runs [get]
 // @Security     BearerAuth
-func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	threadID, ok := h.requireOpenAIPathID(w, r, "thread_id", "thread")
 	if !ok {
 		return
 	}
-	_ = token
+	_ = grant
 	items, err := h.router.ListRuns(r.Context(), threadID)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -538,12 +538,12 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request, token *models
 // @Failure      404 {object} models.OpenAIError "Unknown run"
 // @Router       /v1/threads/{thread_id}/runs/{run_id} [get]
 // @Security     BearerAuth
-func (h *Handler) getRun(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getRun(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	threadID, runID, ok := h.requireOpenAIPathPair(w, r, "thread_id", "run_id", "thread and run ids are required")
 	if !ok {
 		return
 	}
-	output, err := h.router.GetRun(r.Context(), threadID, runID, token)
+	output, err := h.router.GetRun(r.Context(), threadID, runID, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -566,12 +566,12 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request, token *models.R
 // @Failure      404 {object} models.OpenAIError "Unknown run"
 // @Router       /v1/threads/{thread_id}/runs/{run_id}/cancel [post]
 // @Security     BearerAuth
-func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	threadID, runID, ok := h.requireOpenAIPathPair(w, r, "thread_id", "run_id", "thread and run ids are required")
 	if !ok {
 		return
 	}
-	output, err := h.router.CancelRun(r.Context(), threadID, runID, token)
+	output, err := h.router.CancelRun(r.Context(), threadID, runID, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -597,7 +597,7 @@ func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request, token *model
 // @Failure      404 {object} models.OpenAIError "Unknown run"
 // @Router       /v1/threads/{thread_id}/runs/{run_id}/submit_tool_outputs [post]
 // @Security     BearerAuth
-func (h *Handler) submitRunToolOutputs(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) submitRunToolOutputs(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	threadID, runID, ok := h.requireOpenAIPathPair(w, r, "thread_id", "run_id", "thread and run ids are required")
 	if !ok {
 		return
@@ -614,7 +614,7 @@ func (h *Handler) submitRunToolOutputs(w http.ResponseWriter, r *http.Request, t
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", "missing required field 'tool_outputs'", stringPointer("tool_outputs"))
 		return
 	}
-	output, err := h.router.SubmitToolOutputs(r.Context(), threadID, runID, token, body.ToolOutputs)
+	output, err := h.router.SubmitToolOutputs(r.Context(), threadID, runID, grant, body.ToolOutputs)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)

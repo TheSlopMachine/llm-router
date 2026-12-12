@@ -44,7 +44,7 @@ func listEnvelope[T any](items []*T) map[string]any {
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/responses [post]
 // @Security     BearerAuth
-func (h *Handler) createResponse(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createResponse(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.ResponseRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -56,12 +56,12 @@ func (h *Handler) createResponse(w http.ResponseWriter, r *http.Request, token *
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", "missing required field 'model'", stringPointer("model"))
 		return
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
-	response, err := h.router.CreateResponse(r.Context(), &request, token)
+	response, err := h.router.CreateResponse(r.Context(), &request, grant)
 	duration := time.Since(start)
 	var usage *models.ChatCompletionUsage
 	if err == nil && response != nil && response.Usage != nil {
@@ -75,7 +75,7 @@ func (h *Handler) createResponse(w http.ResponseWriter, r *http.Request, token *
 	if err == nil && response != nil && response.Model != "" {
 		metricModel = models.ModelId(response.Model)
 	}
-	h.recordRouteMetric(r.Context(), start, metricModel, token, duration, err, usage)
+	h.recordRouteMetric(r.Context(), start, metricModel, grant, duration, err, usage)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -126,12 +126,12 @@ func (h *Handler) streamResponseObject(w http.ResponseWriter, r *http.Request, r
 // @Failure      404 {object} models.OpenAIError "Unknown response"
 // @Router       /v1/responses/{response_id} [get]
 // @Security     BearerAuth
-func (h *Handler) getResponse(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getResponse(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "response_id", "response")
 	if !ok {
 		return
 	}
-	response, err := h.router.GetResponse(r.Context(), id, token)
+	response, err := h.router.GetResponse(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -154,12 +154,12 @@ func (h *Handler) getResponse(w http.ResponseWriter, r *http.Request, token *mod
 // @Failure      404 {object} models.OpenAIError "Unknown response"
 // @Router       /v1/responses/{response_id}/cancel [post]
 // @Security     BearerAuth
-func (h *Handler) cancelResponse(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) cancelResponse(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "response_id", "response")
 	if !ok {
 		return
 	}
-	response, err := h.router.CancelResponse(r.Context(), id, token)
+	response, err := h.router.CancelResponse(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -180,12 +180,12 @@ func (h *Handler) cancelResponse(w http.ResponseWriter, r *http.Request, token *
 // @Failure      404 {object} models.OpenAIError "Unknown response"
 // @Router       /v1/responses/{response_id}/input_items [get]
 // @Security     BearerAuth
-func (h *Handler) listResponseInputItems(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) listResponseInputItems(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "response_id", "response")
 	if !ok {
 		return
 	}
-	items, err := h.router.ListResponseInputItems(r.Context(), id, token)
+	items, err := h.router.ListResponseInputItems(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -207,7 +207,7 @@ func (h *Handler) listResponseInputItems(w http.ResponseWriter, r *http.Request,
 // @Failure      404 {object} models.OpenAIError "Unknown response"
 // @Router       /v1/responses/compact [post]
 // @Security     BearerAuth
-func (h *Handler) compactResponse(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) compactResponse(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	var body struct {
 		ResponseID string `json:"response_id"`
 	}
@@ -220,7 +220,7 @@ func (h *Handler) compactResponse(w http.ResponseWriter, r *http.Request, token 
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", "missing required field 'response_id'", stringPointer("response_id"))
 		return
 	}
-	response, err := h.router.CompactResponse(r.Context(), strings.TrimSpace(body.ResponseID), token)
+	response, err := h.router.CompactResponse(r.Context(), strings.TrimSpace(body.ResponseID), grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -242,14 +242,14 @@ func (h *Handler) compactResponse(w http.ResponseWriter, r *http.Request, token 
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/responses/input_tokens [post]
 // @Security     BearerAuth
-func (h *Handler) countResponseInputTokens(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) countResponseInputTokens(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	var request models.ResponseRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
 		h.writeDecodeError(w, r, err)
 		return
 	}
 	if request.Model != "" {
-		if deny := authorizeModel(token, request.Model); deny != nil {
+		if deny := authorizeModel(grant, request.Model); deny != nil {
 			h.logDenyFailure(r, request.Model, deny)
 			h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 			return
@@ -282,7 +282,7 @@ func listEnvelopeItems(items []models.ResponseInputItem) map[string]any {
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/conversations [post]
 // @Security     BearerAuth
-func (h *Handler) createConversation(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createConversation(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	var body struct {
 		Metadata map[string]string          `json:"metadata"`
 		Items    []models.ResponseInputItem `json:"items"`
@@ -312,12 +312,12 @@ func (h *Handler) createConversation(w http.ResponseWriter, r *http.Request, tok
 // @Failure      404 {object} models.OpenAIError "Unknown conversation"
 // @Router       /v1/conversations/{conversation_id} [get]
 // @Security     BearerAuth
-func (h *Handler) getConversation(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getConversation(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "conversation_id", "conversation")
 	if !ok {
 		return
 	}
-	conversation, err := h.router.GetConversation(r.Context(), id, token)
+	conversation, err := h.router.GetConversation(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -339,7 +339,7 @@ func (h *Handler) getConversation(w http.ResponseWriter, r *http.Request, token 
 // @Failure      404 {object} models.OpenAIError "Unknown conversation"
 // @Router       /v1/conversations/{conversation_id} [delete]
 // @Security     BearerAuth
-func (h *Handler) deleteConversation(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) deleteConversation(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "conversation_id", "conversation")
 	if !ok {
 		return
@@ -364,12 +364,12 @@ func (h *Handler) deleteConversation(w http.ResponseWriter, r *http.Request, tok
 // @Failure      404 {object} models.OpenAIError "Unknown conversation"
 // @Router       /v1/conversations/{conversation_id}/items [get]
 // @Security     BearerAuth
-func (h *Handler) listConversationItems(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) listConversationItems(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "conversation_id", "conversation")
 	if !ok {
 		return
 	}
-	items, err := h.router.ListConversationItems(r.Context(), id, token)
+	items, err := h.router.ListConversationItems(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -391,7 +391,7 @@ func (h *Handler) listConversationItems(w http.ResponseWriter, r *http.Request, 
 // @Failure      404 {object} models.OpenAIError "Unknown conversation"
 // @Router       /v1/conversations/{conversation_id}/items [post]
 // @Security     BearerAuth
-func (h *Handler) createConversationItems(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createConversationItems(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requireOpenAIPathID(w, r, "conversation_id", "conversation")
 	if !ok {
 		return
@@ -403,7 +403,7 @@ func (h *Handler) createConversationItems(w http.ResponseWriter, r *http.Request
 		h.writeDecodeError(w, r, err)
 		return
 	}
-	items, err := h.router.AppendConversationItems(r.Context(), id, token, body.Items)
+	items, err := h.router.AppendConversationItems(r.Context(), id, grant, body.Items)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)

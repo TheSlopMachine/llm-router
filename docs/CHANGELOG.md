@@ -1,5 +1,11 @@
 # Changelog
 
+## Done (2026-12-11, v2.1.0)
+
+- **Router networks.** Routers can now share provider capacity with each other. A new Network page creates a network, invites nodes with a one-paste code, and lists members with how each one is connected. Routers without a public address take part through routers that have one. Each network appears as a provider whose models run on the node with the most free keys, this router included, and move to the next node when one hits a rate limit. Members are equal: any member can invite or remove another.
+- **Shared providers.** A network share offers one provider to a network: all or picked models, all or picked keys, and an optional limit on concurrent requests. Shares are separate from router tokens. Virtual and network providers cannot be shared.
+- **Removed cluster setting.** The unused `is_cluster_node` setting is gone from the settings API. Backups that carry it still import.
+
 ## Done (2026-12-11, v2.0.0)
 
 - **Plugin API 2.0.0.** The plugin contract now uses full SemVer (`MAJOR.MINOR.PATCH`): patch versions stay backward and forward compatible, minor versions stay backward compatible, and major `2.0.0` cuts off all `1.x` plugins at install, startup, enable, and store checks until reissued.

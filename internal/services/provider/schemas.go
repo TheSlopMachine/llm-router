@@ -44,7 +44,7 @@ func (s *GormService) ConfigSchema(typeKey, locale string) ([]*models.UINode, er
 			{Type: "input", Name: "base_url", Label: "Base URL", Required: true, Placeholder: "https://api.example.com/v1"},
 		}, nil
 	}
-	if typeKey == TypeVirtual {
+	if typeKey == TypeVirtual || typeKey == TypeNetwork {
 		return nil, nil
 	}
 	if s.luaService == nil {
@@ -72,6 +72,9 @@ func (s *GormService) CredentialSchema(typeKey, locale string) ([]*models.UINode
 			{Type: "button", Text: "Save", FormAction: "submit"},
 		}, nil
 	}
+	if typeKey == TypeNetwork {
+		return nil, nil
+	}
 	if typeKey == TypeVirtual {
 		return []*models.UINode{
 			{Type: "text", Text: "Bind this credential to a virtual model."},
@@ -98,7 +101,7 @@ func (s *GormService) CredentialSchema(typeKey, locale string) ([]*models.UINode
 // SettingsSchema returns the plugin settings UI tree for a type key.
 // Nil means the plugin declares no settings section.
 func (s *GormService) SettingsSchema(typeKey, locale string) ([]*models.UINode, error) {
-	if typeKey == TypeCustom || typeKey == TypeVirtual {
+	if typeKey == TypeCustom || typeKey == TypeVirtual || typeKey == TypeNetwork {
 		return nil, nil
 	}
 	if s.luaService == nil {
@@ -120,7 +123,7 @@ func (s *GormService) SettingsSchema(typeKey, locale string) ([]*models.UINode, 
 // ProxySchema returns the extra proxy settings UI tree for a type key.
 // Nil means the plugin declares no proxy surface.
 func (s *GormService) ProxySchema(typeKey, locale string) ([]*models.UINode, error) {
-	if typeKey == TypeCustom || typeKey == TypeVirtual {
+	if typeKey == TypeCustom || typeKey == TypeVirtual || typeKey == TypeNetwork {
 		return nil, nil
 	}
 	if s.luaService == nil {
@@ -145,7 +148,7 @@ func (s *GormService) CredentialsEnabled(typeKey string) bool {
 	if typeKey == TypeCustom {
 		return true
 	}
-	if typeKey == TypeVirtual {
+	if typeKey == TypeVirtual || typeKey == TypeNetwork {
 		return false
 	}
 	if s.luaService == nil {
@@ -159,7 +162,7 @@ func (s *GormService) ProxiesEnabled(typeKey string) bool {
 	if typeKey == TypeCustom {
 		return true
 	}
-	if typeKey == TypeVirtual {
+	if typeKey == TypeVirtual || typeKey == TypeNetwork {
 		return false
 	}
 	if s.luaService == nil {

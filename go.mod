@@ -5,9 +5,11 @@ go 1.27.1
 require (
 	github.com/TheSlopMachine/lifecycle v0.2.0
 	github.com/TheSlopMachine/proxypool/v2 v2.1.0
+	github.com/coder/websocket v1.8.14
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/google/nftables v0.3.0
+	github.com/google/uuid v1.6.0
 	github.com/hashicorp/yamux v0.1.2
 	github.com/klauspost/compress v1.20.5
 	github.com/shirou/gopsutil/v4 v4.26.10
@@ -26,7 +28,6 @@ require (
 	github.com/ebitengine/purego v0.11.2 // indirect
 	github.com/go-ole/go-ole v1.2.6 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect

@@ -20,7 +20,7 @@ func InternalGooglePaths() []string {
 	}
 }
 
-func (h *Handler) googleInternalGenerateContent(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) googleInternalGenerateContent(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var envelope models.GoogleInternalRequest
 	if err := decodeJSONBody(w, r, &envelope); err != nil {
@@ -38,10 +38,10 @@ func (h *Handler) googleInternalGenerateContent(w http.ResponseWriter, r *http.R
 		h.writeCompatError(w, r, http.StatusBadRequest, apierrors.CodeInvalidRequest, "missing required field 'request'", stringPointer("request"))
 		return
 	}
-	h.executeGoogleGenerateContent(w, r, token, modelID, envelope.Request, start, true)
+	h.executeGoogleGenerateContent(w, r, grant, modelID, envelope.Request, start, true)
 }
 
-func (h *Handler) googleInternalStreamGenerateContent(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) googleInternalStreamGenerateContent(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var envelope models.GoogleInternalRequest
 	if err := decodeJSONBody(w, r, &envelope); err != nil {
@@ -59,10 +59,10 @@ func (h *Handler) googleInternalStreamGenerateContent(w http.ResponseWriter, r *
 		h.writeCompatError(w, r, http.StatusBadRequest, apierrors.CodeInvalidRequest, "missing required field 'request'", stringPointer("request"))
 		return
 	}
-	h.executeGoogleStreamGenerateContent(w, r, token, modelID, envelope.Request, start, true)
+	h.executeGoogleStreamGenerateContent(w, r, grant, modelID, envelope.Request, start, true)
 }
 
-func (h *Handler) googleInternalCountTokens(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) googleInternalCountTokens(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	var envelope models.GoogleInternalCountTokensRequest
 	if err := decodeJSONBody(w, r, &envelope); err != nil {
 		h.writeCompatDecodeError(w, r, err)
@@ -83,10 +83,10 @@ func (h *Handler) googleInternalCountTokens(w http.ResponseWriter, r *http.Reque
 		h.writeCompatError(w, r, http.StatusBadRequest, apierrors.CodeInvalidRequest, "missing required field 'model'", stringPointer("model"))
 		return
 	}
-	h.executeGoogleCountTokens(w, r, token, modelID, envelope.Request)
+	h.executeGoogleCountTokens(w, r, grant, modelID, envelope.Request)
 }
 
-func (h *Handler) googleInternalLoadCodeAssist(w http.ResponseWriter, r *http.Request, _ *models.RouterToken) {
+func (h *Handler) googleInternalLoadCodeAssist(w http.ResponseWriter, r *http.Request, _ *models.Grant) {
 	h.writeJSON(w, http.StatusOK, models.GoogleInternalLoadCodeAssistResponse{
 		CloudAICompanionProject: "llm-router",
 		CurrentTier: &models.GoogleInternalUserTier{
@@ -96,8 +96,8 @@ func (h *Handler) googleInternalLoadCodeAssist(w http.ResponseWriter, r *http.Re
 	})
 }
 
-func (h *Handler) googleInternalFetchAvailableModels(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
-	records := h.collectVisibleModels(r, token)
+func (h *Handler) googleInternalFetchAvailableModels(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
+	records := h.collectVisibleModels(r, grant)
 	available := make(map[string]models.GoogleInternalAvailableModel, len(records))
 	for _, record := range records {
 		displayName := record.entry.Name

@@ -196,7 +196,7 @@ func seedRouter(test *testing.T, handler *Handler) seededRouter {
 	if err := handler.gormVirtualService.Create(ctx, virtualModel); err != nil {
 		test.Fatalf("create virtual model: %v", err)
 	}
-	minted, err := handler.gormTokenService.Create(ctx, token.CreateOptions{Name: "client", Rules: models.TokenRules{
+	minted, err := handler.gormTokenService.Create(ctx, token.CreateOptions{Name: "client", Rules: models.AccessRules{
 		AllowAllModels:   true,
 		CredentialScopes: []models.CredentialScope{{ProviderID: custom.ID, CredentialIDs: []string{added.ID}}},
 	}})

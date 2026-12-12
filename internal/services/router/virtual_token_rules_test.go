@@ -12,7 +12,7 @@ import (
 func TestRouterVirtualGrantCoversMembers(t *testing.T) {
 	routerService, _, _ := setupVirtualStack(t)
 
-	virtualOnly := &models.RouterToken{ID: "virtual-only", Rules: models.TokenRules{
+	virtualOnly := &models.Grant{Subject: models.GrantSubjectToken, SubjectID: "virtual-only", Rules: models.AccessRules{
 		AllowedProviders: []string{"virtual"},
 		AllowedModels:    []models.ModelId{"virtual/e2e"},
 	}}
@@ -29,7 +29,7 @@ func TestRouterVirtualGrantCoversMembers(t *testing.T) {
 func TestRouterVirtualGrantKeepsMembersClosedDirectly(t *testing.T) {
 	routerService, _, _ := setupVirtualStack(t)
 
-	virtualOnly := &models.RouterToken{ID: "virtual-only", Rules: models.TokenRules{
+	virtualOnly := &models.Grant{Subject: models.GrantSubjectToken, SubjectID: "virtual-only", Rules: models.AccessRules{
 		AllowedProviders:    []string{"virtual"},
 		AllowedModels:       []models.ModelId{"virtual/e2e"},
 		AllowAllCredentials: true,
@@ -44,7 +44,7 @@ func TestRouterVirtualGrantKeepsMembersClosedDirectly(t *testing.T) {
 func TestRouterVirtualGrantKeepsExplicitCredentialRules(t *testing.T) {
 	routerService, _, _ := setupVirtualStack(t)
 
-	pinned := &models.RouterToken{ID: "pinned", Rules: models.TokenRules{
+	pinned := &models.Grant{Subject: models.GrantSubjectToken, SubjectID: "pinned", Rules: models.AccessRules{
 		AllowedProviders: []string{"virtual", "mock"},
 		AllowedModels:    []models.ModelId{"virtual/e2e"},
 		CredentialScopes: []models.CredentialScope{{ProviderID: "mock", CredentialIDs: []string{"another-credential"}}},

@@ -344,7 +344,7 @@ func BuildToken(options ...func(*models.RouterToken)) *models.RouterToken {
 		ID:        fmt.Sprintf("tok-%d", time.Now().UnixNano()),
 		Name:      "test-token",
 		TokenHash: "",
-		Rules:     models.TokenRules{AllowedModels: []models.ModelId{}},
+		Rules:     models.AccessRules{AllowedModels: []models.ModelId{}},
 		CreatedAt: time.Now(),
 	}
 	for _, option := range options {
@@ -354,7 +354,7 @@ func BuildToken(options ...func(*models.RouterToken)) *models.RouterToken {
 }
 
 // WithTokenRules sets token rules.
-func WithTokenRules(rules models.TokenRules) func(*models.RouterToken) {
+func WithTokenRules(rules models.AccessRules) func(*models.RouterToken) {
 	return func(token *models.RouterToken) {
 		token.Rules = rules
 	}

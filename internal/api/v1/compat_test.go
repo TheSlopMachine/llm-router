@@ -77,16 +77,16 @@ func TestWriteCompatError_Envelopes(t *testing.T) {
 }
 
 func TestFilterModelsByToken(t *testing.T) {
-	token := &models.RouterToken{Rules: models.TokenRules{
+	token := &models.Grant{Subject: models.GrantSubjectToken, Rules: models.AccessRules{
 		AllowAllProviders: true,
 		AllowedModels:     []models.ModelId{"a/m1"},
 	}}
 	entries := []models.ModelEntry{{ID: "a/m1"}, {ID: "a/m2"}}
-	kept := filterModelsByToken(token, entries)
+	kept := filterModelsByGrant(token, entries)
 	if len(kept) != 1 || kept[0].ID != "a/m1" {
 		t.Fatalf("kept: %+v", kept)
 	}
-	if got := filterModelsByToken(token, nil); len(got) != 0 {
+	if got := filterModelsByGrant(token, nil); len(got) != 0 {
 		t.Fatalf("nil must stay empty: %+v", got)
 	}
 }
@@ -258,7 +258,7 @@ func TestTranscriptionDeniedModelNeverDownloads(t *testing.T) {
 	request := httptest.NewRequest("POST", "/v1/audio/transcriptions", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
-	token := &models.RouterToken{Rules: models.TokenRules{AllowedProviders: []string{"mock"}, AllowAllModels: true}}
+	token := &models.Grant{Subject: models.GrantSubjectToken, Rules: models.AccessRules{AllowedProviders: []string{"mock"}, AllowAllModels: true}}
 	handler := &Handler{}
 	if _, ok := handler.readTranscriptionRequest(recorder, request, token); ok {
 		t.Fatal("denied model must stop the request")

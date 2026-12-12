@@ -68,7 +68,7 @@ func (s *Service) GetSettings(ctx context.Context) (models.RouterConfiguration, 
 	}
 	configuration := toRouterConfiguration(row)
 	if s.logger != nil {
-		s.logger.Debug("Settings retrieved", "models_filter", configuration.ModelsFilter, "is_cluster_node", configuration.IsClusterNode, "disable_telemetry", configuration.DisableTelemetry)
+		s.logger.Debug("Settings retrieved", "models_filter", configuration.ModelsFilter, "disable_telemetry", configuration.DisableTelemetry)
 	}
 	return configuration, nil
 }
@@ -115,7 +115,7 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 		return translated
 	}
 	if s.logger != nil {
-		s.logger.Info("Settings updated", "models_filter", configuration.ModelsFilter, "is_cluster_node", configuration.IsClusterNode, "disable_telemetry", configuration.DisableTelemetry)
+		s.logger.Info("Settings updated", "models_filter", configuration.ModelsFilter, "disable_telemetry", configuration.DisableTelemetry)
 	}
 	return nil
 }
@@ -171,7 +171,6 @@ func toInstanceRecord(configuration models.RouterConfiguration, updatedAt time.T
 	}
 	row := record.InstanceSetting{
 		ID:               instanceRowID,
-		IsClusterNode:    configuration.IsClusterNode,
 		DisableTelemetry: configuration.DisableTelemetry,
 		ModelsFilter:     filter,
 		UpdatedAt:        updatedAt,
@@ -194,7 +193,6 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 	proxyEnabled := !row.ProxyDisabled
 	poolEnabled := !row.ProxyPoolDisabled
 	return models.RouterConfiguration{
-		IsClusterNode:    row.IsClusterNode,
 		DisableTelemetry: row.DisableTelemetry,
 		ModelsFilter:     row.ModelsFilter,
 		ProxyMaxChecks:   &maxChecks,

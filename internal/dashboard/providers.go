@@ -250,6 +250,9 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 				delete(mergedConfig, key)
 			}
 		}
+		if existing.TypeKey == provider.TypeNetwork {
+			mergedConfig = provider.PinNetworkSettings(mergedConfig)
+		}
 		instance, err := h.gormProviderService.Update(r.Context(), id, provider.UpdateOptions{Name: existing.Name, Config: mergedConfig, IconURL: existing.IconURL, Disabled: body.Disabled})
 		if err != nil {
 			h.jsonErr(w, http.StatusBadRequest, err.Error())

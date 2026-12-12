@@ -12,14 +12,14 @@ import (
 // through it instead of holding a concrete router dependency, breaking the
 // provider → router → provider construction cycle.
 type MemberRouter interface {
-	Complete(ctx context.Context, request *models.ChatCompletionRequest, token *models.RouterToken) (*models.ChatCompletionResponse, error)
-	CompleteStream(ctx context.Context, request *models.ChatCompletionRequest, w io.Writer, token *models.RouterToken) error
-	Transcribe(ctx context.Context, request *models.TranscriptionRequest, token *models.RouterToken) (*models.TranscriptionResponse, error)
-	Speech(ctx context.Context, request *models.SpeechRequest, token *models.RouterToken) (*models.SpeechResponse, error)
-	GenerateImage(ctx context.Context, request *models.ImageGenerationRequest, token *models.RouterToken) (*models.ImageGenerationResponse, error)
-	Embed(ctx context.Context, request *models.EmbeddingsRequest, token *models.RouterToken) (*models.EmbeddingsResponse, error)
-	Moderate(ctx context.Context, request *models.ModerationRequest, token *models.RouterToken) (*models.ModerationResponse, error)
+	Complete(ctx context.Context, request *models.ChatCompletionRequest, grant *models.Grant) (*models.ChatCompletionResponse, error)
+	CompleteStream(ctx context.Context, request *models.ChatCompletionRequest, w io.Writer, grant *models.Grant) error
+	Transcribe(ctx context.Context, request *models.TranscriptionRequest, grant *models.Grant) (*models.TranscriptionResponse, error)
+	Speech(ctx context.Context, request *models.SpeechRequest, grant *models.Grant) (*models.SpeechResponse, error)
+	GenerateImage(ctx context.Context, request *models.ImageGenerationRequest, grant *models.Grant) (*models.ImageGenerationResponse, error)
+	Embed(ctx context.Context, request *models.EmbeddingsRequest, grant *models.Grant) (*models.EmbeddingsResponse, error)
+	Moderate(ctx context.Context, request *models.ModerationRequest, grant *models.Grant) (*models.ModerationResponse, error)
 	// SubmitVideo routes one video generation submit and persists the
 	// router-side job row.
-	SubmitVideo(ctx context.Context, request *models.VideoGenerationRequest, token *models.RouterToken) (*models.VideoGenerationResponse, error)
+	SubmitVideo(ctx context.Context, request *models.VideoGenerationRequest, grant *models.Grant) (*models.VideoGenerationResponse, error)
 }

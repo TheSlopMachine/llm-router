@@ -108,11 +108,11 @@ func TestModelId_Name(t *testing.T) {
 }
 
 // ─────────────────────────────────────────────
-// TokenRules Tests
+// AccessRules Tests
 // ─────────────────────────────────────────────
 
 func TestTokenRules_Allows_DenyAll_Empty(t *testing.T) {
-	rules := TokenRules{}
+	rules := AccessRules{}
 	if rules.Allows("openai/gpt-4") {
 		t.Error("empty rules without AllowAll should deny all")
 	}
@@ -125,7 +125,7 @@ func TestTokenRules_Allows_DenyAll_Empty(t *testing.T) {
 }
 
 func TestTokenRules_Allows_AllowAll(t *testing.T) {
-	rules := TokenRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true}
+	rules := AccessRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true}
 	if !rules.Allows("openai/gpt-4") {
 		t.Error("AllowAll should allow any model")
 	}
@@ -138,7 +138,7 @@ func TestTokenRules_Allows_AllowAll(t *testing.T) {
 }
 
 func TestTokenRules_Allows_Specific(t *testing.T) {
-	rules := TokenRules{
+	rules := AccessRules{
 		AllowAllProviders: true,
 		AllowedModels:     []ModelId{"openai/gpt-4", "anthropic/claude-3"},
 	}
@@ -152,7 +152,7 @@ func TestTokenRules_Allows_Specific(t *testing.T) {
 }
 
 func TestTokenRules_Allows_Denied(t *testing.T) {
-	rules := TokenRules{
+	rules := AccessRules{
 		AllowAllProviders: true,
 		AllowedModels:     []ModelId{"openai/gpt-4"},
 	}
@@ -163,7 +163,7 @@ func TestTokenRules_Allows_Denied(t *testing.T) {
 }
 
 func TestTokenRules_Allows_ProviderGate(t *testing.T) {
-	rules := TokenRules{
+	rules := AccessRules{
 		AllowedProviders: []string{"openai"},
 		AllowedModels:    []ModelId{"openai/gpt-4"},
 	}
@@ -173,7 +173,7 @@ func TestTokenRules_Allows_ProviderGate(t *testing.T) {
 	if rules.Allows("anthropic/claude-3") {
 		t.Error("anthropic should be denied by provider gate even if model matches provider")
 	}
-	rules2 := TokenRules{
+	rules2 := AccessRules{
 		AllowAllProviders: true,
 		AllowedModels:     []ModelId{"openai/gpt-4"},
 	}
@@ -183,11 +183,11 @@ func TestTokenRules_Allows_ProviderGate(t *testing.T) {
 }
 
 func TestTokenRules_Allows_Credential(t *testing.T) {
-	rules := TokenRules{AllowAllCredentials: true}
+	rules := AccessRules{AllowAllCredentials: true}
 	if !rules.AllowsCredential("openai", "any-id") {
 		t.Error("AllowAllCredentials should allow")
 	}
-	rules2 := TokenRules{AllowedCredentials: []string{"cred-1", "cred-2"}}
+	rules2 := AccessRules{AllowedCredentials: []string{"cred-1", "cred-2"}}
 	if !rules2.AllowsCredential("openai", "cred-1") {
 		t.Error("cred-1 should be allowed")
 	}
@@ -197,7 +197,7 @@ func TestTokenRules_Allows_Credential(t *testing.T) {
 }
 
 func TestTokenRules_Allows_CredentialScopes(t *testing.T) {
-	rules := TokenRules{
+	rules := AccessRules{
 		CredentialScopes: []CredentialScope{
 			{ProviderID: "openai", All: true},
 			{ProviderID: "anthropic", CredentialIDs: []string{"cred-9"}},
@@ -216,7 +216,7 @@ func TestTokenRules_Allows_CredentialScopes(t *testing.T) {
 		t.Error("other provider should be denied")
 	}
 	// Scopes union with legacy flat fields.
-	mixed := TokenRules{
+	mixed := AccessRules{
 		AllowedCredentials: []string{"legacy-1"},
 		CredentialScopes:   []CredentialScope{{ProviderID: "openai", All: true}},
 	}

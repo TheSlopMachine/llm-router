@@ -39,7 +39,7 @@ func TestConfigPutSettingsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	service := setupSQLiteService(t)
 
-	want := models.RouterConfiguration{IsClusterNode: true, DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true)}
+	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true)}
 	if err := service.PutSettings(ctx, want); err != nil {
 		t.Fatalf("put settings: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestConfigProxyMaxChecksStoredAndPreserved(t *testing.T) {
 	}
 
 	// A writer that does not know the field must not reset it.
-	if err := service.PutSettings(ctx, models.RouterConfiguration{IsClusterNode: true}); err != nil {
+	if err := service.PutSettings(ctx, models.RouterConfiguration{DisableTelemetry: true}); err != nil {
 		t.Fatalf("put settings without the field: %v", err)
 	}
 	got, err = service.GetSettings(ctx)
@@ -163,7 +163,7 @@ func TestConfigProxySwitchesStoredAndPreserved(t *testing.T) {
 	}
 
 	// A writer that does not know the switches must not turn the proxies back on.
-	if err := service.PutSettings(ctx, models.RouterConfiguration{IsClusterNode: true}); err != nil {
+	if err := service.PutSettings(ctx, models.RouterConfiguration{DisableTelemetry: true}); err != nil {
 		t.Fatalf("put settings without switches: %v", err)
 	}
 	got, err = service.GetSettings(ctx)

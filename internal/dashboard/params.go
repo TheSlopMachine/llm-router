@@ -14,6 +14,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -48,6 +49,8 @@ type Params struct {
 	PerformanceSvc *performance.Service
 	// RankingSvc reports the model ranking. Nil answers it with 503.
 	RankingSvc *ranking.Service
+	// NetworkSvc serves the router network routes. Nil answers them with 503.
+	NetworkSvc *network.Service
 	// Updater serves the update routes. Nil answers them with 503.
 	Updater Updater
 	Logger  *slog.Logger
@@ -127,6 +130,7 @@ func New(parameters Params) (*Handler, error) {
 		dockerService:         parameters.DockerSvc,
 		performanceService:    parameters.PerformanceSvc,
 		rankingService:        parameters.RankingSvc,
+		networkService:        parameters.NetworkSvc,
 		updater:               parameters.Updater,
 		dataGormService:       dataGormService,
 		version:               parameters.Version,

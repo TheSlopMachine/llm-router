@@ -354,7 +354,6 @@ export interface TokenUsageInfo {
 }
 
 export interface RouterConfiguration {
-  is_cluster_node: boolean
   disable_telemetry: boolean
   models_filter?: string
   proxy_max_checks?: number
@@ -812,4 +811,93 @@ export interface BackupPreview {
 export interface BackupImportResult {
   sections: BackupSectionCounts[]
   failure?: { section: BackupSection; kind: BackupItemKind; item: string; error: string }
+}
+
+/** How this node reaches a member: itself, a direct link, a relay or not at all. */
+export type NetworkConnection = 'local' | 'direct' | 'relayed' | 'offline'
+
+export interface NetworkMember {
+  node_id: string
+  name: string
+  local: boolean
+  connection: NetworkConnection
+  relay?: string
+  round_trip_millis: number
+  address: string
+  reachable: boolean
+  providers: number
+  free_keys: number
+  served: number
+  sent: number
+  admitted_by: string
+  /** protocol_mismatch, conflicting_records or other_plugin:<catalog key> */
+  problem?: string
+  last_seen: string
+}
+
+export interface NetworkShare {
+  id: string
+  provider_id: string
+  provider_name: string
+  all_models: boolean
+  models: string[]
+  all_credentials: boolean
+  credential_ids: string[]
+  max_concurrent: number
+  free_keys: number
+  total_keys: number
+  served: number
+  created_at: string
+}
+
+export interface NetworkShareInput {
+  provider_id: string
+  all_models: boolean
+  models: string[]
+  all_credentials: boolean
+  credential_ids: string[]
+  max_concurrent: number
+}
+
+export interface NetworkInvite {
+  id: string
+  uses_left: number
+  expires_at: string
+  created_at: string
+}
+
+export interface NetworkInviteCreated {
+  id: string
+  code: string
+  expires_at: string
+  unverified: boolean
+}
+
+export interface NetworkInvitePreview {
+  network_name: string
+  issuer_name: string
+  addresses: number
+}
+
+export interface NetworkReachability {
+  reachable: boolean
+  checker?: string
+  reason?: string
+}
+
+export interface Network {
+  id: string
+  name: string
+  slug: string
+  provider_id: string
+  node_id: string
+  node_name: string
+  public_address: string
+  reachable: boolean
+  model_count: number
+  joined_at: string
+  members: NetworkMember[]
+  shares: NetworkShare[]
+  invites: NetworkInvite[]
+  removed_by?: string
 }

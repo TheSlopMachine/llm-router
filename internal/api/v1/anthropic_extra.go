@@ -27,7 +27,7 @@ import (
 // @Failure      403 {object} models.OpenAIError "Forbidden - model not allowed by token rules"
 // @Router       /v1/messages/count_tokens [post]
 // @Security     BearerAuth
-func (h *Handler) anthropicCountTokens(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) anthropicCountTokens(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	var request anthropicRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
 		h.writeCompatDecodeError(w, r, err)
@@ -49,7 +49,7 @@ func (h *Handler) anthropicCountTokens(w http.ResponseWriter, r *http.Request, t
 		h.writeCompatError(w, r, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
 		return
 	}
-	if deny := authorizeModel(token, chatRequest.Model); deny != nil {
+	if deny := authorizeModel(grant, chatRequest.Model); deny != nil {
 		h.logDenyFailure(r, chatRequest.Model, deny)
 		h.writeCompatError(w, r, deny.status, deny.code, deny.message, deny.parameter)
 		return
@@ -83,7 +83,7 @@ func (h *Handler) anthropicCountTokens(w http.ResponseWriter, r *http.Request, t
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/complete [post]
 // @Security     BearerAuth
-func (h *Handler) anthropicComplete(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) anthropicComplete(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.AnthropicCompleteRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -112,22 +112,22 @@ func (h *Handler) anthropicComplete(w http.ResponseWriter, r *http.Request, toke
 		h.writeCompatError(w, r, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
 		return
 	}
-	if deny := authorizeModel(token, chatRequest.Model); deny != nil {
+	if deny := authorizeModel(grant, chatRequest.Model); deny != nil {
 		h.logDenyFailure(r, chatRequest.Model, deny)
 		h.writeCompatError(w, r, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
 	if request.Stream {
-		h.anthropicStream(w, r, chatRequest, token, start)
+		h.anthropicStream(w, r, chatRequest, grant, start)
 		return
 	}
-	response, err := h.router.Complete(r.Context(), chatRequest, token)
+	response, err := h.router.Complete(r.Context(), chatRequest, grant)
 	duration := time.Since(start)
 	var usage *models.ChatCompletionUsage
 	if err == nil && response != nil {
 		usage = &response.Usage
 	}
-	h.recordRouteMetric(r.Context(), start, answeredModel(chatRequest.Model, response), token, duration, err, usage)
+	h.recordRouteMetric(r.Context(), start, answeredModel(chatRequest.Model, response), grant, duration, err, usage)
 	if err != nil {
 		h.logRouterFailure(r, chatRequest.Model, err)
 		h.handleCompatRouterError(w, r, err)

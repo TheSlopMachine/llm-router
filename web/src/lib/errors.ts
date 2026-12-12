@@ -9,6 +9,16 @@ export type ApiErrorCode =
   | 'backup_password_wrong'
   | 'backup_key_mismatch'
   | 'docker_cleanup_failed'
+  | 'invite_invalid'
+  | 'invite_expired'
+  | 'invite_used'
+  | 'invite_unreachable'
+  | 'invite_issuer_offline'
+  | 'network_protocol_mismatch'
+  | 'network_already_joined'
+  | 'network_node_removed'
+  | 'network_no_reachable_member'
+  | 'provider_unshareable'
 
 /** A failed dashboard request: the server's message, its HTTP status and its code when it sent one. */
 export class ApiRequestError extends Error {

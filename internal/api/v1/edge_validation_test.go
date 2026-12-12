@@ -11,7 +11,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil/mockplugin"
 )
 
-func newTestV1Mux(t *testing.T, fixture mockplugin.Fixture, rules models.TokenRules) (*http.ServeMux, string, string) {
+func newTestV1Mux(t *testing.T, fixture mockplugin.Fixture, rules models.AccessRules) (*http.ServeMux, string, string) {
 	t.Helper()
 	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, fixture, rules)
 	mux := http.NewServeMux()
@@ -75,7 +75,7 @@ func assertGoogleErrorEnvelope(t *testing.T, recorder *httptest.ResponseRecorder
 
 func TestEdgeAuthAndTokenDenyEnvelopes(t *testing.T) {
 	t.Parallel()
-	mux, providerID, rawKey := newTestV1Mux(t, mockplugin.Chat(), models.TokenRules{
+	mux, providerID, rawKey := newTestV1Mux(t, mockplugin.Chat(), models.AccessRules{
 		AllowedProviders: []string{"mockplugin-chat"},
 		AllowedModels:    []models.ModelId{"mockplugin-chat/allowed-only"},
 	})
@@ -135,7 +135,7 @@ func TestEdgeAuthAndTokenDenyEnvelopes(t *testing.T) {
 
 func TestEdgeInvalidJSONAndValidationAcrossProtocols(t *testing.T) {
 	t.Parallel()
-	mux, providerID, rawKey := newTestV1Mux(t, mockplugin.Chat(), models.TokenRules{
+	mux, providerID, rawKey := newTestV1Mux(t, mockplugin.Chat(), models.AccessRules{
 		AllowAllProviders: true,
 		AllowAllModels:    true,
 	})

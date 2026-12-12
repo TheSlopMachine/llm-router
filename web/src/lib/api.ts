@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { CredentialScope } from './types'
-import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus } from './types'
+import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -457,10 +457,9 @@ export const api = {
 
   // Router configuration (instance-wide, RouterConfiguration bucket)
   config: {
-    get: async (): Promise<{ is_cluster_node: boolean; disable_telemetry: boolean; models_filter?: string; proxy_max_checks?: number; proxy_enabled?: boolean; proxy_pool_enabled?: boolean }> => {
+    get: async (): Promise<{ disable_telemetry: boolean; models_filter?: string; proxy_max_checks?: number; proxy_enabled?: boolean; proxy_pool_enabled?: boolean }> => {
       const raw = (await apiCall('get', '/api/llm-router/dashboard/config' as never)) as unknown as Record<string, unknown>
       return {
-        is_cluster_node: (raw?.is_cluster_node as boolean) ?? false,
         disable_telemetry: (raw?.disable_telemetry as boolean) ?? false,
         models_filter: raw?.models_filter as string | undefined,
         proxy_max_checks: raw?.proxy_max_checks as number | undefined,
@@ -468,8 +467,39 @@ export const api = {
         proxy_pool_enabled: raw?.proxy_pool_enabled as boolean | undefined,
       }
     },
-    update: (payload: { is_cluster_node: boolean; disable_telemetry: boolean; models_filter?: string; proxy_max_checks?: number; proxy_enabled?: boolean; proxy_pool_enabled?: boolean }) =>
+    update: (payload: { disable_telemetry: boolean; models_filter?: string; proxy_max_checks?: number; proxy_enabled?: boolean; proxy_pool_enabled?: boolean }) =>
       apiCall('put', '/api/llm-router/dashboard/config' as never, { body: payload as unknown as never } as never),
+  },
+
+  // Router networks this router belongs to
+  networks: {
+    list: (): Promise<Network[]> =>
+      fetch('/api/llm-router/dashboard/networks').then(assertOk),
+    create: (payload: { name: string; node_name: string }): Promise<Network> =>
+      postJson('/api/llm-router/dashboard/networks', payload),
+    preview: (invite: string): Promise<NetworkInvitePreview> =>
+      postJson('/api/llm-router/dashboard/networks/preview', { invite }),
+    join: (payload: { invite: string; node_name: string }): Promise<Network> =>
+      postJson('/api/llm-router/dashboard/networks/join', payload),
+    /** omitted fields keep their value */
+    update: (id: string, payload: { node_name?: string; public_address?: string }): Promise<Network> =>
+      sendJson('PATCH', `/api/llm-router/dashboard/networks/${encodeURIComponent(id)}`, payload),
+    leave: (id: string): Promise<void> =>
+      fetch(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(assertOkVoid),
+    checkReachability: (id: string): Promise<NetworkReachability> =>
+      postJson(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/reachability`, {}),
+    invite: (id: string, singleUse: boolean): Promise<NetworkInviteCreated> =>
+      postJson(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/invites`, { single_use: singleUse }),
+    revokeInvite: (id: string, inviteId: string): Promise<void> =>
+      fetch(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' }).then(assertOkVoid),
+    removeMember: (id: string, nodeId: string): Promise<void> =>
+      fetch(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/members/${encodeURIComponent(nodeId)}`, { method: 'DELETE' }).then(assertOkVoid),
+    share: (id: string, payload: NetworkShareInput): Promise<NetworkShare> =>
+      postJson(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/shares`, payload),
+    updateShare: (id: string, shareId: string, payload: NetworkShareInput): Promise<NetworkShare> =>
+      putJson(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`, payload),
+    deleteShare: (id: string, shareId: string): Promise<void> =>
+      fetch(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' }).then(assertOkVoid),
   },
 
   // Docker host and plugin containers
@@ -604,8 +634,12 @@ async function postJson(path: string, payload: unknown, signal?: AbortSignal): P
 }
 
 async function putJson(path: string, payload: unknown): Promise<any> {
+  return sendJson('PUT', path, payload)
+}
+
+async function sendJson(method: 'PUT' | 'PATCH', path: string, payload: unknown): Promise<any> {
   const response = await fetch(path, {
-    method: 'PUT',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })

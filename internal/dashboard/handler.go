@@ -9,7 +9,7 @@
 // @description  audio/transcriptions (multipart or JSON input_audio),
 // @description  audio/translations, moderations, videos submit/poll/content,
 // @description  messages, messages/count_tokens, messages/batches, complete,
-// @description  models list/retrieve (TokenRules-filtered; Anthropic shape
+// @description  models list/retrieve (AccessRules-filtered; Anthropic shape
 // @description  when anthropic-version is present), responses (+cancel,
 // @description  input_items, compact, input_tokens), conversations (+items),
 // @description  assistants, threads (+messages, runs, cancel,
@@ -57,6 +57,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -94,6 +95,7 @@ type Handler struct {
 	dockerService         *dockerhost.Service
 	performanceService    *performance.Service
 	rankingService        *ranking.Service
+	networkService        *network.Service
 	// updater is nil without a lifecycle server: the update routes answer 503.
 	updater Updater
 	// dataGormService is the GORM data service constructed in New from
@@ -230,6 +232,9 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/performance", h.requireAuth(h.apiMetricsPerformance))
 	mux.HandleFunc("GET /api/llm-router/dashboard/ranking", h.requireAuth(h.apiRanking))
 	mux.HandleFunc("GET /api/llm-router/dashboard/tokens/usage", h.requireAuth(h.apiTokenUsage))
+
+	// Router network endpoints
+	h.registerNetworkRoutes(mux)
 
 	// Auth flow endpoints (lua UI-tree wizards)
 	mux.HandleFunc("POST /api/llm-router/dashboard/auth/initiate", h.requireAuth(h.authInitiate))

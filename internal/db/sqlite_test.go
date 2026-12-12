@@ -59,6 +59,12 @@ func TestOpenCreatesSchema(t *testing.T) {
 		"plugin_storage",
 		"docker_connections",
 		"docker_registry_credentials",
+		"networks",
+		"network_roster_records",
+		"network_invites",
+		"network_shares",
+		"network_share_models",
+		"network_share_credentials",
 	}
 	primaryMigrator := database.Handle.Migrator()
 	for _, table := range primaryTables {
@@ -66,8 +72,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 			t.Errorf("primary missing table %s", table)
 		}
 	}
-	if len(primaryTables) != 25 {
-		t.Errorf("primary schema holds %d tables, want 25", len(primaryTables))
+	if len(primaryTables) != 31 {
+		t.Errorf("primary schema holds %d tables, want 31", len(primaryTables))
 	}
 	cacheTables := []string{
 		"schema_migrations",
@@ -93,6 +99,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 		"metric_bucket_models",
 		"metric_bucket_tokens",
 		"metric_bucket_error_types",
+		"network_node_states",
+		"network_peer_traffic",
 	}
 	cacheMigrator := database.Cache.Migrator()
 	for _, table := range cacheTables {
@@ -100,8 +108,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 			t.Errorf("cache missing table %s", table)
 		}
 	}
-	if len(cacheTables) != 23 {
-		t.Errorf("cache schema holds %d tables, want 23", len(cacheTables))
+	if len(cacheTables) != 25 {
+		t.Errorf("cache schema holds %d tables, want 25", len(cacheTables))
 	}
 	eventsMigrator := database.Events.Migrator()
 	for _, table := range []string{"schema_migrations", "event_records", "event_keys"} {

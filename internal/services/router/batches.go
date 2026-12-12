@@ -56,7 +56,7 @@ func (s *Service) mustBatchStore(operation string) error {
 func (s *Service) CreateBatch(
 	ctx context.Context,
 	request *models.BatchCreateRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.BatchInfo, error) {
 	if err := s.mustBatchStore("create_batch"); err != nil {
 		return nil, err
@@ -105,7 +105,7 @@ func (s *Service) CreateBatch(
 			record.Results = append(record.Results, batchErrorResult(item.entry.CustomID, err))
 			continue
 		}
-		response, err := s.complete(ctx, chatRequest, token, false)
+		response, err := s.complete(ctx, chatRequest, grant, false)
 		if err != nil {
 			record.Results = append(record.Results, batchErrorResult(item.entry.CustomID, err))
 			continue
@@ -119,7 +119,7 @@ func (s *Service) CreateBatch(
 		s.debugFailure("Persisting message batch fails",
 			"operation", "create_batch", "detail", record.ID,
 			"model", record.Model.String(), "count", len(record.Results),
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	return record.ToBatchInfo("/v1/messages/batches/" + record.ID + "/results"), nil
@@ -129,7 +129,7 @@ func (s *Service) CreateBatch(
 func (s *Service) GetBatch(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.BatchInfo, error) {
 	if err := s.mustBatchStore("get_batch"); err != nil {
 		return nil, err
@@ -139,15 +139,15 @@ func (s *Service) GetBatch(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored message batch misses",
 				"operation", "get_batch", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("message batch", id)
 		}
 		s.debugFailure("Loading stored message batch fails",
 			"operation", "get_batch", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	return record.ToBatchInfo("/v1/messages/batches/" + record.ID + "/results"), nil
@@ -176,7 +176,7 @@ func (s *Service) ListBatches(ctx context.Context) ([]*models.BatchInfo, error) 
 func (s *Service) CancelBatch(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.BatchInfo, error) {
 	if err := s.mustBatchStore("cancel_batch"); err != nil {
 		return nil, err
@@ -186,15 +186,15 @@ func (s *Service) CancelBatch(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored message batch misses",
 				"operation", "cancel_batch", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("message batch", id)
 		}
 		s.debugFailure("Loading stored message batch fails",
 			"operation", "cancel_batch", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	if record.Status == batches.StatusEnded || record.Status == batches.StatusCanceled {
@@ -240,7 +240,7 @@ func (s *Service) DeleteBatch(ctx context.Context, id string) error {
 func (s *Service) GetBatchResults(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (string, error) {
 	if err := s.mustBatchStore("get_batch_results"); err != nil {
 		return "", err
@@ -250,15 +250,15 @@ func (s *Service) GetBatchResults(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored message batch misses",
 				"operation", "get_batch_results", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return "", compatNotFound("message batch", id)
 		}
 		s.debugFailure("Loading stored message batch fails",
 			"operation", "get_batch_results", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return "", err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return "", deny
 	}
 	return record.BatchResults(), nil

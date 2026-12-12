@@ -7,6 +7,7 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/requestsource"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
@@ -22,24 +23,24 @@ type resolvedRequest struct {
 }
 
 // resolveRequest runs the shared routing pipeline for one request model.
-func (s *Service) resolveRequest(ctx context.Context, model models.ModelId, token *models.RouterToken, allowDisabled bool, endpoint string) (context.Context, resolvedRequest, error) {
+func (s *Service) resolveRequest(ctx context.Context, model models.ModelId, grant *models.Grant, allowDisabled bool, endpoint string) (context.Context, resolvedRequest, error) {
 	var resolution resolvedRequest
-	ctx = withTokenRules(ctx, token)
+	ctx = withOuterGrant(ctx, grant)
 	// The edge already checked the outer model. Virtual-model members
-	// re-enter with a nil token and inherit the outer rules from ctx; a member
+	// re-enter with a nil grant and inherit the outer rules from ctx; a member
 	// reached through a granted virtual model passes the model gate, since
 	// the grant covers the members it routes to.
 	if viaVirtualGrant(ctx) {
 		s.debug("Allowing virtual model member by grant",
-			"model", model.String(), "endpoint", endpoint, "token_id", tokenIdentifier(token))
-	} else if err := s.tokenDenies(effectiveToken(ctx, token), model, ""); err != nil {
+			"model", model.String(), "endpoint", endpoint, grant.LogAttribute())
+	} else if err := s.grantDenies(effectiveGrant(ctx, grant), model, ""); err != nil {
 		return ctx, resolution, err
 	}
 	providerID, modelName, err := model.Parse()
 	if err != nil {
 		s.debug("Denying request with invalid model identifier",
 			"model", model.String(), "endpoint", endpoint,
-			"reason", "invalid_model_id", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "invalid_model_id", grant.LogAttribute(), "error", err)
 		return ctx, resolution, fmt.Errorf("invalid model id: %w", err)
 	}
 	resolved, err := provider.Resolve(s.providerService, ctx, providerID)
@@ -47,18 +48,27 @@ func (s *Service) resolveRequest(ctx context.Context, model models.ModelId, toke
 		if errors.Is(err, luaplugin.ErrPluginDisabled) {
 			s.warn("Denying request for disabled plugin",
 				"provider_id", providerID, "model", model.String(), "endpoint", endpoint,
-				"reason", "provider_disabled", "token_id", tokenIdentifier(token), "error", err)
+				"reason", "provider_disabled", grant.LogAttribute(), "error", err)
 			return ctx, resolution, fmt.Errorf("%w: %s", apierrors.ErrProviderDisabled, providerID)
 		}
 		s.debug("Denying request for unknown provider",
 			"provider_id", providerID, "model", model.String(), "endpoint", endpoint,
-			"reason", "provider_not_found", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "provider_not_found", grant.LogAttribute(), "error", err)
 		return ctx, resolution, fmt.Errorf("%w: %s", apierrors.ErrProviderNotFound, providerID)
+	}
+	// A request that already runs for a network never enters one again,
+	// whatever its grant or a virtual model allows: only the node that
+	// received the client request routes into a network.
+	if resolved.Instance.TypeKey == provider.TypeNetwork && requestsource.RunsForNetwork(ctx) {
+		s.warn("Denying network reentry",
+			"provider_id", providerID, "model", model.String(), "endpoint", endpoint,
+			"reason", "network_reentry", grant.LogAttribute())
+		return ctx, resolution, fmt.Errorf("%w: %s", apierrors.ErrNetworkReentry, providerID)
 	}
 	if resolved.Instance.Disabled {
 		s.warn("Denying request for disabled provider",
 			"provider_id", providerID, "model", model.String(), "endpoint", endpoint,
-			"reason", "provider_disabled", "token_id", tokenIdentifier(token))
+			"reason", "provider_disabled", grant.LogAttribute())
 		return ctx, resolution, fmt.Errorf("%w: %s", apierrors.ErrProviderDisabled, providerID)
 	}
 	if err := s.requireModelEnabled(ctx, providerID, modelName, model, allowDisabled); err != nil {
@@ -68,7 +78,7 @@ func (s *Service) resolveRequest(ctx context.Context, model models.ModelId, toke
 		}
 		s.warn("Denying request for disabled model",
 			"provider_id", providerID, "model", model.String(), "endpoint", endpoint,
-			"reason", reason, "token_id", tokenIdentifier(token), "error", err)
+			"reason", reason, grant.LogAttribute(), "error", err)
 		return ctx, resolution, err
 	}
 	// A virtual model card declares no endpoints of its own. Each member call
@@ -76,11 +86,11 @@ func (s *Service) resolveRequest(ctx context.Context, model models.ModelId, toke
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		s.debug("Skipping endpoint gate for virtual model",
 			"provider_id", providerID, "model", model.String(), "endpoint", endpoint,
-			"token_id", tokenIdentifier(token))
+			grant.LogAttribute())
 	} else if err := s.checkEndpoint(ctx, providerID, modelName, endpoint); err != nil {
 		s.debug("Denying request for unsupported endpoint",
 			"provider_id", providerID, "model", model.String(), "endpoint", endpoint,
-			"reason", "endpoint_not_supported", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "endpoint_not_supported", grant.LogAttribute(), "error", err)
 		return ctx, resolution, err
 	}
 	resolution = resolvedRequest{providerID: providerID, modelName: modelName, resolved: resolved}

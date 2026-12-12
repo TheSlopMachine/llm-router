@@ -79,7 +79,17 @@ type VideoGenerator interface {
 const (
 	TypeCustom  = "custom"
 	TypeVirtual = "virtual"
+	// TypeNetwork serves the models of one router network. Rows are created
+	// and removed with the membership, never by the operator.
+	TypeNetwork = "network"
 )
+
+// RouterManaged reports provider types every router builds for itself:
+// the virtual models row and the rows of its network memberships. Backups
+// never carry them.
+func RouterManaged(typeKey string) bool {
+	return typeKey == TypeVirtual || typeKey == TypeNetwork
+}
 
 // ErrNotRefreshable is returned by Go adapters that never refresh credentials.
 var ErrNotRefreshable = errors.New("credential type does not support refresh")

@@ -15,7 +15,7 @@ import (
 // panics on conflicting patterns, which would take the server down at
 // startup. Every prefix must mount without conflict on both listeners.
 func TestMuxesBuildCleanly(t *testing.T) {
-	BuildPublicMux(&v1.Handler{}, &dashboard.Handler{})
+	BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}, http.NotFoundHandler())
 	BuildPrivateMux(&v1.Handler{}, &dashboard.Handler{})
 }
 
@@ -23,7 +23,7 @@ func TestMuxesBuildCleanly(t *testing.T) {
 // public mux: API prefixes answer JSON, never dashboard HTML or
 // redirects. Bare /v1 and /api count as API prefixes.
 func TestPublicMuxNeverServesHTMLForAPI(t *testing.T) {
-	mux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{})
+	mux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}, http.NotFoundHandler())
 
 	for _, path := range []string{
 		"/v1", "/v1/", "/v1/unknown", "/v1/models",
@@ -54,7 +54,7 @@ func TestPublicMuxNeverServesHTMLForAPI(t *testing.T) {
 // (/v10, /apix) stay dashboard routes: prefix matching is exact-or-slash,
 // never a raw string prefix.
 func TestPublicMuxKeepsDashboardHTMLOutsideAPI(t *testing.T) {
-	mux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{})
+	mux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}, http.NotFoundHandler())
 
 	for _, path := range []string{"/", "/v10", "/apix", "/v1models", "/login", "/update"} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
@@ -143,7 +143,7 @@ func TestShutdownRouteIsGone(t *testing.T) {
 		source requestsource.RequestSource
 	}{
 		{"private", BuildPrivateMux(&v1.Handler{}, &dashboard.Handler{}), requestsource.RequestSourcePrivate},
-		{"public", BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}), requestsource.RequestSourcePublic},
+		{"public", BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}, http.NotFoundHandler()), requestsource.RequestSourcePublic},
 	}
 	for _, testCase := range cases {
 		recorder := httptest.NewRecorder()

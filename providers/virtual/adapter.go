@@ -10,28 +10,11 @@ import (
 	"log/slog"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/virtual"
 )
-
-// firstByteGate tracks whether the first upstream byte reached the client.
-// Once written, the stream belongs to that member: failover stops and the
-// member's error ends the stream instead of trying the next member.
-type firstByteGate struct {
-	writer  io.Writer
-	written bool
-}
-
-func (g *firstByteGate) Write(p []byte) (int, error) {
-	n, err := g.writer.Write(p)
-	if n > 0 {
-		g.written = true
-	}
-	return n, err
-}
-
-func (g *firstByteGate) Written() bool { return g.written }
 
 // Adapter implements the provider.GoAdapter interface for virtual models.
 type Adapter struct {
@@ -255,7 +238,7 @@ func (a *Adapter) CompleteStream(
 	writer io.Writer,
 	_ map[string]any,
 ) error {
-	gate := &firstByteGate{writer: writer}
+	gate := httpkit.NewFirstByteGate(writer)
 	_, err := fallThrough(ctx, a, request.Model, models.EndpointChatCompletions, measureChat(request), gate.Written,
 		func(agent *models.VirtualModel, member models.ModelId) (struct{}, error) {
 			return struct{}{}, a.memberRouter.CompleteStream(ctx, memberChatRequest(request, agent, member), gate, nil)

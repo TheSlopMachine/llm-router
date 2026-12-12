@@ -14,6 +14,7 @@ import (
 
 	v1 "github.com/TheSlopMachine/llm-router/internal/api/v1"
 	"github.com/TheSlopMachine/llm-router/internal/dashboard"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 )
 
 // logUnknownEndpoint records unknown API routes before answering JSON
@@ -25,7 +26,7 @@ func logUnknownEndpoint(w http.ResponseWriter, r *http.Request) {
 
 // BuildPublicMux mounts the full surface: /v1 and /api answer JSON,
 // everything else serves the dashboard SPA (redirects allowed).
-func BuildPublicMux(apiHandler *v1.Handler, dashboardHandler *dashboard.Handler) *http.ServeMux {
+func BuildPublicMux(apiHandler *v1.Handler, dashboardHandler *dashboard.Handler, linkHandler http.Handler) *http.ServeMux {
 	apiMux, dashboardAPIMux := sharedAPIMuxes(apiHandler, dashboardHandler)
 	spaMux := http.NewServeMux()
 	dashboardHandler.RegisterSPA(spaMux)
@@ -36,6 +37,9 @@ func BuildPublicMux(apiHandler *v1.Handler, dashboardHandler *dashboard.Handler)
 	mountAPIPrefixes(rootMux, apiMux)
 	rootMux.Handle("/api", dashboardAPIMux)
 	rootMux.Handle("/api/", dashboardAPIMux)
+	// Peer links authenticate inside their own TLS session, so the link path
+	// needs no dashboard session.
+	rootMux.Handle("GET "+network.LinkPath, linkHandler)
 	rootMux.Handle("/assets/", spaMux)
 	rootMux.Handle("/icons/", spaMux)
 	rootMux.Handle("/", spaMux)
@@ -54,6 +58,15 @@ func BuildPrivateMux(apiHandler *v1.Handler, dashboardHandler *dashboard.Handler
 	rootMux.Handle("/api/", dashboardAPIMux)
 	rootMux.HandleFunc("/", logUnknownEndpoint)
 	return rootMux
+}
+
+// BuildPeerMux serves requests that members of a router network send over
+// their links: the stateless /v1 pipeline routes and nothing else. No /api,
+// no model lists, no stored-record routes.
+func BuildPeerMux(apiHandler *v1.Handler) *http.ServeMux {
+	mux := http.NewServeMux()
+	apiHandler.RegisterPeer(mux)
+	return mux
 }
 
 func mountAPIPrefixes(rootMux *http.ServeMux, apiMux *http.ServeMux) {

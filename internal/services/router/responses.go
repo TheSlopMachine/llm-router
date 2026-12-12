@@ -74,7 +74,7 @@ func quoteJSONString(value string) string {
 func (s *Service) CreateResponse(
 	ctx context.Context,
 	request *models.ResponseRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ResponseObject, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -91,16 +91,16 @@ func (s *Service) CreateResponse(
 			if errors.Is(err, apierrors.ErrNotFound) {
 				s.debug("Loading stored response misses",
 					"operation", "create_response", "detail", request.PreviousResponseID,
-					"model", request.Model.String(), "token_id", tokenIdentifier(token), "error", err)
+					"model", request.Model.String(), grant.LogAttribute(), "error", err)
 				return nil, compatNotFound("response", request.PreviousResponseID)
 			}
 			s.debugFailure("Loading stored response fails",
 				"operation", "create_response", "detail", request.PreviousResponseID,
-				"model", request.Model.String(), "token_id", tokenIdentifier(token), "error", err)
+				"model", request.Model.String(), grant.LogAttribute(), "error", err)
 			return nil, err
 		}
 	}
-	response, err := s.complete(ctx, chatRequest, token, false)
+	response, err := s.complete(ctx, chatRequest, grant, false)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (s *Service) CreateResponse(
 		}); err != nil {
 			s.debugFailure("Persisting response fails",
 				"operation", "create_response", "detail", output.ID,
-				"model", request.Model.String(), "token_id", tokenIdentifier(token), "error", err)
+				"model", request.Model.String(), grant.LogAttribute(), "error", err)
 			return nil, err
 		}
 	}
@@ -129,7 +129,7 @@ func (s *Service) CreateResponse(
 func (s *Service) GetResponse(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ResponseObject, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -139,15 +139,15 @@ func (s *Service) GetResponse(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored response misses",
 				"operation", "get_response", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("response", id)
 		}
 		s.debugFailure("Loading stored response fails",
 			"operation", "get_response", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.ResponseObject
@@ -166,7 +166,7 @@ func (s *Service) GetResponse(
 func (s *Service) CancelResponse(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ResponseObject, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -176,15 +176,15 @@ func (s *Service) CancelResponse(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored response misses",
 				"operation", "cancel_response", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("response", id)
 		}
 		s.debugFailure("Loading stored response fails",
 			"operation", "cancel_response", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	if record.Status == "completed" || record.Status == "failed" || record.Status == "canceled" {
@@ -214,7 +214,7 @@ func (s *Service) CancelResponse(
 func (s *Service) ListResponseInputItems(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) ([]models.ResponseInputItem, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -224,15 +224,15 @@ func (s *Service) ListResponseInputItems(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored response misses",
 				"operation", "list_response_input_items", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("response", id)
 		}
 		s.debugFailure("Loading stored response fails",
 			"operation", "list_response_input_items", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	return responseInputItems(record.Input), nil
@@ -258,9 +258,9 @@ func responseInputItems(raw json.RawMessage) []models.ResponseInputItem {
 func (s *Service) CompactResponse(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ResponseObject, error) {
-	return s.GetResponse(ctx, id, token)
+	return s.GetResponse(ctx, id, grant)
 }
 
 // CountResponseInputTokens estimates input tokens for a response request
@@ -317,7 +317,7 @@ func (s *Service) CreateConversation(
 func (s *Service) GetConversation(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ConversationObject, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -327,15 +327,15 @@ func (s *Service) GetConversation(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored conversation misses",
 				"operation", "get_conversation", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("conversation", id)
 		}
 		s.debugFailure("Loading stored conversation fails",
 			"operation", "get_conversation", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.ConversationObject
@@ -376,7 +376,7 @@ func (s *Service) DeleteConversation(ctx context.Context, id string) error {
 func (s *Service) ListConversationItems(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) ([]models.ResponseInputItem, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -386,15 +386,15 @@ func (s *Service) ListConversationItems(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored conversation misses",
 				"operation", "list_conversation_items", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("conversation", id)
 		}
 		s.debugFailure("Loading stored conversation fails",
 			"operation", "list_conversation_items", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	return responseInputItems(record.Input), nil
@@ -404,7 +404,7 @@ func (s *Service) ListConversationItems(
 func (s *Service) AppendConversationItems(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 	items []models.ResponseInputItem,
 ) ([]models.ResponseInputItem, error) {
 	if err := s.mustResponseStore(); err != nil {
@@ -415,15 +415,15 @@ func (s *Service) AppendConversationItems(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored conversation misses",
 				"operation", "append_conversation_items", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("conversation", id)
 		}
 		s.debugFailure("Loading stored conversation fails",
 			"operation", "append_conversation_items", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	current := responseInputItems(record.Input)
@@ -488,7 +488,7 @@ func (s *Service) CreateAssistant(
 func (s *Service) GetAssistant(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.Assistant, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -498,15 +498,15 @@ func (s *Service) GetAssistant(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored assistant misses",
 				"operation", "get_assistant", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("assistant", id)
 		}
 		s.debugFailure("Loading stored assistant fails",
 			"operation", "get_assistant", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.Assistant
@@ -524,7 +524,7 @@ func (s *Service) GetAssistant(
 func (s *Service) UpdateAssistant(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 	request *models.AssistantRequest,
 ) (*models.Assistant, error) {
 	if err := s.mustResponseStore(); err != nil {
@@ -535,15 +535,15 @@ func (s *Service) UpdateAssistant(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored assistant misses",
 				"operation", "update_assistant", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("assistant", id)
 		}
 		s.debugFailure("Loading stored assistant fails",
 			"operation", "update_assistant", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.Assistant
@@ -672,7 +672,7 @@ func (s *Service) CreateThread(
 func (s *Service) GetThread(
 	ctx context.Context,
 	id string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.Thread, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -682,15 +682,15 @@ func (s *Service) GetThread(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread misses",
 				"operation", "get_thread", "detail", id,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("thread", id)
 		}
 		s.debugFailure("Loading stored thread fails",
 			"operation", "get_thread", "detail", id,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.Thread
@@ -955,7 +955,7 @@ func (s *Service) CreateRun(
 	ctx context.Context,
 	threadID string,
 	request *models.RunRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.Run, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -964,12 +964,12 @@ func (s *Service) CreateRun(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread misses",
 				"operation", "create_run", "detail", threadID,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
 		s.debugFailure("Loading stored thread fails",
 			"operation", "create_run", "detail", threadID,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if request.AssistantID == "" {
@@ -980,19 +980,19 @@ func (s *Service) CreateRun(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored assistant misses",
 				"operation", "create_run", "detail", request.AssistantID,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("assistant", request.AssistantID)
 		}
 		s.debugFailure("Loading stored assistant fails",
 			"operation", "create_run", "detail", request.AssistantID,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	var assistant models.Assistant
 	if err := decodePayload(assistantRecord, &assistant); err != nil {
 		s.debugFailure("Decoding stored assistant fails",
 			"operation", "create_run", "detail", request.AssistantID,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	model := request.Model
@@ -1050,7 +1050,7 @@ func (s *Service) CreateRun(
 	if instructions != "" {
 		run.Instructions = instructions
 	}
-	response, err := s.complete(ctx, chatRequest, token, false)
+	response, err := s.complete(ctx, chatRequest, grant, false)
 	if err != nil {
 		run.Status = "failed"
 		if createError := s.responseService.Create(ctx, &models.ResponseRecord{
@@ -1064,7 +1064,7 @@ func (s *Service) CreateRun(
 		}); createError != nil {
 			s.debugFailure("Run failure persistence fails",
 				"operation", "create_run", "detail", run.ID,
-				"model", model.String(), "token_id", tokenIdentifier(token),
+				"model", model.String(), grant.LogAttribute(),
 				"reason", err.Error(), "error", createError)
 			return nil, createError
 		}
@@ -1087,7 +1087,7 @@ func (s *Service) CreateRun(
 	if err := s.responseService.Create(ctx, record); err != nil {
 		s.debugFailure("Persisting run fails",
 			"operation", "create_run", "detail", run.ID,
-			"model", model.String(), "token_id", tokenIdentifier(token), "error", err)
+			"model", model.String(), grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if !waiting && len(response.Choices) > 0 && response.Choices[0].Message.Content != "" {
@@ -1103,7 +1103,7 @@ func (s *Service) CreateRun(
 func (s *Service) GetRun(
 	ctx context.Context,
 	threadID, runID string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.Run, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -1113,12 +1113,12 @@ func (s *Service) GetRun(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored run misses",
 				"operation", "get_run", "detail", runID,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("run", runID)
 		}
 		s.debugFailure("Loading stored run fails",
 			"operation", "get_run", "detail", runID,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if record.ParentID != threadID {
@@ -1126,7 +1126,7 @@ func (s *Service) GetRun(
 			"operation", "get_run", "detail", runID, "reason", "thread_mismatch")
 		return nil, compatNotFound("run", runID)
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.Run
@@ -1181,7 +1181,7 @@ func (s *Service) ListRuns(
 func (s *Service) CancelRun(
 	ctx context.Context,
 	threadID, runID string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.Run, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -1191,12 +1191,12 @@ func (s *Service) CancelRun(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored run misses",
 				"operation", "cancel_run", "detail", runID,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("run", runID)
 		}
 		s.debugFailure("Loading stored run fails",
 			"operation", "cancel_run", "detail", runID,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if record.ParentID != threadID {
@@ -1204,7 +1204,7 @@ func (s *Service) CancelRun(
 			"operation", "cancel_run", "detail", runID, "reason", "thread_mismatch")
 		return nil, compatNotFound("run", runID)
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.Run
@@ -1237,7 +1237,7 @@ func (s *Service) CancelRun(
 func (s *Service) SubmitToolOutputs(
 	ctx context.Context,
 	threadID, runID string,
-	token *models.RouterToken,
+	grant *models.Grant,
 	outputs []models.ToolOutput,
 ) (*models.Run, error) {
 	if err := s.mustResponseStore(); err != nil {
@@ -1248,12 +1248,12 @@ func (s *Service) SubmitToolOutputs(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored run misses",
 				"operation", "submit_tool_outputs", "detail", runID,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("run", runID)
 		}
 		s.debugFailure("Loading stored run fails",
 			"operation", "submit_tool_outputs", "detail", runID,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if record.ParentID != threadID {
@@ -1261,7 +1261,7 @@ func (s *Service) SubmitToolOutputs(
 			"operation", "submit_tool_outputs", "detail", runID, "reason", "thread_mismatch")
 		return nil, compatNotFound("run", runID)
 	}
-	if deny := s.tokenDenies(token, record.Model, ""); deny != nil {
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
 		return nil, deny
 	}
 	var output models.Run
@@ -1295,7 +1295,7 @@ func (s *Service) SubmitToolOutputs(
 		turns = append(turns, models.ChatMessage{Role: "tool", ToolCallID: toolCall.ID, Content: text})
 	}
 	chatRequest := &models.ChatCompletionRequest{Model: record.Model, Messages: turns}
-	response, err := s.complete(ctx, chatRequest, token, false)
+	response, err := s.complete(ctx, chatRequest, grant, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1313,7 +1313,7 @@ func (s *Service) SubmitToolOutputs(
 	if err := s.responseService.Update(ctx, record); err != nil {
 		s.debugFailure("Updating stored run fails",
 			"operation", "submit_tool_outputs", "detail", runID,
-			"model", record.Model.String(), "token_id", tokenIdentifier(token), "error", err)
+			"model", record.Model.String(), grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if !waiting && len(response.Choices) > 0 && response.Choices[0].Message.Content != "" {

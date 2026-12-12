@@ -35,18 +35,18 @@ func (s *Service) moderateOne(ctx context.Context, resolved *provider.Resolved, 
 func (s *Service) Moderate(
 	ctx context.Context,
 	request *models.ModerationRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ModerationResponse, error) {
-	return s.moderate(ctx, request, token, false)
+	return s.moderate(ctx, request, grant, false)
 }
 
 func (s *Service) moderate(
 	ctx context.Context,
 	request *models.ModerationRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.ModerationResponse, error) {
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, allowDisabled, models.EndpointChatCompletions)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointChatCompletions)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +57,7 @@ func (s *Service) moderate(
 			s.debugFailure("Moderation request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointModerations,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return response, err
 	}
@@ -67,10 +67,10 @@ func (s *Service) moderate(
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointModerations,
-			"reason", "missing_handler", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func (s *Service) moderate(
 		s.debugFailure("Moderation request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointModerations,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err

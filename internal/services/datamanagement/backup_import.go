@@ -672,7 +672,12 @@ func (planner *importPlanner) planProviders(ctx context.Context) error {
 	inBackup := func(providerID string) bool {
 		return slices.ContainsFunc(planner.content.providers, func(entry backupProvider) bool { return entry.instance.ID == providerID })
 	}
-	planner.providerIDs = []string{provider.TypeVirtual}
+	planner.providerIDs = []string{}
+	for _, stored := range providers {
+		if provider.RouterManaged(stored.TypeKey) {
+			planner.providerIDs = append(planner.providerIDs, stored.ID)
+		}
+	}
 	for _, entry := range planner.content.providers {
 		instance := *entry.instance
 		if instance.TypeKey != provider.TypeCustom && !slices.Contains(planner.servedTypes, instance.TypeKey) {
@@ -711,7 +716,7 @@ func (planner *importPlanner) planProviders(ctx context.Context) error {
 		}
 	}
 	for _, stored := range providers {
-		if stored.TypeKey == provider.TypeVirtual || inBackup(stored.ID) {
+		if provider.RouterManaged(stored.TypeKey) || inBackup(stored.ID) {
 			continue
 		}
 		if planner.removes(SectionProviders) {
@@ -943,7 +948,7 @@ func (planner *importPlanner) planTokens(ctx context.Context) error {
 
 // withoutGone drops from stored token rules the providers and credentials a
 // plugin step deletes: their rule rows go with them.
-func (planner *importPlanner) withoutGone(rules models.TokenRules) models.TokenRules {
+func (planner *importPlanner) withoutGone(rules models.AccessRules) models.AccessRules {
 	goneCredential := func(credentialID string) bool { return slices.Contains(planner.goneCredentials, credentialID) }
 	kept := rules
 	kept.AllowedProviders = slices.DeleteFunc(slices.Clone(rules.AllowedProviders), planner.gone)
@@ -968,7 +973,7 @@ func (planner *importPlanner) withoutGone(rules models.TokenRules) models.TokenR
 
 // tokenRules maps backup credential IDs to the stored ones and drops the
 // providers and credentials that will be missing.
-func (planner *importPlanner) tokenRules(tokenName string, rules models.TokenRules) models.TokenRules {
+func (planner *importPlanner) tokenRules(tokenName string, rules models.AccessRules) models.AccessRules {
 	providerKnown := func(providerID string) bool {
 		if slices.Contains(planner.providerIDs, providerID) {
 			return true
@@ -1023,7 +1028,7 @@ func (planner *importPlanner) tokenRules(tokenName string, rules models.TokenRul
 }
 
 // normalizedRules sorts the lists of token rules for comparison.
-func normalizedRules(rules models.TokenRules) models.TokenRules {
+func normalizedRules(rules models.AccessRules) models.AccessRules {
 	normalized := rules
 	normalized.AllowedProviders = sortedCopy(rules.AllowedProviders)
 	normalized.AllowedCredentials = sortedCopy(rules.AllowedCredentials)

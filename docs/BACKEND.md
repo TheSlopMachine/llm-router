@@ -15,8 +15,9 @@ internal/cli/            pure CLI helpers (argument parsing, formatting)
 internal/i18n/           ru/en catalogs of CLI text (messages_en.go, messages_ru.go); add a key to both
 internal/server/         HTTP server: public listener (HOST, PORT) + optional loopback admin listener (127.0.0.1, ADMIN_PORT, API only, no auth); route tables in httpapi, source in requestsource
 internal/services/
-  token/                 router-token issue/validate
-  router/                ModelId → backend, token allow-list gate, single pass, no repeats
+  token/                 router-token issue/validate; a token yields its `models.Grant`
+  router/                ModelId → backend, grant allow-list gate, single pass, no repeats
+  network/               router networks: node identities, signed roster, invites, peer links (WebSocket, TLS, yamux), membership sync, offers, balancing, shares; "Router networks" below
   provider/              ProviderInstance CRUD (all types, one path) + schema/capability delegation
   credential/            credential storage + admin mutation + plugin lifecycle writes (no ordering, no usage)
   virtual/               virtual models (fall-through lists + instruction). `auto_sort` orders a manual model's members by rank on every read. Provider-managed ones: one per endpoint, members are the provider's enabled models in its list order, resynced on model import, toggles, provider updates and a changed ranking. Per-provider switch (`provider_virtual_settings`, no row = off): off holds no managed rows and keeps which endpoints were switched off; on creates the rest enabled
@@ -43,18 +44,19 @@ internal/dockerengine/   minimal Docker Engine API client: unix, tcp (TLS outsid
 internal/dockergateway/  gateway program of plugin containers (yamux uplink, nftables + Fake-IP DNS netns sidecar, allow-list proxy, port relay, Docker host counters); `make init` cross-compiles it into dockerhost/payload
 internal/credentialcipher/ AES-256-GCM sealing of credentials.data (credential_cipher GORM serializer, key from CREDENTIALS_KEY or CREDENTIALS_KEY_FILE)
 internal/logging/        bracket stderr renderer plus events handler (persist and display by LOG_LEVEL)
-internal/requestsource/  RequestSource in request context (public vs private listener)
+internal/requestsource/  RequestSource in request context (public, private listener, peer request with its grant) and the network execution mark
 internal/httpapi/        shared route tables + public/private mux builders
 internal/errors/         domain sentinels + ToAPIError + response header allow-list
 internal/db/             SQLite open (database + cache + events files), DSN, migrations, record shapes, maintenance allowlist
 internal/repository/     typed SQLite operations (generics API)
 internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics and performance, plugins, repos, config, backups and clears, proxy status/refresh/pools, provider jobs, events, self-update over the lifecycle `Updater`)
-internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (TokenRules-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
+internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (grant-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
 internal/models/         shared wire types
 internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one source per capability)
 internal/config/         settings schema, configuration migrations and the Config the server runs with
 internal/adapters/generic/ built-in custom backend (Go, single pass over gated pool)
 providers/virtual/       built-in virtual-models backend (Go, list-order fall-through + first-byte gate)
+providers/network/       built-in network backend (Go, ranked offers over peer streams, OpenAI-shaped peer requests)
 web/                     Svelte SPA (web/openapi.yaml and src/lib/generated/ are generated, never hand-edited)
 scripts/                 separate Go module: build and dev helpers, never imported by the main module
 scripts/e2e/             black-box e2e suite (live upstreams and deterministic mock mode)
@@ -69,7 +71,7 @@ Makefile                 thin launcher for scripts/ (targets: `make help`, `AGEN
 web/src/main.ts, App.svelte    boot: GET /status, then Login, Update (/update?requested=&deadline=) or Dashboard, switched in place through the history API
 web/src/pages/Update.svelte    waits through a self-update: polls GET /dashboard/update until the result of that update arrives
 web/src/pages/Dashboard.svelte sidebar and hash routing (#/<panel>/<segments>)
-web/src/pages/<panel>/         one folder per sidebar page: metrics, providers, models, plugins, tokens, proxy, settings
+web/src/pages/<panel>/         one folder per sidebar page: metrics, providers, models, plugins, tokens, network, proxy, settings
 web/src/pages/virtual-models/  virtual model editor (#/virtual/new, #/virtual/<id>); the list is the Models page
 web/src/pages/*/components/    widgets used by one page only
 web/src/components/domain/     widgets shared by pages: ModelsTable (windowed model lists), DynamicForm (plugin UI node trees), ModalitiesFlow
@@ -100,7 +102,7 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   runs before the credential gate.
 - Virtual models fan out through the router re-entrantly in list order, on
   every endpoint (`providers/virtual/adapter.go:fallThrough` over the
-  `provider.MemberRouter` port). The outer token rules travel in ctx (`router/service.go:withTokenRules`).
+  `provider.MemberRouter` port). The outer grant travels in ctx (`router/service.go:withOuterGrant`).
   A virtual model reports the largest member context window
   (`virtual.FoldMembers`). Chat and embeddings skip a member whose cached
   window is below the `models.EstimateInputTokens` estimate; an unknown
@@ -129,6 +131,69 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   `virtual`) receive the gated credential slice directly.
 - Token credential scopes (`models.CredentialScope`) union with the legacy
   flat `allowed_credentials`: scope `{provider, all}` covers future keys.
+
+## Router networks
+
+Routers in a network share provider capacity. Each joined network is one
+read-only provider row, `network:<slug>` of type `network`, whose models
+read `network:<slug>/<catalog key>/<model>`.
+
+- Grants: the router checks a `models.Grant` (subject, subject id,
+  `AccessRules`), never a token. A router token yields one; a share yields
+  one narrowed to its provider, models and keys. `nil` stays the admin
+  listener. Logs carry `token_id` or `network_id` through
+  `Grant.LogAttribute`; metrics take the token dimension from token grants
+  only.
+- Identity and roster (`network/identity.go`, `roster.go`): one Ed25519
+  key per membership, sealed with the credential cipher. The node id is
+  base32 of the key's SHA-256. The network id is the SHA-256 of the
+  founder's self-signed genesis admit. Every member may admit and remove.
+  Records carry a per-signer sequence; a remove names the last sequence of
+  the subject that stays valid, the lowest one wins, and members derive by
+  fixed point, so every node with the same records sees the same members.
+- Invites (`invite.go`, `sync.go:serveJoin`): a one-time Ed25519 key. The
+  code carries the seed and every member address with its node id. The
+  joining node signs the TLS exporter value with it. The issuer counts the
+  use and signs the admit; another member forwards the claim
+  (`invite_issuer_offline` when the issuer is unreachable).
+- Links (`links.go`): `GET /cluster/link?network=<id>` on the public
+  listener, outside dashboard auth. WebSocket carries mutual TLS 1.3 with
+  the node keys, then yamux. Both sides of two reachable nodes dial; with
+  two links up both keep the one the lower node id dialed. A node without
+  an address keeps at most 16 links. A node is reachable while a member
+  dialed its address in the last 5 minutes (`inbound_dialers` in its state).
+- Sync (`sync.go`): anti-entropy on every link every 10 s and on change:
+  roster records by per-signer sequence, signed node states by version,
+  catalogs by digest. States persist in the cache file so a restart knows
+  where to dial. A removal reaches the removed node over one last sync
+  before its link closes.
+- Streams (`streams.go`): every stream starts with a `streamOpen` frame.
+  Only the origin routes. A relay splices one unrelayed stream to a direct
+  neighbor; the relayed stream runs TLS again end to end, so the relay sees
+  ciphertext and the target authorizes the far end, never the relay.
+- Offers (`offers.go`): rebuilt every 2 s from the shares, the cached model
+  lists and the credential state (enabled, not expired, not parked, not
+  unhealthy). Weight is the free key count, 1 for providers without
+  credentials. Upstream identity is `plugin:<plugin id>#<type key>` or
+  `custom:<provider id>`; per catalog key the origin uses the identity it
+  has installed, else the one most nodes offer.
+- Dispatch (`dispatch.go`, `providers/network`): score is (open requests +
+  1) / weight; two offers drawn by weight lead, the rest follow by score;
+  each offer runs at most once. Rate limits and `network_busy` mute the
+  offer until `Retry-After`, stale offers wait for a new state, link
+  failures back off the node. Streams fail over only before the first byte
+  (`httpkit.FirstByteGate`). The local offer runs through an in-memory pipe
+  into the same peer server. Video jobs pin `<node>~<share>~<job>`.
+- Peer requests (`peer.go`, `httpapi.BuildPeerMux`): the stateless `/v1`
+  routes only. The middleware checks membership, loads the share named in
+  `X-LLM-Router-Share`, enforces its concurrency limit (429
+  `network_busy`) and sets `requestsource.ContextWithPeerGrant`, which also
+  marks the request as running for a network. `resolveRequest` refuses a
+  `network` provider under that mark (`ErrNetworkReentry`, 508).
+  `virtual` and `network` providers are never shareable.
+- The network provider stores `test_imported_models` and
+  `disable_failed_models` off (`provider.PinNetworkSettings`), and the
+  service drops its model cache when the merged catalog changes.
 
 ## Plugin execution
 
@@ -314,8 +379,8 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 
 | File | Variable | Release default | Holds |
 |---|---|---|---|
-| Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins |
-| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches |
+| Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins, network memberships, roster records, invites, shares |
+| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches, network node states, network peer traffic |
 | Events | `EVENTS_PATH` | `~/.local/state/llm-router/llm-router.events.sqlite3` | Operator telemetry, pruned on startup and hourly after `EVENTS_RETENTION_DAYS` (default 3, minimum 1), `auto_vacuum=INCREMENTAL` |
 
 - The variables carry the `LLM_ROUTER_` prefix: `LLM_ROUTER_DB_PATH`, and so on. Table rows name them without it.
@@ -346,7 +411,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 
 - `datamanagement` owns backups. A backup is a zip: `manifest.json` (format version, router version, sections, secrets mode), `data.json`, one `plugins/<plugin id>.lua` per plugin without a stored store repository. Format version 1 carried every plugin source and still imports.
 - The plugins section holds every store repository, built-in ones too. A store plugin is a reference: repository, file path and the digest of its approved permissions. The import downloads it and refuses a file with another plugin ID or other permissions. A plugin uploaded by hand, or one whose repository was removed, carries its source.
-- Sections restore in `sectionOrder`: settings, docker, plugins, proxy, providers, virtual models, tokens, discovered proxies. `sectionRequirements` makes a providers export carry plugins and proxy pools. An import of providers brings from those sections only the missing plugins and pools its providers need, and removes nothing there. The virtual provider row and provider-managed virtual models stay out: every router rebuilds them.
+- Sections restore in `sectionOrder`: settings, docker, plugins, proxy, providers, virtual models, tokens, discovered proxies. `sectionRequirements` makes a providers export carry plugins and proxy pools. An import of providers brings from those sections only the missing plugins and pools its providers need, and removes nothing there. The virtual provider row, network provider rows and provider-managed virtual models stay out: every router rebuilds them (`provider.RouterManaged`). Network memberships, roster records, invites and shares never enter a backup: restoring them on another machine would give two routers one node identity.
 - The plugins section runs repository restores, plugin removals, plugin installs, repository removals. A removed plugin deletes the providers of its types, an updated one the providers of the types it drops. Later sections plan against that state: those providers count as removed, and a backup provider of such a type is created again with its credentials. A backup plugin whose type another staying plugin serves is skipped with a warning.
 - Secrets are the values sealed at rest plus token hashes. Modes: `router_key` seals them with the credential key, `password` with an Argon2id key (parameters in the manifest), `plain` writes them as JSON, `none` leaves out credentials, tokens and registry logins. The manifest `check` proves the key before anything is read.
 - An import builds one plan of steps from the file and the current state (`backup_import.go`). The preview counts it; the import runs it and stops at the first failed step. Identifiers stay: providers, credentials, virtual models and tokens restore under their backup IDs through each service's `Restore`. A credential without a stored ID lands on a stored credential of the provider with the same data; a token on the stored one with the same hash. Token rules follow the credential mapping. References to providers, pools and credentials that will be missing are dropped with a warning. Restore mode also removes the stored items of the chosen sections that the file lacks.

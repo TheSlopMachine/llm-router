@@ -153,7 +153,7 @@ func TestStatsReflectsCountsAndAvailability(t *testing.T) {
 	}
 	if _, err := stack.tokens.Create(ctx, token.CreateOptions{
 		Name:  "ci-token",
-		Rules: models.TokenRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
+		Rules: models.AccessRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
 	}); err != nil {
 		t.Fatalf("create token: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestFullExportPreviewAndImportMergeRestore(t *testing.T) {
 	}
 	createdToken, err := source.tokens.Create(ctx, token.CreateOptions{
 		Name: "app-token",
-		Rules: models.TokenRules{
+		Rules: models.AccessRules{
 			AllowedProviders:   []string{customProvider.ID},
 			AllowedModels:      []models.ModelId{models.ModelId(customProvider.ID + "/gpt-4o")},
 			AllowedCredentials: []string{cred.ID},
@@ -266,7 +266,7 @@ func TestFullExportPreviewAndImportMergeRestore(t *testing.T) {
 	// Seed an extra token on target so restore mode removal can be verified.
 	extraToken, err := target.tokens.Create(ctx, token.CreateOptions{
 		Name:  "extra-token",
-		Rules: models.TokenRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
+		Rules: models.AccessRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
 	})
 	if err != nil {
 		t.Fatalf("create extra token: %v", err)
@@ -346,7 +346,7 @@ func TestImportWarningsForMissingReferencesAndPluginConflicts(t *testing.T) {
 			ID:        "tok-1",
 			Name:      "tok",
 			TokenHash: "hash-tok-1",
-			Rules: models.TokenRules{
+			Rules: models.AccessRules{
 				AllowedProviders:   []string{"absent"},
 				AllowedCredentials: []string{"absent-cred"},
 			},
@@ -482,7 +482,7 @@ func TestClearAndPurgeProvider(t *testing.T) {
 	}
 	if _, err := stack.tokens.Create(ctx, token.CreateOptions{
 		Name:  "tok-to-clear",
-		Rules: models.TokenRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
+		Rules: models.AccessRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
 	}); err != nil {
 		t.Fatalf("create token: %v", err)
 	}

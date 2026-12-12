@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -1437,16 +1438,62 @@ func (e *PluginInternalError) Error() string {
 
 // RouterToken is an opaque bearer token issued by llm-router itself.
 type RouterToken struct {
-	ID        string     `json:"id" example:"token123"`
-	Name      string     `json:"name" example:"Production API Token"`
-	Token     string     `json:"token,omitempty" example:"llmr_abc123def456"`
-	TokenHash string     `json:"token_hash,omitempty"`
-	Rules     TokenRules `json:"rules"`
-	CreatedAt time.Time  `json:"created_at" example:"2026-05-04T15:00:00Z"`
+	ID        string      `json:"id" example:"token123"`
+	Name      string      `json:"name" example:"Production API Token"`
+	Token     string      `json:"token,omitempty" example:"llmr_abc123def456"`
+	TokenHash string      `json:"token_hash,omitempty"`
+	Rules     AccessRules `json:"rules"`
+	CreatedAt time.Time   `json:"created_at" example:"2026-05-04T15:00:00Z"`
 }
 
-// TokenRules constrains what an API token is allowed to do.
-type TokenRules struct {
+// Grant is the access a routed request runs under. A router token or the
+// shares of a network produce one. The router evaluates only Rules; the
+// subject names who the access belongs to for logs and metrics. A nil grant
+// means unrestricted and belongs to the admin listener alone.
+type Grant struct {
+	Subject   GrantSubject
+	SubjectID string
+	Rules     AccessRules
+}
+
+// GrantSubject names the kind of owner behind a Grant.
+type GrantSubject string
+
+const (
+	// GrantSubjectToken is a router token presented by a client.
+	GrantSubjectToken GrantSubject = "token"
+	// GrantSubjectNetwork is the shares this router offers to a network,
+	// used for requests that peers of that network send.
+	GrantSubjectNetwork GrantSubject = "network"
+)
+
+// Grant returns the access of the token.
+func (t *RouterToken) Grant() *Grant {
+	return &Grant{Subject: GrantSubjectToken, SubjectID: t.ID, Rules: t.Rules}
+}
+
+// TokenID returns the subject id of a token grant and "" for every other
+// grant, nil included: metrics and logs keyed by token stay empty otherwise.
+func (g *Grant) TokenID() string {
+	if g == nil || g.Subject != GrantSubjectToken {
+		return ""
+	}
+	return g.SubjectID
+}
+
+// LogAttribute names the grant for log records: token_id for tokens,
+// network_id for networks. A nil grant logs an empty token_id, so callers
+// always emit the key.
+func (g *Grant) LogAttribute() slog.Attr {
+	if g != nil && g.Subject == GrantSubjectNetwork {
+		return slog.String("network_id", g.SubjectID)
+	}
+	return slog.String("token_id", g.TokenID())
+}
+
+// AccessRules constrains which providers, models and credentials a grant
+// may use.
+type AccessRules struct {
 	AllowedProviders    []string  `json:"allowed_providers"`
 	AllowAllProviders   bool      `json:"allow_all_providers"`
 	AllowedModels       []ModelId `json:"allowed_models"`
@@ -1467,7 +1514,7 @@ type CredentialScope struct {
 }
 
 // AllowsProvider reports whether the token may use the given provider.
-func (r TokenRules) AllowsProvider(providerID string) bool {
+func (r AccessRules) AllowsProvider(providerID string) bool {
 	if r.AllowAllProviders {
 		return true
 	}
@@ -1485,7 +1532,7 @@ func (r TokenRules) AllowsProvider(providerID string) bool {
 // AllowsCredential reports whether the token may use the given credential
 // of the given provider. Scopes union with the legacy flat fields: either
 // source granting access allows the credential.
-func (r TokenRules) AllowsCredential(providerID, credentialID string) bool {
+func (r AccessRules) AllowsCredential(providerID, credentialID string) bool {
 	if r.AllowAllCredentials {
 		return true
 	}
@@ -1514,7 +1561,7 @@ func (r TokenRules) AllowsCredential(providerID, credentialID string) bool {
 }
 
 // Allows reports whether the token may request the given model.
-func (r TokenRules) Allows(model ModelId) bool {
+func (r AccessRules) Allows(model ModelId) bool {
 	providerID, _, err := model.Parse()
 	if err != nil {
 		return false
@@ -2211,7 +2258,6 @@ type ErrorResponse struct {
 
 // RouterConfiguration holds deployment-wide instance settings.
 type RouterConfiguration struct {
-	IsClusterNode    bool `json:"is_cluster_node"`
 	DisableTelemetry bool `json:"disable_telemetry"`
 	// ModelsFilter remembers the dashboard model visibility filter
 	// ("all", "enabled", "disabled"). Empty means "all".

@@ -44,7 +44,7 @@ func TestGormService_Create_Get_Validate_List_Delete(t *testing.T) {
 
 	created, err := service.Create(ctx, CreateOptions{
 		Name:  "GORM Token",
-		Rules: models.TokenRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
+		Rules: models.AccessRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
 	})
 	if err != nil {
 		t.Fatalf("create failed: %v", err)
@@ -97,7 +97,7 @@ func TestGormService_AllowedModels_Roundtrip(t *testing.T) {
 
 	_, err := service.Create(ctx, CreateOptions{
 		Name:  "Dangling Model Token",
-		Rules: models.TokenRules{AllowedModels: []models.ModelId{"openai/gpt-4"}},
+		Rules: models.AccessRules{AllowedModels: []models.ModelId{"openai/gpt-4"}},
 	})
 	if !stdErrors.Is(err, apierrors.ErrInvalidInput) {
 		t.Fatalf("model of a missing provider: want invalid-input, got %v", err)
@@ -105,7 +105,7 @@ func TestGormService_AllowedModels_Roundtrip(t *testing.T) {
 	seedProviders(t, database, "openai", "anthropic")
 	created, err := service.Create(ctx, CreateOptions{
 		Name: "Model Token",
-		Rules: models.TokenRules{
+		Rules: models.AccessRules{
 			AllowAllProviders: true,
 			AllowedModels:     []models.ModelId{"openai/gpt-4", "anthropic/claude-3"},
 		},
@@ -132,12 +132,12 @@ func TestGormService_UpdateRules_ReplacesJoins(t *testing.T) {
 
 	created, err := service.Create(ctx, CreateOptions{
 		Name:  "Mutable Token",
-		Rules: models.TokenRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
+		Rules: models.AccessRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
 	})
 	if err != nil {
 		t.Fatalf("create failed: %v", err)
 	}
-	next := models.TokenRules{AllowedModels: []models.ModelId{"openai/gpt-4"}}
+	next := models.AccessRules{AllowedModels: []models.ModelId{"openai/gpt-4"}}
 	if err := service.UpdateRules(ctx, created.ID, next); err != nil {
 		t.Fatalf("update rules failed: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestGormService_Regenerate_KeepsRules(t *testing.T) {
 
 	created, err := service.Create(ctx, CreateOptions{
 		Name:  "Rotate Token",
-		Rules: models.TokenRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
+		Rules: models.AccessRules{AllowAllProviders: true, AllowAllModels: true, AllowAllCredentials: true},
 	})
 	if err != nil {
 		t.Fatalf("create failed: %v", err)
@@ -206,7 +206,7 @@ func TestGormService_AllowedProviders_ForeignKey(t *testing.T) {
 
 	_, err := service.Create(ctx, CreateOptions{
 		Name:  "Dangling Provider Token",
-		Rules: models.TokenRules{AllowedProviders: []string{"missing-provider"}},
+		Rules: models.AccessRules{AllowedProviders: []string{"missing-provider"}},
 	})
 	if !stdErrors.Is(err, apierrors.ErrInvalidInput) {
 		t.Fatalf("dangling provider: want invalid-input, got %v", err)
@@ -215,7 +215,7 @@ func TestGormService_AllowedProviders_ForeignKey(t *testing.T) {
 	seedProviders(t, database, "missing-provider")
 	created, err := service.Create(ctx, CreateOptions{
 		Name:  "Pinned Provider Token",
-		Rules: models.TokenRules{AllowedProviders: []string{"missing-provider"}},
+		Rules: models.AccessRules{AllowedProviders: []string{"missing-provider"}},
 	})
 	if err != nil {
 		t.Fatalf("create with provider failed: %v", err)
@@ -247,7 +247,7 @@ func TestGormService_CredentialScopes_Roundtrip(t *testing.T) {
 
 	created, err := service.Create(ctx, CreateOptions{
 		Name: "Scoped Token",
-		Rules: models.TokenRules{
+		Rules: models.AccessRules{
 			AllowAllProviders: true,
 			AllowedModels:     []models.ModelId{"scope-provider/scoped-model"},
 			CredentialScopes: []models.CredentialScope{
@@ -278,7 +278,7 @@ func TestGormService_CredentialScopes_Roundtrip(t *testing.T) {
 }
 
 func TestTokenRulesToJoinRows_MergesDuplicateScopes(t *testing.T) {
-	rules := models.TokenRules{
+	rules := models.AccessRules{
 		AllowedProviders:   []string{"beta", "alpha", "beta"},
 		AllowedModels:      []models.ModelId{"openai/z", "openai/a", "openai/a"},
 		AllowedCredentials: []string{"credential-b", "credential-a", "credential-a"},

@@ -66,7 +66,7 @@ failures (`APIError.LogLevel`).
 | `type` | Plugin type key (`google`, `groq`, ...) | `EVENT_FILTERS="type=google"` |
 | `model` | Full router model id (`provider/model`) | `EVENT_FILTERS="model=google/gemini-2.5-flash"` |
 | `endpoint` | Request path (`chat/completions`, `audio/speech`, ...) | `EVENT_FILTERS="endpoint=audio/speech"` |
-| `token_id` | Router token authorizing the call; empty on admin-listener and tokenless calls | `EVENT_FILTERS="token_id"` |
+| `token_id` | Router token authorizing the call; empty on admin-listener calls. Peer requests carry `network_id` instead | `EVENT_FILTERS="token_id"` |
 | `error` | Variable failure text | read, do not filter |
 | `code` | Wire error code (`rate_limit`, `server_error`, `not_found`, `authentication_error`, `insufficient_quota`, ...) | `EVENT_FILTERS="code=rate_limit"` |
 | `reason` | Variable machine reason (`unrestricted`, `provider_not_found`, ...) | read, do not filter |
@@ -196,6 +196,22 @@ models switched`, `Provider virtual models switch fails`) and
 | `provider_id` | Provider whose managed virtual models were switched or synced | `EVENT_FILTERS="provider_id=groq"` |
 | `enabled` | Switch state after the change (boolean) | `EVENT_FILTERS="enabled=false"` |
 | `operation` | Failing step (`switch_off`, `read_setting`, `clear_flag`, `drop_setting`, `load_setting`, `groups`, `create`, `update`, `delete`, ...) | `EVENT_FILTERS="operation=switch_off"` |
+
+## Router networks
+
+Emitted by `internal/services/network` (`Peer link opens`, `Peer link
+closes`, `Peer link fails`, `Membership sync fails`, `Roster record
+rejects`, `Network attempt fails`, `Node is removed from network`, ...) and
+by the router for peer requests (`Denying network reentry`).
+
+| Key | Meaning | Example filter |
+|---|---|---|
+| `network_id` | Network the event belongs to; on routed requests, the network whose share grant the request runs under | `EVENT_FILTERS="network_id=<network-id>"` |
+| `node_id` | Node of this router, or the node an attempt or relay targets | `EVENT_FILTERS="node_id=<node-id>"` |
+| `peer_node_id` | Member on the other end of a link, sync, join or request | `EVENT_FILTERS="peer_node_id=<node-id>"` |
+| `relay_node_id` | Node that relays a stream between two outbound-only members | `EVENT_FILTERS="relay_node_id"` |
+| `offer_provider_id` | Provider on the executing node that a network attempt targeted | `EVENT_FILTERS="offer_provider_id=custom:pool"` |
+| `share_id` | Share a dashboard action changed | `EVENT_FILTERS="share_id=<share-id>"` |
 
 ## Model ranking
 

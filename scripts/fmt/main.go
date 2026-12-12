@@ -31,28 +31,57 @@ func main() {
 
 	if shared.IsWriteMode("FMT_WRITE") {
 		shared.Stepf("Running gofmt -w on %d files...", len(files))
-		cmd := exec.Command("gofmt", append([]string{"-w"}, files...)...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			shared.Failf("gofmt -w: %v", err)
+		for _, batch := range argumentBatches(files) {
+			cmd := exec.Command("gofmt", append([]string{"-w"}, batch...)...)
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			if err := cmd.Run(); err != nil {
+				shared.Failf("gofmt -w: %v", err)
+			}
 		}
 		shared.OKf("gofmt applied")
 		return
 	}
 
 	shared.Stepf("Checking gofmt on %d files...", len(files))
-	cmd := exec.Command("gofmt", append([]string{"-l"}, files...)...)
-	output, err := cmd.Output()
-	if err != nil {
-		shared.Failf("gofmt -l: %v", err)
+	var output strings.Builder
+	for _, batch := range argumentBatches(files) {
+		listedBatch, err := exec.Command("gofmt", append([]string{"-l"}, batch...)...).Output()
+		if err != nil {
+			shared.Failf("gofmt -l: %v", err)
+		}
+		output.Write(listedBatch)
 	}
-	listed := strings.TrimSpace(string(output))
+	listed := strings.TrimSpace(output.String())
 	if listed != "" {
 		fmt.Printf("%s\n", listed)
 		shared.Failf("gofmt: %d files need formatting (run `make go-fmt`)", len(strings.Split(listed, "\n")))
 	}
 	shared.OKf("gofmt clean")
+}
+
+// maxArgumentBytes keeps one gofmt command line well below the Windows
+// limit of 32767 characters.
+const maxArgumentBytes = 24000
+
+// argumentBatches splits files into groups whose joined paths fit one
+// command line.
+func argumentBatches(files []string) [][]string {
+	var batches [][]string
+	var current []string
+	size := 0
+	for _, file := range files {
+		if len(current) > 0 && size+len(file)+1 > maxArgumentBytes {
+			batches = append(batches, current)
+			current, size = nil, 0
+		}
+		current = append(current, file)
+		size += len(file) + 1
+	}
+	if len(current) > 0 {
+		batches = append(batches, current)
+	}
+	return batches
 }
 
 var skipDirectories = map[string]bool{

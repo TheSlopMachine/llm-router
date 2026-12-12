@@ -67,7 +67,7 @@ func batchModel(request *models.BatchCreateRequest) models.ModelId {
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/messages/batches [post]
 // @Security     BearerAuth
-func (h *Handler) createBatch(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) createBatch(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.BatchCreateRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -86,15 +86,15 @@ func (h *Handler) createBatch(w http.ResponseWriter, r *http.Request, token *mod
 			h.writeCompatError(w, r, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
 			return
 		}
-		if deny := authorizeModel(token, models.ModelId(message.Model)); deny != nil {
+		if deny := authorizeModel(grant, models.ModelId(message.Model)); deny != nil {
 			h.logDenyFailure(r, models.ModelId(message.Model), deny)
 			h.writeCompatError(w, r, deny.status, deny.code, deny.message, deny.parameter)
 			return
 		}
 	}
-	batch, err := h.router.CreateBatch(r.Context(), &request, token)
+	batch, err := h.router.CreateBatch(r.Context(), &request, grant)
 	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, batchModel(&request), token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, batchModel(&request), grant, duration, err, nil)
 	if err != nil {
 		h.logRouterFailure(r, batchModel(&request), err)
 		h.handleCompatRouterError(w, r, err)
@@ -115,8 +115,8 @@ func (h *Handler) createBatch(w http.ResponseWriter, r *http.Request, token *mod
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/messages/batches [get]
 // @Security     BearerAuth
-func (h *Handler) listBatches(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
-	_ = token
+func (h *Handler) listBatches(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
+	_ = grant
 	items, err := h.router.ListBatches(r.Context())
 	if err != nil {
 		h.logRouterFailure(r, "", err)
@@ -143,12 +143,12 @@ func (h *Handler) listBatches(w http.ResponseWriter, r *http.Request, token *mod
 // @Failure      404 {object} models.OpenAIError "Unknown batch"
 // @Router       /v1/messages/batches/{batch_id} [get]
 // @Security     BearerAuth
-func (h *Handler) getBatch(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getBatch(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requirePathID(w, r, "batch_id", "batch")
 	if !ok {
 		return
 	}
-	batch, err := h.router.GetBatch(r.Context(), id, token)
+	batch, err := h.router.GetBatch(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleCompatRouterError(w, r, err)
@@ -171,12 +171,12 @@ func (h *Handler) getBatch(w http.ResponseWriter, r *http.Request, token *models
 // @Failure      404 {object} models.OpenAIError "Unknown batch"
 // @Router       /v1/messages/batches/{batch_id}/results [get]
 // @Security     BearerAuth
-func (h *Handler) getBatchResults(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) getBatchResults(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requirePathID(w, r, "batch_id", "batch")
 	if !ok {
 		return
 	}
-	lines, err := h.router.GetBatchResults(r.Context(), id, token)
+	lines, err := h.router.GetBatchResults(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleCompatRouterError(w, r, err)
@@ -203,12 +203,12 @@ func (h *Handler) getBatchResults(w http.ResponseWriter, r *http.Request, token 
 // @Failure      404 {object} models.OpenAIError "Unknown batch"
 // @Router       /v1/messages/batches/{batch_id}/cancel [post]
 // @Security     BearerAuth
-func (h *Handler) cancelBatch(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) cancelBatch(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requirePathID(w, r, "batch_id", "batch")
 	if !ok {
 		return
 	}
-	batch, err := h.router.CancelBatch(r.Context(), id, token)
+	batch, err := h.router.CancelBatch(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleCompatRouterError(w, r, err)
@@ -231,12 +231,12 @@ func (h *Handler) cancelBatch(w http.ResponseWriter, r *http.Request, token *mod
 // @Failure      404 {object} models.OpenAIError "Unknown batch"
 // @Router       /v1/messages/batches/{batch_id} [delete]
 // @Security     BearerAuth
-func (h *Handler) deleteBatch(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) deleteBatch(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	id, ok := h.requirePathID(w, r, "batch_id", "batch")
 	if !ok {
 		return
 	}
-	_ = token
+	_ = grant
 	if err := h.router.DeleteBatch(r.Context(), id); err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleCompatRouterError(w, r, err)

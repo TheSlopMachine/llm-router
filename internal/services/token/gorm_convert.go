@@ -28,7 +28,7 @@ func tokenRecordFromModel(token *models.RouterToken) record.RouterToken {
 // tokenModelFromRecord rebuilds the wire token from the base row and the
 // already assembled rules. The raw secret stays empty outside Create and
 // Regenerate.
-func tokenModelFromRecord(base record.RouterToken, rules models.TokenRules) *models.RouterToken {
+func tokenModelFromRecord(base record.RouterToken, rules models.AccessRules) *models.RouterToken {
 	return &models.RouterToken{
 		ID:        base.ID,
 		Name:      base.Name,
@@ -38,12 +38,12 @@ func tokenModelFromRecord(base record.RouterToken, rules models.TokenRules) *mod
 	}
 }
 
-// tokenRulesToJoinRows splits TokenRules into the five join tables. List
+// tokenRulesToJoinRows splits AccessRules into the five join tables. List
 // values deduplicate and sort so writes stay deterministic. Scopes group by
 // provider: duplicate provider entries merge with an OR on the all flag and
 // a union on credential identifiers. Scope identifiers generate randomly;
 // callers persist every returned slice in one transaction.
-func tokenRulesToJoinRows(tokenID string, rules models.TokenRules) ([]record.TokenAllowedProvider, []record.TokenAllowedModel, []record.TokenAllowedCredential, []record.TokenCredentialScope, []record.TokenScopeCredential, error) {
+func tokenRulesToJoinRows(tokenID string, rules models.AccessRules) ([]record.TokenAllowedProvider, []record.TokenAllowedModel, []record.TokenAllowedCredential, []record.TokenCredentialScope, []record.TokenScopeCredential, error) {
 	providerIDs := sortedUniqueStrings(rules.AllowedProviders)
 	providers := make([]record.TokenAllowedProvider, 0, len(providerIDs))
 	for _, providerID := range providerIDs {
@@ -124,10 +124,10 @@ func tokenRulesToJoinRows(tokenID string, rules models.TokenRules) ([]record.Tok
 	return providers, modelRows, credentials, scopes, scopeCredentials, nil
 }
 
-// tokenRulesFromJoinRows rebuilds TokenRules from the base row flags and the
+// tokenRulesFromJoinRows rebuilds AccessRules from the base row flags and the
 // join rows. Every list sorts so reloads compare equal across roundtrips.
-func tokenRulesFromJoinRows(base record.RouterToken, providers []record.TokenAllowedProvider, modelRows []record.TokenAllowedModel, credentials []record.TokenAllowedCredential, scopes []record.TokenCredentialScope, scopeCredentials []record.TokenScopeCredential) models.TokenRules {
-	rules := models.TokenRules{
+func tokenRulesFromJoinRows(base record.RouterToken, providers []record.TokenAllowedProvider, modelRows []record.TokenAllowedModel, credentials []record.TokenAllowedCredential, scopes []record.TokenCredentialScope, scopeCredentials []record.TokenScopeCredential) models.AccessRules {
+	rules := models.AccessRules{
 		AllowAllProviders:   base.AllowAllProviders,
 		AllowAllModels:      base.AllowAllModels,
 		AllowAllCredentials: base.AllowAllCredentials,

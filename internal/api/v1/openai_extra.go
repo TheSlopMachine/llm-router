@@ -41,7 +41,7 @@ import (
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/completions [post]
 // @Security     BearerAuth
-func (h *Handler) legacyCompletions(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) legacyCompletions(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.CompletionRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -58,23 +58,23 @@ func (h *Handler) legacyCompletions(w http.ResponseWriter, r *http.Request, toke
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", "missing required field 'prompt'", stringPointer("prompt"))
 		return
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
 	chatRequest := request.ToChat()
 	if request.Stream {
-		h.handleCompletionStreamWithMetrics(w, r, chatRequest, &request, token, start)
+		h.handleCompletionStreamWithMetrics(w, r, chatRequest, &request, grant, start)
 		return
 	}
-	response, err := h.router.Complete(r.Context(), chatRequest, token)
+	response, err := h.router.Complete(r.Context(), chatRequest, grant)
 	duration := time.Since(start)
 	var usage *models.ChatCompletionUsage
 	if err == nil && response != nil {
 		usage = &response.Usage
 	}
-	h.recordRouteMetric(r.Context(), start, answeredModel(request.Model, response), token, duration, err, usage)
+	h.recordRouteMetric(r.Context(), start, answeredModel(request.Model, response), grant, duration, err, usage)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -191,16 +191,16 @@ func (writer *completionStreamWriter) emitFrame(frame string) {
 
 // handleCompletionStreamWithMetrics wraps completion streaming with metrics
 // collection, translating chat chunks into text_completion frames.
-func (h *Handler) handleCompletionStreamWithMetrics(w http.ResponseWriter, r *http.Request, chatRequest *models.ChatCompletionRequest, request *models.CompletionRequest, token *models.RouterToken, start time.Time) {
+func (h *Handler) handleCompletionStreamWithMetrics(w http.ResponseWriter, r *http.Request, chatRequest *models.ChatCompletionRequest, request *models.CompletionRequest, grant *models.Grant, start time.Time) {
 	stream, ok := h.openStream(w, r, request.Model)
 	if !ok {
 		return
 	}
 	translatedWriter := &completionStreamWriter{w: stream}
 	tap := NewStreamMetricsTap(translatedWriter, stream)
-	err := h.router.CompleteStream(r.Context(), chatRequest, tap, token)
+	err := h.router.CompleteStream(r.Context(), chatRequest, tap, grant)
 	if err != nil && !stream.Started() {
-		h.recordRouteMetric(r.Context(), start, request.Model, token, time.Since(start), err, nil)
+		h.recordRouteMetric(r.Context(), start, request.Model, grant, time.Since(start), err, nil)
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
 		return
@@ -209,7 +209,7 @@ func (h *Handler) handleCompletionStreamWithMetrics(w http.ResponseWriter, r *ht
 		h.logStreamFailure(r, request.Model, err)
 		WriteOpenAIStreamError(stream, stream, err)
 	}
-	h.recordStreamMetric(r, start, tap.Model(request.Model), token, err, tap.Usage())
+	h.recordStreamMetric(r, start, tap.Model(request.Model), grant, err, tap.Usage())
 }
 
 // ─────────────────────────────────────────────
@@ -230,16 +230,16 @@ func (h *Handler) handleCompletionStreamWithMetrics(w http.ResponseWriter, r *ht
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/audio/translations [post]
 // @Security     BearerAuth
-func (h *Handler) audioTranslations(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) audioTranslations(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
-	request, ok := h.readTranscriptionRequest(w, r, token)
+	request, ok := h.readTranscriptionRequest(w, r, grant)
 	if !ok {
 		return
 	}
 	request.Task = "translate"
-	response, err := h.router.Transcribe(r.Context(), request, token)
+	response, err := h.router.Transcribe(r.Context(), request, grant)
 	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -273,7 +273,7 @@ func (h *Handler) audioTranslations(w http.ResponseWriter, r *http.Request, toke
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/moderations [post]
 // @Security     BearerAuth
-func (h *Handler) moderations(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) moderations(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.ModerationRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -290,14 +290,14 @@ func (h *Handler) moderations(w http.ResponseWriter, r *http.Request, token *mod
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", "missing required field 'input'", stringPointer("input"))
 		return
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
-	response, err := h.router.Moderate(r.Context(), &request, token)
+	response, err := h.router.Moderate(r.Context(), &request, grant)
 	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -543,7 +543,7 @@ func parseImageEditRequest(r *http.Request, needPrompt bool) (*models.ImageGener
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/images/edits [post]
 // @Security     BearerAuth
-func (h *Handler) imageEdits(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) imageEdits(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	request, err := parseImageEditRequest(r, true)
 	if err != nil {
@@ -551,14 +551,14 @@ func (h *Handler) imageEdits(w http.ResponseWriter, r *http.Request, token *mode
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
 		return
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
-	response, err := h.router.GenerateImage(r.Context(), request, token)
+	response, err := h.router.GenerateImage(r.Context(), request, grant)
 	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -587,7 +587,7 @@ func (h *Handler) imageEdits(w http.ResponseWriter, r *http.Request, token *mode
 // @Failure      503 {object} models.OpenAIError "Service Unavailable - no credential available"
 // @Router       /v1/images/variations [post]
 // @Security     BearerAuth
-func (h *Handler) imageVariations(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) imageVariations(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	request, err := parseImageEditRequest(r, false)
 	if err != nil {
@@ -598,14 +598,14 @@ func (h *Handler) imageVariations(w http.ResponseWriter, r *http.Request, token 
 	if strings.TrimSpace(request.Prompt) == "" {
 		request.Prompt = "Generate a variation of the input image."
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
-	response, err := h.router.GenerateImage(r.Context(), request, token)
+	response, err := h.router.GenerateImage(r.Context(), request, grant)
 	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)

@@ -9,7 +9,6 @@ import (
 // InstanceSetting is the single instance row. The identifier is always 1.
 type InstanceSetting struct {
 	ID               int64  `gorm:"primaryKey;check:id = 1"`
-	IsClusterNode    bool   `gorm:"not null"`
 	DisableTelemetry bool   `gorm:"not null"`
 	ModelsFilter     string `gorm:"not null;check:models_filter IN ('all','enabled','disabled')"`
 	ProxyMaxChecks   int    `gorm:"not null;default:0"`

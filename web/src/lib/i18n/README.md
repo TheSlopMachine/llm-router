@@ -50,7 +50,8 @@ Top level domains group keys by feature.
 - `virtual` - Virtual model list, create, edit, decision routing.
 - `plugins` - Tabs, catalog, installed, repos, install, update, permissions.
 - `proxy` - Mode, pool status, sources, custom pools, retry mode.
-- `settings` - Language, theme, accent, cluster, telemetry, password.
+- `settings` - Language, theme, accent, telemetry, password.
+- `network` - Router networks: members, invites, shares, node settings.
 - `data` - Export, import, clear, purge.
 - `metrics` - Time ranges, overview, peaks, totals.
 - `upload` - File upload and inject position.

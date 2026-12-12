@@ -12,42 +12,42 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
-// tokenDenies enforces token provider/model rules for one model: routed
+// grantDenies enforces grant provider/model rules for one model: routed
 // requests (including virtual-model members, through the ctx snapshot) and
-// stored records. Nil tokens skip checks; denials map to the shared
+// stored records. A nil grant skips checks; denials map to the shared
 // provider/model sentinels. An empty jobID omits the job key: only video
 // polls carry a job.
-func (s *Service) tokenDenies(token *models.RouterToken, model models.ModelId, jobID string) error {
-	if token == nil || model == "" {
+func (s *Service) grantDenies(grant *models.Grant, model models.ModelId, jobID string) error {
+	if grant == nil || model == "" {
 		return nil
 	}
 	providerID, _, _ := model.Parse()
-	if providerID != "" && !token.Rules.AllowsProvider(providerID) {
+	if providerID != "" && !grant.Rules.AllowsProvider(providerID) {
 		deny := fmt.Errorf("%w: %s", apierrors.ErrProviderNotAllowed, providerID)
 		arguments := []any{
 			"model", model.String(),
-			"token_id", tokenIdentifier(token),
+			grant.LogAttribute(),
 			"reason", "provider_not_allowed",
 			"error", deny,
 		}
 		if jobID != "" {
 			arguments = append(arguments, "job", jobID)
 		}
-		s.warn("Denying request by token rules", arguments...)
+		s.warn("Denying request by access rules", arguments...)
 		return deny
 	}
-	if !token.Rules.Allows(model) {
+	if !grant.Rules.Allows(model) {
 		deny := fmt.Errorf("%w: %s", apierrors.ErrModelNotAllowed, model)
 		arguments := []any{
 			"model", model.String(),
-			"token_id", tokenIdentifier(token),
+			grant.LogAttribute(),
 			"reason", "model_not_allowed",
 			"error", deny,
 		}
 		if jobID != "" {
 			arguments = append(arguments, "job", jobID)
 		}
-		s.warn("Denying request by token rules", arguments...)
+		s.warn("Denying request by access rules", arguments...)
 		return deny
 	}
 	return nil
@@ -87,22 +87,22 @@ func (s *Service) submitVideoOne(ctx context.Context, resolved *provider.Resolve
 func (s *Service) SubmitVideo(
 	ctx context.Context,
 	request *models.VideoGenerationRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.VideoGenerationResponse, error) {
-	return s.submitVideo(ctx, request, token, false)
+	return s.submitVideo(ctx, request, grant, false)
 }
 
 func (s *Service) submitVideo(
 	ctx context.Context,
 	request *models.VideoGenerationRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.VideoGenerationResponse, error) {
 	if s.videoJobsService == nil {
 		err := fmt.Errorf("video generation unavailable: job store not wired")
 		s.debugFailure("Rejecting video request without job store",
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
-			"reason", "store_not_wired", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "store_not_wired", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if request.PreviousJobID != "" {
@@ -111,7 +111,7 @@ func (s *Service) submitVideo(
 			deny := &models.ProviderError{StatusCode: 400, Code: "invalid_request_error", Message: fmt.Sprintf("unknown previous_job_id %q", request.PreviousJobID)}
 			s.debug("Denying video request with unknown previous job",
 				"model", request.Model.String(), "endpoint", models.EndpointVideos,
-				"reason", "unknown_previous_job", "token_id", tokenIdentifier(token),
+				"reason", "unknown_previous_job", grant.LogAttribute(),
 				"job", request.PreviousJobID, "error", err)
 			return nil, deny
 		}
@@ -119,7 +119,7 @@ func (s *Service) submitVideo(
 			deny := &models.ProviderError{StatusCode: 400, Code: "invalid_request_error", Message: "previous job has no upstream id"}
 			s.debug("Denying video request without upstream job",
 				"model", request.Model.String(), "endpoint", models.EndpointVideos,
-				"reason", "previous_job_missing_upstream", "token_id", tokenIdentifier(token),
+				"reason", "previous_job_missing_upstream", grant.LogAttribute(),
 				"job", request.PreviousJobID)
 			return nil, deny
 		}
@@ -127,7 +127,7 @@ func (s *Service) submitVideo(
 		continued.PreviousJobID = prev.UpstreamJobID
 		request = &continued
 	}
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, allowDisabled, models.EndpointVideos)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointVideos)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (s *Service) submitVideo(
 			s.debugFailure("Video submit request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointVideos,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return response, err
 	}
@@ -148,10 +148,10 @@ func (s *Service) submitVideo(
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
-			"reason", "missing_handler", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +160,7 @@ func (s *Service) submitVideo(
 		s.debugFailure("Video submit request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	if err != nil {
@@ -213,13 +213,13 @@ func (s *Service) pollVideoOne(ctx context.Context, resolved *provider.Resolved,
 func (s *Service) PollVideo(
 	ctx context.Context,
 	jobID string,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.VideoGenerationResponse, error) {
 	if s.videoJobsService == nil {
 		err := fmt.Errorf("video generation unavailable: job store not wired")
 		s.debugFailure("Rejecting video poll without job store",
 			"endpoint", models.EndpointVideos, "operation", "poll_video",
-			"reason", "store_not_wired", "token_id", tokenIdentifier(token),
+			"reason", "store_not_wired", grant.LogAttribute(),
 			"job", jobID, "error", err)
 		return nil, err
 	}
@@ -228,23 +228,23 @@ func (s *Service) PollVideo(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored video job misses",
 				"endpoint", models.EndpointVideos, "operation", "poll_video",
-				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
+				grant.LogAttribute(), "job", jobID, "error", err)
 		} else {
 			s.debugFailure("Loading stored video job fails",
 				"endpoint", models.EndpointVideos, "operation", "poll_video",
-				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
+				grant.LogAttribute(), "job", jobID, "error", err)
 		}
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, job.Model, job.ID); deny != nil {
+	if deny := s.grantDenies(grant, job.Model, job.ID); deny != nil {
 		return nil, deny
 	}
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, job.BackendModel, token, false, models.EndpointVideos)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, job.BackendModel, grant, false, models.EndpointVideos)
 	if err != nil {
 		return nil, err
 	}
 	resolved := resolvedRequest.resolved
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, job.BackendModel, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func (s *Service) PollVideo(
 		s.debugFailure("Video poll request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", job.BackendModel.String(), "endpoint", models.EndpointVideos,
-			"token_id", tokenIdentifier(token), "job", job.ID, "error", err)
+			grant.LogAttribute(), "job", job.ID, "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	if err != nil {
@@ -296,13 +296,13 @@ func (s *Service) VideoContent(
 	ctx context.Context,
 	jobID string,
 	index int,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.VideoContentResponse, error) {
 	if s.videoJobsService == nil {
 		err := fmt.Errorf("video generation unavailable: job store not wired")
 		s.debugFailure("Rejecting video content without job store",
 			"endpoint", models.EndpointVideos, "operation", "video_content",
-			"reason", "store_not_wired", "token_id", tokenIdentifier(token),
+			"reason", "store_not_wired", grant.LogAttribute(),
 			"job", jobID, "error", err)
 		return nil, err
 	}
@@ -311,23 +311,23 @@ func (s *Service) VideoContent(
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored video job misses",
 				"endpoint", models.EndpointVideos, "operation", "video_content",
-				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
+				grant.LogAttribute(), "job", jobID, "error", err)
 		} else {
 			s.debugFailure("Loading stored video job fails",
 				"endpoint", models.EndpointVideos, "operation", "video_content",
-				"token_id", tokenIdentifier(token), "job", jobID, "error", err)
+				grant.LogAttribute(), "job", jobID, "error", err)
 		}
 		return nil, err
 	}
-	if deny := s.tokenDenies(token, job.Model, job.ID); deny != nil {
+	if deny := s.grantDenies(grant, job.Model, job.ID); deny != nil {
 		return nil, deny
 	}
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, job.BackendModel, token, false, models.EndpointVideos)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, job.BackendModel, grant, false, models.EndpointVideos)
 	if err != nil {
 		return nil, err
 	}
 	resolved := resolvedRequest.resolved
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, job.BackendModel, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +336,7 @@ func (s *Service) VideoContent(
 		s.debugFailure("Video content request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", job.BackendModel.String(), "endpoint", models.EndpointVideos,
-			"token_id", tokenIdentifier(token), "job", job.ID, "error", err)
+			grant.LogAttribute(), "job", job.ID, "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	if err != nil {

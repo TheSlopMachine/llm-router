@@ -66,6 +66,36 @@ var (
 	// path. Prefer ProviderError with ErrorTypeRateLimit when an upstream
 	// response exists.
 	ErrRateLimited = errors.New("upstream rate limited")
+
+	// ErrNetworkReentry marks a request that would enter a router network
+	// while it already runs for one. Only the origin routes into a network.
+	ErrNetworkReentry = errors.New("request already runs for a router network")
+
+	// ErrInviteInvalid marks an invite code that does not parse or whose
+	// proof fails.
+	ErrInviteInvalid = errors.New("invite code is not valid")
+	// ErrInviteExpired marks an invite past its expiry or revoked.
+	ErrInviteExpired = errors.New("invite expired or was revoked")
+	// ErrInviteUsed marks an invite with no uses left.
+	ErrInviteUsed = errors.New("invite was already used")
+	// ErrInviteUnreachable marks a join where no listed address answered.
+	ErrInviteUnreachable = errors.New("no address in the invite answers")
+	// ErrInviteIssuerOffline marks a join whose invite issuer cannot be
+	// reached to count the use.
+	ErrInviteIssuerOffline = errors.New("the node that issued the invite is offline")
+	// ErrNetworkProtocolMismatch marks a peer that speaks another link
+	// protocol version.
+	ErrNetworkProtocolMismatch = errors.New("the peer runs an incompatible router version")
+	// ErrNetworkAlreadyJoined marks a join of a network this router is in.
+	ErrNetworkAlreadyJoined = errors.New("this router is already a member of the network")
+	// ErrNetworkNodeRemoved marks an action of a node the network removed.
+	ErrNetworkNodeRemoved = errors.New("this node was removed from the network")
+	// ErrNetworkNoReachableMember marks an invite request while no member
+	// has a public address.
+	ErrNetworkNoReachableMember = errors.New("no member of the network has a public address")
+	// ErrProviderUnshareable marks a share of a provider type that can never
+	// be offered: virtual and network providers.
+	ErrProviderUnshareable = errors.New("virtual and network providers cannot be shared")
 )
 
 // NotFoundError wraps ErrNotFound with context about what was not found

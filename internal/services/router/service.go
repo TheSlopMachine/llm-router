@@ -82,29 +82,20 @@ func (s *Service) debugFailure(message string, arguments ...any) {
 	s.debug(message, arguments...)
 }
 
-// tokenIdentifier reports the token id for log keys. Empty means
-// unrestricted or unknown: callers always emit the key with this value.
-func tokenIdentifier(token *models.RouterToken) string {
-	if token == nil {
-		return ""
-	}
-	return token.ID
-}
+// outerGrantCtxKey carries the outer request's grant across re-entrant
+// router calls (virtual-model fan-out). The virtual adapter forwards ctx
+// untouched, so inner member calls inherit the same rules instead of
+// running unrestricted on a nil grant.
+type outerGrantCtxKey struct{}
 
-// tokenRulesCtxKey carries the outer request's credential rules across
-// re-entrant router calls (virtual-model fan-out). The virtual adapter
-// forwards ctx untouched, so inner member calls inherit the same rules
-// instead of running unrestricted on a nil token.
-type tokenRulesCtxKey struct{}
-
-// withTokenRules snapshots an explicit request token into ctx. A nil token
+// withOuterGrant snapshots an explicit request grant into ctx. A nil grant
 // with no snapshot already present stays unrestricted (admin probes).
-func withTokenRules(ctx context.Context, token *models.RouterToken) context.Context {
-	if token == nil {
+func withOuterGrant(ctx context.Context, grant *models.Grant) context.Context {
+	if grant == nil {
 		return ctx
 	}
-	rules := token.Rules
-	return context.WithValue(ctx, tokenRulesCtxKey{}, &rules)
+	snapshot := *grant
+	return context.WithValue(ctx, outerGrantCtxKey{}, &snapshot)
 }
 
 // virtualGrantCtxKey marks routing steps reached through a virtual model
@@ -123,30 +114,30 @@ func viaVirtualGrant(ctx context.Context) bool {
 	return granted
 }
 
-// effectiveToken resolves the credential policy for a routing step: the
-// explicit token wins, otherwise the outer snapshot from ctx applies,
+// effectiveGrant resolves the access policy for a routing step: the
+// explicit grant wins, otherwise the outer snapshot from ctx applies,
 // otherwise the call is unrestricted.
-func effectiveToken(ctx context.Context, token *models.RouterToken) *models.RouterToken {
-	if token != nil {
-		return token
+func effectiveGrant(ctx context.Context, grant *models.Grant) *models.Grant {
+	if grant != nil {
+		return grant
 	}
-	if rules, ok := ctx.Value(tokenRulesCtxKey{}).(*models.TokenRules); ok && rules != nil {
-		return &models.RouterToken{Rules: *rules}
+	if outer, ok := ctx.Value(outerGrantCtxKey{}).(*models.Grant); ok && outer != nil {
+		return outer
 	}
 	return nil
 }
 
-// filterCredentials filters the credential list according to token rules.
-// A nil token means no restriction (admin probes and other internal calls
+// filterCredentials filters the credential list according to grant rules.
+// A nil grant means no restriction (admin probes and other internal calls
 // running outside any request snapshot). Provider-scoped rules evaluate
 // against providerID; the legacy flat credential list is provider-blind.
-func (s *Service) filterCredentials(providerID string, credentials []*models.Credential, token *models.RouterToken) []*models.Credential {
-	if token == nil || token.Rules.AllowAllCredentials {
+func (s *Service) filterCredentials(providerID string, credentials []*models.Credential, grant *models.Grant) []*models.Credential {
+	if grant == nil || grant.Rules.AllowAllCredentials {
 		return credentials
 	}
 	output := make([]*models.Credential, 0, len(credentials))
 	for _, credential := range credentials {
-		if token.Rules.AllowsCredential(providerID, credential.ID) {
+		if grant.Rules.AllowsCredential(providerID, credential.ID) {
 			output = append(output, credential)
 		}
 	}
@@ -232,16 +223,15 @@ func (s *Service) logBuiltInBackend(resolved *provider.Resolved, model models.Mo
 	s.debug("Routing request to built-in backend", arguments...)
 }
 
-// gateCredentials resolves the token allow-list of credential IDs for one
-// routed request. Types without credential surfaces (anonymous plugins)
-// skip the gate entirely: nil means unrestricted and no credentials are
-// required. Otherwise unavailable pools deny with NoCredential; token rules
+// gateCredentials resolves the grant allow-list of credential IDs for one
+// routed request. Types that serve no credentials (keyless plugins, virtual,
+// network) skip the gate: nil means unrestricted and no credentials are
+// required. Otherwise unavailable pools deny with NoCredential; grant rules
 // filtering out every credential deny with CredentialNotAllowed. A nil
-// token means unrestricted: every available credential ID is allowed.
-// Virtual providers carry no credentials and skip the gate at the call site.
-func (s *Service) gateCredentials(ctx context.Context, resolved *provider.Resolved, model models.ModelId, token *models.RouterToken) ([]string, []*models.Credential, error) {
+// grant means unrestricted: every available credential ID is allowed.
+func (s *Service) gateCredentials(ctx context.Context, resolved *provider.Resolved, model models.ModelId, grant *models.Grant) ([]string, []*models.Credential, error) {
 	instance := resolved.Instance
-	if resolved.IsLua() && !s.providerService.CredentialsEnabled(instance.TypeKey) {
+	if provider.RouterManaged(instance.TypeKey) || (resolved.IsLua() && !s.providerService.CredentialsEnabled(instance.TypeKey)) {
 		return nil, nil, nil
 	}
 	credentials, err := s.credentialService.All(ctx, instance.ID)
@@ -251,17 +241,17 @@ func (s *Service) gateCredentials(ctx context.Context, resolved *provider.Resolv
 		s.debugFailure("Loading credentials fails",
 			"provider_id", instance.ID, "model", model.String(),
 			"reason", "credential_load_failed", "error", err,
-			"token_id", tokenIdentifier(token))
+			grant.LogAttribute())
 		return nil, nil, fmt.Errorf("load credentials for provider %q: %w", instance.Name, err)
 	}
 	if err != nil {
 		s.debug("Denying request with no available credentials",
 			"provider_id", instance.ID, "model", model.String(),
 			"reason", "no_available_credentials", "error", err,
-			"token_id", tokenIdentifier(token))
+			grant.LogAttribute())
 		return nil, nil, fmt.Errorf("%w for provider %q", apierrors.ErrNoCredential, instance.Name)
 	}
-	policy := effectiveToken(ctx, token)
+	policy := effectiveGrant(ctx, grant)
 	if policy != nil && viaVirtualGrant(ctx) && !policy.Rules.AllowsProvider(instance.ID) {
 		// The provider is reachable only as a member of a granted virtual
 		// model; the token has no credential rules for it.
@@ -272,12 +262,12 @@ func (s *Service) gateCredentials(ctx context.Context, resolved *provider.Resolv
 		s.debug("Denying request with no allowed credentials",
 			"provider_id", instance.ID, "model", model.String(),
 			"reason", "empty_after_filter", "count", 0, "total", len(credentials),
-			"token_id", tokenIdentifier(token))
+			grant.LogAttribute())
 		return nil, nil, fmt.Errorf("%w for provider %q", apierrors.ErrCredentialNotAllowed, instance.Name)
 	}
 	s.debug("Allowing request with gated credentials",
 		"provider_id", instance.ID, "model", model.String(),
-		"count", len(filtered), "token_id", tokenIdentifier(token))
+		"count", len(filtered), grant.LogAttribute())
 	allowed := make([]string, 0, len(filtered))
 	for _, credential := range filtered {
 		allowed = append(allowed, credential.ID)
@@ -422,9 +412,9 @@ func (s *Service) dropMissingModel(ctx context.Context, providerID, modelName st
 func (s *Service) Complete(
 	ctx context.Context,
 	request *models.ChatCompletionRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ChatCompletionResponse, error) {
-	return s.complete(ctx, request, token, false)
+	return s.complete(ctx, request, grant, false)
 }
 
 // complete is Complete with an explicit admin-override bypass for probes:
@@ -432,10 +422,10 @@ func (s *Service) Complete(
 func (s *Service) complete(
 	ctx context.Context,
 	request *models.ChatCompletionRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.ChatCompletionResponse, error) {
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, allowDisabled, models.EndpointChatCompletions)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointChatCompletions)
 	if err != nil {
 		return nil, err
 	}
@@ -453,11 +443,11 @@ func (s *Service) complete(
 			s.debugFailure("Chat completion request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return response, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +456,7 @@ func (s *Service) complete(
 		s.debugFailure("Chat completion request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	if response != nil {
@@ -481,9 +471,9 @@ func (s *Service) CompleteStream(
 	ctx context.Context,
 	request *models.ChatCompletionRequest,
 	w io.Writer,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) error {
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, false, models.EndpointChatCompletions)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, false, models.EndpointChatCompletions)
 	if err != nil {
 		return err
 	}
@@ -497,11 +487,11 @@ func (s *Service) CompleteStream(
 			s.debugFailure("Chat stream request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return err
 	}
@@ -512,7 +502,7 @@ func (s *Service) CompleteStream(
 		s.debugFailure("Chat stream request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointChatCompletions,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return err
@@ -542,15 +532,15 @@ func (s *Service) transcribeOne(ctx context.Context, resolved *provider.Resolved
 func (s *Service) Transcribe(
 	ctx context.Context,
 	request *models.TranscriptionRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.TranscriptionResponse, error) {
-	return s.transcribe(ctx, request, token, false)
+	return s.transcribe(ctx, request, grant, false)
 }
 
 func (s *Service) transcribe(
 	ctx context.Context,
 	request *models.TranscriptionRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.TranscriptionResponse, error) {
 	task := request.Task
@@ -563,7 +553,7 @@ func (s *Service) transcribe(
 	} else if task != "transcribe" {
 		return nil, fmt.Errorf("%w: unsupported audio task %q", apierrors.ErrEndpointNotSupported, task)
 	}
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, allowDisabled, endpoint)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -576,7 +566,7 @@ func (s *Service) transcribe(
 			s.debugFailure("Audio request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", endpoint,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return response, err
 	}
@@ -586,10 +576,10 @@ func (s *Service) transcribe(
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", endpoint,
-			"reason", "missing_handler", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -598,7 +588,7 @@ func (s *Service) transcribe(
 		s.debugFailure("Audio request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", endpoint,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err
@@ -628,18 +618,18 @@ func (s *Service) speechOne(ctx context.Context, resolved *provider.Resolved, cr
 func (s *Service) Speech(
 	ctx context.Context,
 	request *models.SpeechRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.SpeechResponse, error) {
-	return s.speech(ctx, request, token, false)
+	return s.speech(ctx, request, grant, false)
 }
 
 func (s *Service) speech(
 	ctx context.Context,
 	request *models.SpeechRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.SpeechResponse, error) {
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, allowDisabled, models.EndpointAudioSpeech)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointAudioSpeech)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +640,7 @@ func (s *Service) speech(
 			s.debugFailure("Audio speech request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointAudioSpeech,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return response, err
 	}
@@ -660,10 +650,10 @@ func (s *Service) speech(
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointAudioSpeech,
-			"reason", "missing_handler", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +662,7 @@ func (s *Service) speech(
 		s.debugFailure("Audio speech request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointAudioSpeech,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err
@@ -702,18 +692,18 @@ func (s *Service) generateImageOne(ctx context.Context, resolved *provider.Resol
 func (s *Service) GenerateImage(
 	ctx context.Context,
 	request *models.ImageGenerationRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.ImageGenerationResponse, error) {
-	return s.generateImage(ctx, request, token, false)
+	return s.generateImage(ctx, request, grant, false)
 }
 
 func (s *Service) generateImage(
 	ctx context.Context,
 	request *models.ImageGenerationRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.ImageGenerationResponse, error) {
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, allowDisabled, models.EndpointImagesGenerations)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointImagesGenerations)
 	if err != nil {
 		return nil, err
 	}
@@ -724,7 +714,7 @@ func (s *Service) generateImage(
 			s.debugFailure("Image generation request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointImagesGenerations,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return response, err
 	}
@@ -734,10 +724,10 @@ func (s *Service) generateImage(
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointImagesGenerations,
-			"reason", "missing_handler", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -746,7 +736,7 @@ func (s *Service) generateImage(
 		s.debugFailure("Image generation request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointImagesGenerations,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	return response, err
@@ -776,18 +766,18 @@ func (s *Service) embedOne(ctx context.Context, resolved *provider.Resolved, cre
 func (s *Service) Embed(
 	ctx context.Context,
 	request *models.EmbeddingsRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 ) (*models.EmbeddingsResponse, error) {
-	return s.embed(ctx, request, token, false)
+	return s.embed(ctx, request, grant, false)
 }
 
 func (s *Service) embed(
 	ctx context.Context,
 	request *models.EmbeddingsRequest,
-	token *models.RouterToken,
+	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.EmbeddingsResponse, error) {
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, token, allowDisabled, models.EndpointEmbeddings)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointEmbeddings)
 	if err != nil {
 		return nil, err
 	}
@@ -799,7 +789,7 @@ func (s *Service) embed(
 			s.debugFailure("Embeddings request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 				"model", request.Model.String(), "endpoint", models.EndpointEmbeddings,
-				"token_id", tokenIdentifier(token), "error", err)
+				grant.LogAttribute(), "error", err)
 		}
 		return response, err
 	}
@@ -809,10 +799,10 @@ func (s *Service) embed(
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointEmbeddings,
-			"reason", "missing_handler", "token_id", tokenIdentifier(token), "error", err)
+			"reason", "missing_handler", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, token)
+	allowed, credentials, err := s.gateCredentials(ctx, resolved, request.Model, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +811,7 @@ func (s *Service) embed(
 		s.debugFailure("Embeddings request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointEmbeddings,
-			"token_id", tokenIdentifier(token), "error", err)
+			grant.LogAttribute(), "error", err)
 	}
 	s.dropMissingModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, err)
 	if response != nil {

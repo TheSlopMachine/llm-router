@@ -33,6 +33,8 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 17, Name: "lift_provider_system_disable", Up: upLiftProviderSystemDisable},
 	{Version: 18, Name: "virtual_auto_sort", Up: upVirtualAutoSort},
 	{Version: 19, Name: "provider_proxy_preferences", Up: upProviderProxyPreferences},
+	{Version: 20, Name: "networks", Up: upNetworks},
+	{Version: 21, Name: "drop_cluster_node", Up: upDropClusterNode},
 }
 
 type instanceSettingSnapshot struct {

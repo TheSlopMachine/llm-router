@@ -23,7 +23,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil/mockplugin"
 )
 
-func setupGoogleHandlerWithToken(t *testing.T, fixture mockplugin.Fixture, rules models.TokenRules) (*Handler, string, string) {
+func setupGoogleHandlerWithToken(t *testing.T, fixture mockplugin.Fixture, rules models.AccessRules) (*Handler, string, string) {
 	t.Helper()
 	database := testutil.SetupTestSQLite(t)
 	ctx := context.Background()
@@ -111,7 +111,7 @@ func TestExtractTokenGoogleSources(t *testing.T) {
 }
 
 func TestGoogleAuthAndErrorEnvelopes(t *testing.T) {
-	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.TokenRules{
+	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.AccessRules{
 		AllowAllProviders: true,
 		AllowedModels:     []models.ModelId{models.ModelId("mockplugin-chat/other")},
 	})
@@ -151,7 +151,7 @@ func TestGoogleAuthAndErrorEnvelopes(t *testing.T) {
 }
 
 func TestGoogleGenerateContentAndInternalEndToEnd(t *testing.T) {
-	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.TokenRules{
+	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.AccessRules{
 		AllowAllProviders: true,
 		AllowAllModels:    true,
 	})
@@ -196,7 +196,7 @@ func TestGoogleGenerateContentAndInternalEndToEnd(t *testing.T) {
 }
 
 func TestGoogleStreamGenerateContentEndToEnd(t *testing.T) {
-	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Stream(), models.TokenRules{
+	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Stream(), models.AccessRules{
 		AllowAllProviders: true,
 		AllowAllModels:    true,
 	})
@@ -232,7 +232,7 @@ func TestGoogleStreamGenerateContentEndToEnd(t *testing.T) {
 }
 
 func TestGoogleCountTokensModelsAndCodeAssist(t *testing.T) {
-	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.TokenRules{
+	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.AccessRules{
 		AllowAllProviders: true,
 		AllowAllModels:    true,
 	})
@@ -306,7 +306,7 @@ func TestGoogleCountTokensModelsAndCodeAssist(t *testing.T) {
 }
 
 func TestGoogleEmbeddingsEndToEnd(t *testing.T) {
-	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Embeddings(), models.TokenRules{
+	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Embeddings(), models.AccessRules{
 		AllowAllProviders: true,
 		AllowAllModels:    true,
 	})

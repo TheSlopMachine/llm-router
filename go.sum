@@ -2,6 +2,8 @@ github.com/TheSlopMachine/lifecycle v0.2.0 h1:qxelFNjYHRR73WEI/CNYADmhHXRASJobkY
 github.com/TheSlopMachine/lifecycle v0.2.0/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
 github.com/TheSlopMachine/proxypool/v2 v2.1.0 h1:+AoAkfkiXGXYNEsFDV2cC9K7AYmhNpMmOfiLwYqll40=
 github.com/TheSlopMachine/proxypool/v2 v2.1.0/go.mod h1:iHfrluXAM0LtpD+66gDsfRJ1sBC5qB3Vd5GZ8yIueks=
+github.com/coder/websocket v1.8.14 h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=
+github.com/coder/websocket v1.8.14/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/cpuguy83/go-md2man/v2 v2.0.3/go.mod h1:tgQtvFlXSQOSOSIRvRPT7W67SCa46tRHOmNcaadrF8o=
 github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=

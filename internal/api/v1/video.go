@@ -33,7 +33,7 @@ var videoSizePattern = regexp.MustCompile(`^[1-9][0-9]*x[1-9][0-9]*$`)
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/videos [post]
 // @Security     BearerAuth
-func (h *Handler) submitVideo(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) submitVideo(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	var request models.VideoGenerationRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
@@ -45,14 +45,14 @@ func (h *Handler) submitVideo(w http.ResponseWriter, r *http.Request, token *mod
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
 		return
 	}
-	if deny := authorizeModel(token, request.Model); deny != nil {
+	if deny := authorizeModel(grant, request.Model); deny != nil {
 		h.logDenyFailure(r, request.Model, deny)
 		h.writeError(w, deny.status, deny.code, deny.message, deny.parameter)
 		return
 	}
-	response, err := h.router.SubmitVideo(r.Context(), &request, token)
+	response, err := h.router.SubmitVideo(r.Context(), &request, grant)
 	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, request.Model, token, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
 		h.handleRouterError(w, err)
@@ -108,7 +108,7 @@ func validateVideoRequest(request *models.VideoGenerationRequest) error {
 // @Failure      404 {object} models.OpenAIError "Unknown job"
 // @Router       /v1/videos/{jobId} [get]
 // @Security     BearerAuth
-func (h *Handler) pollVideo(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) pollVideo(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	jobID := r.PathValue("jobId")
 	if jobID == "" {
@@ -116,13 +116,13 @@ func (h *Handler) pollVideo(w http.ResponseWriter, r *http.Request, token *model
 		h.writeError(w, http.StatusBadRequest, "invalid_request_error", "job id is required", nil)
 		return
 	}
-	response, err := h.router.PollVideo(r.Context(), jobID, token)
+	response, err := h.router.PollVideo(r.Context(), jobID, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
 		return
 	}
-	h.recordRouteMetric(r.Context(), start, "", token, time.Since(start), nil, nil)
+	h.recordRouteMetric(r.Context(), start, "", grant, time.Since(start), nil, nil)
 	h.writeJSON(w, http.StatusOK, response)
 }
 
@@ -139,7 +139,7 @@ func (h *Handler) pollVideo(w http.ResponseWriter, r *http.Request, token *model
 // @Failure      404 {object} models.OpenAIError "Unknown job"
 // @Router       /v1/videos/{jobId}/content [get]
 // @Security     BearerAuth
-func (h *Handler) videoContent(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) videoContent(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	start := time.Now()
 	jobID := r.PathValue("jobId")
 	if jobID == "" {
@@ -158,13 +158,13 @@ func (h *Handler) videoContent(w http.ResponseWriter, r *http.Request, token *mo
 		}
 		index = parsedIndex
 	}
-	response, err := h.router.VideoContent(r.Context(), jobID, index, token)
+	response, err := h.router.VideoContent(r.Context(), jobID, index, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
 		return
 	}
-	h.recordRouteMetric(r.Context(), start, "", token, time.Since(start), nil, nil)
+	h.recordRouteMetric(r.Context(), start, "", grant, time.Since(start), nil, nil)
 	w.Header().Set("Content-Type", models.VideoContentType(response.ContentType))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(response.Video)
@@ -182,7 +182,7 @@ func (h *Handler) videoContent(w http.ResponseWriter, r *http.Request, token *mo
 // @Failure      401 {object} models.OpenAIError "Unauthorized - invalid or missing token"
 // @Router       /v1/videos/models [get]
 // @Security     BearerAuth
-func (h *Handler) listVideoModels(w http.ResponseWriter, r *http.Request, token *models.RouterToken) {
+func (h *Handler) listVideoModels(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
 	byFullID := map[string]modelinfo.ModelView{}
 	var entries []models.VideoModel
 	if h.providerSvc != nil && h.modelInfoSvc != nil {

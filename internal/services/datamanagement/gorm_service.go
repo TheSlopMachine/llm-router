@@ -270,7 +270,7 @@ func orderedStats(statistics []SectionStats) []SectionStats {
 }
 
 // exportedProviders lists the providers a backup carries: every provider
-// except the built-in virtual models row.
+// except the rows each router builds for itself.
 func (s *GormService) exportedProviders(ctx context.Context) ([]*models.ProviderInstance, error) {
 	providers, err := s.dependencies.Providers.List(ctx)
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *GormService) exportedProviders(ctx context.Context) ([]*models.Provider
 	}
 	exported := make([]*models.ProviderInstance, 0, len(providers))
 	for _, instance := range providers {
-		if instance.TypeKey != provider.TypeVirtual {
+		if !provider.RouterManaged(instance.TypeKey) {
 			exported = append(exported, instance)
 		}
 	}

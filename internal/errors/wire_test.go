@@ -51,6 +51,8 @@ func TestWireMappingsPerCode(t *testing.T) {
 		{CodeStructuralFault, "api_error", "server_error", routerStatus, "INTERNAL", routerStatus},
 		{CodeServerError, "api_error", "server_error", routerStatus, "INTERNAL", routerStatus},
 		{CodeInternalError, "api_error", "server_error", routerStatus, "INTERNAL", routerStatus},
+		{CodeNetworkReentry, "api_error", "server_error", routerStatus, "INTERNAL", routerStatus},
+		{CodeNetworkBusy, "rate_limit_error", "rate_limit_error", 429, "RESOURCE_EXHAUSTED", 429},
 	}
 	if len(cases) != len(wireMetadata) {
 		t.Fatalf("table covers %d codes, wireMetadata holds %d", len(cases), len(wireMetadata))

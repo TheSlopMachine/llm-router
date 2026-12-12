@@ -36,6 +36,8 @@ const (
 	CodeStructuralFault     = "structural_fault"
 	CodeServerError         = "server_error"
 	CodeInternalError       = "internal_error"
+	CodeNetworkReentry      = "network_reentry"
+	CodeNetworkBusy         = "network_busy"
 )
 
 // APIError is the transport mapping of a domain error: HTTP status plus the
@@ -50,7 +52,7 @@ type APIError struct {
 // server-side status is a fault: error. Every other client-side status warns.
 func (e APIError) LogLevel() slog.Level {
 	switch e.Code {
-	case CodeRateLimit, CodeQuotaExceeded, CodePaymentRequired, CodeOverloaded, CodeNoCredential:
+	case CodeRateLimit, CodeQuotaExceeded, CodePaymentRequired, CodeOverloaded, CodeNoCredential, CodeNetworkBusy:
 		return slog.LevelWarn
 	}
 	if e.Status >= http.StatusInternalServerError {
@@ -96,6 +98,8 @@ var wireMetadata = map[string]wireCodeMetadata{
 	CodeStructuralFault:     {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
 	CodeServerError:         {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
 	CodeInternalError:       {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
+	CodeNetworkReentry:      {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
+	CodeNetworkBusy:         {anthropicType: "rate_limit_error", openAIType: "rate_limit_error", anthropicHTTP: 429, googleStatus: "RESOURCE_EXHAUSTED", googleHTTP: http.StatusTooManyRequests},
 }
 
 // ToAPIError maps any domain error to its wire representation. Single source
@@ -143,6 +147,8 @@ func ToAPIError(err error) APIError {
 		return APIError{http.StatusBadGateway, CodeTimeout}
 	case errors.Is(err, ErrRateLimited):
 		return APIError{http.StatusBadGateway, CodeRateLimit}
+	case errors.Is(err, ErrNetworkReentry):
+		return APIError{http.StatusLoopDetected, CodeNetworkReentry}
 	default:
 		return APIError{http.StatusBadGateway, CodeUpstreamError}
 	}
