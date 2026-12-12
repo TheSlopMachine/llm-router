@@ -808,7 +808,7 @@ func (h *Handler) collectVisibleModels(r *http.Request, grant *models.Grant) []v
 	if h.providerSvc != nil && h.modelInfoSvc != nil {
 		if providers, err := h.providerSvc.List(r.Context()); err == nil {
 			for _, providerInstance := range providers {
-				if providerInstance.TypeKey == provider.TypeVirtual || providerInstance.Disabled {
+				if providerInstance.TypeKey == provider.TypeVirtual || providerInstance.Disabled || !h.providerSvc.IsTypeAvailable(providerInstance.TypeKey) {
 					continue
 				}
 				modelViews, err := h.modelInfoSvc.MergedView(r.Context(), providerInstance.ID)
@@ -1163,7 +1163,7 @@ func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, gra
 			}
 		}
 	} else if h.providerSvc != nil && h.modelInfoSvc != nil {
-		if providerInstance, err := h.providerSvc.Get(r.Context(), providerID); err == nil {
+		if providerInstance, err := h.providerSvc.Get(r.Context(), providerID); err == nil && !providerInstance.Disabled && h.providerSvc.IsTypeAvailable(providerInstance.TypeKey) {
 			ownedBy = providerInstance.TypeKey
 			created = providerInstance.CreatedAt.Unix()
 			if views, err := h.modelInfoSvc.MergedView(r.Context(), providerID); err == nil {

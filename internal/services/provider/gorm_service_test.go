@@ -729,3 +729,76 @@ llm_router.register("noauto", {
 		t.Fatalf("Restore legacy backup with auto pool: %v", err)
 	}
 }
+
+func TestOnChangedDiscoveryFlag(t *testing.T) {
+	service, database, ctx := setupGormProvider(t)
+	seedProxyPool(t, ctx, database, "pool-one")
+
+	var events []Change
+	service.SetOnChanged(func(change Change) {
+		events = append(events, change)
+	})
+
+	created, err := service.Create(ctx, CreateOptions{
+		Name:    "Custom",
+		TypeKey: TypeCustom,
+		Config:  map[string]any{"base_url": "https://api.example.com/v1"},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(events) != 1 || events[0].ProviderID != created.ID || events[0].DiscoveryChanged {
+		t.Fatalf("create event = %+v, want DiscoveryChanged=false", events)
+	}
+
+	assertUpdate := func(label string, options UpdateOptions, wantDiscovery bool) {
+		t.Helper()
+		events = nil
+		if _, err := service.Update(ctx, created.ID, options); err != nil {
+			t.Fatalf("%s update: %v", label, err)
+		}
+		if len(events) != 1 || events[0].ProviderID != created.ID || events[0].DiscoveryChanged != wantDiscovery {
+			t.Fatalf("%s event = %+v, want DiscoveryChanged=%v", label, events, wantDiscovery)
+		}
+	}
+
+	baseConfig := map[string]any{"base_url": "https://api.example.com/v1"}
+	assertUpdate("automation off", UpdateOptions{
+		Name:   "Custom",
+		Config: map[string]any{"base_url": "https://api.example.com/v1", ModelsAutoSyncKey: false, SortModelsKey: false, "disable_failed_models": false, "test_imported_models": false},
+	}, false)
+	assertUpdate("disable_failed_credentials", UpdateOptions{
+		Name:   "Custom",
+		Config: map[string]any{"base_url": "https://api.example.com/v1", ModelsAutoSyncKey: false, "disable_failed_credentials": true},
+	}, false)
+	assertUpdate("proxy", UpdateOptions{
+		Name:   "Custom",
+		Config: map[string]any{"base_url": "https://api.example.com/v1", ModelsAutoSyncKey: false, "proxy": map[string]any{"pool": "pool-one"}},
+	}, false)
+	disabled := true
+	assertUpdate("disabled", UpdateOptions{
+		Name:     "Custom",
+		Config:   baseConfig,
+		Disabled: &disabled,
+	}, false)
+	assertUpdate("name", UpdateOptions{
+		Name:   "Custom Renamed",
+		Config: baseConfig,
+	}, false)
+	assertUpdate("custom setting", UpdateOptions{
+		Name:   "Custom Renamed",
+		Config: map[string]any{"base_url": "https://api.example.com/v1", "region": "eu"},
+	}, true)
+	assertUpdate("base_url", UpdateOptions{
+		Name:   "Custom Renamed",
+		Config: map[string]any{"base_url": "https://other.example.com/v1", "region": "eu"},
+	}, true)
+
+	events = nil
+	if err := service.Delete(ctx, created.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(events) != 1 || events[0].ProviderID != created.ID || !events[0].DiscoveryChanged {
+		t.Fatalf("delete event = %+v, want DiscoveryChanged=true", events)
+	}
+}

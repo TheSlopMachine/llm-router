@@ -210,6 +210,11 @@ func (s *Service) catalogChanged(rt *runtime) {
 	if unchanged {
 		return
 	}
+	if providerInstance, err := s.providers.Get(rt.ctx, rt.providerID); err == nil {
+		if autoSync, _ := providerInstance.Config[provider.ModelsAutoSyncKey].(bool); !autoSync {
+			return
+		}
+	}
 	if err := s.modelInfo.InvalidateProvider(rt.ctx, rt.providerID); err != nil {
 		s.logger.Debug("Network model cache invalidation fails", "network_id", rt.id, "provider_id", rt.providerID, "error", err)
 	}

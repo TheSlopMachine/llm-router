@@ -441,3 +441,101 @@ func TestMockPluginV1VideoModels_List(t *testing.T) {
 		t.Fatalf("video model missing from listing: %q", recorder.Body.String())
 	}
 }
+
+func TestMockPluginV1Models_AutoSyncOffAndDisabledPlugin(t *testing.T) {
+	database := testutil.SetupTestSQLite(t)
+	ctx := context.Background()
+	logger := slog.Default()
+
+	luaService, err := luaplugin.New(database, logger)
+	if err != nil {
+		t.Fatalf("new plugin service: %v", err)
+	}
+	providerService := provider.NewGorm(database)
+	providerService.SetLuaService(luaService)
+
+	const source = `--- @plugin AutoSync Test
+--- @author tester
+--- @version 1.0.0
+--- @plugin_api 2.0.0
+--- @allow_host example.com
+
+local count = 0
+llm_router.register("autosync-test", {
+  get_model_infos = function()
+    count = count + 1
+    return {
+      { name = "model-" .. tostring(count) },
+    }
+  end,
+  complete = function() end,
+})
+`
+	rec, err := luaService.InstallSQLite(ctx, []byte(source), luaplugin.PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install plugin: %v", err)
+	}
+	instance, err := providerService.Create(ctx, provider.CreateOptions{Name: "AutoSync", TypeKey: "autosync-test"})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	credentialService := credential.NewGorm(database, providerService)
+	modelInfoService := modelinfo.NewGorm(database, providerService, credentialService, -time.Second)
+	routerService := router.New(providerService, credentialService, modelInfoService, videojobs.New(database), nil, nil, logger)
+	handler := &Handler{
+		router:       routerService,
+		metrics:      metrics.New(database, logger),
+		providerSvc:  providerService,
+		modelInfoSvc: modelInfoService,
+		logger:       logger,
+	}
+
+	// Prime the snapshot once.
+	if _, err := modelInfoService.Refresh(ctx, instance.ID); err != nil {
+		t.Fatalf("prime refresh: %v", err)
+	}
+	// Turn auto sync off. Because cacheTTL is negative, any un-gated read would refetch and get model-2.
+	if _, err := providerService.Update(ctx, instance.ID, provider.UpdateOptions{
+		Name:   instance.Name,
+		Config: map[string]any{provider.ModelsAutoSyncKey: false},
+	}); err != nil {
+		t.Fatalf("disable auto sync: %v", err)
+	}
+
+	listRecorder := httptest.NewRecorder()
+	handler.listModels(listRecorder, httptest.NewRequest(http.MethodGet, "/v1/models", nil), nil)
+	if listRecorder.Code != http.StatusOK {
+		t.Fatalf("GET /v1/models status: %d (%s)", listRecorder.Code, listRecorder.Body.String())
+	}
+	var listResp models.ModelListResponse
+	if err := json.Unmarshal(listRecorder.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode /v1/models: %v", err)
+	}
+	if len(listResp.Data) != 1 || listResp.Data[0].ID != instance.ID+"/model-1" {
+		t.Fatalf("expected cached model-1 without refetch, got %+v", listResp.Data)
+	}
+
+	// Disable the plugin: /v1/models and /v1/models/{model} must omit its cached models.
+	if _, err := luaService.SetDisabled(ctx, rec.ID, true); err != nil {
+		t.Fatalf("disable plugin: %v", err)
+	}
+
+	disabledListRec := httptest.NewRecorder()
+	handler.listModels(disabledListRec, httptest.NewRequest(http.MethodGet, "/v1/models", nil), nil)
+	if disabledListRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/models disabled plugin status: %d", disabledListRec.Code)
+	}
+	var disabledListResp models.ModelListResponse
+	if err := json.Unmarshal(disabledListRec.Body.Bytes(), &disabledListResp); err != nil {
+		t.Fatalf("decode disabled /v1/models: %v", err)
+	}
+	if len(disabledListResp.Data) != 0 {
+		t.Fatalf("expected 0 models when plugin disabled, got %+v", disabledListResp.Data)
+	}
+
+	retrieveRec := httptest.NewRecorder()
+	handler.retrieveModel(retrieveRec, httptest.NewRequest(http.MethodGet, "/v1/models/"+instance.ID+"/model-1", nil), nil)
+	if retrieveRec.Code != http.StatusNotFound {
+		t.Fatalf("GET /v1/models/{model} disabled plugin: got %d, want 404", retrieveRec.Code)
+	}
+}

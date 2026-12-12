@@ -18,6 +18,10 @@ const (
 	providerConfigDisableFailedKey = "disable_failed_credentials"
 )
 
+// ModelsAutoSyncKey is the switch that enables automatic upstream model
+// refreshes when the cache expires and on the maintenance tick.
+const ModelsAutoSyncKey = "models_auto_sync"
+
 // SortModelsKey is the switch that orders a provider's models by the model
 // ranking.
 const SortModelsKey = "sort_models"
@@ -25,7 +29,7 @@ const SortModelsKey = "sort_models"
 // ModelAutomationKeys lists the settings switches that read on until
 // an operator stores a value. Compose fills them, so every reader sees the
 // default without knowing it.
-var ModelAutomationKeys = []string{"models_auto_sync", "disable_failed_models", "test_imported_models", SortModelsKey}
+var ModelAutomationKeys = []string{ModelsAutoSyncKey, "disable_failed_models", "test_imported_models", SortModelsKey}
 
 // splitProviderConfig divides a dashboard configuration map into router
 // columns and plugin settings. BaseURL copies when a non-empty string

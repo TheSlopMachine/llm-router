@@ -364,7 +364,7 @@ func (s *GormService) syncProviderModels(ctx context.Context) {
 			s.logDebug("Maintenance provider disabled, skipping sync", "provider_id", providerInstance.ID)
 			continue
 		}
-		enabled, _ := providerInstance.Config["models_auto_sync"].(bool)
+		enabled, _ := providerInstance.Config[provider.ModelsAutoSyncKey].(bool)
 		if !enabled {
 			s.logDebug("Maintenance automatic sync disabled, skipping", "provider_id", providerInstance.ID)
 			continue

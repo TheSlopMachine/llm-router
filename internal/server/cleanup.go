@@ -76,10 +76,12 @@ func startupCleanup(logger *slog.Logger, credentialService *credential.GormServi
 // answering key, so the upstream list does not depend on the pool.
 func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service, proxyService *proxypool.Service, dockerService *dockerhost.Service) {
 	ctx := context.Background()
-	invalidate := func(providerID string) {
-		_ = modelInfoService.InvalidateProvider(ctx, providerID)
+	invalidate := func(change provider.Change) {
+		if change.DiscoveryChanged {
+			_ = modelInfoService.InvalidateProvider(ctx, change.ProviderID)
+		}
 		if proxyService != nil {
-			proxyService.InvalidateProviderPolicy(providerID)
+			proxyService.InvalidateProviderPolicy(change.ProviderID)
 		}
 		if dockerService != nil {
 			dockerService.NotifyPolicyChanged("")
@@ -99,10 +101,12 @@ func wireInvalidation(logger *slog.Logger, providerService *provider.GormService
 			logger.Warn("Provider lookup fails", "plugin_id", typeKey, "error", err)
 			return
 		}
-		for _, provider := range providers {
-			_ = modelInfoService.InvalidateProvider(ctx, provider.ID)
+		for _, providerInstance := range providers {
+			if autoSync, _ := providerInstance.Config[provider.ModelsAutoSyncKey].(bool); autoSync {
+				_ = modelInfoService.InvalidateProvider(ctx, providerInstance.ID)
+			}
 			if proxyService != nil {
-				proxyService.InvalidateProviderPolicy(provider.ID)
+				proxyService.InvalidateProviderPolicy(providerInstance.ID)
 			}
 		}
 		if dockerService != nil {

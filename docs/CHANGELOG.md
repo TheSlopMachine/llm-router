@@ -3,6 +3,7 @@
 ## Done (2026-12-12, v2.2.1)
 
 - **Settings section order.** Moved the Update section before Appearance on the Settings page.
+- **Auto-sync models switch.** Turning off Auto-sync models now prevents automatic upstream model refreshes when listing models, opening a provider, restarting the router, or changing provider switches. Models update only when you run Import models.
 
 ## Done (2026-12-12, v2.2.0)
 

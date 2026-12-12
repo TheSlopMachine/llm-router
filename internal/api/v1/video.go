@@ -188,7 +188,7 @@ func (h *Handler) listVideoModels(w http.ResponseWriter, r *http.Request, grant 
 	if h.providerSvc != nil && h.modelInfoSvc != nil {
 		if providers, err := h.providerSvc.List(r.Context()); err == nil {
 			for _, providerInstance := range providers {
-				if providerInstance.TypeKey == provider.TypeVirtual || providerInstance.Disabled {
+				if providerInstance.TypeKey == provider.TypeVirtual || providerInstance.Disabled || !h.providerSvc.IsTypeAvailable(providerInstance.TypeKey) {
 					continue
 				}
 				modelViews, err := h.modelInfoSvc.MergedView(r.Context(), providerInstance.ID)

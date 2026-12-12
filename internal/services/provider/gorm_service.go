@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -21,6 +23,14 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
 
+// Change describes a provider mutation for downstream cache invalidation.
+// DiscoveryChanged is true when the provider was deleted or its upstream
+// discovery target (base_url or non-automation settings) changed.
+type Change struct {
+	ProviderID       string
+	DiscoveryChanged bool
+}
+
 // GormService manages provider instances on the SQLite handle. It owns the
 // provider registry: built-in Go adapters, the Lua plugin service for
 // plugin-backed types, and the change callback. Every statement runs
@@ -32,7 +42,7 @@ type GormService struct {
 	mutex      sync.RWMutex
 	goAdapters map[string]GoAdapter
 
-	onChanged func(providerID string)
+	onChanged func(Change)
 	logger    *slog.Logger
 }
 
@@ -64,12 +74,46 @@ func (s *GormService) Icon(instance *models.ProviderInstance) string {
 }
 
 // SetOnChanged registers a callback fired after provider create/update/delete.
-func (s *GormService) SetOnChanged(function func(providerID string)) { s.onChanged = function }
+func (s *GormService) SetOnChanged(function func(Change)) { s.onChanged = function }
 
-func (s *GormService) notifyChanged(providerID string) {
+func (s *GormService) notifyChanged(change Change) {
 	if s.onChanged != nil {
-		s.onChanged(providerID)
+		s.onChanged(change)
 	}
+}
+
+func discoveryConfigChanged(before, after record.ProviderInstance) bool {
+	if !optionalStringEqual(before.BaseURL, after.BaseURL) {
+		return true
+	}
+	return !reflect.DeepEqual(discoverySettings(before.Settings), discoverySettings(after.Settings))
+}
+
+func optionalStringEqual(first, second *string) bool {
+	if first == nil && second == nil {
+		return true
+	}
+	if first == nil || second == nil {
+		return false
+	}
+	return *first == *second
+}
+
+func discoverySettings(settings map[string]any) map[string]any {
+	if len(settings) == 0 {
+		return nil
+	}
+	filtered := make(map[string]any, len(settings))
+	for key, value := range settings {
+		if slices.Contains(ModelAutomationKeys, key) {
+			continue
+		}
+		filtered[key] = value
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	return filtered
 }
 
 // notifyProviderDisabled fires the plugin deinitialize hook for a provider
@@ -205,7 +249,7 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 	if s.logger != nil {
 		s.logger.Info("Provider created", "provider_id", result.ID, "type", typeKey)
 	}
-	s.notifyChanged(result.ID)
+	s.notifyChanged(Change{ProviderID: result.ID})
 	return result, nil
 }
 
@@ -236,6 +280,7 @@ func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInst
 		return err
 	}
 	identifier := strings.TrimSpace(instance.ID)
+	discoveryChanged := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		now := util.Now()
 		candidate := *instance
@@ -245,19 +290,25 @@ func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInst
 		candidate.IconURL = strings.TrimSpace(instance.IconURL)
 		candidate.CreatedAt = now
 		candidate.UpdatedAt = now
+		var existingRow record.ProviderInstance
+		hadExisting := false
 		existing, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		switch translated := db.Translate(err); {
 		case err == nil:
 			if existing.TypeKey != instance.TypeKey {
 				return fmt.Errorf("provider %q has type %q: %w", identifier, existing.TypeKey, apierrors.ErrAlreadyExists)
 			}
+			hadExisting = true
+			existingRow = existing
 			candidate.IsUIReadonly = existing.IsUIReadonly
 			candidate.IsUIHidden = existing.IsUIHidden
 			candidate.CreatedAt = existing.CreatedAt
 		case !stdErrors.Is(translated, apierrors.ErrNotFound):
 			return translated
 		}
-		rows := []record.ProviderInstance{providerRecordFromModel(&candidate)}
+		newRow := providerRecordFromModel(&candidate)
+		discoveryChanged = hadExisting && discoveryConfigChanged(existingRow, newRow)
+		rows := []record.ProviderInstance{newRow}
 		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
@@ -271,7 +322,7 @@ func (s *GormService) Restore(ctx context.Context, instance *models.ProviderInst
 	if s.logger != nil {
 		s.logger.Info("Provider restored", "provider_id", identifier, "type", instance.TypeKey)
 	}
-	s.notifyChanged(identifier)
+	s.notifyChanged(Change{ProviderID: identifier, DiscoveryChanged: discoveryChanged})
 	return nil
 }
 
@@ -393,11 +444,13 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 	trimmed := strings.TrimSpace(identifier)
 	var result *models.ProviderInstance
 	wasEnabled := false
+	discoveryChanged := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		row, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
 		}
+		beforeRow := row
 		wasEnabled = !row.Disabled
 		configuration := options.Config
 		if row.TypeKey == TypeCustom && configuration != nil {
@@ -443,6 +496,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 		}
 		row.IconURL = strings.TrimSpace(options.IconURL)
 		row.UpdatedAt = util.Now()
+		discoveryChanged = discoveryConfigChanged(beforeRow, row)
 		rows := []record.ProviderInstance{row}
 		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
@@ -458,7 +512,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 	if s.logger != nil {
 		s.logger.Info("Provider updated", "provider_id", trimmed, "type", result.TypeKey, "disabled", result.Disabled, "disabled_by", result.DisabledBy)
 	}
-	s.notifyChanged(trimmed)
+	s.notifyChanged(Change{ProviderID: trimmed, DiscoveryChanged: discoveryChanged})
 	if options.Disabled != nil && *options.Disabled && wasEnabled {
 		s.notifyProviderDisabled(result)
 	}
@@ -580,7 +634,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	if s.logger != nil {
 		s.logger.Info("Provider deleted", "provider_id", trimmed)
 	}
-	s.notifyChanged(trimmed)
+	s.notifyChanged(Change{ProviderID: trimmed, DiscoveryChanged: true})
 	if deletedSnapshot != nil {
 		s.notifyProviderDisabled(deletedSnapshot)
 	}

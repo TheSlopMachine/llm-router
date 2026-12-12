@@ -46,7 +46,7 @@ func (s *GormService) EnsureSeeded(ctx context.Context) error {
 		if s.logger != nil {
 			s.logger.Info("Provider seed created", "provider_id", identifier, "type", typeKey)
 		}
-		s.notifyChanged(identifier)
+		s.notifyChanged(Change{ProviderID: identifier})
 		return nil
 	}
 	if err := ensure(TypeVirtual, "Virtual models", TypeVirtual); err != nil {
@@ -143,7 +143,7 @@ func (s *GormService) EnsureNetworkProvider(ctx context.Context, slug, name, net
 	if s.logger != nil {
 		s.logger.Info("Provider created", "provider_id", identifier, "type", TypeNetwork)
 	}
-	s.notifyChanged(identifier)
+	s.notifyChanged(Change{ProviderID: identifier})
 	return identifier, nil
 }
 

@@ -152,8 +152,8 @@ func stripModalityCapabilities(modelList []models.ModelInfo) []models.ModelInfo 
 }
 
 // WarmMissing creates model caches for providers that have none. Runs in the
-// background at startup; refresh afterwards stays opt-in (models_auto_sync)
-// or manual.
+// background at startup; providers with models_auto_sync off are skipped, and
+// refresh afterwards stays opt-in (models_auto_sync) or manual.
 func (s *GormService) WarmMissing(ctx context.Context) {
 	providers, err := s.providerService.List(ctx)
 	if err != nil {
@@ -162,33 +162,53 @@ func (s *GormService) WarmMissing(ctx context.Context) {
 		}
 		return
 	}
-	for _, provider := range providers {
+	for _, providerInstance := range providers {
 		if ctx.Err() != nil {
 			if s.logger != nil {
 				s.logger.Debug("Model cache warm canceled", "operation", "warm", "error", ctx.Err())
 			}
 			return
 		}
-		if provider.Disabled {
+		if providerInstance.Disabled {
 			if s.logger != nil {
-				s.logger.Debug("Model cache warm skipped disabled provider", "provider_id", provider.ID, "operation", "warm")
+				s.logger.Debug("Model cache warm skipped disabled provider", "provider_id", providerInstance.ID, "operation", "warm")
 			}
 			continue
 		}
-		cached := s.PeekModelInfos(ctx, provider.ID)
+		cached := s.PeekModelInfos(ctx, providerInstance.ID)
 		if len(cached) > 0 {
 			if s.logger != nil {
-				s.logger.Debug("Model cache warm skipped cached provider", "provider_id", provider.ID, "operation", "warm", "count", len(cached))
+				s.logger.Debug("Model cache warm skipped cached provider", "provider_id", providerInstance.ID, "operation", "warm", "count", len(cached))
 			}
 			continue
 		}
-		if _, err := s.GetModelInfos(ctx, provider.ID); err != nil {
-			s.logProviderFailure(ctx, "Model cache warm fails", err, "provider_id", provider.ID, "operation", "warm")
+		if autoSync, _ := providerInstance.Config[provider.ModelsAutoSyncKey].(bool); !autoSync {
+			if s.logger != nil {
+				s.logger.Debug("Model cache warm skipped auto-sync disabled", "provider_id", providerInstance.ID, "operation", "warm")
+			}
+			continue
+		}
+		if _, err := s.GetModelInfos(ctx, providerInstance.ID); err != nil {
+			s.logProviderFailure(ctx, "Model cache warm fails", err, "provider_id", providerInstance.ID, "operation", "warm")
 		}
 	}
 }
 
-// GetModelInfos retrieves all model metadata for a provider.
+func (s *GormService) autoSyncEnabled(ctx context.Context, providerID string) (bool, error) {
+	if s.providerService == nil {
+		return false, nil
+	}
+	instance, err := s.providerService.Get(ctx, providerID)
+	if err != nil {
+		return false, err
+	}
+	enabled, _ := instance.Config[provider.ModelsAutoSyncKey].(bool)
+	return enabled, nil
+}
+
+// GetModelInfos retrieves all model metadata for a provider. It serves fresh
+// in-memory or persisted snapshots first; when expired or missing, it fetches
+// from upstream only when config.models_auto_sync is enabled.
 func (s *GormService) GetModelInfos(ctx context.Context, providerID string) ([]models.ModelInfo, error) {
 	s.mu.RLock()
 	entry, exists := s.cache[providerID]
@@ -200,6 +220,49 @@ func (s *GormService) GetModelInfos(ctx context.Context, providerID string) ([]m
 		}
 		return stripModalityCapabilities(entry.models), nil
 	}
+	if !exists {
+		modelList, cachedAt, err := s.GetSnapshot(ctx, providerID)
+		if err == nil {
+			hydrated := cacheEntry{
+				models:    modelList,
+				cachedAt:  cachedAt,
+				expiresAt: cachedAt.Add(s.cacheTTL),
+			}
+			s.mu.Lock()
+			if current, ok := s.cache[providerID]; ok && !current.cachedAt.Before(cachedAt) {
+				entry = current
+			} else {
+				s.cache[providerID] = hydrated
+				entry = hydrated
+			}
+			s.mu.Unlock()
+			exists = true
+			if util.Now().Before(entry.expiresAt) {
+				if s.logger != nil {
+					s.logger.Debug("Model cache hit", "provider_id", providerID, "operation", "snapshot", "count", len(entry.models))
+				}
+				return stripModalityCapabilities(entry.models), nil
+			}
+		} else if !stdErrors.Is(err, apierrors.ErrNotFound) && s.logger != nil {
+			s.logger.Warn("Model cache hydrate fails", "provider_id", providerID, "operation", "snapshot", "error", err)
+		}
+	}
+
+	autoSync, err := s.autoSyncEnabled(ctx, providerID)
+	if err != nil {
+		s.logProviderFailure(ctx, "Model discovery provider lookup fails", err, "provider_id", providerID, "operation", "resolve")
+		return nil, fmt.Errorf("provider lookup failed: %w", err)
+	}
+	if !autoSync {
+		if s.logger != nil {
+			s.logger.Debug("Model discovery skipped: auto-sync disabled", "provider_id", providerID, "count", len(entry.models))
+		}
+		if exists {
+			return stripModalityCapabilities(entry.models), nil
+		}
+		return []models.ModelInfo{}, nil
+	}
+
 	if s.logger != nil {
 		if exists {
 			s.logger.Debug("Model cache expired", "provider_id", providerID, "count", len(entry.models))
@@ -482,7 +545,8 @@ func (s *GormService) mergeRetained(ctx context.Context, providerID string, fres
 
 // MergedView merges the cached upstream model list with admin overrides:
 // disabled models are flagged, custom models appended, display metadata applied.
-// Fetches from the upstream on a cache miss — explicit refresh paths only.
+// Hydrates from the persisted snapshot first and fetches from the upstream on
+// cache miss or expiry only when config.models_auto_sync is enabled.
 func (s *GormService) MergedView(ctx context.Context, providerID string) ([]ModelView, error) {
 	var modelList []models.ModelInfo
 	if !s.awaitingCredentials(ctx, providerID) {
