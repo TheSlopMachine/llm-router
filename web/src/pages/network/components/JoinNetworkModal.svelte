@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Field, Form, Label, ModalChrome, Text, TextField } from '@fuckyouryan/fui'
+  import { Banner, Field, Form, Label, ModalChrome, TextField } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { t, tx } from '$lib/i18n.svelte'
   import type { NetworkInvitePreview } from '$lib/types'
@@ -8,7 +8,6 @@
   let { onComplete, closeModal }: { onComplete: () => void | Promise<void>; closeModal: () => void } = $props()
 
   let code = $state('')
-  let nodeName = $state('')
   let preview = $state.raw<NetworkInvitePreview | null>(null)
   let previewError = $state('')
   let joining = $state(false)
@@ -36,7 +35,7 @@
     joining = true
     error = ''
     try {
-      await api.networks.join({ invite: code.trim(), node_name: nodeName.trim() })
+      await api.networks.join({ invite: code.trim() })
       await onComplete()
     } catch (e) {
       error = networkErrorMessage(e)
@@ -63,8 +62,4 @@
   {:else if previewError}
     <Label tint="danger" text={previewError} />
   {/if}
-  <Field label={t('network.node_name.label')}>
-    <TextField bind:value={nodeName} placeholder={t('network.node_name.placeholder')} />
-  </Field>
-  <Text variant="caption">{t('network.notice.consume')}</Text>
 </Form>

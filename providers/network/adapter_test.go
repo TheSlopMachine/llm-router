@@ -57,7 +57,7 @@ func setupAdapterFixture(t *testing.T, handler http.HandlerFunc) *adapterFixture
 	}
 	t.Cleanup(service.Stop)
 
-	created, err := service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create network: %v", err)
 	}

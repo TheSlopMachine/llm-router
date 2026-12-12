@@ -169,7 +169,6 @@
     <Field label={t('network.share.limit_label')}>
       <TextField bind:value={limit} placeholder={t('network.share.limit_placeholder')} />
     </Field>
-    <Text variant="caption">{t('network.notice.share')}</Text>
   </Form>
 {/if}
 

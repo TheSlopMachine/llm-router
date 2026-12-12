@@ -128,7 +128,6 @@ func (rt *runtime) try(ctx context.Context, chosen candidate, attempt AttemptFun
 	}()
 	target := Target{NodeID: chosen.nodeID, ShareID: chosen.offer.ShareID, ProviderID: chosen.offer.ProviderID, Local: local, client: rt.clientFor(chosen.nodeID)}
 	next, err := attempt(ctx, target)
-	rt.countTraffic(chosen.nodeID, false, true, err != nil)
 	rt.mutex.Lock()
 	defer rt.mutex.Unlock()
 	if err == nil {

@@ -115,7 +115,7 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	}
 	t.Cleanup(service.Stop)
 
-	created, err := service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create network: %v", err)
 	}
@@ -182,8 +182,15 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create share: %v", err)
 	}
-	if createdShare.TotalKeys != 4 || createdShare.FreeKeys != 1 {
-		t.Fatalf("keys = free %d / total %d, want 1 / 4", createdShare.FreeKeys, createdShare.TotalKeys)
+	if createdShare.TotalKeys != 4 {
+		t.Fatalf("total keys = %d, want 4", createdShare.TotalKeys)
+	}
+	storedShare, err := service.store.share(ctx, created.ID, createdShare.ID)
+	if err != nil {
+		t.Fatalf("read share: %v", err)
+	}
+	if usable, err := service.usableKeys(ctx, instance, storedShare); err != nil || usable != 1 {
+		t.Fatalf("usable keys = %d, err=%v, want 1", usable, err)
 	}
 
 	updatedShare, err := service.UpdateShare(ctx, created.ID, createdShare.ID, models.NetworkShareInput{

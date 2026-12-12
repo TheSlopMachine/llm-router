@@ -1,10 +1,8 @@
 package network
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
@@ -55,48 +53,8 @@ func (rt *runtime) servePeerHTTP(w http.ResponseWriter, r *http.Request) {
 		rt.inFlight[stored.ID]--
 		rt.mutex.Unlock()
 	}()
-	recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	ctx := requestsource.ContextWithPeerGrant(r.Context(), shareGrant(rt.id, stored))
-	handler.ServeHTTP(recorder, r.WithContext(ctx))
-	rt.countTraffic(peerID, true, false, recorder.status >= http.StatusBadRequest)
-}
-
-// statusRecorder keeps the response status and passes flushes on, so SSE
-// streams reach the origin as they are written.
-type statusRecorder struct {
-	http.ResponseWriter
-	status      int
-	wroteHeader bool
-}
-
-func (recorder *statusRecorder) WriteHeader(status int) {
-	if !recorder.wroteHeader {
-		recorder.status = status
-		recorder.wroteHeader = true
-	}
-	recorder.ResponseWriter.WriteHeader(status)
-}
-
-func (recorder *statusRecorder) Write(body []byte) (int, error) {
-	recorder.wroteHeader = true
-	return recorder.ResponseWriter.Write(body)
-}
-
-// Flush passes a flush to the underlying writer.
-func (recorder *statusRecorder) Flush() {
-	if flusher, ok := recorder.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
-}
-
-// Hijack is unsupported on peer streams.
-func (recorder *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return nil, nil, http.ErrNotSupported
-}
-
-// Unwrap exposes the underlying writer to http.ResponseController.
-func (recorder *statusRecorder) Unwrap() http.ResponseWriter {
-	return recorder.ResponseWriter
+	handler.ServeHTTP(w, r.WithContext(ctx))
 }
 
 func writePeerError(w http.ResponseWriter, status int, code, message string) {

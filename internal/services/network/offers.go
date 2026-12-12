@@ -6,7 +6,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -60,11 +59,11 @@ func (rt *runtime) buildOffers(ctx context.Context) ([]Offer, Catalog, error) {
 		}
 		weight := 1
 		if rt.service.providers.CredentialsEnabled(instance.TypeKey) {
-			free, _, err := rt.service.shareKeys(ctx, instance, stored)
+			usable, err := rt.service.usableKeys(ctx, instance, stored)
 			if err != nil {
 				return nil, Catalog{}, err
 			}
-			weight = free
+			weight = usable
 		}
 		names := make([]string, 0, len(infos))
 		for _, info := range infos {
@@ -214,60 +213,6 @@ func (rt *runtime) publishLocalState(ctx context.Context) error {
 	rt.service.catalogChanged(rt)
 	rt.notifyChanged()
 	return nil
-}
-
-// countTraffic adds one request to the counters of a peer.
-func (rt *runtime) countTraffic(peerID string, served, sent, failed bool) {
-	if peerID == "" || peerID == rt.identity.NodeID {
-		return
-	}
-	rt.mutex.Lock()
-	defer rt.mutex.Unlock()
-	counter := rt.traffic[peerID]
-	if counter == nil {
-		counter = &trafficCounter{}
-		rt.traffic[peerID] = counter
-	}
-	if served {
-		counter.served++
-	}
-	if sent {
-		counter.sent++
-	}
-	if failed {
-		counter.failed++
-	}
-}
-
-// trafficLoop flushes traffic counters and prunes old hours.
-func (rt *runtime) trafficLoop() {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-rt.ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		rt.flushTraffic(rt.ctx)
-		if err := rt.service.store.pruneTraffic(rt.ctx, time.Now().Add(-7*24*time.Hour)); err != nil {
-			rt.service.logger.Debug("Network traffic prune fails", "network_id", rt.id, "error", err)
-		}
-	}
-}
-
-func (rt *runtime) flushTraffic(ctx context.Context) {
-	rt.mutex.Lock()
-	pending := rt.traffic
-	rt.traffic = map[string]*trafficCounter{}
-	rt.mutex.Unlock()
-	hour := time.Now().UTC().Truncate(time.Hour)
-	for peerID, counter := range pending {
-		row := record.NetworkPeerTraffic{NetworkID: rt.id, NodeID: peerID, Hour: hour, Served: counter.served, Sent: counter.sent, Failed: counter.failed}
-		if err := rt.service.store.addTraffic(ctx, row); err != nil {
-			rt.service.logger.Debug("Network traffic store fails", "network_id", rt.id, "peer_node_id", peerID, "error", err)
-		}
-	}
 }
 
 // servedByShare returns requests each share served since the runtime

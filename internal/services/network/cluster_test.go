@@ -53,7 +53,7 @@ func newTestNode(t *testing.T, name string, public bool) *testNode {
 	creds := credential.NewGorm(database, providers)
 	modelInfo := modelinfo.NewGorm(database, providers, creds, time.Hour)
 	node := &testNode{name: name, providers: providers, creds: creds, modelInfo: modelInfo}
-	node.service = New(Dependencies{Database: database, Providers: providers, Credentials: creds, ModelInfo: modelInfo, RouterVersion: "test"})
+	node.service = New(Dependencies{Database: database, Providers: providers, Credentials: creds, ModelInfo: modelInfo, RouterVersion: "test", NodeName: name})
 	node.service.SetPeerHandler(http.HandlerFunc(node.handlePeer))
 	if public {
 		mux := http.NewServeMux()
@@ -132,7 +132,7 @@ func (node *testNode) nodeID(networkID string) string {
 
 func invite(t *testing.T, node *testNode, networkID string) string {
 	t.Helper()
-	created, err := node.service.CreateInvite(context.Background(), networkID, models.NetworkInviteInput{SingleUse: true})
+	created, err := node.service.CreateInvite(context.Background(), networkID)
 	if err != nil {
 		t.Fatalf("invite on %s: %v", node.name, err)
 	}
@@ -141,7 +141,7 @@ func invite(t *testing.T, node *testNode, networkID string) string {
 
 func join(t *testing.T, node *testNode, code string) {
 	t.Helper()
-	if _, err := node.service.Join(context.Background(), models.NetworkJoinInput{Invite: code, NodeName: node.name}); err != nil {
+	if _, err := node.service.Join(context.Background(), models.NetworkJoinInput{Invite: code}); err != nil {
 		t.Fatalf("join %s: %v", node.name, err)
 	}
 }
@@ -161,7 +161,7 @@ func buildNetwork(t *testing.T) (string, []*testNode) {
 	second := newTestNode(t, "beta", true)
 	third := newTestNode(t, "gamma", false)
 	fourth := newTestNode(t, "delta", false)
-	created, err := first.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := first.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create network: %v", err)
 	}
@@ -357,7 +357,7 @@ func TestNetworkRemovalAndLeave(t *testing.T) {
 		view, err := beta.service.Get(context.Background(), networkID)
 		return err == nil && len(view.Members) == 3
 	}, "members drop the removed node")
-	if _, err := delta.service.CreateInvite(context.Background(), networkID, models.NetworkInviteInput{}); err == nil {
+	if _, err := delta.service.CreateInvite(context.Background(), networkID); err == nil {
 		t.Fatal("a removed node can still invite")
 	}
 	betaID := beta.nodeID(networkID)
@@ -400,7 +400,7 @@ func TestNetworkInviteSingleUse(t *testing.T) {
 func TestUpdatePublishesAddressBeforeJoin(t *testing.T) {
 	alpha := newTestNode(t, "alpha", true)
 	beta := newTestNode(t, "beta", false)
-	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestUpdatePublishesAddressBeforeJoin(t *testing.T) {
 func TestDialBackoffResetsOnAddressChange(t *testing.T) {
 	alpha := newTestNode(t, "alpha", true)
 	beta := newTestNode(t, "beta", false)
-	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -478,7 +478,7 @@ func TestDialBackoffResetsOnAddressChange(t *testing.T) {
 
 func TestRegisterReplacesStaleLowerDialLink(t *testing.T) {
 	alpha := newTestNode(t, "alpha", false)
-	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

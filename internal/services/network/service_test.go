@@ -26,11 +26,14 @@ func TestServiceLifecycleValidationAndErrors(t *testing.T) {
 		t.Fatal("overlong network name must fail")
 	}
 
-	first, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	first, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create first: %v", err)
 	}
-	second, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha-2"})
+	if first.NodeName != node.name {
+		t.Fatalf("first.NodeName = %q, want the router node name %q", first.NodeName, node.name)
+	}
+	second, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create second: %v", err)
 	}
@@ -47,7 +50,7 @@ func TestServiceLifecycleValidationAndErrors(t *testing.T) {
 	}
 
 	// CreateInvite requires at least one member with an address.
-	if _, err := node.service.CreateInvite(ctx, first.ID, models.NetworkInviteInput{}); !errors.Is(err, apierrors.ErrNetworkNoReachableMember) {
+	if _, err := node.service.CreateInvite(ctx, first.ID); !errors.Is(err, apierrors.ErrNetworkNoReachableMember) {
 		t.Fatalf("CreateInvite without address = %v, want ErrNetworkNoReachableMember", err)
 	}
 
@@ -66,8 +69,8 @@ func TestServiceLifecycleValidationAndErrors(t *testing.T) {
 		t.Fatalf("Update = %+v, err=%v", updated, err)
 	}
 
-	// Multi-use invite, PreviewInvite, and RevokeInvite.
-	inv, err := node.service.CreateInvite(ctx, first.ID, models.NetworkInviteInput{SingleUse: false})
+	// CreateInvite, PreviewInvite, and RevokeInvite.
+	inv, err := node.service.CreateInvite(ctx, first.ID)
 	if err != nil || !inv.Unverified {
 		t.Fatalf("CreateInvite = %+v, err=%v", inv, err)
 	}
@@ -124,7 +127,7 @@ func TestServiceLifecycleValidationAndErrors(t *testing.T) {
 func TestHandleLinkRefusalsAndRuntimeState(t *testing.T) {
 	node := newTestNode(t, "alpha", true)
 	ctx := context.Background()
-	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

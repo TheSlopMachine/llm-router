@@ -23,14 +23,6 @@ type stateEntry struct {
 	persisted   string
 }
 
-// trafficCounter accumulates requests exchanged with one peer until the
-// next flush.
-type trafficCounter struct {
-	served int64
-	sent   int64
-	failed int64
-}
-
 // runtime is the live side of one membership: roster, node states,
 // catalogs, links, offers and balancing state. Its mutex guards every map;
 // network calls never run while it is held.
@@ -64,7 +56,6 @@ type runtime struct {
 	stale          map[string]int64
 	pathMutes      map[string]time.Time
 	pathDelay      map[string]time.Duration
-	traffic        map[string]*trafficCounter
 	shareServed    map[string]int64
 
 	changed     chan struct{}
@@ -119,7 +110,6 @@ func newRuntime(service *Service, row record.Network, identity Identity, records
 		stale:          map[string]int64{},
 		pathMutes:      map[string]time.Time{},
 		pathDelay:      map[string]time.Duration{},
-		traffic:        map[string]*trafficCounter{},
 		shareServed:    map[string]int64{},
 		changed:        make(chan struct{}, 1),
 		offersDirty:    make(chan struct{}, 1),
@@ -152,7 +142,6 @@ func (rt *runtime) start() {
 	rt.spawn(rt.offerLoop)
 	rt.spawn(rt.dialLoop)
 	rt.spawn(rt.syncLoop)
-	rt.spawn(rt.trafficLoop)
 }
 
 func (rt *runtime) spawn(function func()) {
@@ -182,7 +171,6 @@ func (rt *runtime) stop() {
 	}
 	rt.peerListener.Close()
 	rt.group.Wait()
-	rt.flushTraffic(context.Background())
 }
 
 // notifyChanged asks the sync loop to run soon.

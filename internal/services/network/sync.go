@@ -237,16 +237,16 @@ func (rt *runtime) probe(address string) error {
 }
 
 // checkReachability asks a neighbor to dial this node's address.
-func (rt *runtime) checkReachability(ctx context.Context) (string, error) {
+func (rt *runtime) checkReachability(ctx context.Context) error {
 	rt.mutex.RLock()
 	address := rt.address
 	rt.mutex.RUnlock()
 	if address == "" {
-		return "", errors.New("this node has no public address")
+		return errors.New("this node has no public address")
 	}
 	peers := rt.linkedPeers()
 	if len(peers) == 0 {
-		return "", errors.New("no peer is connected to check from")
+		return errors.New("no peer is connected to check from")
 	}
 	var lastErr error
 	for _, peerID := range peers {
@@ -257,7 +257,7 @@ func (rt *runtime) checkReachability(ctx context.Context) (string, error) {
 		}
 		if err := stream.SetDeadline(time.Now().Add(2 * handshakeTimeout)); err != nil {
 			stream.Close()
-			return "", err
+			return err
 		}
 		var reply dialBackReply
 		err = writeFrame(stream, dialBackRequest{Address: address})
@@ -270,11 +270,11 @@ func (rt *runtime) checkReachability(ctx context.Context) (string, error) {
 			continue
 		}
 		if reply.OK {
-			return peerID, nil
+			return nil
 		}
 		lastErr = errors.New(reply.Reason)
 	}
-	return "", lastErr
+	return lastErr
 }
 
 // serveJoin admits a joining node on a join-mode link. The issuer of the

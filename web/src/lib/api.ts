@@ -475,11 +475,11 @@ export const api = {
   networks: {
     list: (): Promise<Network[]> =>
       fetch('/api/llm-router/dashboard/networks').then(assertOk),
-    create: (payload: { name: string; node_name: string }): Promise<Network> =>
+    create: (payload: { name: string }): Promise<Network> =>
       postJson('/api/llm-router/dashboard/networks', payload),
     preview: (invite: string): Promise<NetworkInvitePreview> =>
       postJson('/api/llm-router/dashboard/networks/preview', { invite }),
-    join: (payload: { invite: string; node_name: string }): Promise<Network> =>
+    join: (payload: { invite: string }): Promise<Network> =>
       postJson('/api/llm-router/dashboard/networks/join', payload),
     /** omitted fields keep their value */
     update: (id: string, payload: { node_name?: string; public_address?: string }): Promise<Network> =>
@@ -488,8 +488,8 @@ export const api = {
       fetch(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(assertOkVoid),
     checkReachability: (id: string): Promise<NetworkReachability> =>
       postJson(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/reachability`, {}),
-    invite: (id: string, singleUse: boolean): Promise<NetworkInviteCreated> =>
-      postJson(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/invites`, { single_use: singleUse }),
+    invite: (id: string): Promise<NetworkInviteCreated> =>
+      postJson(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/invites`, {}),
     revokeInvite: (id: string, inviteId: string): Promise<void> =>
       fetch(`/api/llm-router/dashboard/networks/${encodeURIComponent(id)}/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' }).then(assertOkVoid),
     removeMember: (id: string, nodeId: string): Promise<void> =>

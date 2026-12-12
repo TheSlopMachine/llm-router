@@ -825,12 +825,7 @@ export interface NetworkMember {
   relay?: string
   round_trip_millis: number
   address: string
-  reachable: boolean
   providers: number
-  free_keys: number
-  served: number
-  sent: number
-  admitted_by: string
   /** protocol_mismatch, conflicting_records or other_plugin:<catalog key> */
   problem?: string
   last_seen: string
@@ -845,7 +840,6 @@ export interface NetworkShare {
   all_credentials: boolean
   credential_ids: string[]
   max_concurrent: number
-  free_keys: number
   total_keys: number
   served: number
   created_at: string
@@ -862,7 +856,6 @@ export interface NetworkShareInput {
 
 export interface NetworkInvite {
   id: string
-  uses_left: number
   expires_at: string
   created_at: string
 }
@@ -882,7 +875,6 @@ export interface NetworkInvitePreview {
 
 export interface NetworkReachability {
   reachable: boolean
-  checker?: string
   reason?: string
 }
 
@@ -894,7 +886,6 @@ export interface Network {
   node_id: string
   node_name: string
   public_address: string
-  reachable: boolean
   model_count: number
   joined_at: string
   members: NetworkMember[]

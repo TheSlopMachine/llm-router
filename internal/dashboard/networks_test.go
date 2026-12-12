@@ -94,7 +94,6 @@ func TestNetworkReadyAndDecodeErrors(t *testing.T) {
 		{"preview", handler.apiNetworksPreview},
 		{"join", handler.apiNetworksJoin},
 		{"update", handler.apiNetworksUpdate},
-		{"invite_create", handler.apiNetworksInviteCreate},
 		{"share_create", handler.apiNetworksShareCreate},
 		{"share_update", handler.apiNetworksShareUpdate},
 	}
@@ -147,7 +146,7 @@ func TestNetworkDashboardRoutesHappyAndErrorPaths(t *testing.T) {
 
 	// Create network.
 	rec := httptest.NewRecorder()
-	handler.apiNetworksCreate(rec, httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/networks", strings.NewReader(`{"name":"Lab","node_name":"alpha"}`)))
+	handler.apiNetworksCreate(rec, httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/networks", strings.NewReader(`{"name":"Lab"}`)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -219,7 +218,7 @@ func TestNetworkDashboardRoutesHappyAndErrorPaths(t *testing.T) {
 	}
 
 	// Invite create, preview, join error, revoke.
-	invReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/networks/"+created.ID+"/invites", strings.NewReader(`{"single_use":true}`))
+	invReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/networks/"+created.ID+"/invites", nil)
 	invReq.SetPathValue("id", created.ID)
 	rec = httptest.NewRecorder()
 	handler.apiNetworksInviteCreate(rec, invReq)
@@ -229,7 +228,7 @@ func TestNetworkDashboardRoutesHappyAndErrorPaths(t *testing.T) {
 	var inv models.NetworkInviteCreated
 	_ = json.Unmarshal(rec.Body.Bytes(), &inv)
 
-	invMissing := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/networks/missing/invites", strings.NewReader(`{}`))
+	invMissing := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/networks/missing/invites", nil)
 	invMissing.SetPathValue("id", "missing")
 	rec = httptest.NewRecorder()
 	handler.apiNetworksInviteCreate(rec, invMissing)

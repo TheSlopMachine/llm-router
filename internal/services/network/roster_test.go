@@ -114,9 +114,6 @@ func TestRosterAdmitChainAndRename(t *testing.T) {
 	if members[third.NodeID].Name != "renamed" {
 		t.Fatalf("third name = %q, want the self rename only", members[third.NodeID].Name)
 	}
-	if members[third.NodeID].AdmittedBy != second.NodeID {
-		t.Fatalf("third admitted by %q, want second", members[third.NodeID].AdmittedBy)
-	}
 }
 
 func TestRosterRemovedSignerCannotAdmitLater(t *testing.T) {

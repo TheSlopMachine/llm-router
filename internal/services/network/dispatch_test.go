@@ -32,7 +32,7 @@ func TestDispatchErrorsAndBackoff(t *testing.T) {
 		t.Fatalf("missing runtime DispatchTo = %v", err)
 	}
 
-	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestDispatchErrorsAndBackoff(t *testing.T) {
 func TestCandidatesRankAndUpstreams(t *testing.T) {
 	node := newTestNode(t, "alpha", false)
 	ctx := context.Background()
-	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

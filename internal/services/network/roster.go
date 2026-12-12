@@ -83,13 +83,12 @@ func digestOf(body []byte) string {
 
 // Member is one node the roster admitted, removed ones included.
 type Member struct {
-	NodeID     string
-	PublicKey  ed25519.PublicKey
-	Name       string
-	AdmittedBy string
-	Removed    bool
-	RemovedBy  string
-	Faulty     bool
+	NodeID    string
+	PublicKey ed25519.PublicKey
+	Name      string
+	Removed   bool
+	RemovedBy string
+	Faulty    bool
 }
 
 type storedRecord struct {
@@ -309,12 +308,11 @@ func (roster *Roster) members() (map[string]*Member, error) {
 	for nodeID, key := range keys {
 		_, removed := limits[nodeID]
 		output[nodeID] = &Member{
-			NodeID:     nodeID,
-			PublicKey:  key,
-			AdmittedBy: admittedBy[nodeID],
-			Removed:    removed,
-			RemovedBy:  removedBy[nodeID],
-			Faulty:     roster.faulty[nodeID],
+			NodeID:    nodeID,
+			PublicKey: key,
+			Removed:   removed,
+			RemovedBy: removedBy[nodeID],
+			Faulty:    roster.faulty[nodeID],
 		}
 	}
 	names := map[string]int64{}

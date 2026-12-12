@@ -3,6 +3,8 @@
 ## Done (2026-12-12, v2.2.1)
 
 - **Settings section order.** Moved the Update section before Appearance on the Settings page.
+- **Simpler Network page.** Each network now shows its nodes, open invites and shared providers together. The node table has three columns: node with its address, status, and sharing. Create Network asks only for the network name and Join Network only for the invite code. The node takes the host name, and you can rename it with the edit button on its row. Invite Node shows a single-use code right away. Saving a new public address checks it from a connected node.
+- **Smaller network API.** Every invite admits one node, so `single_use` is gone. Create and join take no `node_name`; the node takes the host name. Network views no longer carry `reachable`, member `free_keys`, `served`, `sent` and `admitted_by`, share `free_keys`, invite `uses_left`, or the reachability `checker`. Share `total_keys` now counts every key of the provider, so picked keys read as a part of it. The cache drops the `network_peer_traffic` table.
 - **Auto-sync models switch.** Turning off Auto-sync models now prevents automatic upstream model refreshes when listing models, opening a provider, restarting the router, or changing provider switches. Models update only when you run Import models.
 
 ## Done (2026-12-12, v2.2.0)

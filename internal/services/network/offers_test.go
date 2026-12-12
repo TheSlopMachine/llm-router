@@ -14,7 +14,7 @@ import (
 func TestBuildOffersPublishStateAndTraffic(t *testing.T) {
 	node := newTestNode(t, "alpha", false)
 	ctx := context.Background()
-	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -104,27 +104,6 @@ func TestBuildOffersPublishStateAndTraffic(t *testing.T) {
 	}
 	if second, _ := networkRuntime.stateOf(created.NodeID); second.Version != firstVersion {
 		t.Fatalf("unchanged publish bumped version from %d to %d", firstVersion, second.Version)
-	}
-
-	// Traffic counting, accumulation across flushes, and pruning.
-	networkRuntime.countTraffic("", true, false, false)
-	networkRuntime.countTraffic(created.NodeID, true, false, false)
-	networkRuntime.countTraffic("peer-1", true, false, false)
-	networkRuntime.countTraffic("peer-1", false, true, true)
-	networkRuntime.flushTraffic(ctx)
-	networkRuntime.countTraffic("peer-1", true, true, false)
-	networkRuntime.flushTraffic(ctx)
-
-	buckets, err := node.service.store.traffic(ctx, networkID, time.Now().Add(-2*time.Hour))
-	if err != nil || len(buckets) != 1 || buckets[0].Served != 2 || buckets[0].Sent != 2 || buckets[0].Failed != 1 {
-		t.Fatalf("traffic buckets = %+v, err=%v", buckets, err)
-	}
-	if err := node.service.store.pruneTraffic(ctx, time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("pruneTraffic: %v", err)
-	}
-	afterPrune, err := node.service.store.traffic(ctx, networkID, time.Now().Add(-2*time.Hour))
-	if err != nil || len(afterPrune) != 0 {
-		t.Fatalf("afterPrune = %+v, err=%v", afterPrune, err)
 	}
 
 	// Removed runtime skips publishLocalState.

@@ -119,20 +119,3 @@ type NetworkNodeState struct {
 func (NetworkNodeState) TableName() string {
 	return "network_node_states"
 }
-
-// NetworkPeerTraffic counts requests exchanged with one peer in one hour.
-// Served counts requests this node ran for the peer, Sent the requests it
-// sent to the peer. Rows live in the cache file and are pruned by age.
-type NetworkPeerTraffic struct {
-	NetworkID string    `gorm:"primaryKey"`
-	NodeID    string    `gorm:"primaryKey"`
-	Hour      time.Time `gorm:"primaryKey;index"`
-	Served    int64     `gorm:"not null"`
-	Sent      int64     `gorm:"not null"`
-	Failed    int64     `gorm:"not null"`
-}
-
-// TableName pins the network peer traffic table name.
-func (NetworkPeerTraffic) TableName() string {
-	return "network_peer_traffic"
-}

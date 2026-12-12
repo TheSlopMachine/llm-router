@@ -305,12 +305,10 @@ func (h *Handler) apiNetworksReachability(w http.ResponseWriter, r *http.Request
 
 // apiNetworksInviteCreate issues an invite
 // @Summary      Create invite
-// @Description  Issues an invite code. The code is shown once.
+// @Description  Issues an invite code that admits one node. The code is shown once.
 // @Tags         Networks
-// @Accept       json
 // @Produce      json
 // @Param        id path string true "Network ID"
-// @Param        invite body models.NetworkInviteInput true "Invite options"
 // @Success      201 {object} models.NetworkInviteCreated
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      404 {object} models.ErrorResponse
@@ -321,11 +319,7 @@ func (h *Handler) apiNetworksInviteCreate(w http.ResponseWriter, r *http.Request
 	if !h.networkReady(w) {
 		return
 	}
-	var input models.NetworkInviteInput
-	if !decodeNetworkBody(w, r, h, &input) {
-		return
-	}
-	created, err := h.networkService.CreateInvite(r.Context(), r.PathValue("id"), input)
+	created, err := h.networkService.CreateInvite(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.networkFailure(w, "invite", err)
 		return

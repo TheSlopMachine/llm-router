@@ -380,7 +380,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 | File | Variable | Release default | Holds |
 |---|---|---|---|
 | Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins, network memberships, roster records, invites, shares |
-| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches, network node states, network peer traffic |
+| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches, network node states |
 | Events | `EVENTS_PATH` | `~/.local/state/llm-router/llm-router.events.sqlite3` | Operator telemetry, pruned on startup and hourly after `EVENTS_RETENTION_DAYS` (default 3, minimum 1), `auto_vacuum=INCREMENTAL` |
 
 - The variables carry the `LLM_ROUTER_` prefix: `LLM_ROUTER_DB_PATH`, and so on. Table rows name them without it.

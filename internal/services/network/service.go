@@ -37,7 +37,10 @@ type Dependencies struct {
 	Health        *healthcheck.GormService
 	ModelInfo     *modelinfo.GormService
 	RouterVersion string
-	Logger        *slog.Logger
+	// NodeName names this router in the networks it creates or joins;
+	// empty takes the host name.
+	NodeName string
+	Logger   *slog.Logger
 }
 
 // Service owns every membership of this router.
@@ -48,6 +51,7 @@ type Service struct {
 	health        *healthcheck.GormService
 	modelInfo     *modelinfo.GormService
 	routerVersion string
+	nodeName      string
 	logger        *slog.Logger
 
 	mutex       sync.RWMutex
@@ -64,6 +68,10 @@ func New(dependencies Dependencies) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	nodeName := strings.TrimSpace(dependencies.NodeName)
+	if nodeName == "" {
+		nodeName = defaultNodeName()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
 		store:         store{database: dependencies.Database},
@@ -72,6 +80,7 @@ func New(dependencies Dependencies) *Service {
 		health:        dependencies.Health,
 		modelInfo:     dependencies.ModelInfo,
 		routerVersion: dependencies.RouterVersion,
+		nodeName:      nodeName,
 		logger:        logger,
 		runtimes:      map[string]*runtime{},
 		catalogSums:   map[string]string{},
@@ -237,11 +246,8 @@ func (s *Service) uniqueSlug(ctx context.Context, name string) (string, error) {
 	}
 }
 
-func cleanName(value, field string, fallback string) (string, error) {
+func cleanName(value, field string) (string, error) {
 	value = strings.TrimSpace(value)
-	if value == "" {
-		value = fallback
-	}
 	if value == "" {
 		return "", apierrors.NewValidationError(field, "is required")
 	}
@@ -253,11 +259,7 @@ func cleanName(value, field string, fallback string) (string, error) {
 
 // Create founds a network with this router as its only member.
 func (s *Service) Create(ctx context.Context, input models.NetworkCreateInput) (*models.NetworkView, error) {
-	name, err := cleanName(input.Name, "name", "")
-	if err != nil {
-		return nil, err
-	}
-	nodeName, err := cleanName(input.NodeName, "node_name", defaultNodeName())
+	name, err := cleanName(input.Name, "name")
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +274,7 @@ func (s *Service) Create(ctx context.Context, input models.NetworkCreateInput) (
 		Action:           RosterAdmit,
 		SubjectNodeID:    identity.NodeID,
 		SubjectPublicKey: identity.Public,
-		SubjectName:      nodeName,
+		SubjectName:      s.nodeName,
 		CreatedAt:        time.Now().UTC(),
 	})
 	if err != nil {
@@ -287,7 +289,7 @@ func (s *Service) Create(ctx context.Context, input models.NetworkCreateInput) (
 		Name:       name,
 		Slug:       slug,
 		NodeID:     identity.NodeID,
-		NodeName:   nodeName,
+		NodeName:   s.nodeName,
 		PrivateKey: encodeSeed(identity.Private.Seed()),
 		Sequence:   1,
 		JoinedAt:   util.Now(),
@@ -324,10 +326,6 @@ func (s *Service) Join(ctx context.Context, input models.NetworkJoinInput) (*mod
 	if s.runtime(code.NetworkID) != nil {
 		return nil, apierrors.ErrNetworkAlreadyJoined
 	}
-	nodeName, err := cleanName(input.NodeName, "node_name", defaultNodeName())
-	if err != nil {
-		return nil, err
-	}
 	identity, err := newIdentity()
 	if err != nil {
 		return nil, err
@@ -339,7 +337,7 @@ func (s *Service) Join(ctx context.Context, input models.NetworkJoinInput) (*mod
 	answered := false
 	var lastErr error
 	for _, member := range members {
-		reply, err = dialJoin(ctx, member.Address, code.NetworkID, member.NodeID, code.InviteID, code.IssuerNodeID, identity, inviteKey, nodeName)
+		reply, err = dialJoin(ctx, member.Address, code.NetworkID, member.NodeID, code.InviteID, code.IssuerNodeID, identity, inviteKey, s.nodeName)
 		if err != nil {
 			var refusal *handshakeError
 			if errors.As(err, &refusal) && refusal.code == "network_protocol_mismatch" {
@@ -381,7 +379,7 @@ func (s *Service) Join(ctx context.Context, input models.NetworkJoinInput) (*mod
 		Name:       name,
 		Slug:       slug,
 		NodeID:     identity.NodeID,
-		NodeName:   nodeName,
+		NodeName:   s.nodeName,
 		PrivateKey: encodeSeed(identity.Private.Seed()),
 		JoinedAt:   util.Now(),
 	}
@@ -437,7 +435,7 @@ func (s *Service) Update(ctx context.Context, networkID string, input models.Net
 	fields := map[string]any{}
 	var rename string
 	if input.NodeName != nil {
-		rename, err = cleanName(*input.NodeName, "node_name", "")
+		rename, err = cleanName(*input.NodeName, "node_name")
 		if err != nil {
 			return nil, err
 		}
@@ -487,12 +485,11 @@ func (s *Service) CheckReachability(ctx context.Context, networkID string) (*mod
 	if err != nil {
 		return nil, err
 	}
-	checker, err := rt.checkReachability(ctx)
-	if err != nil {
+	if err := rt.checkReachability(ctx); err != nil {
 		return &models.NetworkReachability{Reason: err.Error()}, nil
 	}
 	rt.markOffersDirty()
-	return &models.NetworkReachability{Reachable: true, Checker: rt.memberName(checker)}, nil
+	return &models.NetworkReachability{Reachable: true}, nil
 }
 
 // RemoveMember ends another member's membership.
@@ -562,9 +559,9 @@ func (s *Service) Leave(ctx context.Context, networkID string) error {
 	return nil
 }
 
-// CreateInvite issues an invite. The code carries every member address,
-// verified or not; at least one member must have an address.
-func (s *Service) CreateInvite(ctx context.Context, networkID string, input models.NetworkInviteInput) (*models.NetworkInviteCreated, error) {
+// CreateInvite issues an invite that admits one node. The code carries every
+// member address, verified or not; at least one member must have an address.
+func (s *Service) CreateInvite(ctx context.Context, networkID string) (*models.NetworkInviteCreated, error) {
 	rt, err := s.requireMember(networkID)
 	if err != nil {
 		return nil, err
@@ -601,12 +598,8 @@ func (s *Service) CreateInvite(ctx context.Context, networkID string, input mode
 	if !ok {
 		return nil, errors.New("invite key has no ed25519 public key")
 	}
-	uses := 1
-	if !input.SingleUse {
-		uses = 1000
-	}
 	now := util.Now()
-	row := record.NetworkInvite{ID: uuid.NewString(), NetworkID: networkID, PublicKey: public, UsesLeft: uses, ExpiresAt: now.Add(inviteLifetime), CreatedAt: now}
+	row := record.NetworkInvite{ID: uuid.NewString(), NetworkID: networkID, PublicKey: public, UsesLeft: 1, ExpiresAt: now.Add(inviteLifetime), CreatedAt: now}
 	if err := s.store.createInvite(ctx, row); err != nil {
 		return nil, err
 	}
@@ -690,19 +683,9 @@ func (s *Service) view(ctx context.Context, row record.Network) (*models.Network
 	if rt == nil {
 		return view, nil
 	}
-	traffic, err := s.store.traffic(ctx, row.ID, time.Now().Add(-24*time.Hour))
-	if err != nil {
-		return nil, err
-	}
-	served, sent := map[string]int64{}, map[string]int64{}
-	for _, bucket := range traffic {
-		served[bucket.NodeID] += bucket.Served
-		sent[bucket.NodeID] += bucket.Sent
-	}
-	view.Members = rt.memberViews(served, sent)
+	view.Members = rt.memberViews()
 	view.ModelCount = len(rt.mergedModels())
 	rt.mutex.RLock()
-	view.Reachable = rt.reachableLocked(rt.identity.NodeID)
 	view.RemovedBy = rt.memberNameLocked(rt.removedBy)
 	view.Name = rt.name
 	rt.mutex.RUnlock()
@@ -718,16 +701,10 @@ func (s *Service) view(ctx context.Context, row record.Network) (*models.Network
 	now := time.Now()
 	for _, invite := range invites {
 		if now.Before(invite.ExpiresAt) && invite.UsesLeft > 0 {
-			view.Invites = append(view.Invites, models.NetworkInviteView{ID: invite.ID, UsesLeft: invite.UsesLeft, ExpiresAt: invite.ExpiresAt, CreatedAt: invite.CreatedAt})
+			view.Invites = append(view.Invites, models.NetworkInviteView{ID: invite.ID, ExpiresAt: invite.ExpiresAt, CreatedAt: invite.CreatedAt})
 		}
 	}
 	return view, nil
-}
-
-func (rt *runtime) memberName(nodeID string) string {
-	rt.mutex.RLock()
-	defer rt.mutex.RUnlock()
-	return rt.memberNameLocked(nodeID)
 }
 
 func (rt *runtime) memberNameLocked(nodeID string) string {
@@ -741,7 +718,7 @@ func (rt *runtime) memberNameLocked(nodeID string) string {
 }
 
 // memberViews renders the members table. Removed members stay out.
-func (rt *runtime) memberViews(served, sent map[string]int64) []models.NetworkMember {
+func (rt *runtime) memberViews() []models.NetworkMember {
 	upstreams := rt.chooseUpstreams()
 	type routeInfo struct {
 		connection string
@@ -761,13 +738,9 @@ func (rt *runtime) memberViews(served, sent map[string]int64) []models.NetworkMe
 			continue
 		}
 		view := models.NetworkMember{
-			NodeID:     nodeID,
-			Name:       rt.memberNameLocked(nodeID),
-			Local:      nodeID == rt.identity.NodeID,
-			AdmittedBy: rt.memberNameLocked(member.AdmittedBy),
-			Served:     served[nodeID],
-			Sent:       sent[nodeID],
-			Reachable:  rt.reachableLocked(nodeID),
+			NodeID: nodeID,
+			Name:   rt.memberNameLocked(nodeID),
+			Local:  nodeID == rt.identity.NodeID,
 		}
 		if view.Local {
 			view.Connection = "local"
@@ -786,7 +759,6 @@ func (rt *runtime) memberViews(served, sent map[string]int64) []models.NetworkMe
 			providers := map[string]bool{}
 			for _, offer := range entry.state.Offers {
 				providers[offer.ProviderID] = true
-				view.FreeKeys += offer.Weight
 				if chosen, ok := upstreams[offer.CatalogKey]; ok && chosen != offer.Upstream {
 					view.Problem = "other_plugin:" + offer.CatalogKey
 				}
@@ -811,10 +783,16 @@ func (rt *runtime) memberViews(served, sent map[string]int64) []models.NetworkMe
 	return output
 }
 
-// defaultNodeName names this node when the operator gives no name.
+// defaultNodeName names this node after the host, cut to the 100 characters
+// a node name may have.
 func defaultNodeName() string {
-	if host, err := os.Hostname(); err == nil && strings.TrimSpace(host) != "" {
-		return strings.TrimSpace(host)
+	host, err := os.Hostname()
+	host = strings.TrimSpace(host)
+	if err != nil || host == "" {
+		return "router"
 	}
-	return "router"
+	if len(host) > 100 {
+		host = host[:100]
+	}
+	return host
 }

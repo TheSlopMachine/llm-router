@@ -267,8 +267,8 @@ func (s *Service) shareView(ctx context.Context, networkID, shareID string) (*mo
 	return nil, apierrors.NewNotFoundError("share", shareID)
 }
 
-// shareViews renders the shares of a network with live key counts and the
-// requests each one served in the last 24 hours.
+// shareViews renders the shares of a network with the key count of each
+// provider and the requests each share served since the runtime started.
 func (s *Service) shareViews(ctx context.Context, networkID string) ([]models.NetworkShare, error) {
 	shares, err := s.store.shares(ctx, networkID)
 	if err != nil {
@@ -294,41 +294,50 @@ func (s *Service) shareViews(ctx context.Context, networkID string) ([]models.Ne
 		}
 		if instance, err := s.providers.Get(ctx, stored.ProviderID); err == nil {
 			view.ProviderName = instance.Name
-			free, total, err := s.shareKeys(ctx, instance, stored)
+			total, err := s.providerKeyCount(ctx, instance.ID)
 			if err != nil {
 				return nil, err
 			}
-			view.FreeKeys, view.TotalKeys = free, total
+			view.TotalKeys = total
 		}
 		output = append(output, view)
 	}
 	return output, nil
 }
 
-// shareKeys counts the keys a share covers and how many of them are usable
-// now: enabled, not expired, not parked and not reported unhealthy.
-func (s *Service) shareKeys(ctx context.Context, instance *models.ProviderInstance, stored share) (int, int, error) {
+// providerKeyCount counts the keys of a provider: the total a share with
+// picked keys is shown against.
+func (s *Service) providerKeyCount(ctx context.Context, providerID string) (int, error) {
+	all, err := s.credentials.ListByProvider(ctx, providerID)
+	if err != nil {
+		return 0, err
+	}
+	return len(all), nil
+}
+
+// usableKeys counts the keys a share covers that are usable now: enabled,
+// not expired, not parked and not reported unhealthy. It weighs the offer.
+func (s *Service) usableKeys(ctx context.Context, instance *models.ProviderInstance, stored share) (int, error) {
 	all, err := s.credentials.ListByProvider(ctx, instance.ID)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	picked := map[string]bool{}
 	for _, credentialID := range stored.credentials {
 		picked[credentialID] = true
 	}
-	free, total := 0, 0
+	usable := 0
 	now := time.Now()
 	for _, credential := range all {
 		if !stored.AllCredentials && !picked[credential.ID] {
 			continue
 		}
-		total++
 		if credential.Disabled || credential.IsExpired() {
 			continue
 		}
 		park, err := s.credentials.Parked(ctx, credential.ID)
 		if err != nil {
-			return 0, 0, err
+			return 0, err
 		}
 		if park != nil && park.Until.After(now) {
 			continue
@@ -336,15 +345,15 @@ func (s *Service) shareKeys(ctx context.Context, instance *models.ProviderInstan
 		if s.health != nil {
 			verdict, err := s.health.Get(ctx, credential.ID)
 			if err != nil && !errors.Is(err, apierrors.ErrNotFound) {
-				return 0, 0, err
+				return 0, err
 			}
 			if verdict != nil && verdict.LastStatus == healthUnhealthy {
 				continue
 			}
 		}
-		free++
+		usable++
 	}
-	return free, total, nil
+	return usable, nil
 }
 
 // shareGrant is the access a peer request for one share runs under: the

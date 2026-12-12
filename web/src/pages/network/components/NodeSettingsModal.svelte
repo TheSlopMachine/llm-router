@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Banner, Button, Field, Form, HStack, Label, ModalChrome, Text, TextField } from '@fuckyouryan/fui'
+  import { Banner, Field, Form, Label, ModalChrome, Text, TextField } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { t, tx } from '$lib/i18n.svelte'
-  import type { Network, NetworkReachability } from '$lib/types'
+  import type { Network } from '$lib/types'
   import { networkErrorMessage } from '../network'
 
   let { network, onComplete, closeModal }: { network: Network; onComplete: () => void | Promise<void>; closeModal: () => void } = $props()
@@ -13,48 +13,40 @@
   // svelte-ignore state_referenced_locally
   let address = $state(network.public_address)
   let saving = $state(false)
-  let checking = $state(false)
-  let verdict = $state.raw<NetworkReachability | null>(null)
+  let saved = $state(false)
+  let unreachable = $state('')
   let error = $state('')
 
-  async function persist(): Promise<boolean> {
-    try {
-      await api.networks.update(network.id, { node_name: nodeName.trim(), public_address: address.trim() })
-      return true
-    } catch (e) {
-      error = networkErrorMessage(e)
-      return false
-    }
-  }
+  // A dial-back check needs a connected peer to dial from.
+  let canCheck = $derived(network.members.some((member) => !member.local && member.connection !== 'offline'))
 
   async function save(): Promise<void> {
     if (saving || !nodeName.trim()) return
     saving = true
     error = ''
+    unreachable = ''
     try {
-      if (await persist()) await onComplete()
-    } finally {
-      saving = false
-    }
-  }
-
-  async function check(): Promise<void> {
-    if (checking || !address.trim()) return
-    checking = true
-    error = ''
-    verdict = null
-    try {
-      if (await persist()) verdict = await api.networks.checkReachability(network.id)
+      const changedAddress = address.trim() !== network.public_address
+      await api.networks.update(network.id, { node_name: nodeName.trim(), public_address: address.trim() })
+      saved = true
+      if (changedAddress && address.trim() && canCheck) {
+        const verdict = await api.networks.checkReachability(network.id)
+        if (!verdict.reachable) {
+          unreachable = verdict.reason ?? ''
+          return
+        }
+      }
+      await onComplete()
     } catch (e) {
       error = networkErrorMessage(e)
     } finally {
-      checking = false
+      saving = false
     }
   }
 </script>
 
 <ModalChrome buttons={[
-  { label: t('common.actions.cancel'), buttonStyle: 'neutral', onclick: closeModal, disabled: saving },
+  { label: saved ? t('common.actions.close') : t('common.actions.cancel'), buttonStyle: 'neutral', onclick: () => void (saved ? onComplete() : closeModal()), disabled: saving },
   { label: saving ? t('common.actions.saving') : t('common.actions.save'), buttonStyle: 'prominent', onclick: save, disabled: saving || !nodeName.trim() },
 ]} />
 
@@ -66,15 +58,10 @@
     <TextField bind:value={nodeName} placeholder={t('network.node_name.placeholder')} />
   </Field>
   <Field label={t('network.settings.address_label')}>
-    <HStack valign="center">
-      <TextField bind:value={address} placeholder={t('network.settings.address_placeholder')} oninput={() => { verdict = null }} />
-      <Button text={checking ? t('network.settings.checking') : t('network.settings.check')} disabled={checking || !address.trim()} onclick={() => void check()} />
-    </HStack>
+    <TextField bind:value={address} placeholder={t('network.settings.address_placeholder')} oninput={() => { unreachable = '' }} />
   </Field>
   <Text variant="caption">{t('network.settings.address_desc')}</Text>
-  {#if verdict?.reachable}
-    <Label tint="success" icon="check_circle" text={tx('network.settings.reachable', { name: verdict.checker ?? '' })} />
-  {:else if verdict}
-    <Label tint="danger" icon="error" text={tx('network.settings.unreachable', { reason: verdict.reason ?? '' })} />
+  {#if unreachable}
+    <Label tint="danger" icon="error" text={tx('network.settings.unreachable', { reason: unreachable })} />
   {/if}
 </Form>

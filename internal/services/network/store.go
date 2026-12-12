@@ -75,9 +75,6 @@ func (s store) deleteNetwork(ctx context.Context, networkID string) error {
 	if _, err := query.Delete[record.NetworkNodeState](ctx, s.database.Cache, clause.Eq{Column: "network_id", Value: networkID}); err != nil {
 		return db.Translate(err)
 	}
-	if _, err := query.Delete[record.NetworkPeerTraffic](ctx, s.database.Cache, clause.Eq{Column: "network_id", Value: networkID}); err != nil {
-		return db.Translate(err)
-	}
 	return nil
 }
 
@@ -226,45 +223,6 @@ func (s store) putState(ctx context.Context, networkID, nodeID string, signed Si
 
 func (s store) deleteState(ctx context.Context, networkID, nodeID string) error {
 	if _, err := query.Delete[record.NetworkNodeState](ctx, s.database.Cache, clause.Eq{Column: "network_id", Value: networkID}, clause.Eq{Column: "node_id", Value: nodeID}); err != nil {
-		return db.Translate(err)
-	}
-	return nil
-}
-
-// addTraffic adds request counts to the hour bucket of one peer.
-func (s store) addTraffic(ctx context.Context, row record.NetworkPeerTraffic) error {
-	return s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		stored, err := query.First[record.NetworkPeerTraffic](ctx, transaction,
-			clause.Eq{Column: "network_id", Value: row.NetworkID},
-			clause.Eq{Column: "node_id", Value: row.NodeID},
-			clause.Eq{Column: "hour", Value: row.Hour})
-		switch {
-		case err == nil:
-			row.Served += stored.Served
-			row.Sent += stored.Sent
-			row.Failed += stored.Failed
-		case !errors.Is(db.Translate(err), apierrors.ErrNotFound):
-			return db.Translate(err)
-		}
-		conflict := clause.OnConflict{Columns: []clause.Column{{Name: "network_id"}, {Name: "node_id"}, {Name: "hour"}}, UpdateAll: true}
-		if err := query.Create(ctx, transaction, &row, conflict); err != nil {
-			return db.Translate(err)
-		}
-		return nil
-	})
-}
-
-// traffic returns the hour buckets of a network since a time.
-func (s store) traffic(ctx context.Context, networkID string, since time.Time) ([]record.NetworkPeerTraffic, error) {
-	rows, err := query.Find[record.NetworkPeerTraffic](ctx, s.database.Cache, clause.Eq{Column: "network_id", Value: networkID}, clause.Gte{Column: "hour", Value: since})
-	if err != nil {
-		return nil, db.Translate(err)
-	}
-	return rows, nil
-}
-
-func (s store) pruneTraffic(ctx context.Context, before time.Time) error {
-	if _, err := query.Delete[record.NetworkPeerTraffic](ctx, s.database.Cache, clause.Lt{Column: "hour", Value: before}); err != nil {
 		return db.Translate(err)
 	}
 	return nil

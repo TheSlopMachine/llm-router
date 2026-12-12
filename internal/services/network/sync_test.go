@@ -21,7 +21,7 @@ func TestCheckReachabilityAndDialBack(t *testing.T) {
 	beta := newTestNode(t, "beta", true)
 	ctx := context.Background()
 
-	created, err := alpha.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := alpha.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestCheckReachabilityAndDialBack(t *testing.T) {
 	}, "alpha links to beta")
 
 	verdict, err = alpha.service.CheckReachability(ctx, networkID)
-	if err != nil || !verdict.Reachable || verdict.Checker == "" {
+	if err != nil || !verdict.Reachable {
 		t.Fatalf("reachable verdict = %+v, err=%v", verdict, err)
 	}
 
@@ -69,7 +69,7 @@ func TestAdmitJoinAndClaimInviteErrors(t *testing.T) {
 	beta := newTestNode(t, "beta", true)
 	ctx := context.Background()
 
-	created, err := alpha.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := alpha.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestAdmitJoinAndClaimInviteErrors(t *testing.T) {
 	}
 
 	// Bad proof -> invite_invalid.
-	inv, err := alpha.service.CreateInvite(ctx, networkID, models.NetworkInviteInput{SingleUse: true})
+	inv, err := alpha.service.CreateInvite(ctx, networkID)
 	if err != nil {
 		t.Fatalf("create invite: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestAdmitJoinAndClaimInviteErrors(t *testing.T) {
 func TestPickRelayAndServePeerHTTP(t *testing.T) {
 	node := newTestNode(t, "alpha", false)
 	ctx := context.Background()
-	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
