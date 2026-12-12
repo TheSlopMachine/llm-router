@@ -2,6 +2,7 @@ package performance
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -91,30 +92,68 @@ func TestContainerRows(t *testing.T) {
 	}
 }
 
-// The first read waits for a sample. A read after the sampler stopped
-// returns the last sample at once, even with a canceled context.
-func TestSnapshotReturnsLastSampleWithoutWaiting(t *testing.T) {
-	service, err := New(Options{DatabasePaths: []string{filepath.Join(t.TempDir(), "router.db")}})
-	if err != nil {
-		t.Fatalf("new service: %v", err)
-	}
+// A read of the running sampler answers at once, even with a canceled
+// context. A read after the sampler stopped never gets the sample from
+// before the stop: it waits for a new one.
+func TestSnapshotNeverServesSampleFromStoppedSampler(t *testing.T) {
+	service := newTestService(t)
 	first, err := service.Snapshot(context.Background())
 	if err != nil {
 		t.Fatalf("first snapshot: %v", err)
 	}
-	service.Stop()
-	waitUntilStopped(t, service)
-	defer service.Stop()
-
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	again, err := service.Snapshot(canceled)
+	if _, err := service.Snapshot(canceled); err != nil {
+		t.Fatalf("read of running sampler with canceled context: %v", err)
+	}
+	service.Stop()
+	waitUntilStopped(t, service)
+
+	again, err := service.Snapshot(context.Background())
 	if err != nil {
-		t.Fatalf("read after idle: %v", err)
+		t.Fatalf("read after stop: %v", err)
 	}
-	if again.SampledAt.IsZero() || again.SampledAt.Before(first.SampledAt) {
-		t.Fatalf("read after idle sampled at %v, first sample at %v", again.SampledAt, first.SampledAt)
+	if !again.SampledAt.After(first.SampledAt) {
+		t.Fatalf("read after stop sampled at %v, want after first sample at %v", again.SampledAt, first.SampledAt)
 	}
+}
+
+// A sample cut short by Stop is not published: Docker calls failing with
+// the cancellation would show as a Docker fault.
+func TestStoppedSampleIsNotPublished(t *testing.T) {
+	service := newTestService(t)
+	if _, err := service.Snapshot(context.Background()); err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+	// sampleOnce owns the sampler state: the sampler goroutine must be gone.
+	service.Stop()
+	waitUntilStopped(t, service)
+	service.mu.Lock()
+	before := service.snapshot
+	service.mu.Unlock()
+
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	service.sampleOnce(stopped)
+
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.snapshot.SampledAt != before.SampledAt {
+		t.Fatalf("snapshot sampled at %v replaced the sample at %v", service.snapshot.SampledAt, before.SampledAt)
+	}
+	if !errors.Is(service.failure, context.Canceled) {
+		t.Fatalf("failure %v, want context.Canceled", service.failure)
+	}
+}
+
+func newTestService(t *testing.T) *Service {
+	t.Helper()
+	service, err := New(Options{DatabasePaths: []string{filepath.Join(t.TempDir(), "router.db")}})
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+	t.Cleanup(service.Stop)
+	return service
 }
 
 func waitUntilStopped(t *testing.T, service *Service) {

@@ -1,7 +1,7 @@
 // Package performance samples the resource use of the router and of its
-// Docker containers for the dashboard. It samples once at start and while
-// the dashboard reads. A read returns the latest sample at once; the sampler
-// stops after idleTimeout without reads.
+// Docker containers for the dashboard. It samples while the dashboard reads
+// and stops after idleTimeout without reads. A read only returns a sample of
+// the running sampler: a sample from before a stop is never served.
 package performance
 
 import (
@@ -140,9 +140,9 @@ func New(options Options) (*Service, error) {
 	return &Service{options: options, process: handle}, nil
 }
 
-// Snapshot returns the latest sample at once. Only the first read ever waits,
-// for the first sample. A read after an idle period restarts the sampler and
-// returns the sample from before the idle period; the next sample replaces it.
+// Snapshot returns the latest sample of the running sampler. A read that
+// starts the sampler waits for its first sample: a sample from before the
+// sampler stopped may be hours old and show a state that has passed.
 func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	service.mu.Lock()
 	service.lastRead = time.Now()
@@ -150,9 +150,12 @@ func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		service.start()
 	}
 	ready := service.ready
-	sampled := !service.snapshot.SampledAt.IsZero()
 	service.mu.Unlock()
-	if !sampled {
+	// A sampled run answers even when ctx is done: select picks among ready
+	// cases at random.
+	select {
+	case <-ready:
+	default:
 		select {
 		case <-ready:
 		case <-ctx.Done():
@@ -165,16 +168,6 @@ func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, service.failure
 	}
 	return service.snapshot, nil
-}
-
-// Prewarm starts the sampler so the first read finds a sample. With no reads
-// after it, the sampler stops after that sample.
-func (service *Service) Prewarm() {
-	service.mu.Lock()
-	defer service.mu.Unlock()
-	if !service.running {
-		service.start()
-	}
 }
 
 // Stop ends a running sampler.
@@ -239,10 +232,18 @@ func (service *Service) halt() {
 	service.stop = nil
 }
 
+// sampleOnce stores one sample. A sample cut short by Stop is no reading:
+// its Docker calls fail with the cancellation, not with a Docker fault.
 func (service *Service) sampleOnce(ctx context.Context) {
 	sampleContext, cancel := context.WithTimeout(ctx, sampleTimeout)
 	defer cancel()
 	snapshot, err := service.sample(sampleContext)
+	if ctx.Err() != nil {
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		service.failure = fmt.Errorf("performance sampler stopped: %w", ctx.Err())
+		return
+	}
 	if err != nil && service.options.Logger != nil {
 		service.options.Logger.Warn("Performance sample fails", "error", err)
 	}

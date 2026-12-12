@@ -11,9 +11,10 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/dockergateway"
 )
 
-// Usage call bounds.
+// Usage call bounds. A stats call waits for two daemon stat cycles, about a
+// second, so the workers bound how many such waits overlap.
 const (
-	usageWorkers       = 4
+	usageWorkers       = 16
 	usageCallTimeout   = 10 * time.Second
 	hostStatsByteLimit = 4096
 )
@@ -107,7 +108,7 @@ func (service *Service) containerUsages(ctx context.Context, current *session, l
 	failures := make([]error, len(listed))
 	work := make(chan int)
 	var group sync.WaitGroup
-	for worker := 0; worker < usageWorkers; worker++ {
+	for worker := 0; worker < min(usageWorkers, len(listed)); worker++ {
 		group.Add(1)
 		go func() {
 			defer group.Done()

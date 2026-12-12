@@ -3,6 +3,7 @@
 ## Done (2026-12-12, v2.1.1)
 
 - **Network catalog delivery.** A router that received a peer's updated state before its forwarding neighbor finished downloading the matching model catalog could drop that catalog permanently. Catalog fetches now fall back to the publishing node and other connected peers and retry missing catalogs during sync.
+- **Stale Performance tab.** Opening the Performance tab showed the last sample taken before the tab was last left, which could be hours old. After a router start it was the sample taken before Docker came up, so the tab said Docker was unavailable until the next sample. A router stop also showed a Docker error from the interrupted sample. The tab now waits for a fresh sample when it opens, and an interrupted sample is never shown. Container stats are read up to 16 at a time instead of 4, so a sample with many containers takes less time.
 
 ## Done (2026-12-11, v2.1.0)
 

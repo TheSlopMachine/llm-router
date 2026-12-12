@@ -28,7 +28,7 @@ internal/services/
   modelinfo/             model metadata cache (1h TTL); merged views carry the model rank and, with the provider `sort_models` switch on (default), list best first
   ranking/               Veritas model ranking: the last download in the cache file, else the snapshot `make init`/`make build` downloads into `ranking/snapshot` and the binary embeds; downloads daily, keeps the last good file on failure; name matching drops vendor prefixes, dots and release suffixes
   metrics/               1m buckets with dimension children, 90d retention
-  performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples at start and while read, returns the latest sample at once, stops after 1 min idle
+  performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle; a read that restarts it waits for a fresh sample
   maintenance/           plugin job scheduler, model sync and import, hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
   videojobs/             router-side video job rows (local id → upstream job)
