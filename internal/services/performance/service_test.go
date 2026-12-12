@@ -97,8 +97,7 @@ func TestContainerRows(t *testing.T) {
 // before the stop: it waits for a new one.
 func TestSnapshotNeverServesSampleFromStoppedSampler(t *testing.T) {
 	service := newTestService(t)
-	first, err := service.Snapshot(context.Background())
-	if err != nil {
+	if _, err := service.Snapshot(context.Background()); err != nil {
 		t.Fatalf("first snapshot: %v", err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
@@ -108,13 +107,19 @@ func TestSnapshotNeverServesSampleFromStoppedSampler(t *testing.T) {
 	}
 	service.Stop()
 	waitUntilStopped(t, service)
+	// Mark the sample from before the stop. Comparing sample times instead
+	// fails on clocks too coarse to tell two quick samples apart.
+	const stale = "sample from before the stop"
+	service.mu.Lock()
+	service.snapshot.DockerError = stale
+	service.mu.Unlock()
 
 	again, err := service.Snapshot(context.Background())
 	if err != nil {
 		t.Fatalf("read after stop: %v", err)
 	}
-	if !again.SampledAt.After(first.SampledAt) {
-		t.Fatalf("read after stop sampled at %v, want after first sample at %v", again.SampledAt, first.SampledAt)
+	if again.DockerError == stale {
+		t.Fatalf("read after stop served the sample from before the stop: %+v", again)
 	}
 }
 
@@ -128,8 +133,9 @@ func TestStoppedSampleIsNotPublished(t *testing.T) {
 	// sampleOnce owns the sampler state: the sampler goroutine must be gone.
 	service.Stop()
 	waitUntilStopped(t, service)
+	const published = "published sample"
 	service.mu.Lock()
-	before := service.snapshot
+	service.snapshot.DockerError = published
 	service.mu.Unlock()
 
 	stopped, cancel := context.WithCancel(context.Background())
@@ -138,8 +144,8 @@ func TestStoppedSampleIsNotPublished(t *testing.T) {
 
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if service.snapshot.SampledAt != before.SampledAt {
-		t.Fatalf("snapshot sampled at %v replaced the sample at %v", service.snapshot.SampledAt, before.SampledAt)
+	if service.snapshot.DockerError != published {
+		t.Fatalf("a sample cut short by Stop replaced the published sample: %+v", service.snapshot)
 	}
 	if !errors.Is(service.failure, context.Canceled) {
 		t.Fatalf("failure %v, want context.Canceled", service.failure)
