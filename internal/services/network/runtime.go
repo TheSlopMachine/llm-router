@@ -67,8 +67,13 @@ type runtime struct {
 	traffic        map[string]*trafficCounter
 	shareServed    map[string]int64
 
-	changed      chan struct{}
-	offersDirty  chan struct{}
+	changed     chan struct{}
+	offersDirty chan struct{}
+	dialNow     chan struct{}
+	// publishMutex serializes synchronous and offerLoop local state publications
+	// so older reads never overwrite newer state. Always acquire publishMutex
+	// before mutex, never reverse.
+	publishMutex sync.Mutex
 	peerListener *streamListener
 	peerServer   *http.Server
 	ctx          context.Context
@@ -118,6 +123,7 @@ func newRuntime(service *Service, row record.Network, identity Identity, records
 		shareServed:    map[string]int64{},
 		changed:        make(chan struct{}, 1),
 		offersDirty:    make(chan struct{}, 1),
+		dialNow:        make(chan struct{}, 1),
 		ctx:            ctx,
 		cancel:         cancel,
 	}
@@ -191,6 +197,14 @@ func (rt *runtime) notifyChanged() {
 func (rt *runtime) markOffersDirty() {
 	select {
 	case rt.offersDirty <- struct{}{}:
+	default:
+	}
+}
+
+// notifyDial asks the dial loop to check due targets now.
+func (rt *runtime) notifyDial() {
+	select {
+	case rt.dialNow <- struct{}{}:
 	default:
 	}
 }
@@ -311,6 +325,7 @@ func (rt *runtime) applyRecords(records []SignedRecord) bool {
 			current.close()
 		})
 	}
+	rt.notifyDial()
 	rt.notifyChanged()
 	return true
 }
@@ -343,6 +358,11 @@ func (rt *runtime) applyState(signed SignedState, from string) bool {
 	if from == "" {
 		entry.persistedAt, entry.persisted = time.Now(), state.Address
 	}
+	addressChanged := state.NodeID != rt.identity.NodeID && state.Address != "" && (existing == nil || existing.state.Address != state.Address)
+	if addressChanged {
+		delete(rt.dialDelay, state.NodeID)
+		delete(rt.nextDial, state.NodeID)
+	}
 	rt.states[state.NodeID] = entry
 	delete(rt.stale, state.NodeID)
 	persist := from != "" && (entry.persisted != state.Address || time.Since(entry.persistedAt) > time.Minute)
@@ -362,6 +382,12 @@ func (rt *runtime) applyState(signed SignedState, from string) bool {
 	}
 	if fetch {
 		rt.spawn(func() { rt.fetchCatalog(from, state.CatalogDigest) })
+	}
+	if from != "" {
+		if addressChanged {
+			rt.notifyDial()
+		}
+		rt.notifyChanged()
 	}
 	return true
 }

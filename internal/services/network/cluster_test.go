@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 	"github.com/TheSlopMachine/llm-router/internal/util"
+	"github.com/hashicorp/yamux"
 )
 
 // peerCall is one request a node's peer handler saw.
@@ -372,5 +374,142 @@ func TestNetworkInviteSingleUse(t *testing.T) {
 	join(t, second, code)
 	if _, err := third.service.Join(context.Background(), models.NetworkJoinInput{Invite: code}); err == nil {
 		t.Fatal("a single-use invite admits twice")
+	}
+}
+
+func TestUpdatePublishesAddressBeforeJoin(t *testing.T) {
+	alpha := newTestNode(t, "alpha", true)
+	beta := newTestNode(t, "beta", false)
+	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	networkID := created.ID
+	setAddress(t, alpha, networkID)
+	alphaID := alpha.nodeID(networkID)
+	state, ok := alpha.service.runtime(networkID).stateOf(alphaID)
+	if !ok || state.Address != alpha.server.URL {
+		t.Fatalf("local state address = %q (ok=%v), want %q", state.Address, ok, alpha.server.URL)
+	}
+	join(t, beta, invite(t, alpha, networkID))
+	joinedState, ok := beta.service.runtime(networkID).stateOf(alphaID)
+	if !ok || joinedState.Address != alpha.server.URL {
+		t.Fatalf("joined peer state address = %q (ok=%v), want %q", joinedState.Address, ok, alpha.server.URL)
+	}
+}
+
+func TestDialBackoffResetsOnAddressChange(t *testing.T) {
+	alpha := newTestNode(t, "alpha", true)
+	beta := newTestNode(t, "beta", false)
+	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	networkID := created.ID
+	setAddress(t, alpha, networkID)
+	join(t, beta, invite(t, alpha, networkID))
+	alphaID := alpha.nodeID(networkID)
+	testutil.Eventually(t, 10*time.Second, func() bool {
+		return beta.memberView(t, networkID, alphaID).Connection == "direct"
+	}, "beta connects to alpha")
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+LinkPath, alpha.service.HandleLink)
+	secondServer := httptest.NewServer(mux)
+	t.Cleanup(secondServer.Close)
+
+	alpha.server.Close()
+	betaRuntime := beta.service.runtime(networkID)
+	betaRuntime.mutex.RLock()
+	currentLink := betaRuntime.links[alphaID]
+	betaRuntime.mutex.RUnlock()
+	if currentLink != nil {
+		currentLink.close()
+	}
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		betaRuntime.mutex.RLock()
+		_, linked := betaRuntime.links[alphaID]
+		dialing := betaRuntime.dialing[alphaID]
+		betaRuntime.mutex.RUnlock()
+		return !linked && !dialing
+	}, "beta unregisters the closed link")
+
+	betaRuntime.mutex.Lock()
+	betaRuntime.dialDelay[alphaID] = redialMaximum
+	betaRuntime.nextDial[alphaID] = time.Now().Add(redialMaximum)
+	betaRuntime.mutex.Unlock()
+
+	secondAddress := secondServer.URL
+	if _, err := alpha.service.Update(context.Background(), networkID, models.NetworkUpdateInput{PublicAddress: &secondAddress}); err != nil {
+		t.Fatalf("update address: %v", err)
+	}
+	alphaRuntime := alpha.service.runtime(networkID)
+	alphaRuntime.mutex.RLock()
+	signed := alphaRuntime.states[alphaID].signed
+	alphaRuntime.mutex.RUnlock()
+	if !betaRuntime.applyState(signed, alphaID) {
+		t.Fatal("applyState rejected the updated address state")
+	}
+
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return beta.memberView(t, networkID, alphaID).Connection == "direct"
+	}, "beta reconnects immediately after address change")
+}
+
+func TestRegisterReplacesStaleLowerDialLink(t *testing.T) {
+	alpha := newTestNode(t, "alpha", false)
+	created, err := alpha.service.Create(context.Background(), models.NetworkCreateInput{Name: "Lab", NodeName: "alpha"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	networkRuntime := alpha.service.runtime(created.ID)
+	peerID := "zzzzzzzzzzzzzzzzzzzzzzzzzz"
+	if networkRuntime.identity.NodeID >= peerID {
+		peerID = "zzzzzzzzzzzzzzzzzzzzzzzzzzz"
+	}
+	lower := min(networkRuntime.identity.NodeID, peerID)
+	higher := max(networkRuntime.identity.NodeID, peerID)
+
+	newSession := func() *yamux.Session {
+		clientConn, serverConn := net.Pipe()
+		t.Cleanup(func() {
+			clientConn.Close()
+			serverConn.Close()
+		})
+		session, sessionErr := yamux.Client(clientConn, yamuxConfig())
+		if sessionErr != nil {
+			t.Fatalf("yamux client: %v", sessionErr)
+		}
+		t.Cleanup(func() { session.Close() })
+		return session
+	}
+
+	existing := &link{peerID: peerID, dialedBy: lower, session: newSession(), done: make(chan struct{})}
+	higherLink := &link{peerID: peerID, dialedBy: higher, session: newSession(), done: make(chan struct{})}
+	replacement := &link{peerID: peerID, dialedBy: lower, session: newSession(), done: make(chan struct{})}
+
+	if !networkRuntime.register(existing) {
+		t.Fatal("initial lower-dialed link was rejected")
+	}
+	if networkRuntime.register(higherLink) {
+		t.Fatal("higher-dialed link replaced lower-dialed link")
+	}
+	networkRuntime.mutex.RLock()
+	current := networkRuntime.links[peerID]
+	networkRuntime.mutex.RUnlock()
+	if current != existing {
+		t.Fatal("links map did not keep existing lower-dialed link")
+	}
+	if !networkRuntime.register(replacement) {
+		t.Fatal("fresh lower-dialed link did not replace stale lower-dialed link")
+	}
+	networkRuntime.mutex.RLock()
+	current = networkRuntime.links[peerID]
+	networkRuntime.mutex.RUnlock()
+	if current != replacement {
+		t.Fatal("links map did not store replacement link")
+	}
+	if !existing.session.IsClosed() {
+		t.Fatal("stale lower-dialed session was not closed on replacement")
 	}
 }

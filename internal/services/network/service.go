@@ -148,6 +148,10 @@ func (s *Service) startRuntime(ctx context.Context, row record.Network) error {
 	if err != nil {
 		return err
 	}
+	if err := rt.publishLocalState(ctx); err != nil {
+		rt.cancel()
+		return err
+	}
 	s.mutex.Lock()
 	s.runtimes[row.ID] = rt
 	s.mutex.Unlock()
@@ -466,7 +470,9 @@ func (s *Service) Update(ctx context.Context, networkID string, input models.Net
 			return nil, err
 		}
 	}
-	rt.markOffersDirty()
+	if err := rt.publishLocalState(ctx); err != nil {
+		return nil, err
+	}
 	return s.Get(ctx, networkID)
 }
 

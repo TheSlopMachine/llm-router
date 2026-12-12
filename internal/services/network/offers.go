@@ -135,6 +135,8 @@ func (s *Service) sharedModels(ctx context.Context, providerID string, stored sh
 
 // publishLocalState signs a new local state when anything in it changed.
 func (rt *runtime) publishLocalState(ctx context.Context) error {
+	rt.publishMutex.Lock()
+	defer rt.publishMutex.Unlock()
 	if rt.isRemoved() {
 		return nil
 	}

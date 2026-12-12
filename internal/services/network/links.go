@@ -283,18 +283,20 @@ func (rt *runtime) serveLink(current *link) {
 }
 
 // register adds a link. With two links to one peer both sides keep the one
-// the lower node id dialed, so they agree without talking.
+// the lower node id dialed, so they agree without talking; a newer link dialed
+// by the lower node replaces an older one from it.
 func (rt *runtime) register(current *link) bool {
 	rt.mutex.Lock()
 	existing, ok := rt.links[current.peerID]
 	lower := min(rt.identity.NodeID, current.peerID)
-	if ok && existing.dialedBy == lower {
+	if ok && existing.dialedBy == lower && current.dialedBy != lower {
 		rt.mutex.Unlock()
 		return false
 	}
 	rt.links[current.peerID] = current
 	delete(rt.problems, current.peerID)
-	rt.dialDelay[current.peerID] = 0
+	delete(rt.dialDelay, current.peerID)
+	delete(rt.nextDial, current.peerID)
 	rt.mutex.Unlock()
 	if ok {
 		existing.close()
@@ -341,6 +343,7 @@ func (rt *runtime) dialLoop() {
 		case <-rt.ctx.Done():
 			return
 		case <-ticker.C:
+		case <-rt.dialNow:
 		}
 	}
 }
