@@ -86,27 +86,76 @@ func PublicHostLiteral(host string) (literal bool, public bool) {
 	return false, host != "" && !IsLocalHostname(host)
 }
 
-// HostAllowList is a plugin @allow_host list: bare hostnames, or "*" for any
-// public destination. The public-address policy applies under "*" too.
+// HostAllowList is a plugin @allow_host list: bare hostnames, subdomain
+// wildcards ("*.example.com" matches every name below example.com, not
+// example.com itself), or "*" for any public destination. The
+// public-address policy applies under "*" too.
 type HostAllowList struct {
 	hosts    map[string]bool
+	suffixes []string
 	wildcard bool
 }
+
+// subdomainPrefix starts a subdomain wildcard entry.
+const subdomainPrefix = "*."
 
 // NewHostAllowList builds the matcher from @allow_host values.
 func NewHostAllowList(hosts []string) HostAllowList {
 	list := HostAllowList{hosts: map[string]bool{}}
 	for _, host := range hosts {
 		host = strings.ToLower(strings.TrimSpace(host))
-		if host == "*" {
+		switch {
+		case host == "*":
 			list.wildcard = true
-			continue
-		}
-		if host != "" {
+		case strings.HasPrefix(host, subdomainPrefix):
+			list.suffixes = append(list.suffixes, host[1:])
+		case host != "":
 			list.hosts[host] = true
 		}
 	}
 	return list
+}
+
+// IsSubdomainWildcard reports an @allow_host value of the form
+// "*.example.com".
+func IsSubdomainWildcard(host string) bool {
+	return strings.HasPrefix(strings.TrimSpace(host), subdomainPrefix)
+}
+
+// ValidateAllowHost checks the syntax of one @allow_host value: "*", a
+// bare hostname, or "*." followed by a hostname of at least two labels, so
+// a wildcard can never cover a whole top-level domain.
+func ValidateAllowHost(host string) error {
+	if host == "*" {
+		return nil
+	}
+	name := strings.TrimPrefix(host, subdomainPrefix)
+	if name == "" || strings.ContainsAny(name, "/ :*") {
+		return fmt.Errorf("invalid @allow_host %q: must be a bare hostname, \"*.\" and a hostname, or \"*\"", host)
+	}
+	labels := strings.Split(name, ".")
+	for _, label := range labels {
+		if label == "" {
+			return fmt.Errorf("invalid @allow_host %q: empty label", host)
+		}
+	}
+	if IsSubdomainWildcard(host) && len(labels) < 2 {
+		return fmt.Errorf("invalid @allow_host %q: a wildcard needs a domain of at least two labels", host)
+	}
+	return nil
+}
+
+// allows reports whether a lowercase hostname is listed.
+func (list HostAllowList) allows(host string) bool {
+	if list.wildcard || list.hosts[host] {
+		return true
+	}
+	for _, suffix := range list.suffixes {
+		if len(host) > len(suffix) && strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Check reports whether host may be dialed. IP literals pass only when
@@ -131,7 +180,7 @@ func (list HostAllowList) Check(host string) error {
 		}
 		return nil
 	}
-	if !list.wildcard && !list.hosts[host] {
+	if !list.allows(host) {
 		return fmt.Errorf("host %q is not in plugin allow-list: %w", host, ErrHostNotAllowed)
 	}
 	return nil

@@ -79,6 +79,40 @@ func TestCheckURL(t *testing.T) {
 	}
 }
 
+func TestHostAllowListSubdomainWildcard(t *testing.T) {
+	list := NewHostAllowList([]string{"*.tdum.alibaba.com", "api.example.com"})
+	cases := map[string]bool{
+		"7niwba.tdum.alibaba.com":   true,
+		"a.b.tdum.alibaba.com:443":  true,
+		"ECHFAX.TDUM.ALIBABA.COM.":  true,
+		"tdum.alibaba.com":          false,
+		"xtdum.alibaba.com":         false,
+		"alibaba.com":               false,
+		"tdum.alibaba.com.evil.com": false,
+		"api.example.com":           true,
+		"sub.api.example.com":       false,
+		"8.8.8.8":                   false,
+	}
+	for host, want := range cases {
+		if err := list.Check(host); (err == nil) != want {
+			t.Errorf("Check(%q) error = %v, want allowed %v", host, err, want)
+		}
+	}
+}
+
+func TestValidateAllowHost(t *testing.T) {
+	for _, valid := range []string{"*", "api.example.com", "localhost", "*.tdum.alibaba.com", "*.example.com"} {
+		if err := ValidateAllowHost(valid); err != nil {
+			t.Errorf("ValidateAllowHost(%q) = %v, want valid", valid, err)
+		}
+	}
+	for _, invalid := range []string{"", "*.com", "*.", "**.example.com", "a.*.example.com", "*example.com", "example.com/path", "example.com:443", "exa mple.com", "example..com", "*.*.example.com"} {
+		if err := ValidateAllowHost(invalid); err == nil {
+			t.Errorf("ValidateAllowHost(%q) succeeds, want an error", invalid)
+		}
+	}
+}
+
 func TestHostAllowList(t *testing.T) {
 	listed := NewHostAllowList([]string{"API.example.com", " registry.npmjs.org "})
 	cases := map[string]bool{

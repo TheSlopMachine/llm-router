@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 )
 
@@ -66,7 +67,12 @@ func ParseSemVer(text string) (SemVer, error) {
 //   - Major: cuts off backward compatibility (plugin major must equal served major).
 //   - Minor: allows backward compatibility (plugin minor must not exceed served minor).
 //   - Patch: allows backward and forward compatibility (any patch under matching major.minor passes).
-var PluginAPIVersion = SemVer{Major: 2, Minor: 0, Patch: 0}
+var PluginAPIVersion = SemVer{Major: 2, Minor: 1, Patch: 0}
+
+// subdomainAllowHostAPI is the first contract that serves "*.domain"
+// @allow_host values. Older routers accept the value but never match it, so
+// a plugin that needs it must declare this contract.
+var subdomainAllowHostAPI = SemVer{Major: 2, Minor: 1, Patch: 0}
 
 // APICompatError reports a plugin API mismatch with a machine-readable
 // Reason for the dashboard toast: "too_new", "too_old", "no_api_version".
@@ -226,20 +232,24 @@ func ParseManifest(source []byte) (*Manifest, error) {
 	if wildcard && len(allowHosts) > 1 {
 		return nil, fmt.Errorf("@allow_host \"*\" must be the only value when used")
 	}
+	subdomainWildcard := false
 	for _, h := range allowHosts {
-		if h != "*" {
-			if strings.Contains(h, "/") || strings.Contains(h, " ") || strings.Contains(h, ":") {
-				return nil, fmt.Errorf("invalid @allow_host %q: must be a bare hostname or \"*\"", h)
-			}
+		if err := netguard.ValidateAllowHost(h); err != nil {
+			return nil, err
 		}
+		subdomainWildcard = subdomainWildcard || netguard.IsSubdomainWildcard(h)
 	}
 	manifest.AllowHosts = allowHosts
 	manifest.Unsafe = wildcard
 	if _, err := ParseSemVer(manifest.Version); err != nil {
 		return nil, fmt.Errorf("invalid @version %q: %w", manifest.Version, err)
 	}
-	if _, err := ParseSemVer(manifest.PluginAPI); err != nil {
+	declared, err := ParseSemVer(manifest.PluginAPI)
+	if err != nil {
 		return nil, fmt.Errorf("invalid @plugin_api %q: %w", manifest.PluginAPI, err)
+	}
+	if subdomainWildcard && declared.Major == subdomainAllowHostAPI.Major && declared.Minor < subdomainAllowHostAPI.Minor {
+		return nil, fmt.Errorf("@allow_host subdomain wildcards need @plugin_api %s or newer", subdomainAllowHostAPI)
 	}
 	if directiveError != nil {
 		return nil, directiveError

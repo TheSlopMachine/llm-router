@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **2.0.0** (`luaplugin.PluginAPIVersion`).
+Plugin API: **2.1.0** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 2.0.0
+--- @plugin_api 2.1.0
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -265,7 +265,7 @@ API signature:
 --- @author <author name>
 --- @version <MAJOR.MINOR[.PATCH]>
 --- @plugin_api <x.y[.z]>
---- @allow_host <hostname>
+--- @allow_host <hostname | *.domain | *>
 --- @description <free text>
 --- @license <free text>
 --- @require_api <api name>
@@ -280,7 +280,7 @@ Parameters:
 | `@author` | required, once | Author name. Non-empty string. Must not contain `/`. Forms the plugin identity with `@plugin`. |
 | `@version` | required, once | Plugin version. Format `MAJOR.MINOR[.PATCH]`, leading `v` allowed, missing patch means `.0`. Every content edit bumps this value: the dashboard offers an update only when the store version is greater than the installed one, and `make upload-plugins` skips an equal version. |
 | `@plugin_api` | required, once | Contract declaration in SemVer format `MAJOR.MINOR[.PATCH]`, leading `v` allowed (missing patch means `.0`). Major must equal served major `2`. Minor must not exceed the served minor. Any patch under a matching `MAJOR.MINOR` is backward-forward compatible. |
-| `@allow_host` | required, repeatable, minimum one | Bare hostname without `/`, space, or `:`. Value `*` marks the plugin unsafe and must stand alone. |
+| `@allow_host` | required, repeatable, minimum one | Bare hostname without `/`, space, or `:`. `*.example.com` allows every name below `example.com`, not `example.com` itself. It needs a domain of at least two labels and `@plugin_api 2.1.0` or newer. Value `*` marks the plugin unsafe and must stand alone. |
 | `@description` | optional, once | Free text description. |
 | `@license` | optional, once | Free text license. |
 | `@require_api` | optional, repeatable | Router API beyond the base sandbox. The only value is `docker`, which installs `llm_router.docker`. An unknown value or a repeated one fails install. |
@@ -311,7 +311,7 @@ Example:
 --- @plugin Harness Mock
 --- @author llm-router
 --- @version 1.0.1
---- @plugin_api 2.0.0
+--- @plugin_api 2.1.0
 --- @allow_host example.com
 --- @description Mock backend for harness runs.
 ```
@@ -2112,7 +2112,7 @@ Example:
 --- @plugin Echo Container
 --- @author example
 --- @version 1.0.0
---- @plugin_api 2.0.0
+--- @plugin_api 2.1.0
 --- @allow_host example.com
 --- @require_api docker
 --- @docker.image hashicorp/http-echo:1.0

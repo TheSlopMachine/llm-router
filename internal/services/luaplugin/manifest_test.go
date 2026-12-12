@@ -103,3 +103,26 @@ func TestParseManifestRequiresPluginAPI(t *testing.T) {
 		t.Fatalf("current API must report the field defect, got: %v", err)
 	}
 }
+
+// TestParseManifestSubdomainWildcard pins that "*.domain" needs the 2.1
+// contract and never marks the plugin unsafe.
+func TestParseManifestSubdomainWildcard(t *testing.T) {
+	manifestFor := func(api, host string) string {
+		return "--- @plugin P\n--- @author a\n--- @version 1.0.0\n--- @plugin_api " + api + "\n--- @allow_host chat.example.com\n--- @allow_host " + host + "\n"
+	}
+	manifest, err := ParseManifest([]byte(manifestFor("2.1.0", "*.cdn.example.com")))
+	if err != nil {
+		t.Fatalf("2.1 manifest with a subdomain wildcard = %v", err)
+	}
+	if manifest.Unsafe {
+		t.Fatal("a subdomain wildcard marks the plugin unsafe")
+	}
+	if _, err := ParseManifest([]byte(manifestFor("2.0.0", "*.cdn.example.com"))); err == nil || !strings.Contains(err.Error(), "@plugin_api 2.1.0") {
+		t.Fatalf("2.0 manifest with a subdomain wildcard = %v, want the contract error", err)
+	}
+	for _, host := range []string{"*.com", "a.*.example.com"} {
+		if _, err := ParseManifest([]byte(manifestFor("2.1.0", host))); err == nil {
+			t.Errorf("@allow_host %s is accepted", host)
+		}
+	}
+}
