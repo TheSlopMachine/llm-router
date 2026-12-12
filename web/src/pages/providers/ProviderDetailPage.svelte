@@ -48,14 +48,23 @@
   }
 
   let proxyEnabled = $state(false)
-  let proxyPool = $state('auto')
+  let proxyPool = $state('')
   let proxyCountries = $state('')
   let proxyFallback = $state('fail')
   let proxyStickyTTL = $state('0')
   let poolOptions = $state<ProxyPool[]>([])
+  let poolsLoaded = $state(false)
   let proxyNodes = $state<UINode[]>([])
   let proxiesEnabled = $state(false)
+  let allowAutoPool = $state(true)
   let savingProxy = $state(false)
+
+  const availablePoolOptions = $derived.by(() => [
+    ...(allowAutoPool ? [{ value: 'auto', label: t('providers.detail.auto_pool') }] : []),
+    ...poolOptions.map((p) => ({ value: p.id, label: p.name })),
+  ])
+  const autoPoolRejected = $derived(proxyEnabled && !allowAutoPool && proxyPool === 'auto')
+  const noSelectablePools = $derived(!allowAutoPool && poolsLoaded && poolOptions.length === 0)
 
   let settingsNodes = $state<UINode[]>([])
   let settingsValues = $state<Record<string, unknown>>({})
@@ -370,6 +379,7 @@
     settingsValues = { ...((provider.config?.settings ?? {}) as Record<string, unknown>) }
     proxyNodes = proxySchema?.nodes ?? []
     proxiesEnabled = hasUiNodes(proxySchema)
+    allowAutoPool = proxySchema ? proxySchema.allow_auto_pool : true
   }
 
   function testIcon(result: TestResult | 'loading' | undefined, idleTitle: string): { icon: IconName; title: string } {
@@ -383,7 +393,7 @@
     const raw = (provider?.config?.proxy ?? null) as { pool?: string; countries?: string[]; fallback?: string; sticky_ttl_seconds?: number } | null
     const pool = typeof raw?.pool === 'string' ? raw.pool : ''
     proxyEnabled = pool !== ''
-    proxyPool = pool || 'auto'
+    proxyPool = pool
     proxyCountries = Array.isArray(raw?.countries) ? raw.countries.join(', ') : ''
     proxyFallback = typeof raw?.fallback === 'string' && raw.fallback ? raw.fallback : 'fail'
     proxyStickyTTL = typeof raw?.sticky_ttl_seconds === 'number' ? String(raw.sticky_ttl_seconds) : '0'
@@ -394,11 +404,28 @@
       poolOptions = await api.proxies.pools.list()
     } catch (e) {
       error = getErrorMessage(e)
+    } finally {
+      poolsLoaded = true
     }
+  }
+
+  function handleProxyToggle(enabled: boolean): void {
+    if (enabled) {
+      if (!allowAutoPool && (proxyPool === '' || proxyPool === 'auto')) {
+        if (poolOptions.length === 0) return
+        proxyPool = poolOptions[0].id
+      } else if (allowAutoPool && proxyPool === '') {
+        proxyPool = 'auto'
+      }
+    }
+    proxyEnabled = enabled
+    void saveProxyConfig()
   }
 
   async function saveProxyConfig(): Promise<void> {
     if (!provider) return
+    const selectedPool = proxyPool || (allowAutoPool ? 'auto' : poolOptions[0]?.id ?? '')
+    if (proxyEnabled && !selectedPool) return
     savingProxy = true
     error = ''
     try {
@@ -410,7 +437,7 @@
           .filter((c) => c.length > 0)
         const ttl = Math.max(0, Math.floor(Number(proxyStickyTTL) || 0))
         const proxyConfig: Record<string, unknown> = {
-          pool: proxyPool || 'auto',
+          pool: selectedPool,
           fallback: proxyFallback || 'fail',
         }
         if (countries.length > 0) proxyConfig.countries = countries
@@ -559,20 +586,23 @@
           <Text>{t('providers.detail.route_pool')}</Text>
           <Toggle
             checked={proxyEnabled}
+            disabled={savingProxy || (!proxyEnabled && !allowAutoPool && (!poolsLoaded || poolOptions.length === 0))}
             ariaLabel={t('providers.detail.route_pool')}
-            onchange={(v) => { proxyEnabled = v; void saveProxyConfig() }}
+            onchange={handleProxyToggle}
           />
         </HStack>
-        {#if proxyEnabled}
+        {#if autoPoolRejected}
+          <Banner tint="danger" text={t('providers.detail.auto_pool_rejected_active')} />
+        {:else if !proxyEnabled && noSelectablePools}
+          <Text variant="caption" foregroundStyle="secondary">{t('providers.detail.auto_pool_rejected_no_pools')}</Text>
+        {/if}
+        {#if proxyEnabled && availablePoolOptions.length > 0}
           <Form>
             <FormRow>
-              <Field label={t('providers.detail.proxy_pool')}>
+              <Field label={t('providers.detail.proxy_pool')} hint={!allowAutoPool ? t('providers.detail.auto_pool_not_allowed_hint') : ''}>
                 <Picker
                   bind:value={proxyPool}
-                  options={[
-                    { value: 'auto', label: t('providers.detail.auto_pool') },
-                    ...poolOptions.map((p) => ({ value: p.id, label: p.name })),
-                  ]}
+                  options={availablePoolOptions}
                   ariaLabel={t('providers.detail.proxy_pool')}
                   onchange={() => void saveProxyConfig()}
                 />

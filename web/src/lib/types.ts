@@ -397,6 +397,7 @@ export interface SchemaResponse {
 export interface ProxySchemaResponse {
   nodes: UINode[] | null
   enabled: boolean
+  allow_auto_pool: boolean
 }
 
 export type AuthStepStatus = 'render' | 'redirect' | 'complete'

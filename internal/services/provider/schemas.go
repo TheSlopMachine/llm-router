@@ -171,6 +171,14 @@ func (s *GormService) ProxiesEnabled(typeKey string) bool {
 	return s.luaService.ProxiesEnabled(typeKey)
 }
 
+// ProxyHints returns the static proxy routing preferences declared by typeKey.
+func (s *GormService) ProxyHints(typeKey string) models.ProviderProxyHints {
+	if typeKey == TypeCustom || typeKey == TypeVirtual || typeKey == TypeNetwork || s.luaService == nil {
+		return models.ProviderProxyHints{}
+	}
+	return s.luaService.ProxyHints(typeKey)
+}
+
 // JobSpecs returns the stored job schedules for a type key.
 func (s *GormService) JobSpecs(typeKey string) map[string]luaplugin.JobSpec {
 	if s.luaService == nil {

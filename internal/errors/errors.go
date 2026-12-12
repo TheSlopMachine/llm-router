@@ -96,6 +96,10 @@ var (
 	// ErrProviderUnshareable marks a share of a provider type that can never
 	// be offered: virtual and network providers.
 	ErrProviderUnshareable = errors.New("virtual and network providers cannot be shared")
+
+	// ErrAutoProxyPoolRejected is returned when a provider's plugin type rejects
+	// the built-in auto proxy pool.
+	ErrAutoProxyPoolRejected = errors.New("auto proxy pool is not allowed for this provider")
 )
 
 // NotFoundError wraps ErrNotFound with context about what was not found

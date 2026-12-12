@@ -64,14 +64,15 @@ type PluginRecord struct {
 	Locales map[string]PluginLocales `json:"locales,omitempty"`
 	// Jobs holds per-type colocated job schedules. Function bodies live in
 	// plugin source and load fresh on every run.
-	Jobs        map[string]map[string]JobSpec `json:"jobs,omitempty"`
-	TypeKeys    []string                      `json:"type_keys"`
-	Handlers    map[string][]string           `json:"handlers"`
-	Icons       map[string]string             `json:"icons"`
-	Source      []byte                        `json:"source"`
-	Origin      PluginOrigin                  `json:"origin"`
-	InstalledAt time.Time                     `json:"installed_at"`
-	UpdatedAt   time.Time                     `json:"updated_at"`
+	Jobs        map[string]map[string]JobSpec        `json:"jobs,omitempty"`
+	ProxyHints  map[string]models.ProviderProxyHints `json:"proxy_hints,omitempty"`
+	TypeKeys    []string                             `json:"type_keys"`
+	Handlers    map[string][]string                  `json:"handlers"`
+	Icons       map[string]string                    `json:"icons"`
+	Source      []byte                               `json:"source"`
+	Origin      PluginOrigin                         `json:"origin"`
+	InstalledAt time.Time                            `json:"installed_at"`
+	UpdatedAt   time.Time                            `json:"updated_at"`
 }
 
 // LogEntry is one plugin log line read back from the events database.
@@ -222,15 +223,8 @@ func (s *Service) SetProxyService(proxyService *proxypool.Service) {
 	s.proxyService = proxyService
 }
 
-// ProxyHints holds static proxy routing preferences declared in
-// llm_router.register(type_key, { proxy = { ... } }).
-type ProxyHints struct {
-	DefaultCountries    []string
-	AllowDirectFallback *bool
-}
-
-func parseProxyHints(value lua.LValue, typeKey string) (ProxyHints, error) {
-	var hints ProxyHints
+func parseProxyHints(value lua.LValue, typeKey string) (models.ProviderProxyHints, error) {
+	var hints models.ProviderProxyHints
 	if value == lua.LNil {
 		return hints, nil
 	}
@@ -276,6 +270,14 @@ func parseProxyHints(value lua.LValue, typeKey string) (ProxyHints, error) {
 			}
 			allowed := bool(b)
 			hints.AllowDirectFallback = &allowed
+		case "allow_auto_pool":
+			b, ok := v.(lua.LBool)
+			if !ok {
+				parseErr = fmt.Errorf("plugin type %q: proxy.allow_auto_pool must be a boolean", typeKey)
+				return
+			}
+			allowed := bool(b)
+			hints.AllowAutoPool = &allowed
 		default:
 			parseErr = fmt.Errorf("plugin type %q: unknown proxy key %q", typeKey, string(key))
 		}
@@ -558,6 +560,17 @@ func (s *Service) Jobs(typeKey string) map[string]JobSpec {
 	return record.Jobs[typeKey]
 }
 
+// ProxyHints returns the stored static proxy routing preferences for a type key.
+func (s *Service) ProxyHints(typeKey string) models.ProviderProxyHints {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	record, ok := s.registry[typeKey]
+	if !ok || record.ProxyHints == nil {
+		return models.ProviderProxyHints{}
+	}
+	return record.ProxyHints[typeKey]
+}
+
 // Registered returns all enabled type keys, sorted.
 func (s *Service) Registered() []string {
 	s.mu.RLock()
@@ -621,6 +634,7 @@ type dryResult struct {
 	schemas        map[string]map[string][]*models.UINode
 	locales        map[string]PluginLocales
 	jobs           map[string]map[string]JobSpec
+	proxyHints     map[string]models.ProviderProxyHints
 }
 
 // schemaKinds are the static UI tables validated at install, never invoked.
@@ -639,12 +653,12 @@ func (s *Service) dryRun(pluginID string, source []byte, manifest *Manifest) (*d
 		registrations: map[string]*lua.LTable{},
 		proxySources:  map[string]*lua.LTable{},
 	}
-	return evaluateRegistrations(ctx, source)
+	return evaluateRegistrations(ctx, source, manifest)
 }
 
 // evaluateRegistrations runs the plugin top-level code in the sandbox of ctx
 // under dryRunTimeout and validates what it registered.
-func evaluateRegistrations(ctx *executionContext, source []byte) (*dryResult, error) {
+func evaluateRegistrations(ctx *executionContext, source []byte, manifest *Manifest) (*dryResult, error) {
 	pluginID := ctx.pluginID
 	out := &dryResult{
 		handlers:       map[string][]string{},
@@ -654,6 +668,7 @@ func evaluateRegistrations(ctx *executionContext, source []byte) (*dryResult, er
 		schemas:        map[string]map[string][]*models.UINode{},
 		locales:        map[string]PluginLocales{},
 		jobs:           map[string]map[string]JobSpec{},
+		proxyHints:     map[string]models.ProviderProxyHints{},
 	}
 	L := newSandboxState(ctx)
 	defer L.Close()
@@ -757,9 +772,20 @@ func evaluateRegistrations(ctx *executionContext, source []byte) (*dryResult, er
 			out.jobs[k] = parsed
 		}
 		if v := table.RawGetString("proxy"); v != lua.LNil {
-			if _, err := parseProxyHints(v, k); err != nil {
+			hints, err := parseProxyHints(v, k)
+			if err != nil {
 				return nil, err
 			}
+			if hints.AllowAutoPool != nil && manifest != nil && manifest.PluginAPI != "" {
+				declared, err := ParseSemVer(manifest.PluginAPI)
+				if err != nil {
+					return nil, fmt.Errorf("invalid @plugin_api %q: %w", manifest.PluginAPI, err)
+				}
+				if declared.Major == autoPoolPolicyAPI.Major && declared.Minor < autoPoolPolicyAPI.Minor {
+					return nil, fmt.Errorf("plugin type %q: proxy.allow_auto_pool needs @plugin_api %s or newer", k, autoPoolPolicyAPI)
+				}
+			}
+			out.proxyHints[k] = hints
 		}
 	}
 	sort.Strings(out.keys)

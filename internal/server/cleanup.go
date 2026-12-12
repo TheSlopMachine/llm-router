@@ -101,6 +101,12 @@ func wireInvalidation(logger *slog.Logger, providerService *provider.GormService
 		}
 		for _, provider := range providers {
 			_ = modelInfoService.InvalidateProvider(ctx, provider.ID)
+			if proxyService != nil {
+				proxyService.InvalidateProviderPolicy(provider.ID)
+			}
+		}
+		if dockerService != nil {
+			dockerService.NotifyPolicyChanged("")
 		}
 	})
 }

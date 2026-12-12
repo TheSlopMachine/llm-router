@@ -354,6 +354,12 @@ func requireProxies(L *lua.LState, ctx *executionContext) int {
 		L.RaiseError("llm_router.proxies: no execution context")
 		return 0
 	}
+	if models.IsAutoProxyPool(request.Pool) && !ctx.proxyHints.AutoPoolAllowed() {
+		ctx.logProxyRequireEmpty(request, "auto_pool_rejected", false)
+		L.Push(lua.LNil)
+		L.Push(lua.LString("auto_pool_rejected"))
+		return 2
+	}
 	if ctx.proxyRequire == nil {
 		L.RaiseError("llm_router.proxies.require: proxy pool is not wired")
 		return 0
@@ -507,6 +513,11 @@ func newProxiesTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		if ctx == nil {
 			L.RaiseError("llm_router.proxies: no execution context")
 			return 0
+		}
+		if models.IsAutoProxyPool(pool) && !ctx.proxyHints.AutoPoolAllowed() {
+			ctx.logProxyQueried(pool, country, limit, 0)
+			L.Push(L.NewTable())
+			return 1
 		}
 		if ctx.proxyQuery == nil {
 			L.RaiseError("llm_router.proxies.query: proxy pool is not wired")

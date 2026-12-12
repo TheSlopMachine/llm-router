@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **2.1.0** (`luaplugin.PluginAPIVersion`).
+Plugin API: **2.2.0** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 2.1.0
+--- @plugin_api 2.2.0
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -1340,7 +1340,7 @@ Transport fault fields:
 | Field | Meaning |
 |---|---|
 | `transport` | `true` for a network-level failure: connect, TLS, truncated or reset body, timeout. Absent for status errors and callback errors. |
-| `reason` | `connection_refused`, `connection_reset`, `broken_pipe`, `early_eof`, `unexpected_eof`, `dns_resolution`, `address_parse`, `tls_certificate_verification`, `tls_handshake`, or `network` for any other network failure. |
+| `reason` | `connection_refused`, `connection_reset`, `broken_pipe`, `early_eof`, `unexpected_eof`, `dns_resolution`, `address_parse`, `tls_certificate_verification`, `tls_handshake`, `no_proxy`, `proxy_disabled`, `proxy_timeout`, `auto_pool_rejected`, `target_blocked`, or `network` for any other network failure. |
 | `proxy_fault` | `true` when the failure happened on a proxied leg (`proxy_url` set). |
 | `retryable` | `proxy_fault` and no stream output has reached the client yet. Retry on another proxy only when this is `true`. |
 
@@ -1438,8 +1438,9 @@ Parameters:
 | `limit` | Maximum rows. Number. Zero or negative means all rows. |
 
 Return values: array of `{id, url, country, pool}`, free pool in rank order. The
-array is empty, never an error, when the pool selector is empty or when the
-router proxy switches are off (see `Provider proxy configuration`). An unknown
+array is empty, never an error, when the pool selector is empty, when the
+router proxy switches are off (see `Provider proxy configuration`), or when
+`"auto"` is requested on a type that sets `allow_auto_pool = false`. An unknown
 custom pool raises an error. `query` never waits.
 
 Example:
@@ -1483,6 +1484,7 @@ direct}`; `country` is absent when unknown.
 | `pool` empty | `proxies` empty, `direct=true`. |
 | Non-empty `pool` while the router proxy switches are off (see `Provider proxy configuration`), `fallback="direct"` | `proxies` empty, `timed_out=false`, `direct=true`. The plugin goes direct. |
 | Non-empty `pool` while the router proxy switches are off, `fallback="fail"` | `nil, "disabled"`. |
+| `"auto"` `pool` on a type with `proxy.allow_auto_pool = false` | `nil, "auto_pool_rejected"`. |
 | Free pool deadline passed, `fallback="direct"` | `proxies` empty, `timed_out=true`, `direct=false`. The plugin goes direct. |
 | Custom pool without a matching entry, `fallback="direct"` | `proxies` empty, `timed_out=false`, `direct=false`. The plugin goes direct. |
 | Free pool deadline passed, `fallback="fail"` | `nil, "timeout"`. |
@@ -1523,7 +1525,7 @@ local proxy_url = result.proxies[1].url
 
 How the dashboard proxy switch reaches a plugin:
 
-- **Automatic proxy routing (recommended):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client. A type may also declare a static `proxy = { default_countries = { "US", ... }, allow_direct_fallback = boolean }` table in `llm_router.register` to set default countries (overridable by the operator) or forbid direct fallback when a pool is configured.
+- **Automatic proxy routing (recommended):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client. A type may also declare a static `proxy = { default_countries = { "US", ... }, allow_direct_fallback = boolean, allow_auto_pool = boolean }` table in `llm_router.register` to set default countries (overridable by the operator), forbid direct fallback when a pool is configured, or reject the built-in `"auto"` pool (`allow_auto_pool = false`, default `true`, requires `@plugin_api 2.2.0` or newer).
 - **Explicit proxy selection (supported):** When a plugin needs explicit proxy URLs, the router stores the operator choice in `ctx.provider_config` and exposes `llm_router.proxies.query` and `llm_router.proxies.require`; the plugin assigns `proxy_url` per request.
 
 Provider config keys:

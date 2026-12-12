@@ -422,10 +422,11 @@ func (h *Handler) jsonErr(w http.ResponseWriter, status int, message string) {
 
 // Error codes of dashboard responses: the UI branches on these, never on message text.
 const (
-	errorCodeUnauthenticated     = "unauthenticated"
-	errorCodeAlreadyExists       = "already_exists"
-	errorCodeConcurrentUpdate    = "concurrent_update"
-	errorCodeAuthFlowUnsupported = "auth_flow_unsupported"
+	errorCodeUnauthenticated       = "unauthenticated"
+	errorCodeAlreadyExists         = "already_exists"
+	errorCodeConcurrentUpdate      = "concurrent_update"
+	errorCodeAuthFlowUnsupported   = "auth_flow_unsupported"
+	errorCodeAutoProxyPoolRejected = "auto_proxy_pool_rejected"
 )
 
 func (h *Handler) jsonErrCode(w http.ResponseWriter, status int, code string, message string) {
@@ -440,6 +441,8 @@ func (h *Handler) serviceErr(w http.ResponseWriter, status int, err error) {
 		h.jsonErrCode(w, http.StatusConflict, errorCodeAlreadyExists, err.Error())
 	case errors.Is(err, apierrors.ErrConcurrentUpdate):
 		h.jsonErrCode(w, http.StatusConflict, errorCodeConcurrentUpdate, err.Error())
+	case errors.Is(err, apierrors.ErrAutoProxyPoolRejected):
+		h.jsonErrCode(w, http.StatusBadRequest, errorCodeAutoProxyPoolRejected, err.Error())
 	default:
 		h.jsonErr(w, status, err.Error())
 	}

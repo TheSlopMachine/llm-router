@@ -147,8 +147,8 @@ func (s *GormService) Create(ctx context.Context, options CreateOptions) (*model
 		return nil, fmt.Errorf("type_key must not contain '/' or ':'")
 	}
 	configuration := cloneProviderConfig(options.Config)
-	if _, err := models.ParseProviderProxyConfig(configuration); err != nil {
-		return nil, fmt.Errorf("%s: %w", err.Error(), apierrors.ErrInvalidInput)
+	if err := s.validateProviderProxyConfig(typeKey, configuration); err != nil {
+		return nil, err
 	}
 	if typeKey == TypeCustom {
 		normalized, err := models.NormalizeBaseURL(configBaseURL(configuration))
@@ -410,8 +410,8 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 		}
 		row.Name = name
 		if configuration != nil {
-			if _, err := models.ParseProviderProxyConfig(configuration); err != nil {
-				return fmt.Errorf("%s: %w", err.Error(), apierrors.ErrInvalidInput)
+			if err := s.validateProviderProxyConfig(row.TypeKey, configuration); err != nil {
+				return err
 			}
 			baseURL, proxy, disableFailed, settings := splitProviderConfig(configuration)
 			row.BaseURL = baseURL
@@ -463,6 +463,17 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 		s.notifyProviderDisabled(result)
 	}
 	return result, nil
+}
+
+func (s *GormService) validateProviderProxyConfig(typeKey string, configuration map[string]any) error {
+	proxyConfig, err := models.ParseProviderProxyConfig(configuration)
+	if err != nil {
+		return fmt.Errorf("%s: %w", err.Error(), apierrors.ErrInvalidInput)
+	}
+	if models.IsAutoProxyPool(proxyConfig.Pool) && !s.ProxyHints(typeKey).AutoPoolAllowed() {
+		return apierrors.ErrAutoProxyPoolRejected
+	}
+	return nil
 }
 
 // DeleteByTypes removes every provider of the given types through Delete.

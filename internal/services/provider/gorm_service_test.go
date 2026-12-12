@@ -16,6 +16,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
@@ -660,5 +661,71 @@ func TestRouterManaged(t *testing.T) {
 	}
 	if RouterManaged(TypeCustom) || RouterManaged("openai") {
 		t.Fatal("TypeCustom and plugin types must not be RouterManaged")
+	}
+}
+
+func TestAutoProxyPoolRejectedOnCreateAndUpdate(t *testing.T) {
+	service, database, ctx := setupGormProvider(t)
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("new luaplugin: %v", err)
+	}
+	service.SetLuaService(luaService)
+
+	const src = `--- @plugin No Auto Provider
+--- @author test
+--- @version 1.0.0
+--- @plugin_api 2.2.0
+--- @allow_host example.com
+
+llm_router.register("noauto", {
+  proxy_schema = {},
+  proxy = { allow_auto_pool = false },
+  complete = function() end,
+})
+`
+	if _, err := luaService.InstallSQLite(ctx, []byte(src), luaplugin.PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install plugin: %v", err)
+	}
+
+	if _, err := service.Create(ctx, CreateOptions{
+		Name:    "No Auto",
+		TypeKey: "noauto",
+		Config:  map[string]any{"proxy": map[string]any{"pool": "auto"}},
+	}); !stdErrors.Is(err, apierrors.ErrAutoProxyPoolRejected) {
+		t.Fatalf("Create with auto pool: got %v, want ErrAutoProxyPoolRejected", err)
+	}
+
+	created, err := service.Create(ctx, CreateOptions{
+		Name:    "No Auto",
+		TypeKey: "noauto",
+	})
+	if err != nil {
+		t.Fatalf("Create direct: %v", err)
+	}
+
+	if _, err := service.Update(ctx, created.ID, UpdateOptions{
+		Name:   created.Name,
+		Config: map[string]any{"proxy": map[string]any{"pool": "AUTO"}},
+	}); !stdErrors.Is(err, apierrors.ErrAutoProxyPoolRejected) {
+		t.Fatalf("Update with auto pool: got %v, want ErrAutoProxyPoolRejected", err)
+	}
+
+	seedProxyPool(t, ctx, database, "team")
+	if _, err := service.Update(ctx, created.ID, UpdateOptions{
+		Name:   created.Name,
+		Config: map[string]any{"proxy": map[string]any{"pool": "team"}},
+	}); err != nil {
+		t.Fatalf("Update with custom pool: %v", err)
+	}
+
+	seedProxyPool(t, ctx, database, "auto")
+	if err := service.Restore(ctx, &models.ProviderInstance{
+		ID:      "restored-noauto",
+		Name:    "Restored No Auto",
+		TypeKey: "noauto",
+		Config:  map[string]any{"proxy": map[string]any{"pool": "auto"}},
+	}); err != nil {
+		t.Fatalf("Restore legacy backup with auto pool: %v", err)
 	}
 }

@@ -28,6 +28,7 @@ func pluginDeclarationsFromRecord(pluginRecord *PluginRecord) map[string]any {
 	declarations["schemas"] = pluginRecord.Schemas
 	declarations["locales"] = pluginRecord.Locales
 	declarations["jobs"] = pluginRecord.Jobs
+	declarations["proxy_hints"] = pluginRecord.ProxyHints
 	return declarations
 }
 
@@ -120,6 +121,9 @@ func pluginRecordFromRows(pluginRow record.Plugin, hostRows []record.PluginAllow
 	}
 	if err := decodeDeclarationsField(declarations, "jobs", &pluginRecord.Jobs); err != nil {
 		return nil, fmt.Errorf("decode jobs: %w", err)
+	}
+	if err := decodeDeclarationsField(declarations, "proxy_hints", &pluginRecord.ProxyHints); err != nil {
+		return nil, fmt.Errorf("decode proxy hints: %w", err)
 	}
 	return pluginRecord, nil
 }

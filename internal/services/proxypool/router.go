@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
@@ -25,6 +26,7 @@ type ProxyRouteOverrides struct {
 	Countries           []string
 	Fallback            string
 	AllowDirectFallback *bool
+	AllowAutoPool       *bool
 	StickyKey           string
 	StickyTTL           time.Duration
 	Avoid               []string
@@ -57,10 +59,12 @@ type customCooldown struct {
 }
 
 type routerState struct {
-	providerLookup func(ctx context.Context, providerID string) (models.ProviderProxyConfig, error)
+	providerLookup      func(ctx context.Context, providerID string) (models.ProviderProxyConfig, error)
+	providerHintsLookup func(ctx context.Context, providerID string) (models.ProviderProxyHints, error)
 
 	policyMu    sync.RWMutex
 	policyCache map[string]models.ProviderProxyConfig
+	hintsCache  map[string]models.ProviderProxyHints
 
 	customPoolsMu sync.RWMutex
 	customPools   map[string]*models.CustomProxyPool
@@ -84,6 +88,7 @@ func (s *Service) initRouterState() {
 	}
 	s.router = &routerState{
 		policyCache:   make(map[string]models.ProviderProxyConfig),
+		hintsCache:    make(map[string]models.ProviderProxyHints),
 		customPools:   make(map[string]*models.CustomProxyPool),
 		customRouters: make(map[string]*proxypoollib.ProxyRouter),
 		cooldowns:     make(map[string]customCooldown),
@@ -107,7 +112,16 @@ func (s *Service) SetProviderProxyLookup(fn func(ctx context.Context, providerID
 	st.policyMu.Unlock()
 }
 
-// InvalidateProviderPolicy drops the cached proxy policy for providerID.
+// SetProviderHintsLookup wires the callback used to read a provider's static
+// plugin proxy hints when not cached.
+func (s *Service) SetProviderHintsLookup(fn func(ctx context.Context, providerID string) (models.ProviderProxyHints, error)) {
+	st := s.ensureRouterState()
+	st.policyMu.Lock()
+	st.providerHintsLookup = fn
+	st.policyMu.Unlock()
+}
+
+// InvalidateProviderPolicy drops the cached proxy policy and hints for providerID.
 func (s *Service) InvalidateProviderPolicy(providerID string) {
 	if s == nil || s.router == nil {
 		return
@@ -115,8 +129,10 @@ func (s *Service) InvalidateProviderPolicy(providerID string) {
 	s.router.policyMu.Lock()
 	if providerID == "" {
 		s.router.policyCache = make(map[string]models.ProviderProxyConfig)
+		s.router.hintsCache = make(map[string]models.ProviderProxyHints)
 	} else {
 		delete(s.router.policyCache, providerID)
+		delete(s.router.hintsCache, providerID)
 	}
 	s.router.policyMu.Unlock()
 }
@@ -178,6 +194,31 @@ func (s *Service) providerProxyConfig(ctx context.Context, providerID string) (m
 	return cfg, nil
 }
 
+func (s *Service) providerProxyHints(ctx context.Context, providerID string) (models.ProviderProxyHints, error) {
+	if providerID == "" {
+		return models.ProviderProxyHints{}, nil
+	}
+	st := s.ensureRouterState()
+	st.policyMu.RLock()
+	cached, ok := st.hintsCache[providerID]
+	lookup := st.providerHintsLookup
+	st.policyMu.RUnlock()
+	if ok {
+		return cached, nil
+	}
+	if lookup == nil {
+		return models.ProviderProxyHints{}, nil
+	}
+	hints, err := lookup(ctx, providerID)
+	if err != nil {
+		return models.ProviderProxyHints{}, err
+	}
+	st.policyMu.Lock()
+	st.hintsCache[providerID] = hints
+	st.policyMu.Unlock()
+	return hints, nil
+}
+
 // IsProviderDirect reports whether providerID is currently configured to route
 // directly without a proxy pool.
 func (s *Service) IsProviderDirect(ctx context.Context, providerID string) (bool, error) {
@@ -190,6 +231,16 @@ func (s *Service) IsProviderDirect(ctx context.Context, providerID string) (bool
 	}
 	if cfg.Pool == "" {
 		return true, nil
+	}
+	hints, err := s.providerProxyHints(ctx, providerID)
+	if err != nil {
+		return false, err
+	}
+	if models.IsAutoProxyPool(cfg.Pool) && !hints.AutoPoolAllowed() {
+		return false, nil
+	}
+	if !hints.DirectFallbackAllowed() {
+		return false, nil
 	}
 	if !s.poolAvailable(cfg.Pool) && cfg.Fallback == string(proxypoollib.FallbackDirect) {
 		return true, nil
@@ -397,6 +448,14 @@ func makeDirectDial(ipv4Only bool, timeout time.Duration) func(context.Context, 
 // ResolvePolicy resolves the effective RoutePolicy and pool name for providerID.
 func (s *Service) ResolvePolicy(ctx context.Context, providerID string, overrides ProxyRouteOverrides) (proxypoollib.RoutePolicy, string, error) {
 	var cfg models.ProviderProxyConfig
+	var hints models.ProviderProxyHints
+	if providerID != "" {
+		var err error
+		hints, err = s.providerProxyHints(ctx, providerID)
+		if err != nil {
+			return proxypoollib.RoutePolicy{}, "", err
+		}
+	}
 	if !overrides.ForceDirect {
 		if overrides.ExplicitConfig != nil {
 			cfg = *overrides.ExplicitConfig
@@ -409,14 +468,30 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 		}
 	}
 
+	allowAutoPool := hints.AutoPoolAllowed()
+	if overrides.AllowAutoPool != nil && !*overrides.AllowAutoPool {
+		allowAutoPool = false
+	}
+	allowDirectFallback := hints.DirectFallbackAllowed()
+	if overrides.AllowDirectFallback != nil && !*overrides.AllowDirectFallback {
+		allowDirectFallback = false
+	}
+	defaultCountries := hints.DefaultCountries
+	if len(overrides.DefaultCountries) > 0 {
+		defaultCountries = overrides.DefaultCountries
+	}
+
 	direct := overrides.ForceDirect || cfg.Pool == ""
+	if !direct && models.IsAutoProxyPool(cfg.Pool) && !allowAutoPool {
+		return proxypoollib.RoutePolicy{}, "", apierrors.ErrAutoProxyPoolRejected
+	}
 	fallback := proxypoollib.FallbackFail
 	if overrides.Fallback != "" {
 		fallback = proxypoollib.FallbackMode(overrides.Fallback)
 	} else if cfg.Fallback != "" {
 		fallback = proxypoollib.FallbackMode(cfg.Fallback)
 	}
-	if overrides.AllowDirectFallback != nil && !*overrides.AllowDirectFallback {
+	if !allowDirectFallback {
 		fallback = proxypoollib.FallbackFail
 	}
 
@@ -424,7 +499,7 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 		direct = true
 	}
 
-	countries := overrides.DefaultCountries
+	countries := defaultCountries
 	if len(cfg.Countries) > 0 {
 		countries = cfg.Countries
 	}

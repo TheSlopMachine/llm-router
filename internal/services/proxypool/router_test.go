@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
@@ -182,5 +183,70 @@ func TestResolvePolicyCountryPrecedence(t *testing.T) {
 	}
 	if len(pol.Countries) != 1 || pol.Countries[0] != "JP" {
 		t.Fatalf("got %v, want [JP]", pol.Countries)
+	}
+}
+
+func TestAllowAutoPoolRejectionInResolvePolicyIsDirectAndDialRoute(t *testing.T) {
+	ctx := context.Background()
+	svc := setupRouterTestService(t)
+
+	if _, err := svc.SaveCustomPool(ctx, &models.CustomProxyPool{
+		ID:      "team",
+		Name:    "Team",
+		Entries: []models.ProxyEntry{{URL: "http://127.0.0.1:8888", Country: "US"}},
+	}); err != nil {
+		t.Fatalf("SaveCustomPool: %v", err)
+	}
+	poolOff := false
+	if err := svc.ApplyConfiguration(models.RouterConfiguration{ProxyPoolEnabled: &poolOff}); err != nil {
+		t.Fatalf("ApplyConfiguration: %v", err)
+	}
+
+	svc.SetProviderProxyLookup(func(_ context.Context, providerID string) (models.ProviderProxyConfig, error) {
+		switch providerID {
+		case "auto-upper":
+			return models.ProviderProxyConfig{Pool: "AUTO", Fallback: "direct"}, nil
+		case "custom":
+			return models.ProviderProxyConfig{Pool: "team"}, nil
+		default:
+			return models.ProviderProxyConfig{}, nil
+		}
+	})
+
+	disallow := false
+	svc.SetProviderHintsLookup(func(_ context.Context, providerID string) (models.ProviderProxyHints, error) {
+		if providerID == "auto-upper" || providerID == "custom" {
+			return models.ProviderProxyHints{AllowAutoPool: &disallow}, nil
+		}
+		return models.ProviderProxyHints{}, nil
+	})
+
+	if _, _, err := svc.ResolvePolicy(ctx, "auto-upper", ProxyRouteOverrides{}); !errors.Is(err, apierrors.ErrAutoProxyPoolRejected) {
+		t.Fatalf("ResolvePolicy(auto-upper): got %v, want ErrAutoProxyPoolRejected", err)
+	}
+	if _, _, err := svc.ResolvePolicy(ctx, "direct", ProxyRouteOverrides{
+		ExplicitConfig: &models.ProviderProxyConfig{Pool: "auto", Fallback: "direct"},
+		AllowAutoPool:  &disallow,
+	}); !errors.Is(err, apierrors.ErrAutoProxyPoolRejected) {
+		t.Fatalf("ResolvePolicy(override AllowAutoPool=false): got %v, want ErrAutoProxyPoolRejected", err)
+	}
+	if _, _, err := svc.ResolvePolicy(ctx, "custom", ProxyRouteOverrides{}); err != nil {
+		t.Fatalf("ResolvePolicy(custom): unexpected error %v", err)
+	}
+	if pol, _, err := svc.ResolvePolicy(ctx, "direct", ProxyRouteOverrides{}); err != nil || !pol.Direct {
+		t.Fatalf("ResolvePolicy(direct): pol=%+v err=%v", pol, err)
+	}
+
+	isDirect, err := svc.IsProviderDirect(ctx, "auto-upper")
+	if err != nil {
+		t.Fatalf("IsProviderDirect(auto-upper): %v", err)
+	}
+	if isDirect {
+		t.Fatal("IsProviderDirect(auto-upper) must be false when auto pool is rejected")
+	}
+
+	allow := netguard.NewHostAllowList([]string{"example.com"})
+	if _, _, err := svc.DialRoute(ctx, "auto-upper", allow, "example.com:443"); !errors.Is(err, apierrors.ErrAutoProxyPoolRejected) {
+		t.Fatalf("DialRoute(auto-upper): got %v, want ErrAutoProxyPoolRejected", err)
 	}
 }

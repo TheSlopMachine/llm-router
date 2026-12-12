@@ -176,7 +176,7 @@ func (h *Handler) apiProvidersCreate(w http.ResponseWriter, r *http.Request) {
 		Config: body.Config, IconURL: body.IconURL,
 	})
 	if err != nil {
-		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		h.serviceErr(w, http.StatusBadRequest, err)
 		return
 	}
 
@@ -255,7 +255,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		instance, err := h.gormProviderService.Update(r.Context(), id, provider.UpdateOptions{Name: existing.Name, Config: mergedConfig, IconURL: existing.IconURL, Disabled: body.Disabled})
 		if err != nil {
-			h.jsonErr(w, http.StatusBadRequest, err.Error())
+			h.serviceErr(w, http.StatusBadRequest, err)
 			return
 		}
 		h.syncUpdatedProvider(r.Context(), id, body.Disabled)
@@ -267,7 +267,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 		Name: body.Name, Config: body.Config, IconURL: body.IconURL, Disabled: body.Disabled,
 	})
 	if err != nil {
-		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		h.serviceErr(w, http.StatusBadRequest, err)
 		return
 	}
 	h.syncUpdatedProvider(r.Context(), id, body.Disabled)
@@ -431,8 +431,9 @@ func (h *Handler) apiProviderProxySchema(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.json(w, http.StatusOK, map[string]any{
-		"nodes":   nodes,
-		"enabled": h.gormProviderService.ProxiesEnabled(provider.TypeKey),
+		"nodes":           nodes,
+		"enabled":         h.gormProviderService.ProxiesEnabled(provider.TypeKey),
+		"allow_auto_pool": h.gormProviderService.ProxyHints(provider.TypeKey).AutoPoolAllowed(),
 	})
 }
 

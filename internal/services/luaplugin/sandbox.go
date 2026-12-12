@@ -59,7 +59,7 @@ type executionContext struct {
 	model        models.ModelId
 
 	proxyService *proxypool.Service
-	proxyHints   ProxyHints
+	proxyHints   models.ProviderProxyHints
 
 	// allowCredentialWrite gates credentials.update to job contexts.
 	allowCredentialWrite bool

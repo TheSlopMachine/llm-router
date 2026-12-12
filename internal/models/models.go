@@ -1962,11 +1962,35 @@ type ProviderProxyConfig struct {
 	StickyTTLSeconds int      `json:"sticky_ttl_seconds,omitempty"`
 }
 
+// ProviderProxyHints holds static proxy routing preferences declared by a
+// plugin type in llm_router.register(type_key, { proxy = { ... } }).
+type ProviderProxyHints struct {
+	DefaultCountries    []string `json:"default_countries,omitempty"`
+	AllowDirectFallback *bool    `json:"allow_direct_fallback,omitempty"`
+	AllowAutoPool       *bool    `json:"allow_auto_pool,omitempty"`
+}
+
+// AutoPoolAllowed reports whether the type accepts the built-in auto proxy pool.
+func (h ProviderProxyHints) AutoPoolAllowed() bool {
+	return h.AllowAutoPool == nil || *h.AllowAutoPool
+}
+
+// DirectFallbackAllowed reports whether the type allows falling back to direct
+// connections when a configured proxy pool is unavailable.
+func (h ProviderProxyHints) DirectFallbackAllowed() bool {
+	return h.AllowDirectFallback == nil || *h.AllowDirectFallback
+}
+
 // MaxProviderStickyTTLSeconds caps per-provider sticky proxy affinity (24 hours).
 const MaxProviderStickyTTLSeconds = 86400
 
 // DefaultProxyPool is the pool name for the router free pool.
 const DefaultProxyPool = "auto"
+
+// IsAutoProxyPool reports whether pool selects the built-in free proxy pool.
+func IsAutoProxyPool(pool string) bool {
+	return strings.EqualFold(strings.TrimSpace(pool), DefaultProxyPool)
+}
 
 // CredentialAutomationOn reports the provider disable_failed_credentials
 // switch: the single master for every non-manual credential disable

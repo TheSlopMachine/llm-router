@@ -562,3 +562,65 @@ func TestProvidersListHidesOrphanedPluginRows(t *testing.T) {
 		t.Fatalf("deleted plugin: expected 0 visible providers, got %d", got)
 	}
 }
+
+func TestProviderProxySchemaAndAutoPoolRejected400(t *testing.T) {
+	h, providerService, database := newProvidersUIHandler(t)
+	luaService := seedUIRows(t, providerService, database)
+	providerService.SetLuaService(luaService)
+	h.luaService = luaService
+	ctx := context.Background()
+
+	const noAutoSrc = `--- @plugin No Auto
+--- @author tester
+--- @version 1.0.0
+--- @plugin_api 2.2.0
+--- @allow_host example.com
+
+llm_router.register("noauto", {
+  proxy_schema = {},
+  proxy = { allow_auto_pool = false },
+  complete = function() end,
+})
+`
+	if _, err := luaService.InstallSQLite(ctx, []byte(noAutoSrc), luaplugin.PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install noauto plugin: %v", err)
+	}
+	noAutoProv, err := providerService.Create(ctx, provider.CreateOptions{Name: "No Auto", TypeKey: "noauto"})
+	if err != nil {
+		t.Fatalf("create noauto provider: %v", err)
+	}
+
+	readProxySchema := func(id string) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers/"+id+"/proxy-schema", nil)
+		req.SetPathValue("id", id)
+		rec := httptest.NewRecorder()
+		h.apiProviderProxySchema(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("proxy-schema(%s): got %d, body %s", id, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode proxy-schema(%s): %v", id, err)
+		}
+		return out
+	}
+
+	if got := readProxySchema("zen")["allow_auto_pool"]; got != true {
+		t.Fatalf("zen allow_auto_pool = %v, want true", got)
+	}
+	if got := readProxySchema(noAutoProv.ID)["allow_auto_pool"]; got != false {
+		t.Fatalf("noauto allow_auto_pool = %v, want false", got)
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/llm-router/dashboard/providers/"+noAutoProv.ID, strings.NewReader(`{"name":"No Auto","config":{"proxy":{"pool":"auto"}}}`))
+	req.SetPathValue("id", noAutoProv.ID)
+	rec := httptest.NewRecorder()
+	h.apiProvidersUpdate(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT auto pool: got %d, body %s", rec.Code, rec.Body.String())
+	}
+	if code := responseErrorCode(t, rec); code != errorCodeAutoProxyPoolRejected {
+		t.Fatalf("PUT auto pool code: got %q, want %q", code, errorCodeAutoProxyPoolRejected)
+	}
+}

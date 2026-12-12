@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -265,6 +266,7 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int, proxyOpts httpCli
 				Countries:           proxyOpts.countries,
 				Fallback:            proxyOpts.fallback,
 				AllowDirectFallback: ctx.proxyHints.AllowDirectFallback,
+				AllowAutoPool:       ctx.proxyHints.AllowAutoPool,
 				StickyKey:           stickyKey,
 				StickyTTL:           stickyTTL,
 				AllowList:           c.guard.allowList,
@@ -890,6 +892,14 @@ func (c *pluginHTTPClient) pushFault(L *lua.LState, err error, direct bool) {
 		table.RawSetString("status", lua.LNumber(503))
 		table.RawSetString("transport", lua.LTrue)
 		table.RawSetString("reason", lua.LString("no_proxy"))
+		table.RawSetString("proxy_fault", lua.LTrue)
+		table.RawSetString("retryable", lua.LFalse)
+		L.Push(table)
+		return
+	case errors.Is(err, apierrors.ErrAutoProxyPoolRejected):
+		table.RawSetString("status", lua.LNumber(503))
+		table.RawSetString("transport", lua.LTrue)
+		table.RawSetString("reason", lua.LString("auto_pool_rejected"))
 		table.RawSetString("proxy_fault", lua.LTrue)
 		table.RawSetString("retryable", lua.LFalse)
 		L.Push(table)

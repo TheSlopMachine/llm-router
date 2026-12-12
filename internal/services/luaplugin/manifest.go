@@ -67,12 +67,17 @@ func ParseSemVer(text string) (SemVer, error) {
 //   - Major: cuts off backward compatibility (plugin major must equal served major).
 //   - Minor: allows backward compatibility (plugin minor must not exceed served minor).
 //   - Patch: allows backward and forward compatibility (any patch under matching major.minor passes).
-var PluginAPIVersion = SemVer{Major: 2, Minor: 1, Patch: 0}
+var PluginAPIVersion = SemVer{Major: 2, Minor: 2, Patch: 0}
 
 // subdomainAllowHostAPI is the first contract that serves "*.domain"
 // @allow_host values. Older routers accept the value but never match it, so
 // a plugin that needs it must declare this contract.
 var subdomainAllowHostAPI = SemVer{Major: 2, Minor: 1, Patch: 0}
+
+// autoPoolPolicyAPI is the first contract that serves proxy.allow_auto_pool.
+// Older routers reject unknown proxy table keys at install, so a plugin that
+// declares it must target 2.2.0 or newer.
+var autoPoolPolicyAPI = SemVer{Major: 2, Minor: 2, Patch: 0}
 
 // APICompatError reports a plugin API mismatch with a machine-readable
 // Reason for the dashboard toast: "too_new", "too_old", "no_api_version".

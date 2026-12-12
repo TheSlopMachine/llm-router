@@ -162,6 +162,13 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		}
 		return models.ParseProviderProxyConfig(instance.Config)
 	})
+	proxyService.SetProviderHintsLookup(func(ctx context.Context, providerID string) (models.ProviderProxyHints, error) {
+		instance, err := providerService.Get(ctx, providerID)
+		if err != nil {
+			return models.ProviderProxyHints{}, err
+		}
+		return providerService.ProxyHints(instance.TypeKey), nil
+	})
 	genericAdapter.SetProxyService(proxyService)
 
 	responsesService := responses.NewGormService(sqliteDatabase.Cache)

@@ -93,7 +93,7 @@ func (s *Service) Describe(source []byte, manifest *Manifest) (Description, erro
 		registrations: map[string]*lua.LTable{},
 		proxySources:  map[string]*lua.LTable{},
 	}
-	result, err := evaluateRegistrations(ctx, source)
+	result, err := evaluateRegistrations(ctx, source, manifest)
 	entry = descriptionEntry{err: err}
 	if err == nil {
 		entry.description = Description{
