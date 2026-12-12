@@ -247,6 +247,9 @@ func (rt *runtime) admitJoin(ctx context.Context, secure *tls.Conn, joiningKey e
 	}
 	claim := inviteClaim{InviteID: request.InviteID, Exporter: exporter, NodePublicKey: request.NodePublicKey, NodeName: request.NodeName, Proof: request.Proof}
 	issuer := rt.issuerOf(request.InviteID)
+	if _, member := rt.memberKey(request.IssuerNodeID); issuer == "" && (member || request.IssuerNodeID == rt.identity.NodeID) {
+		issuer = request.IssuerNodeID
+	}
 	var answer inviteClaimReply
 	switch issuer {
 	case "":
@@ -366,7 +369,7 @@ func claimFailure(err error) inviteClaimReply {
 }
 
 // dialJoin runs the join exchange with one member address.
-func dialJoin(ctx context.Context, address, networkID, memberID, inviteID string, identity Identity, inviteKey ed25519.PrivateKey, nodeName string) (joinReply, error) {
+func dialJoin(ctx context.Context, address, networkID, memberID, inviteID, issuerID string, identity Identity, inviteKey ed25519.PrivateKey, nodeName string) (joinReply, error) {
 	carrier, err := dialCarrier(ctx, ctx, address, networkID)
 	if err != nil {
 		return joinReply{}, err
@@ -381,7 +384,7 @@ func dialJoin(ctx context.Context, address, networkID, memberID, inviteID string
 	if err != nil {
 		return joinReply{}, err
 	}
-	request := joinRequest{InviteID: inviteID, NodePublicKey: identity.Public, NodeName: nodeName, Proof: ed25519.Sign(inviteKey, joinProofMessage(exporter, identity.Public))}
+	request := joinRequest{InviteID: inviteID, IssuerNodeID: issuerID, NodePublicKey: identity.Public, NodeName: nodeName, Proof: ed25519.Sign(inviteKey, joinProofMessage(exporter, identity.Public))}
 	return exchangeJoin(secure, request)
 }
 

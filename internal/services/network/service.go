@@ -330,7 +330,7 @@ func (s *Service) Join(ctx context.Context, input models.NetworkJoinInput) (*mod
 	answered := false
 	var lastErr error
 	for _, member := range members {
-		reply, err = dialJoin(ctx, member.Address, code.NetworkID, member.NodeID, code.InviteID, identity, inviteKey, nodeName)
+		reply, err = dialJoin(ctx, member.Address, code.NetworkID, member.NodeID, code.InviteID, code.IssuerNodeID, identity, inviteKey, nodeName)
 		if err != nil {
 			var refusal *handshakeError
 			if errors.As(err, &refusal) && refusal.code == "network_protocol_mismatch" {

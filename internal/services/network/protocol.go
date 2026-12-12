@@ -71,7 +71,11 @@ type streamOpen struct {
 }
 
 type joinRequest struct {
-	InviteID      string `json:"invite_id"`
+	InviteID string `json:"invite_id"`
+	// IssuerNodeID comes from the invite code. A member that has not yet
+	// seen the issuer's newest state forwards the claim there; the issuer
+	// still checks the proof and counts the use.
+	IssuerNodeID  string `json:"issuer_node_id"`
 	NodePublicKey []byte `json:"node_public_key"`
 	NodeName      string `json:"node_name"`
 	Proof         []byte `json:"proof"`
