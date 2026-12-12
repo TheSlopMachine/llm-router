@@ -510,7 +510,7 @@ func (s *Service) OfferedProviders() map[string]string {
 				if offer.Upstream != upstreams[offer.ProviderID] {
 					continue
 				}
-				if _, ok := output[offer.ProviderID]; !ok {
+				if output[offer.ProviderID] == "" {
 					output[offer.ProviderID] = offer.ProviderName
 				}
 			}
