@@ -115,13 +115,25 @@ jobs:
       - name: Expose Go bin on PATH
         run: echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
+      # A mutant can turn a loop into one that allocates without end, faster
+      # than the gremlins timeout. Without a cap it fills the runner's memory
+      # and the runner itself dies. Inside a cgroup capped at half the memory,
+      # with no swap, the kernel kills only the largest process there: the
+      # runaway test, which gremlins then counts as a killed mutant.
       - name: Run mutation tests
         env:
           BASE: ${{ inputs.base }}
           PACKAGES: ${{ matrix.packages }}
           THRESHOLD: ${{ inputs.threshold }}
           DRY_RUN: ${{ inputs.dry_run }}
-        run: make mutation-test MUTATION_DIFF="$BASE" MUTATION_PKG="$PACKAGES" MUTATION_THRESHOLD="$THRESHOLD" MUTATION_DRY_RUN="$DRY_RUN" MUTATION_OUTPUT=mutation-report.json
+        run: |
+          set -euo pipefail
+          limit=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) * 1024 / 2 ))
+          cgroup=/sys/fs/cgroup/mutation
+          sudo mkdir "$cgroup"
+          sudo sh -c "echo $limit > $cgroup/memory.max && echo 0 > $cgroup/memory.swap.max && echo $$ > $cgroup/cgroup.procs"
+          echo "mutation tests run in $cgroup with memory.max $(cat "$cgroup/memory.max")"
+          make mutation-test MUTATION_DIFF="$BASE" MUTATION_PKG="$PACKAGES" MUTATION_THRESHOLD="$THRESHOLD" MUTATION_DRY_RUN="$DRY_RUN" MUTATION_OUTPUT=mutation-report.json
 
       - name: Upload mutation report
         if: always()
