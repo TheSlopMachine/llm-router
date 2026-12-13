@@ -178,11 +178,13 @@
     {@const plugin = row as PluginRow}
     <!-- the cell is a column that hugs its content: the row takes the cell's width and the text the row's -->
     <HStack valign="center" width="100%">
-      {@render mark(plugin)}
-      <VStack spacing="tight" grow>
-        <Text size="md" weight="medium" lineLimit={1}>{plugin.name}</Text>
-        {@render summary(plugin)}
-      </VStack>
+      <HStack valign="center" grow style="gap: var(--fui-content-margin)">
+        {@render mark(plugin)}
+        <VStack spacing="tight" grow>
+          <Text size="md" weight="medium" lineLimit={1}>{plugin.name}</Text>
+          {@render summary(plugin)}
+        </VStack>
+      </HStack>
       {@render chips(plugin)}
       {@render actions(plugin)}
     </HStack>
@@ -190,11 +192,13 @@
   {#snippet card({ row })}
     {@const plugin = row as PluginRow}
     <HStack valign="center">
-      {@render mark(plugin)}
-      <VStack spacing="tight" grow>
-        <Text variant="value">{plugin.name}</Text>
-        {@render summary(plugin)}
-      </VStack>
+      <HStack valign="center" grow style="gap: var(--fui-content-margin)">
+        {@render mark(plugin)}
+        <VStack spacing="tight" grow>
+          <Text variant="value">{plugin.name}</Text>
+          {@render summary(plugin)}
+        </VStack>
+      </HStack>
       {@render actions(plugin)}
     </HStack>
     {@render chips(plugin)}
