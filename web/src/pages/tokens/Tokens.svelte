@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Button, CodeBlock, DeleteButton, FloatingView, HStack, Section, Table, Text, TextField, VStack, Banner, Header, Spacer, RelativeTime, confirmAt, type TableColumn, ContentUnavailable, modal } from '@fuckyouryan/fui'
+  import { Button, CodeBlock, DeleteButton, FloatingView, HStack, SearchField, Section, Table, Text, TextField, VStack, Banner, Header, Spacer, RelativeTime, confirmAt, type TableColumn, ContentUnavailable, modal } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
+  import { filterByFields } from '$lib/filter'
   import { createListResource } from '$lib/list-resource.svelte'
   import { resolveTokenScopeLabel } from '$lib/token-scope'
   import TokenSuccessView from './components/TokenSuccessView.svelte'
@@ -13,7 +14,7 @@
     { key: 'name', title: t('common.labels.name'), width: '1fr', priority: 1 },
     { key: 'created', title: t('common.actions.created'), width: 'var(--fui-table-col-xl)', priority: 3 },
     { key: 'used', title: t('credentials.last_used'), width: '1fr', priority: 2 },
-    { key: 'actions', title: t('common.labels.actions'), width: 'auto', align: 'right', priority: 1 },
+    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-2xl)', align: 'right', priority: 1 },
   ]
 
   const resource = createListResource<{ tokens: Token[]; providers: Provider[]; tokenUsage: Record<string, TokenUsageInfo> }>(
@@ -24,6 +25,8 @@
     { tokens: [], providers: [], tokenUsage: {} }
   )
   let newTokenSecret = $state<string | null>(null)
+  let query = $state('')
+  const visibleTokens = $derived(filterByFields(resource.data.tokens, query, (token) => [token.name]))
 
   function openWizard(mode: 'create' | 'edit', token?: Token): void {
     resource.error = ''
@@ -171,11 +174,11 @@
   {/snippet}
 </Header>
 
-{#if resource.error}
-  <Banner tint="danger" text={resource.error} />
-{/if}
+<Section grow>
+  {#if resource.error}
+    <Banner tint="danger" text={resource.error} />
+  {/if}
 
-<Section>
   {#if newTokenSecret}
     <VStack spacing="tight">
       <Text tint="success" size="sm">{t('tokens.success.copy_warning')}</Text>
@@ -183,11 +186,15 @@
     </VStack>
   {/if}
 
+  <SearchField bind:value={query} placeholder={t('tokens.search.placeholder')} />
+
   <Table
     columns={tokenColumns}
-    rows={resource.data.tokens}
+    rows={visibleTokens}
     rowKey={(tok) => (tok as Token).id}
     loading={resource.loading}
+    lazy
+    grow
   >
     {#snippet card({ row })}
       {@const tok = row as Token}
@@ -212,7 +219,11 @@
       {/if}
     {/snippet}
     {#snippet empty()}
-      <ContentUnavailable title={t('tokens.list.empty')} caption={t('tokens.create.api_desc')} />
+      {#if resource.data.tokens.length === 0}
+        <ContentUnavailable title={t('tokens.list.empty')} caption={t('tokens.create.api_desc')} />
+      {:else}
+        <ContentUnavailable title={t('tokens.list.no_match')} icon="search" />
+      {/if}
     {/snippet}
   </Table>
 

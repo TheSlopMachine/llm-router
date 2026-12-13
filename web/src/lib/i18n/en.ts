@@ -296,6 +296,8 @@ export const en: TranslationRecord = {
   'tokens.success.copy_now': 'Copy it now - it will not be shown again.',
   'tokens.errors.missing_secret': 'The server did not return a token secret.',
   'tokens.list.empty': 'No tokens yet',
+  'tokens.list.no_match': 'No tokens match the search.',
+  'tokens.search.placeholder': 'Search tokens...',
   'tokens.list.loading': 'Loading tokens...',
   'tokens.create_another': 'Create another',
   'tokens.permissions.allow': 'Allow',

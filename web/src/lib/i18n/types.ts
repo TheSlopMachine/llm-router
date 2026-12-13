@@ -295,6 +295,8 @@ export type TranslationKey =
   | 'tokens.success.copy_now'
   | 'tokens.errors.missing_secret'
   | 'tokens.list.empty'
+  | 'tokens.list.no_match'
+  | 'tokens.search.placeholder'
   | 'tokens.list.loading'
   | 'tokens.create_another'
   | 'tokens.permissions.allow'

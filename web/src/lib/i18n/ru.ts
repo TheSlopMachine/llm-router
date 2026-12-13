@@ -296,6 +296,8 @@ export const ru: TranslationRecord = {
   'tokens.success.copy_now': 'Скопируйте его сейчас — больше он показан не будет.',
   'tokens.errors.missing_secret': 'Сервер не вернул секрет токена.',
   'tokens.list.empty': 'Токенов пока нет',
+  'tokens.list.no_match': 'Нет токенов по запросу.',
+  'tokens.search.placeholder': 'Поиск токенов...',
   'tokens.list.loading': 'Загрузка токенов...',
   'tokens.create_another': 'Создать ещё',
   'tokens.permissions.allow': 'Разрешить',
