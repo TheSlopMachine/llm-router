@@ -125,6 +125,7 @@
         <Button buttonStyle="neutral" icon={{ name: 'upgrade' }} title={t('common.actions.update')} ariaLabel={t('common.actions.update')}
           loading={updating} disabled={updating} onclick={() => pluginState.reviewOrApply(row)} />
       {/if}
+      <PluginToggle disabled={plugin.disabled} busy={pluginState.isToggling(plugin.id)} onchange={(enabled) => pluginState.togglePlugin(plugin, enabled)} />
       <SplitButton
         buttonStyle="neutral"
         icon={{ name: 'delete' }}
@@ -140,7 +141,6 @@
         onMenuOpen={() => loadCompatibleVersions(row)}
         onclick={(e) => pluginState.handleAction(plugin, 'delete', e.currentTarget as HTMLElement)}
       />
-      <PluginToggle disabled={plugin.disabled} busy={pluginState.isToggling(plugin.id)} onchange={(enabled) => pluginState.togglePlugin(plugin, enabled)} />
     {:else if !row.incompatible}
       {@const installing = pluginState.isInstalling(row.key)}
       <SplitButton
