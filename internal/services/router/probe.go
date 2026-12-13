@@ -38,6 +38,23 @@ func (result TestResult) ModelUnavailable() bool {
 	return result.Code == codeModelUnavailable
 }
 
+// NonTerminalFailure reports a transient or inconclusive probe failure where
+// the model's availability could not be determined and warrants a later re-check.
+func (result TestResult) NonTerminalFailure() bool {
+	if result.OK || result.ModelUnavailable() {
+		return false
+	}
+	if result.QuotaExceeded {
+		return true
+	}
+	switch result.Code {
+	case "unknown", "quota_exceeded", "upstream_error", "rate_limit", "timeout", "transport_error", "overloaded", "server_error":
+		return true
+	default:
+		return false
+	}
+}
+
 // TestCredential verifies one credential through the type's check_health
 // handler. Types without the handler report unsupported: no live request
 // runs, so probing never spends quota or triggers traffic side effects. An

@@ -262,12 +262,18 @@ the kiro keys peers share, pooled under that id. No id names a network.
   4 at a time. With `disable_failed_models` on, it disables the
   `model_unavailable` ones. Then it records every new model. One import
   runs per provider at a time.
-- Model check (`maintenance/model_check.go`): a local Lua leg that fails
-  with `not_found` or `model_unavailable` (`router.suspectModel`, before
-  `dropMissingModel`) hands the model to `SuspectModel`. With
-  `disable_failed_models` on, a detached probe disables it on a
-  `model_unavailable` verdict. Image and video models never probe; one
-  model checks at most once per 5 minutes.
+- Model check (`maintenance/model_check.go`, `maintenance/model_recheck.go`):
+  a local Lua leg that fails with `not_found` or `model_unavailable`
+  (`router.suspectModel`, before `dropMissingModel`) hands the model to
+  `SuspectModel`. With `disable_failed_models` on, a detached probe
+  disables it on a `model_unavailable` verdict. Image and video models
+  never probe; one model checks at most once per 5 minutes. Non-terminal
+  probe failures (`unknown` / inconclusive, `quota_exceeded`,
+  `upstream_error`, transient limits) from imports, `SuspectModel`, or
+  manual tests schedule a single `model_rechecks` row per `(provider_id,
+  model_name)` for `+24h` (skipping disabled models and image/video);
+  `runDueModelRechecks` probes due rows on the maintenance tick and
+  clears or reschedules them without a retry cap.
 - Static schema tables (`credential_schema`, `config_schema`,
   `settings_schema`, `proxy_schema`) validate at install via `parseUINodes`
   and persist in the record; `Service.Schema` serves them without invoking

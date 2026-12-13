@@ -1,7 +1,8 @@
 # Changelog
 
-## Done (2026-12-13, v3.1.1)
+## Done (2026-12-13, v3.2.0)
 
+- **Daily re-checks for non-terminal model check failures.** Models whose check fails with a non-terminal error (such as `health check inconclusive`, rate limits, quota exhaustion, or transient upstream errors) from model import, request-triggered checks, or manual dashboard tests are now scheduled for a single follow-up check 24 hours later. Passing or terminal results clear the pending re-check, `model_unavailable` disables the model when `Disable failing models` is on, and repeated non-terminal failures continue rescheduling daily without a retry cap.
 - **Model re-test button.** The model Test all button on the Models and provider pages now shows Re-test failed while eligible failed models exist and Re-test outdated otherwise, skipping passing models checked less than 15 minutes ago and disabling when all eligible models are recent. Individual row test buttons and bulk-selected tests still run on demand.
 - **Fresh dashboard after update.** Opening the dashboard from the update page now reloads the page from the server so the updated UI appears right away.
 - **Token regeneration modal.** Regenerating a router token now displays the new secret in the token summary modal instead of inline on the tokens page.

@@ -33,6 +33,7 @@ var RegistryCache = []migrate.Migration{
 	{Version: 6, Name: "drop_network_peer_traffic", Up: upCacheDropNetworkPeerTraffic},
 	{Version: 7, Name: "model_chat_limits", Up: upCacheModelChatLimits},
 	{Version: 8, Name: "video_job_pins", Up: upCacheVideoJobPins},
+	{Version: 9, Name: "model_rechecks", Up: upCacheModelRechecks},
 }
 
 type cacheSession struct {

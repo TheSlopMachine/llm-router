@@ -705,6 +705,9 @@ func (s *GormService) clearProviderCache(ctx context.Context, providerID string,
 	if _, err := query.Delete[record.ModelImport](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
 		s.logger.Warn("Provider cache model import cleanup fails", "provider_id", providerID, "err", err)
 	}
+	if _, err := query.Delete[record.ModelRecheck](ctx, s.database.Cache, provider); err != nil && s.logger != nil {
+		s.logger.Warn("Provider cache model recheck cleanup fails", "provider_id", providerID, "err", err)
+	}
 	if s.logger != nil {
 		s.logger.Debug("Provider cache cleared", "provider_id", providerID, "count", len(credentialIDs))
 	}

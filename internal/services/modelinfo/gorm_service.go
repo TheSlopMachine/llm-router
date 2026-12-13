@@ -133,6 +133,11 @@ func (s *GormService) SetOverride(ctx context.Context, override models.ModelOver
 		}
 		return err
 	}
+	if override.Disabled {
+		if clearErr := s.ClearModelRecheck(ctx, override.ProviderID, override.Name); clearErr != nil && s.logger != nil {
+			s.logger.Warn("Model recheck clear fails after override disable", "provider_id", override.ProviderID, "model", override.Name, "error", clearErr)
+		}
+	}
 	if s.logger != nil {
 		s.logger.Debug("Model override stored", "provider_id", override.ProviderID, "model", override.Name, "operation", "set override")
 	}
@@ -529,6 +534,9 @@ func (s *GormService) RemoveModel(ctx context.Context, providerID, modelName str
 			s.cache[providerID] = entry
 		}
 		s.mu.Unlock()
+		if clearErr := s.ClearModelRecheck(ctx, providerID, modelName); clearErr != nil && s.logger != nil {
+			s.logger.Warn("Model recheck clear fails after model removal", "provider_id", providerID, "model", modelName, "error", clearErr)
+		}
 		if s.logger != nil {
 			s.logger.Debug("Model removed", "provider_id", providerID, "model", modelName, "operation", "remove model")
 		}
@@ -551,6 +559,9 @@ func (s *GormService) DisableModel(ctx context.Context, providerID, modelName st
 	upsert := clause.OnConflict{Columns: []clause.Column{{Name: "provider_id"}, {Name: "model_name"}}, DoUpdates: clause.AssignmentColumns([]string{"disabled"})}
 	if err := query.CreateInBatches(ctx, s.database.Handle, &rows, 500, upsert); err != nil {
 		return db.Translate(err)
+	}
+	if clearErr := s.ClearModelRecheck(ctx, providerID, modelName); clearErr != nil && s.logger != nil {
+		s.logger.Warn("Model recheck clear fails after model disable", "provider_id", providerID, "model", modelName, "error", clearErr)
 	}
 	return nil
 }
@@ -589,6 +600,139 @@ func (s *GormService) RecordImports(ctx context.Context, providerID string, mode
 		return db.Translate(err)
 	}
 	return nil
+}
+
+// ModelRecheck is one model scheduled for a future health re-check after a
+// non-terminal probe failure.
+type ModelRecheck struct {
+	ProviderID  string
+	ModelName   string
+	Endpoint    string
+	NextCheckAt time.Time
+	LastCode    string
+	UpdatedAt   time.Time
+}
+
+// ScheduleModelRecheck schedules or updates the single pending re-check for
+// (providerID, modelName). The composite primary key prevents duplicates.
+func (s *GormService) ScheduleModelRecheck(ctx context.Context, providerID, modelName, endpoint, code string, nextCheckAt time.Time) error {
+	if providerID == "" || modelName == "" {
+		return fmt.Errorf("schedule model recheck requires provider id and model name: %w", apierrors.ErrInvalidInput)
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	row := record.ModelRecheck{
+		ProviderID:  providerID,
+		ModelName:   modelName,
+		Endpoint:    endpoint,
+		NextCheckAt: nextCheckAt.UTC(),
+		LastCode:    code,
+		UpdatedAt:   time.Now().UTC(),
+	}
+	upsert := clause.OnConflict{
+		Columns:   []clause.Column{{Name: "provider_id"}, {Name: "model_name"}},
+		UpdateAll: true,
+	}
+	if err := query.Create(ctx, s.database.Cache, &row, upsert); err != nil {
+		return db.Translate(err)
+	}
+	return nil
+}
+
+// RescheduleModelRecheck advances an existing pending re-check only if its
+// updated_at still matches expectedUpdatedAt, preventing a stale background
+// probe from resurrecting a row cleared or updated concurrently.
+func (s *GormService) RescheduleModelRecheck(ctx context.Context, providerID, modelName, endpoint, code string, expectedUpdatedAt, nextCheckAt time.Time) error {
+	if providerID == "" || modelName == "" {
+		return fmt.Errorf("reschedule model recheck requires provider id and model name: %w", apierrors.ErrInvalidInput)
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	return s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		_, err := query.First[record.ModelRecheck](
+			ctx,
+			transaction,
+			clause.Eq{Column: "provider_id", Value: providerID},
+			clause.Eq{Column: "model_name", Value: modelName},
+			clause.Eq{Column: "updated_at", Value: expectedUpdatedAt.UTC()},
+		)
+		if err != nil {
+			translated := db.Translate(err)
+			if stdErrors.Is(translated, apierrors.ErrNotFound) {
+				return nil
+			}
+			return translated
+		}
+		row := record.ModelRecheck{
+			ProviderID:  providerID,
+			ModelName:   modelName,
+			Endpoint:    endpoint,
+			NextCheckAt: nextCheckAt.UTC(),
+			LastCode:    code,
+			UpdatedAt:   time.Now().UTC(),
+		}
+		upsert := clause.OnConflict{
+			Columns:   []clause.Column{{Name: "provider_id"}, {Name: "model_name"}},
+			UpdateAll: true,
+		}
+		if err := query.Create(ctx, transaction, &row, upsert); err != nil {
+			return db.Translate(err)
+		}
+		return nil
+	})
+}
+
+// ClearModelRecheck removes any pending re-check for (providerID, modelName).
+func (s *GormService) ClearModelRecheck(ctx context.Context, providerID, modelName string) error {
+	if providerID == "" || modelName == "" {
+		return nil
+	}
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	if _, err := query.Delete[record.ModelRecheck](
+		ctx,
+		s.database.Cache,
+		clause.Eq{Column: "provider_id", Value: providerID},
+		clause.Eq{Column: "model_name", Value: modelName},
+	); err != nil {
+		return db.Translate(err)
+	}
+	return nil
+}
+
+// DueModelRechecks returns up to limit scheduled re-checks whose next_check_at
+// is at or before now, ordered oldest-due first.
+func (s *GormService) DueModelRechecks(ctx context.Context, now time.Time, limit int) ([]ModelRecheck, error) {
+	if _, err := s.requireHandle(); err != nil {
+		return nil, err
+	}
+	clauses := []clause.Expression{
+		clause.Lte{Column: "next_check_at", Value: now.UTC()},
+		clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "next_check_at"}}}},
+	}
+	if limit > 0 {
+		limitValue := limit
+		clauses = append(clauses, clause.Limit{Limit: &limitValue})
+	}
+	rows, err := query.Find[record.ModelRecheck](ctx, s.database.Cache, clauses...)
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	rechecks := make([]ModelRecheck, 0, len(rows))
+	for _, row := range rows {
+		rechecks = append(rechecks, ModelRecheck{
+			ProviderID:  row.ProviderID,
+			ModelName:   row.ModelName,
+			Endpoint:    row.Endpoint,
+			NextCheckAt: row.NextCheckAt,
+			LastCode:    row.LastCode,
+			UpdatedAt:   row.UpdatedAt,
+		})
+	}
+	return rechecks, nil
 }
 
 // deleteOverrideChildren removes the capability and modality rows of one

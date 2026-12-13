@@ -86,6 +86,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		"model_info_modalities",
 		"model_info_endpoints",
 		"model_imports",
+		"model_rechecks",
 		"model_ranking",
 		"proxy_states",
 		"plugin_storage",
@@ -107,8 +108,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 			t.Errorf("cache missing table %s", table)
 		}
 	}
-	if len(cacheTables) != 24 {
-		t.Errorf("cache schema holds %d tables, want 24", len(cacheTables))
+	if len(cacheTables) != 25 {
+		t.Errorf("cache schema holds %d tables, want 25", len(cacheTables))
 	}
 	eventsMigrator := database.Events.Migrator()
 	for _, table := range []string{"schema_migrations", "event_records", "event_keys"} {

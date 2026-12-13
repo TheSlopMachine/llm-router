@@ -114,12 +114,14 @@ func (s *stubProviderSource) List(_ context.Context) ([]*models.ProviderInstance
 // imported and disabled model names, plus a call log. No modelinfo source is
 // involved.
 type stubModelInfo struct {
-	mutex    sync.Mutex
-	views    map[string][]modelinfo.ModelView
-	imported map[string]map[string]bool
-	disabled []string
-	calls    []string
-	runError error
+	mutex          sync.Mutex
+	views          map[string][]modelinfo.ModelView
+	imported       map[string]map[string]bool
+	disabled       []string
+	disabledLookup map[string]bool
+	rechecks       map[string]modelinfo.ModelRecheck
+	calls          []string
+	runError       error
 }
 
 func (s *stubModelInfo) Refresh(_ context.Context, _ string) ([]models.ModelInfo, error) {
@@ -153,11 +155,86 @@ func (s *stubModelInfo) RecordImports(_ context.Context, providerID string, mode
 	return nil
 }
 
-func (s *stubModelInfo) DisableModel(_ context.Context, _ string, modelName string) error {
+func (s *stubModelInfo) DisableModel(_ context.Context, providerID string, modelName string) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.disabled = append(s.disabled, modelName)
+	if s.disabledLookup == nil {
+		s.disabledLookup = map[string]bool{}
+	}
+	s.disabledLookup[providerID+"\x00"+modelName] = true
+	delete(s.rechecks, providerID+"\x00"+modelName)
 	return nil
+}
+
+func (s *stubModelInfo) IsModelEnabled(_ context.Context, providerID, modelName string) (bool, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if s.disabledLookup[providerID+"\x00"+modelName] {
+		return false, nil
+	}
+	return true, nil
+}
+
+func (s *stubModelInfo) ScheduleModelRecheck(_ context.Context, providerID, modelName, endpoint, code string, nextCheckAt time.Time) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if s.rechecks == nil {
+		s.rechecks = map[string]modelinfo.ModelRecheck{}
+	}
+	s.rechecks[providerID+"\x00"+modelName] = modelinfo.ModelRecheck{
+		ProviderID:  providerID,
+		ModelName:   modelName,
+		Endpoint:    endpoint,
+		NextCheckAt: nextCheckAt,
+		LastCode:    code,
+		UpdatedAt:   time.Now().UTC(),
+	}
+	return nil
+}
+
+func (s *stubModelInfo) RescheduleModelRecheck(_ context.Context, providerID, modelName, endpoint, code string, expectedUpdatedAt, nextCheckAt time.Time) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	key := providerID + "\x00" + modelName
+	existing, ok := s.rechecks[key]
+	if !ok || !existing.UpdatedAt.Equal(expectedUpdatedAt) {
+		return nil
+	}
+	existing.Endpoint = endpoint
+	existing.LastCode = code
+	existing.NextCheckAt = nextCheckAt
+	existing.UpdatedAt = time.Now().UTC()
+	s.rechecks[key] = existing
+	return nil
+}
+
+func (s *stubModelInfo) ClearModelRecheck(_ context.Context, providerID, modelName string) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	delete(s.rechecks, providerID+"\x00"+modelName)
+	return nil
+}
+
+func (s *stubModelInfo) DueModelRechecks(_ context.Context, now time.Time, limit int) ([]modelinfo.ModelRecheck, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	var due []modelinfo.ModelRecheck
+	for _, entry := range s.rechecks {
+		if !entry.NextCheckAt.After(now) {
+			due = append(due, entry)
+		}
+	}
+	sort.Slice(due, func(i, j int) bool {
+		if !due[i].NextCheckAt.Equal(due[j].NextCheckAt) {
+			return due[i].NextCheckAt.Before(due[j].NextCheckAt)
+		}
+		return due[i].ModelName < due[j].ModelName
+	})
+	if limit > 0 && len(due) > limit {
+		due = due[:limit]
+	}
+	return due, nil
 }
 
 func (s *stubModelInfo) MergedView(_ context.Context, providerID string) ([]modelinfo.ModelView, error) {

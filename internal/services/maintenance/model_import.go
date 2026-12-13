@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
@@ -13,13 +14,18 @@ import (
 // maxProbeWorkers bounds the concurrent model probes of one import.
 const maxProbeWorkers = 4
 
-// ModelCatalog is the modelinfo surface model sync and import need.
+// ModelCatalog is the modelinfo surface model sync, import, and re-checks need.
 type ModelCatalog interface {
 	MergedView(ctx context.Context, providerID string) ([]modelinfo.ModelView, error)
 	Refresh(ctx context.Context, providerID string) ([]models.ModelInfo, error)
 	ImportedModels(ctx context.Context, providerID string) (map[string]bool, error)
 	RecordImports(ctx context.Context, providerID string, modelNames []string) error
 	DisableModel(ctx context.Context, providerID, modelName string) error
+	IsModelEnabled(ctx context.Context, providerID, modelName string) (bool, error)
+	ScheduleModelRecheck(ctx context.Context, providerID, modelName, endpoint, code string, nextCheckAt time.Time) error
+	RescheduleModelRecheck(ctx context.Context, providerID, modelName, endpoint, code string, expectedUpdatedAt, nextCheckAt time.Time) error
+	ClearModelRecheck(ctx context.Context, providerID, modelName string) error
+	DueModelRechecks(ctx context.Context, now time.Time, limit int) ([]modelinfo.ModelRecheck, error)
 }
 
 // ModelProber verifies one model. The router service satisfies it.
@@ -142,6 +148,11 @@ func (s *GormService) importNewModels(ctx context.Context, instance *models.Prov
 				}
 				views[index].Disabled = true
 				disabled = append(disabled, name)
+			}
+		}
+		for _, view := range probes {
+			if result, probed := checks[view.Name]; probed {
+				s.ObserveModelCheck(ctx, models.ModelId(instance.ID+"/"+view.Name), view.ProbeEndpoint, result)
 			}
 		}
 	}

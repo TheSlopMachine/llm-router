@@ -88,6 +88,9 @@ type GormService struct {
 	// modelChecks holds the start time of the last check of each model id
 	// that a client request failed on.
 	modelChecks map[string]time.Time
+	// rechecking tracks model keys (providerID + "\x00" + modelName) currently
+	// running a scheduled re-check so two passes never probe the same model.
+	rechecking map[string]bool
 }
 
 // sessionCleanupInterval spaces expired-session removal: sessions expire in
@@ -112,6 +115,7 @@ func NewGormService(jobBackend PluginJobs, providerSource ProviderInventory, log
 		running:        map[string]bool{},
 		importLocks:    map[string]*sync.Mutex{},
 		modelChecks:    map[string]time.Time{},
+		rechecking:     map[string]bool{},
 	}
 }
 
@@ -179,6 +183,7 @@ func (s *GormService) RunJob(ctx context.Context, providerID, jobName string) er
 func (s *GormService) runCycle(ctx context.Context) {
 	s.runDueJobs(ctx, false)
 	s.syncProviderModels(ctx)
+	s.runDueModelRechecks(ctx)
 	s.cleanupSessions(ctx, time.Now())
 }
 

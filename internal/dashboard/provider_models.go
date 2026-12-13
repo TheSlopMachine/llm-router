@@ -355,6 +355,9 @@ func (h *Handler) apiModelTest(w http.ResponseWriter, r *http.Request) {
 	}
 	modelID := models.ModelId(body.ModelID)
 	result := h.routerService.TestModel(r.Context(), modelID, body.Endpoint)
+	if h.maintenanceService != nil {
+		h.maintenanceService.ObserveModelCheck(r.Context(), modelID, body.Endpoint, result)
+	}
 	if !result.OK {
 		arguments := []any{"model", body.ModelID, "endpoint", body.Endpoint, "error", result.Error}
 		if result.Proxy != "" {

@@ -136,3 +136,29 @@ func TestProbeModelInvalidID(t *testing.T) {
 		t.Fatalf("invalid id must fail: %+v", result)
 	}
 }
+
+func TestTestResultNonTerminalFailure(t *testing.T) {
+	cases := []struct {
+		name   string
+		result TestResult
+		want   bool
+	}{
+		{name: "healthy", result: TestResult{OK: true}, want: false},
+		{name: "model_unavailable", result: TestResult{Code: "model_unavailable"}, want: false},
+		{name: "unsupported", result: TestResult{Code: "unsupported"}, want: false},
+		{name: "invalid_request", result: TestResult{Code: "invalid_request_error"}, want: false},
+		{name: "provider_not_found", result: TestResult{Code: "provider_not_found"}, want: false},
+		{name: "not_found", result: TestResult{Code: "not_found"}, want: false},
+		{name: "inconclusive", result: TestResult{Code: "unknown", Summary: "health check inconclusive"}, want: true},
+		{name: "quota_exceeded_code", result: TestResult{Code: "quota_exceeded", QuotaExceeded: true}, want: true},
+		{name: "quota_flag_only", result: TestResult{Code: "custom_code", QuotaExceeded: true}, want: true},
+		{name: "rate_limit", result: TestResult{Code: "rate_limit"}, want: true},
+		{name: "upstream_error", result: TestResult{Code: "upstream_error"}, want: true},
+		{name: "timeout", result: TestResult{Code: "timeout"}, want: true},
+	}
+	for _, tc := range cases {
+		if got := tc.result.NonTerminalFailure(); got != tc.want {
+			t.Errorf("%s: NonTerminalFailure() = %v, want %v (%+v)", tc.name, got, tc.want, tc.result)
+		}
+	}
+}

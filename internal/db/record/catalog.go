@@ -61,6 +61,23 @@ func (ModelImport) TableName() string {
 	return "model_imports"
 }
 
+// ModelRecheck tracks one model whose health check failed with a non-terminal
+// error and is scheduled for a follow-up check. Composite primary key prevents
+// duplicate entries per model.
+type ModelRecheck struct {
+	ProviderID  string    `gorm:"primaryKey"`
+	ModelName   string    `gorm:"primaryKey"`
+	Endpoint    string    `gorm:"not null"`
+	NextCheckAt time.Time `gorm:"not null;index"`
+	LastCode    string    `gorm:"not null;default:''"`
+	UpdatedAt   time.Time `gorm:"not null"`
+}
+
+// TableName pins the model rechecks table name.
+func (ModelRecheck) TableName() string {
+	return "model_rechecks"
+}
+
 // ModelRanking is the last downloaded Veritas ranking: one row holding the
 // CSV body. The embedded snapshot serves while the row is missing.
 type ModelRanking struct {

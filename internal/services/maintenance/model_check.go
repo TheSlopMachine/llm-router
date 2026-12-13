@@ -78,6 +78,7 @@ func (s *GormService) checkModel(providerID, modelName, endpoint string) {
 	}
 	result := s.modelProber.TestModel(ctx, models.ModelId(modelID), endpoint)
 	if !result.ModelUnavailable() {
+		s.ObserveModelCheck(ctx, models.ModelId(modelID), endpoint, result)
 		s.logDebug("Model check keeps model", "provider_id", providerID, "model", modelID, "code", result.Code)
 		return
 	}
@@ -85,5 +86,6 @@ func (s *GormService) checkModel(providerID, modelName, endpoint string) {
 		s.logError("Model check disable fails", "provider_id", providerID, "model", modelID, "error", err)
 		return
 	}
+	s.ObserveModelCheck(ctx, models.ModelId(modelID), endpoint, result)
 	s.syncVirtualModels(ctx, providerID)
 }
