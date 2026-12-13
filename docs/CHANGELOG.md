@@ -1,12 +1,9 @@
 # Changelog
 
-## Unreleased (v3.3.0)
+## Done (2026-12-13, v3.2.0)
 
 - **Git-backed plugin store and version rollback.** Plugin repositories now support any HTTP/HTTPS Git repository using an embedded pure-Go Git client (`go-git`) with no external `git` binary or working-tree clones on disk. Repository objects, refs, parsed plugin metadata, and simple `index.json` URL snapshots are cached in `cache.db`, making catalog browsing and update checks local and offline-capable until an explicit refresh or per-repository sync. The official built-in store now uses its Git repository directly, and plugin install and delete buttons for Git repositories include a compact scrollable dropdown of compatible versions so you can install or roll back to any compatible version through the permissions review flow.
 - **Provider and token search.** The Providers and Tokens pages have a search field. Providers filter by name, id and type, tokens by name. Both lists scroll inside the page and render only the rows in view.
-
-## Done (2026-12-13, v3.2.0)
-
 - **Disable failing models from the Models page.** Testing or re-testing models on the Models page now disables models that report unavailable or not found when their provider has `Disable failing models` enabled, matching the provider page.
 - **Daily re-checks for non-terminal model check failures.** Models whose check fails with a non-terminal error (such as `health check inconclusive`, rate limits, quota exhaustion, or transient upstream errors) from model import, request-triggered checks, or manual dashboard tests are now scheduled for a single follow-up check 24 hours later. Passing or terminal results clear the pending re-check, `model_unavailable` disables the model when `Disable failing models` is on, and repeated non-terminal failures continue rescheduling daily without a retry cap.
 - **Model re-test button.** The model Test all button on the Models and provider pages now shows Re-test failed while eligible failed models exist and Re-test outdated otherwise, skipping passing models checked less than 15 minutes ago and disabling when all eligible models are recent. Individual row test buttons and bulk-selected tests still run on demand.
