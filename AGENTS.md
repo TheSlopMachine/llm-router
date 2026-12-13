@@ -79,7 +79,7 @@ Run every long-running command (tests, builds, type checks, installs, linters, f
 1. Never kill processes outside `make stop` / `make restart`.
 2. Never delete database files; ask the human if a database is corrupt.
 3. Never run destructive git (`reset`, `checkout -f`, `clean`, force-push, `amend`). `git stash` is allowed only for a clean-tree baseline run and must be popped right after.
-4. Commit only when explicitly asked (`git-commit`). Push, tag, or run `make publish` only after explicit human approval in chat (`release-workflow`). Dependencies release before their dependents, and a change is not done while a dependent points at an unreleased dependency: ask for approval of the whole chain instead of stopping.
+4. Commit only when explicitly asked (`git-commit`). Push, tag, or run `make publish` only after explicit human approval in chat (`release-workflow`). A request to release or publish ("релизь", "публикуй") is that approval: push `main`, wait for CI, run `make publish`, never tag by hand and never ask again. Dependencies release before their dependents, and a change is not done while a dependent points at an unreleased dependency: ask for approval of the whole chain instead of stopping.
 5. Never litter the repo (`*.log`, `*.pid`, `*.tmp`, binaries, scratch notes); put temporary verification files in an external scratch directory and remove them when done.
 6. Never build or start the app outside `Makefile` targets (`go run .`, `go build`, `bun run dev`, `nohup`).
 7. Never create or patch files via shell redirections (`>`, `>>`, heredocs) or inline script writers (`python -c`). Use file edit tools.
