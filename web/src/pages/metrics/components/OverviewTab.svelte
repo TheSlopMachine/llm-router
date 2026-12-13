@@ -234,7 +234,7 @@
 </Section>
 
 <!-- the section takes the height left in the page: the windowed table scrolls inside it -->
-<Section title={t('metrics.usage.models.title')} count={loading ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h)">
+<Section title={t('metrics.usage.models.title')} count={loading ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h-compact)">
   {#snippet actions()}
     {#if selectedBins !== null}
       <Button text={t('metrics.usage.whole_range.action')} onclick={() => (selection = null)} />
