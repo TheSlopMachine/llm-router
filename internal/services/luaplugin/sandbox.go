@@ -50,13 +50,17 @@ type executionContext struct {
 	timeoutMs  int
 
 	// Request identity: the provider instance and type serving the call
-	// and the requested model. Credential selection belongs to the
-	// plugin; the traffic path carries no credential identity.
+	// and the requested model. Credential selection belongs to the plugin.
 	providerID   string
 	providerType bool
 	typeKey      string
-	credentialID string
 	model        models.ModelId
+	// traffic marks a client request; readCredentials holds the credentials
+	// credentials.list/get handed out in this execution, suspect when the
+	// request fails.
+	traffic           bool
+	readCredentialsMu sync.Mutex
+	readCredentials   map[string]struct{}
 
 	proxyService *proxypool.Service
 	proxyHints   models.ProviderProxyHints

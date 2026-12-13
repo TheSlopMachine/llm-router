@@ -249,7 +249,7 @@ func TestInstallAndComplete(t *testing.T) {
 	}
 
 	response, err := service.Complete(context.Background(), testMetadata("test-type",
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, "test-type/model-a", nil),
+		"test-type/model-a", nil),
 		&models.ChatCompletionRequest{Model: "test-type/model-a", Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}})
 	if err != nil {
 		t.Fatalf("complete: %v", err)
@@ -352,7 +352,7 @@ llm_router.register("err-type", {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Complete(context.Background(), testMetadata("err-type",
-		&models.Credential{ID: "c1"}, "x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
+		"x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok {
 		t.Fatalf("expected ProviderError, got %T (%v)", err, err)
@@ -380,7 +380,7 @@ llm_router.register("scope-type", {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Complete(context.Background(), testMetadata("scope-type",
-		&models.Credential{ID: "c1"}, "x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
+		"x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok {
 		t.Fatalf("expected ProviderError, got %T (%v)", err, err)
@@ -409,7 +409,7 @@ llm_router.register("hdr-type", {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Complete(context.Background(), testMetadata("hdr-type",
-		&models.Credential{ID: "c1"}, "x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
+		"x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok {
 		t.Fatalf("expected ProviderError, got %T (%v)", err, err)
@@ -440,7 +440,7 @@ llm_router.register("badscope-type", {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Complete(context.Background(), testMetadata("badscope-type",
-		&models.Credential{ID: "c1"}, "x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
+		"x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
 	var ierr *models.PluginInternalError
 	if !errors.As(err, &ierr) {
 		t.Fatalf("missing message must fail closed, got %T (%v)", err, err)
@@ -465,7 +465,7 @@ llm_router.register("pay-type", {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Complete(context.Background(), testMetadata("pay-type",
-		&models.Credential{ID: "c1"}, "x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
+		"x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok {
 		t.Fatalf("expected ProviderError, got %T (%v)", err, err)
@@ -494,7 +494,7 @@ llm_router.register("crash-type", {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Complete(context.Background(), testMetadata("crash-type",
-		&models.Credential{ID: "c1"}, "x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
+		"x/y", nil), &models.ChatCompletionRequest{Model: "x/y"})
 	perr, ok := err.(*models.PluginInternalError)
 	if !ok {
 		t.Fatalf("expected PluginInternalError, got %T (%v)", err, err)

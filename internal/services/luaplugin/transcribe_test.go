@@ -55,7 +55,7 @@ func TestTranscribe_Success(t *testing.T) {
 		t.Fatal("transcribe handler must be registered")
 	}
 	response, err := service.Transcribe(context.Background(), testMetadata("stt-type",
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, "stt-type/whisper-large-v3", nil),
+		"stt-type/whisper-large-v3", nil),
 		&models.TranscriptionRequest{
 			Model:          "stt-type/whisper-large-v3",
 			File:           []byte("FAKEAUDIO\x00\x01\x02"),
@@ -85,7 +85,7 @@ func TestTranscribe_HandlerNotFound(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Transcribe(context.Background(), testMetadata("test-type",
-		&models.Credential{ID: "c1"}, "test-type/model-a", nil),
+		"test-type/model-a", nil),
 		&models.TranscriptionRequest{Model: "test-type/model-a", File: []byte("x"), FileName: "a.wav"})
 	if !errors.Is(err, ErrHandlerNotFound) {
 		t.Fatalf("expected ErrHandlerNotFound, got %v", err)
@@ -102,7 +102,7 @@ func TestTranscribe_ContractError(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Transcribe(context.Background(), testMetadata("stt-type",
-		&models.Credential{ID: "c1"}, "stt-type/m", nil),
+		"stt-type/m", nil),
 		&models.TranscriptionRequest{Model: "stt-type/m", File: []byte("x"), FileName: "a.wav"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok || perr.Code != "rate_limit" || perr.StatusCode != 429 {
@@ -142,7 +142,7 @@ llm_router.register("mp-type", {
 		t.Fatalf("install: %v", err)
 	}
 	response, err := service.Transcribe(context.Background(), testMetadata("mp-type",
-		&models.Credential{ID: "c1"}, "mp-type/m", nil),
+		"mp-type/m", nil),
 		&models.TranscriptionRequest{
 			Model: "mp-type/m", File: []byte("BINARY\x00\x01\x02"), FileName: "a.wav", ContentType: "audio/wav",
 		})
@@ -196,7 +196,7 @@ llm_router.register("mpbad-type", {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Transcribe(context.Background(), testMetadata("mpbad-type",
-		&models.Credential{ID: "c1"}, "mpbad-type/m", nil),
+		"mpbad-type/m", nil),
 		&models.TranscriptionRequest{Model: "mpbad-type/m", File: []byte("x"), FileName: "a.wav"})
 	var ierr *models.PluginInternalError
 	if !errors.As(err, &ierr) {

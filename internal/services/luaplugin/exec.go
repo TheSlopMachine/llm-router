@@ -11,14 +11,13 @@ import (
 )
 
 // callConfiguration carries per-invocation identity and capability gates into the
-// sandbox. Request paths never set credentialID or allowCredentialWrite:
-// plugins select credentials themselves and persist only from jobs.
-// allowedCredentials carries the router-token allow-list; nil means
-// unrestricted.
+// sandbox. Request paths never set allowCredentialWrite: plugins select
+// credentials themselves and persist only from jobs. allowedCredentials
+// carries the router-token allow-list; nil means unrestricted.
 type callConfiguration struct {
 	providerID           string
 	providerConfig       map[string]any
-	credentialID         string
+	traffic              bool
 	model                models.ModelId
 	allowedCredentials   []string
 	allowCredentialWrite bool
@@ -81,7 +80,7 @@ func (s *Service) handlerCallEx(
 ) (err error) {
 	typeKey := handlerMetadata.TypeKey
 	if configuration == nil {
-		configuration = &callConfiguration{providerID: handlerMetadata.ProviderID, providerConfig: handlerMetadata.ProviderConfig, credentialID: handlerMetadata.credentialID(), model: handlerMetadata.Model, allowedCredentials: handlerMetadata.AllowedCredentials}
+		configuration = &callConfiguration{providerID: handlerMetadata.ProviderID, providerConfig: handlerMetadata.ProviderConfig, traffic: handlerMetadata.Traffic, model: handlerMetadata.Model, allowedCredentials: handlerMetadata.AllowedCredentials}
 	}
 	s.wiringMu.RLock()
 	logger := s.logger
@@ -112,7 +111,7 @@ func (s *Service) handlerCallEx(
 		providerID:           configuration.providerID,
 		providerType:         isProviderType(record, typeKey),
 		typeKey:              typeKey,
-		credentialID:         configuration.credentialID,
+		traffic:              configuration.traffic,
 		model:                configuration.model,
 		allowedCredentials:   configuration.allowedCredentials,
 		allowCredentialWrite: configuration.allowCredentialWrite,
@@ -169,21 +168,16 @@ func (s *Service) handlerCallEx(
 		ctx.credentialUnpark = nil
 		ctx.automationOn = nil
 	}
-	// Failure-triggered health verification runs detached: attempts that
-	// carry a credential identity mark it suspect, the healthcheck service
-	// bounds check frequency by cooldown and disables only on an explicit
-	// unhealthy verdict. Traffic paths carry no credential identity, so
-	// they never trigger.
+	// Failure-triggered health verification runs detached: the plugin picks
+	// its own keys, so a failed client request marks every credential it
+	// read suspect. The healthcheck service bounds check frequency by
+	// cooldown and disables only on an explicit unhealthy verdict.
 	defer func() {
-		if err == nil {
+		if ctx.healthTrigger == nil || !ctx.traffic || !ctx.suspectsCredentials(err) {
 			return
 		}
-		var perr *models.ProviderError
-		if !isTerminalProviderError(err, &perr) {
-			return
-		}
-		if ctx.healthTrigger != nil && ctx.credentialID != "" {
-			ctx.healthTrigger.SuspectFailed(ctx.pluginID, ctx.typeKey, ctx.credentialID)
+		for _, credentialID := range ctx.readCredentialIDs() {
+			ctx.healthTrigger.SuspectFailed(ctx.pluginID, ctx.typeKey, credentialID)
 		}
 	}()
 	// Pooled states may carry globals from a prior call. Rebinding clears

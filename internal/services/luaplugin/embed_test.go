@@ -49,7 +49,7 @@ func TestEmbed_Success(t *testing.T) {
 		t.Fatal("embed handler must be registered")
 	}
 	response, err := service.Embed(context.Background(), testMetadata("emb-type",
-		&models.Credential{ID: "c1"}, "emb-type/gemini-embedding-001", nil),
+		"emb-type/gemini-embedding-001", nil),
 		&models.EmbeddingsRequest{
 			Model: "emb-type/gemini-embedding-001",
 			Input: []string{"hello", "world"},
@@ -82,7 +82,7 @@ func TestEmbed_HandlerNotFound(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Embed(context.Background(), testMetadata("test-type",
-		&models.Credential{ID: "c1"}, "test-type/model-a", nil),
+		"test-type/model-a", nil),
 		&models.EmbeddingsRequest{Model: "test-type/model-a", Input: []string{"x"}})
 	if !errors.Is(err, ErrHandlerNotFound) {
 		t.Fatalf("expected ErrHandlerNotFound, got %v", err)
@@ -99,7 +99,7 @@ func TestEmbed_ContractError(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Embed(context.Background(), testMetadata("emb-type",
-		&models.Credential{ID: "c1"}, "emb-type/m", nil),
+		"emb-type/m", nil),
 		&models.EmbeddingsRequest{Model: "emb-type/m", Input: []string{"x"}})
 	perr, ok := err.(*models.ProviderError)
 	if !ok || perr.Code != "authentication_error" || perr.StatusCode != 401 {
@@ -116,7 +116,7 @@ func TestEmbed_ShortResultIsCrash(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Embed(context.Background(), testMetadata("emb-type",
-		&models.Credential{ID: "c1"}, "emb-type/m", nil),
+		"emb-type/m", nil),
 		&models.EmbeddingsRequest{Model: "emb-type/m", Input: []string{"a", "b"}})
 	var perr *models.PluginInternalError
 	if !errors.As(err, &perr) || !strings.Contains(perr.Cause, "does not match input length") {

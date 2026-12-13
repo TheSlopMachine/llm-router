@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	lua "github.com/yuin/gopher-lua"
 )
@@ -52,6 +53,58 @@ func parseHealthCooldown(v lua.LValue, typeKey string) (time.Duration, error) {
 // an interface here so the call direction never cycles.
 type HealthTrigger interface {
 	SuspectFailed(pluginID, typeKey, credentialID string)
+}
+
+// keyBlamelessCodes are the failure codes a key never causes: the client
+// request, the model or the endpoint is at fault.
+var keyBlamelessCodes = map[string]bool{
+	apierrors.CodeInvalidRequest:      true,
+	apierrors.CodeContextLength:       true,
+	apierrors.CodeNotFound:            true,
+	apierrors.CodeModelNotFound:       true,
+	apierrors.CodeEndpointUnsupported: true,
+	apierrors.CodeModelUnavailable:    true,
+}
+
+// suspectsCredentials reports whether a failed call may blame the keys the
+// plugin read: a terminal provider error that the client, the model or the
+// endpoint did not cause, on a call the client did not cancel, before any
+// stream output reached the client. Plugin crashes blame the plugin.
+func (ctx *executionContext) suspectsCredentials(err error) bool {
+	var providerError *models.ProviderError
+	if !isTerminalProviderError(err, &providerError) {
+		return false
+	}
+	if ctx.goCtx != nil && ctx.goCtx.Err() != nil {
+		return false
+	}
+	if ctx.streamDelivered() {
+		return false
+	}
+	return !keyBlamelessCodes[providerError.Code]
+}
+
+// recordReadCredential remembers a credential handed to the plugin in this
+// execution.
+func (ctx *executionContext) recordReadCredential(credentialID string) {
+	ctx.readCredentialsMu.Lock()
+	defer ctx.readCredentialsMu.Unlock()
+	if ctx.readCredentials == nil {
+		ctx.readCredentials = map[string]struct{}{}
+	}
+	ctx.readCredentials[credentialID] = struct{}{}
+}
+
+// readCredentialIDs returns the credentials handed to the plugin in this
+// execution.
+func (ctx *executionContext) readCredentialIDs() []string {
+	ctx.readCredentialsMu.Lock()
+	defer ctx.readCredentialsMu.Unlock()
+	identifiers := make([]string, 0, len(ctx.readCredentials))
+	for credentialID := range ctx.readCredentials {
+		identifiers = append(identifiers, credentialID)
+	}
+	return identifiers
 }
 
 // HealthCooldown resolves the health-check cooldown for one type key:

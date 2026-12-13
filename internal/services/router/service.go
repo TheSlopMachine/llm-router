@@ -38,7 +38,23 @@ type Service struct {
 	// network adds the capacity of network peers to every provider id they
 	// offer. Nil keeps routing local.
 	network PeerCapacity
-	logger  *slog.Logger
+	// modelVerifier checks the local models client requests fail on. Nil
+	// skips the check.
+	modelVerifier ModelVerifier
+	logger        *slog.Logger
+}
+
+// ModelVerifier checks a model that a client request failed on. The
+// maintenance service implements it; the interface lives here so the call
+// direction never cycles.
+type ModelVerifier interface {
+	SuspectModel(providerID, modelName, endpoint string)
+}
+
+// SetModelVerifier wires the check of failing models (called once from
+// server.New).
+func (s *Service) SetModelVerifier(verifier ModelVerifier) {
+	s.modelVerifier = verifier
 }
 
 // New constructs a new router Service. videoJobsService may be nil (video
@@ -196,6 +212,7 @@ func (s *Service) handlerMetadata(resolved *provider.Resolved, model models.Mode
 		Model:              model,
 		ProviderConfig:     resolved.Instance.Config,
 		AllowedCredentials: allowed,
+		Traffic:            true,
 	}
 	arguments := []any{
 		"provider_id", resolved.Instance.ID,
@@ -381,6 +398,29 @@ func isCredentialAllowed(allowed []string, id string) bool {
 		}
 	}
 	return false
+}
+
+// modelBlamingCodes are the plugin failure codes that blame the model
+// itself rather than a key, the client request or the transport.
+var modelBlamingCodes = map[string]bool{
+	apierrors.CodeNotFound:         true,
+	apierrors.CodeModelUnavailable: true,
+}
+
+// suspectModel hands a local model that a plugin failure blames to the
+// model check. Go backends (virtual, custom) have no check_model, so they
+// never check. It runs before dropMissingModel, which evicts the card the
+// probe endpoint comes from.
+func (s *Service) suspectModel(ctx context.Context, resolution resolvedRequest, err error) {
+	if err == nil || s.modelVerifier == nil || !resolution.resolved.IsLua() {
+		return
+	}
+	var providerError *models.ProviderError
+	if !errors.As(err, &providerError) || !modelBlamingCodes[providerError.Code] {
+		return
+	}
+	info, _ := s.peekModelInfo(ctx, resolution.providerID, resolution.modelName)
+	s.modelVerifier.SuspectModel(resolution.providerID, resolution.modelName, info.ProbeEndpoint())
 }
 
 // dropMissingModel removes the model from the info cache when the backend

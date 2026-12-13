@@ -16,7 +16,7 @@ func TestMockPluginTools_Complete(t *testing.T) {
 	}
 
 	response, err := service.Complete(context.Background(), testMetadata(fixture.TypeKey,
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, models.ModelId(fixture.TypeKey+"/tools"), nil),
+		models.ModelId(fixture.TypeKey+"/tools"), nil),
 		&models.ChatCompletionRequest{
 			Model:    models.ModelId(fixture.TypeKey + "/tools"),
 			Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},

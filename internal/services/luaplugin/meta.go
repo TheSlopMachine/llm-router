@@ -14,20 +14,14 @@ import (
 type HandlerMeta struct {
 	ProviderID         string
 	TypeKey            string
-	Credential         *models.Credential
 	Model              models.ModelId
 	ProviderConfig     map[string]any
 	AllowedCredentials []string
+	// Traffic marks a client request. Its failure makes the credentials the
+	// plugin read suspect (see suspectsCredentials).
+	Traffic bool
 
 	// delivered records that stream output reached the client. Set by the
 	// streaming caller; nil outside streaming.
 	delivered *atomic.Bool
-}
-
-// credentialID returns the attempt credential ID, empty when unpinned.
-func (m HandlerMeta) credentialID() string {
-	if m.Credential == nil {
-		return ""
-	}
-	return m.Credential.ID
 }

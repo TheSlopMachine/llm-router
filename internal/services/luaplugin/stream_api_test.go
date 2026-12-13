@@ -74,8 +74,7 @@ func setupStreamAPIService(t *testing.T, proxyURL string) *Service {
 
 func sapiComplete(t *testing.T, service *Service) (*models.ChatCompletionResponse, error) {
 	t.Helper()
-	cred := &models.Credential{ID: "c1", Data: map[string]any{}}
-	return service.Complete(context.Background(), testMetadata("sapi-type", cred, "sapi-type/m", nil),
+	return service.Complete(context.Background(), testMetadata("sapi-type", "sapi-type/m", nil),
 		&models.ChatCompletionRequest{
 			Model:    "sapi-type/m",
 			Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
@@ -133,8 +132,7 @@ llm_router.register("sdef-type", {
 	service.SetProxyQuery(func(pool, country string, limit int) ([]models.ProxyView, error) {
 		return []models.ProxyView{{ID: "px-test", URL: streamProxyStub(t, 500, "boom"), Pool: "auto"}}, nil
 	})
-	cred := &models.Credential{ID: "c1", Data: map[string]any{}}
-	_, err := service.Complete(context.Background(), testMetadata("sdef-type", cred, "sdef-type/m", nil),
+	_, err := service.Complete(context.Background(), testMetadata("sdef-type", "sdef-type/m", nil),
 		&models.ChatCompletionRequest{
 			Model:    "sdef-type/m",
 			Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},

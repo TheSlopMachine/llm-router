@@ -28,7 +28,7 @@ func qualifiedBucketKey(record *PluginRecord, lookupKey string) string {
 func completeWithHello(t *testing.T, service *Service, typeKey string) string {
 	t.Helper()
 	response, err := service.Complete(context.Background(), testMetadata(typeKey,
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, models.ModelId(typeKey+"/model-a"), nil),
+		models.ModelId(typeKey+"/model-a"), nil),
 		&models.ChatCompletionRequest{Model: models.ModelId(typeKey + "/model-a"), Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}})
 	if err != nil {
 		t.Fatalf("complete: %v", err)
@@ -203,7 +203,7 @@ func TestPooledStreamHoldsStateUntilDone(t *testing.T) {
 	bucketKey := qualifiedBucketKey(record, "stream-type")
 	var output bytes.Buffer
 	metadata := testMetadata("stream-type",
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, "stream-type/model-a", nil)
+		"stream-type/model-a", nil)
 	request := &models.ChatCompletionRequest{Model: "stream-type/model-a", Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}}
 	if err := service.CompleteStream(context.Background(), metadata, request, &output); err != nil {
 		t.Fatalf("stream: %v", err)
@@ -216,7 +216,7 @@ func TestPooledStreamHoldsStateUntilDone(t *testing.T) {
 	}
 	// The state served the stream and returned; a later call reuses it.
 	response, err := service.Complete(context.Background(), testMetadata("stream-type",
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, "stream-type/model-a", nil), request)
+		"stream-type/model-a", nil), request)
 	if err != nil {
 		t.Fatalf("complete after stream: %v", err)
 	}

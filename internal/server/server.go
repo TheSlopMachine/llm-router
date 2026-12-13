@@ -250,6 +250,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	maintenanceService.SetModelInfoService(modelInfoService)
 	maintenanceService.SetVirtualSyncer(virtualService)
 	maintenanceService.SetModelProber(routerService)
+	routerService.SetModelVerifier(maintenanceService)
 	maintenanceService.SetSessionCleanup(adminService.CleanupExpiredSessions)
 	metricsService := metrics.New(sqliteDatabase, logger)
 	metricsService.Start()

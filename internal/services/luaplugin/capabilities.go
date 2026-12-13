@@ -61,6 +61,7 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 					continue
 				}
 			}
+			ctx.recordReadCredential(credential.ID)
 			out.Append(credentialTable(L, credential))
 		}
 		ctx.logCredentialsListed(len(credentials), disabledCount, deniedCount, parkedCount, out.Len())
@@ -98,6 +99,7 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.Push(lua.LNil)
 			return 1
 		}
+		ctx.recordReadCredential(credential.ID)
 		L.Push(credentialTable(L, credential))
 		return 1
 	}))

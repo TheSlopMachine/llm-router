@@ -60,7 +60,7 @@ llm_router.register("vid-type", {
 
 func videoMeta() HandlerMeta {
 	return testMetadata("vid-type",
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, "vid-type/veo", nil)
+		"vid-type/veo", nil)
 }
 
 func TestVideoHandlers_Success(t *testing.T) {
@@ -111,7 +111,7 @@ func TestVideoHandlers_NotFound(t *testing.T) {
 	if _, err := service.InstallSQLite(context.Background(), []byte(testPluginSource), PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	handlerMetadata := testMetadata("test-type", &models.Credential{ID: "c1"}, "test-type/model-a", nil)
+	handlerMetadata := testMetadata("test-type", "test-type/model-a", nil)
 	if _, err := service.SubmitVideo(context.Background(), handlerMetadata, &models.VideoGenerationRequest{Model: "test-type/model-a"}); !errors.Is(err, ErrHandlerNotFound) {
 		t.Fatalf("submit: expected ErrHandlerNotFound, got %v", err)
 	}

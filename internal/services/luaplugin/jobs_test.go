@@ -191,7 +191,7 @@ llm_router.register("gate-type", {
 	if _, err := service.InstallSQLite(context.Background(), []byte(src), PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	_, err := service.Complete(context.Background(), testMetadata("gate-type", nil, "gate-type/m", nil),
+	_, err := service.Complete(context.Background(), testMetadata("gate-type", "gate-type/m", nil),
 		&models.ChatCompletionRequest{Model: "gate-type/m"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok || !strings.Contains(perr.Message, "n=1") || !strings.Contains(perr.Message, "update_ok=false") {

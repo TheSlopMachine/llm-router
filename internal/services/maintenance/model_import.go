@@ -28,8 +28,9 @@ type ModelProber interface {
 }
 
 var (
-	_ ModelCatalog = (*modelinfo.GormService)(nil)
-	_ ModelProber  = (*router.Service)(nil)
+	_ ModelCatalog         = (*modelinfo.GormService)(nil)
+	_ ModelProber          = (*router.Service)(nil)
+	_ router.ModelVerifier = (*GormService)(nil)
 )
 
 // ModelImport is the outcome of one model import: the merged model list,
@@ -114,7 +115,7 @@ func (s *GormService) importNewModels(ctx context.Context, instance *models.Prov
 			continue
 		}
 		fresh = append(fresh, view.Name)
-		if view.Disabled || view.ProbeEndpoint == models.ProbeImage || view.ProbeEndpoint == models.ProbeVideo {
+		if view.Disabled || !probedEndpoint(view.ProbeEndpoint) {
 			continue
 		}
 		probes = append(probes, view)
@@ -130,18 +131,17 @@ func (s *GormService) importNewModels(ctx context.Context, instance *models.Prov
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
-		if disableFailed, _ := instance.Config["disable_failed_models"].(bool); disableFailed {
+		if disableFailedModels(instance) {
 			for index := range views {
 				name := views[index].Name
 				if _, probed := checks[name]; !probed || !checks[name].ModelUnavailable() {
 					continue
 				}
-				if err := s.modelCatalog.DisableModel(ctx, instance.ID, name); err != nil {
+				if err := s.disableUnavailableModel(ctx, instance.ID, name, "model_import"); err != nil {
 					return nil, nil, err
 				}
 				views[index].Disabled = true
 				disabled = append(disabled, name)
-				s.logWarn("Model import disabled unavailable model", "provider_id", instance.ID, "model", instance.ID+"/"+name)
 			}
 		}
 	}

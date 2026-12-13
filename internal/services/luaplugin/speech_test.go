@@ -60,7 +60,7 @@ func TestSpeech_Success(t *testing.T) {
 	}
 	speed := 1.25
 	response, err := service.Speech(context.Background(), testMetadata("tts-type",
-		&models.Credential{ID: "c1", Data: map[string]any{"api_key": "k"}}, "tts-type/gemini-tts", nil),
+		"tts-type/gemini-tts", nil),
 		&models.SpeechRequest{
 			Model:          "tts-type/gemini-tts",
 			Input:          "hello",
@@ -85,7 +85,7 @@ func TestSpeech_HandlerNotFound(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Speech(context.Background(), testMetadata("test-type",
-		&models.Credential{ID: "c1"}, "test-type/model-a", nil),
+		"test-type/model-a", nil),
 		&models.SpeechRequest{Model: "test-type/model-a", Input: "hi"})
 	if !errors.Is(err, ErrHandlerNotFound) {
 		t.Fatalf("expected ErrHandlerNotFound, got %v", err)
@@ -104,7 +104,7 @@ func TestSpeech_ContractError(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Speech(context.Background(), testMetadata("tts-type",
-		&models.Credential{ID: "c1"}, "tts-type/m", nil),
+		"tts-type/m", nil),
 		&models.SpeechRequest{Model: "tts-type/m", Input: "hi"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok || perr.Code != "insufficient_quota" || perr.StatusCode != 429 {
@@ -120,7 +120,7 @@ func TestSpeech_BadBase64(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Speech(context.Background(), testMetadata("tts-type",
-		&models.Credential{ID: "c1"}, "tts-type/m", nil),
+		"tts-type/m", nil),
 		&models.SpeechRequest{Model: "tts-type/m", Input: "hi"})
 	var perr *models.PluginInternalError
 	if !errors.As(err, &perr) || !strings.Contains(perr.Cause, "base64") {
@@ -136,7 +136,7 @@ func TestSpeech_EmptyAudio(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.Speech(context.Background(), testMetadata("tts-type",
-		&models.Credential{ID: "c1"}, "tts-type/m", nil),
+		"tts-type/m", nil),
 		&models.SpeechRequest{Model: "tts-type/m", Input: "hi"})
 	var perr *models.PluginInternalError
 	if !errors.As(err, &perr) || !strings.Contains(perr.Cause, "empty audio") {
@@ -153,7 +153,7 @@ func TestGenerateImage_Success(t *testing.T) {
 		t.Fatal("generate_image handler must be registered")
 	}
 	response, err := service.GenerateImage(context.Background(), testMetadata("tts-type",
-		&models.Credential{ID: "c1"}, "tts-type/imagen-3", nil),
+		"tts-type/imagen-3", nil),
 		&models.ImageGenerationRequest{
 			Model:  "tts-type/imagen-3",
 			Prompt: "a cat",
@@ -187,7 +187,7 @@ func TestGenerateImage_HandlerNotFound(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.GenerateImage(context.Background(), testMetadata("test-type",
-		&models.Credential{ID: "c1"}, "test-type/model-a", nil),
+		"test-type/model-a", nil),
 		&models.ImageGenerationRequest{Model: "test-type/model-a", Prompt: "x"})
 	if !errors.Is(err, ErrHandlerNotFound) {
 		t.Fatalf("expected ErrHandlerNotFound, got %v", err)
@@ -205,7 +205,7 @@ func TestGenerateImage_EmptyData(t *testing.T) {
 		t.Fatalf("install: %v", err)
 	}
 	_, err := service.GenerateImage(context.Background(), testMetadata("tts-type",
-		&models.Credential{ID: "c1"}, "tts-type/m", nil),
+		"tts-type/m", nil),
 		&models.ImageGenerationRequest{Model: "tts-type/m", Prompt: "x"})
 	var perr *models.PluginInternalError
 	if !errors.As(err, &perr) || !strings.Contains(perr.Cause, "empty data") {

@@ -85,7 +85,7 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
 ## Request flow
 
 `tokenDenies → Parse → Resolve → Disabled → requireModelEnabled → checkEndpoint → capability
-→ gateCredentials (token allow-list) → invoke → dropMissingModel(not_found) → metrics.`
+→ gateCredentials (token allow-list) → invoke → suspectModel → dropMissingModel(not_found) → metrics.`
 
 - `router/route.go:resolveRequest` owns the shared prefix (token
   provider/model rules, parse, resolve, disabled gate, model-override gate,
@@ -233,12 +233,13 @@ the kiro keys peers share, pooled under that id. No id names a network.
   terminal-error decode. Lua error tables matching
   `{message, code?, param?, status?, headers?}` become `ProviderError`;
   everything else becomes `PluginInternalError` with crash accounting.
-- Failure-triggered health verification runs detached: attempts carrying a
-  credential identity mark it suspect, the healthcheck service bounds check
+- Failure-triggered health verification runs detached: a client request
+  (`HandlerMeta.Traffic`) that fails with a code a key can cause marks every
+  credential `credentials.list/get` returned in it suspect
+  (`luaplugin.suspectsCredentials`). The healthcheck service bounds check
   frequency by cooldown and disables only on an explicit unhealthy verdict
   with the provider `disable_failed_credentials` switch on. Off reports the
-  verdict without touching the credential. Traffic paths carry no credential
-  identity and never trigger.
+  verdict without touching the credential.
 - Provider config composes in `composeProviderConfig`
   (`internal/services/provider/gorm_convert.go`). It owns the defaults:
   the model automation switches (`provider.ModelAutomationKeys`) read on
@@ -261,6 +262,12 @@ the kiro keys peers share, pooled under that id. No id names a network.
   4 at a time. With `disable_failed_models` on, it disables the
   `model_unavailable` ones. Then it records every new model. One import
   runs per provider at a time.
+- Model check (`maintenance/model_check.go`): a local Lua leg that fails
+  with `not_found` or `model_unavailable` (`router.suspectModel`, before
+  `dropMissingModel`) hands the model to `SuspectModel`. With
+  `disable_failed_models` on, a detached probe disables it on a
+  `model_unavailable` verdict. Image and video models never probe; one
+  model checks at most once per 5 minutes.
 - Static schema tables (`credential_schema`, `config_schema`,
   `settings_schema`, `proxy_schema`) validate at install via `parseUINodes`
   and persist in the record; `Service.Schema` serves them without invoking

@@ -53,7 +53,7 @@ func TestCompleteStream_UsageOnlyChunkAllowed(t *testing.T) {
 		Model:    "stream-type/model-a",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	}
-	if err := service.CompleteStream(context.Background(), testMetadata("stream-type", nil, request.Model, nil), request, &buf); err != nil {
+	if err := service.CompleteStream(context.Background(), testMetadata("stream-type", request.Model, nil), request, &buf); err != nil {
 		t.Fatalf("complete stream: %v", err)
 	}
 	output := buf.String()
@@ -98,7 +98,7 @@ func TestCompleteStream_EmptyChunkRejected(t *testing.T) {
 		Model:    "bad-stream-type/model-a",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	}
-	err := service.CompleteStream(context.Background(), testMetadata("bad-stream-type", nil, request.Model, nil), request, &buf)
+	err := service.CompleteStream(context.Background(), testMetadata("bad-stream-type", request.Model, nil), request, &buf)
 	if err == nil {
 		t.Fatal("expected error for chunk without choices and usage")
 	}
@@ -132,7 +132,7 @@ func TestCompleteStream_EmulatesOverCompleteWhenHandlerMissing(t *testing.T) {
 		Model:    "complete-only-type/model-a",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	}
-	if err := service.CompleteStream(context.Background(), testMetadata("complete-only-type", nil, request.Model, nil), request, &buf); err != nil {
+	if err := service.CompleteStream(context.Background(), testMetadata("complete-only-type", request.Model, nil), request, &buf); err != nil {
 		t.Fatalf("complete stream: %v", err)
 	}
 	output := buf.String()
@@ -205,7 +205,7 @@ func TestCompleteStream_PreservesToolCallIndexZero(t *testing.T) {
 		Model:    "frag-tool-type/model-a",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	}
-	if err := service.CompleteStream(context.Background(), testMetadata("frag-tool-type", nil, request.Model, nil), request, &buf); err != nil {
+	if err := service.CompleteStream(context.Background(), testMetadata("frag-tool-type", request.Model, nil), request, &buf); err != nil {
 		t.Fatalf("complete stream: %v", err)
 	}
 	output := buf.String()
@@ -224,7 +224,7 @@ func TestCompleteStream_PreservesToolCallIndexZero(t *testing.T) {
 		Model:    "emulated-tool-type/model-a",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	}
-	if err := service.CompleteStream(context.Background(), testMetadata("emulated-tool-type", nil, emulatedRequest.Model, nil), emulatedRequest, &emulatedBuf); err != nil {
+	if err := service.CompleteStream(context.Background(), testMetadata("emulated-tool-type", emulatedRequest.Model, nil), emulatedRequest, &emulatedBuf); err != nil {
 		t.Fatalf("emulated complete stream: %v", err)
 	}
 	if !strings.Contains(emulatedBuf.String(), `"index":0,"id":"call_1"`) {

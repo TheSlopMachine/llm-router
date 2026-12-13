@@ -35,8 +35,7 @@ func TestHandlerCall_CorruptSourceReportsParserError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cred := &models.Credential{ID: "c1", Data: map[string]any{}}
-	_, callError := service.Complete(t.Context(), testMetadata(pluginRecord.TypeKeys[0], cred, "test/broken-model", nil), &models.ChatCompletionRequest{
+	_, callError := service.Complete(t.Context(), testMetadata(pluginRecord.TypeKeys[0], "test/broken-model", nil), &models.ChatCompletionRequest{
 		Model:    "test/broken-model",
 		Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
 	})

@@ -8,12 +8,12 @@ import (
 )
 
 // testMetadata builds a HandlerMeta for handler tests: the given type key,
-// credential, model and config. ProviderID defaults to typeKey, mirroring
-// the real unqualified-instance case where instance ID equals the type key;
-// tests exercising multiple instances of one type build HandlerMeta
-// directly with distinct ProviderID values instead of using this helper.
-func testMetadata(typeKey string, cred *models.Credential, model models.ModelId, providerConfig map[string]any) HandlerMeta {
-	return HandlerMeta{ProviderID: typeKey, TypeKey: typeKey, Credential: cred, Model: model, ProviderConfig: providerConfig}
+// model and config. ProviderID defaults to typeKey, mirroring the real
+// unqualified-instance case where instance ID equals the type key; tests
+// exercising multiple instances of one type build HandlerMeta directly with
+// distinct ProviderID values instead of using this helper.
+func testMetadata(typeKey string, model models.ModelId, providerConfig map[string]any) HandlerMeta {
+	return HandlerMeta{ProviderID: typeKey, TypeKey: typeKey, Model: model, ProviderConfig: providerConfig}
 }
 
 func luaTestTableString(t *testing.T, tbl *lua.LTable, key string) string {

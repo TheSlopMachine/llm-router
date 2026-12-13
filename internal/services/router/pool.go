@@ -76,6 +76,7 @@ func pooled[Response any](s *Service, ctx context.Context, resolution resolvedRe
 	networkBacked := instance.TypeKey == provider.TypeNetwork
 	runLocal := func(ctx context.Context, attempt BackendAttempt) (Response, error) {
 		output, err := local(ctx, attempt)
+		s.suspectModel(ctx, resolution, err)
 		s.dropMissingModel(ctx, resolution.providerID, resolution.modelName, err)
 		return output, err
 	}

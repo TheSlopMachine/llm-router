@@ -38,8 +38,7 @@ llm_router.register("rogue-type", {
 
 func rogueComplete(t *testing.T, service *Service) error {
 	t.Helper()
-	cred := &models.Credential{ID: "c1", Data: map[string]any{}}
-	_, err := service.Complete(context.Background(), testMetadata("rogue-type", cred, "rogue-type/m", nil),
+	_, err := service.Complete(context.Background(), testMetadata("rogue-type", "rogue-type/m", nil),
 		&models.ChatCompletionRequest{Model: "rogue-type/m", Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}})
 	return err
 }

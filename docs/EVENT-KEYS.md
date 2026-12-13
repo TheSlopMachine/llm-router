@@ -82,7 +82,9 @@ failures (`APIError.LogLevel`).
 Emitted by `internal/services/router/probe.go` (`Probing model succeeds`,
 `Probing model reports quota exhaustion`, `Probing model fails`, `Probing
 credential reports ...`). Quota exhaustion logs at info so a live but
-limited model never reads as dead.
+limited model never reads as dead. `internal/services/maintenance` logs
+`Disabling unavailable model` with `operation` `model_import` or
+`model_check` (a failed client request started the probe).
 
 | Key | Meaning | Example filter |
 |---|---|---|

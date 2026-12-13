@@ -143,7 +143,7 @@ func (s *lifecycleStore) enable(ctx context.Context, id string) error {
 
 func lifecycleCall(t *testing.T, service *Service, model string) *models.ProviderError {
 	t.Helper()
-	_, err := service.Complete(context.Background(), testMetadata("life-type", nil, models.ModelId("life-type/"+model), nil),
+	_, err := service.Complete(context.Background(), testMetadata("life-type", models.ModelId("life-type/"+model), nil),
 		&models.ChatCompletionRequest{Model: models.ModelId("life-type/" + model)})
 	perr, ok := err.(*models.ProviderError)
 	if !ok {
@@ -198,7 +198,7 @@ func TestCredentialsLifecycleGatedOff(t *testing.T) {
 	)
 	service.SetCredentialLifecycle(store.disable, store.enable, func(providerID string) bool { return false })
 
-	_, err := service.Complete(context.Background(), testMetadata("life-type", nil, "life-type/disable", nil),
+	_, err := service.Complete(context.Background(), testMetadata("life-type", "life-type/disable", nil),
 		&models.ChatCompletionRequest{Model: "life-type/disable"})
 	var ierr *models.PluginInternalError
 	if !errors.As(err, &ierr) || !strings.Contains(ierr.Cause, "automation disabled") {

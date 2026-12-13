@@ -88,7 +88,7 @@ llm_router.register("helper-probe", {
 	if _, err := service.InstallSQLite(context.Background(), []byte(source), PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	_, err = service.Complete(context.Background(), testMetadata("helper-probe", nil, "helper-probe/m", nil),
+	_, err = service.Complete(context.Background(), testMetadata("helper-probe", "helper-probe/m", nil),
 		&models.ChatCompletionRequest{Model: "helper-probe/m"})
 	perr, ok := err.(*models.ProviderError)
 	if !ok {

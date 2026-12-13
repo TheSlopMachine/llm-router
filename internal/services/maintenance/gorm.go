@@ -85,6 +85,9 @@ type GormService struct {
 	lastRun     map[string]time.Time
 	running     map[string]bool
 	importLocks map[string]*sync.Mutex
+	// modelChecks holds the start time of the last check of each model id
+	// that a client request failed on.
+	modelChecks map[string]time.Time
 }
 
 // sessionCleanupInterval spaces expired-session removal: sessions expire in
@@ -108,6 +111,7 @@ func NewGormService(jobBackend PluginJobs, providerSource ProviderInventory, log
 		lastRun:        map[string]time.Time{},
 		running:        map[string]bool{},
 		importLocks:    map[string]*sync.Mutex{},
+		modelChecks:    map[string]time.Time{},
 	}
 }
 

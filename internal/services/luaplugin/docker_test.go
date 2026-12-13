@@ -71,7 +71,7 @@ llm_router.register("docker-type", {
 
 func callDockerPlugin(t *testing.T, service *Service, text string) (string, error) {
 	t.Helper()
-	response, err := service.Complete(context.Background(), testMetadata("docker-type", nil, "docker-type/model", nil), &models.ChatCompletionRequest{
+	response, err := service.Complete(context.Background(), testMetadata("docker-type", "docker-type/model", nil), &models.ChatCompletionRequest{
 		Model:    "docker-type/model",
 		Messages: []models.ChatMessage{{Role: "user", Content: text}},
 	})

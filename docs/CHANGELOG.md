@@ -1,5 +1,10 @@
 # Changelog
 
+## Done (2026-12-13, v3.0.1)
+
+- **Disable failing models on requests.** A request that fails because the model is missing or unavailable now tests that model in the background. With Disable failing models on, the router disables the model when the test confirms it is unavailable. Before, only Import models and automatic sync tested models. Image and video models are not tested, and one model is tested at most once in 5 minutes. Disable failing models is on by default.
+- **Disable failing credentials on requests.** A request that fails for a reason a key can cause now runs the credential health check on the keys that request used. With Disable failing credentials on, the router disables a key the check finds unhealthy. Failures caused by the request or the model, such as an invalid request or a missing model, check no key. Plugin API `2.3.1` documents when the router runs `check_health` and `check_model`.
+
 ## Done (2026-12-13, v3.0.0)
 
 - **Pooled network capacity.** A network no longer appears as its own provider. Keys that members share now add capacity to the provider they belong to: `kiro/glm-5` runs on this router's own kiro keys and on the kiro keys other members share, balanced by free keys, and moves on when one side hits a rate limit. A router without its own kiro provider still serves `kiro/glm-5` through the network. That provider shows up on the Providers page with the number of nodes that offer it, and token rules and virtual models can name it like any other. It stays while members are offline. Leaving the last network that offers it removes it, with the token rules and virtual model members that name it.

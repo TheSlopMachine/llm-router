@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **2.3.0** (`luaplugin.PluginAPIVersion`).
+Plugin API: **2.3.1** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 2.3.0
+--- @plugin_api 2.3.1
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -962,12 +962,17 @@ end
 
 ### `check_health`
 
-Checks one credential. The router calls it from
-explicit credential probes (dashboard credential test, probe endpoints). Failed
-traffic requests do not trigger it: request paths carry no credential identity.
-Only `unhealthy` disables the credential, and only when provider automation is
-on. Cooldown comes from
-`healthcheck_cooldown`.
+Checks one credential. The router calls it from explicit credential probes
+(dashboard credential test, probe endpoints) and after a failed client
+request, detached, for every credential `credentials.list` or
+`credentials.get` returned during that request. Failures the key cannot cause
+do not trigger it: codes `invalid_request_error`, `context_length_exceeded`,
+`not_found`, `model_not_found`, `endpoint_not_supported` and
+`model_unavailable`, plugin crashes, cancelled requests and streams that
+already sent output. A request that succeeds on a later key triggers nothing,
+so disable a rejected key yourself (`credentials.disable`). Only `unhealthy`
+disables the credential, and only when provider automation is on. One
+credential checks at most once per `healthcheck_cooldown`.
 
 API signature:
 
@@ -1000,7 +1005,11 @@ end
 
 ### `check_model`
 
-Checks one model plus endpoint.
+Checks one model plus endpoint. The router calls it from the dashboard model
+test, from model import, and, detached, after a client request on this
+router's own provider fails with code `not_found` or `model_unavailable`
+(except image and video models, at most once per model in 5 minutes, only
+while `disable_failed_models` is on).
 
 API signature:
 
@@ -1538,9 +1547,9 @@ Provider config keys:
 | Key | Description |
 |---|---|
 | `proxy.pool` | Operator pool selection. Absent key or empty string means direct. `"auto"` selects the free pool, any other value a custom pool by identifier or name. The provider page switch "Route through a proxy pool" writes `{pool = "auto"}`; the pool selector replaces the value; switching off deletes the `proxy` key. |
-| `disable_failed_credentials` | Boolean, default off. Master switch for `credentials.disable` / `credentials.enable` (see `credentials`). |
+| `disable_failed_credentials` | Boolean, default off. Master switch for `credentials.disable` / `credentials.enable` (see `credentials`) and for the router disabling a credential that `check_health` reports unhealthy. |
 | `models_auto_sync` | Boolean, default on. Refreshes the provider's model list automatically after the cache expires and on the maintenance tick; when off, models refresh only on manual import. |
-| `disable_failed_models` | Boolean, default on. The router disables a model that fails its test. |
+| `disable_failed_models` | Boolean, default on. The router disables a model that fails its test (`check_model`), whether import or a failed request ran it. |
 | `test_imported_models` | Boolean, default on. A model import runs `check_model` on each new model. |
 
 The provider page shows the switch when the type declares `proxy_schema`, even
