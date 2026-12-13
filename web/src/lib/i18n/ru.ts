@@ -148,7 +148,6 @@ export const ru: TranslationRecord = {
   'credentials.refresh': 'Обновить учётные данные',
   'credentials.test_all': 'Протестировать все',
   'credentials.testing': 'Тестирование...',
-  'credentials.testing_click_cancel': 'Тестирование... клик — отмена',
   'credentials.status.healthy': 'в порядке',
   'credentials.status.failed': 'не прошли проверку',
   'credentials.status.refreshed': 'обновлены',

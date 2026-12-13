@@ -146,7 +146,6 @@ export type TranslationKey =
   | 'credentials.refresh'
   | 'credentials.test_all'
   | 'credentials.testing'
-  | 'credentials.testing_click_cancel'
   | 'credentials.status.healthy'
   | 'credentials.status.failed'
   | 'credentials.status.refreshed'

@@ -15,7 +15,7 @@
   const disabled = $derived(!checks.testing && plan.targets.length === 0)
   const label = $derived(
     checks.testing
-      ? t('credentials.testing_click_cancel')
+      ? t('credentials.testing')
       : plan.mode === 'failed'
         ? t('models.actions.retest_failed')
         : t('models.actions.retest_outdated'),

@@ -31,7 +31,7 @@
     <Button icon={{ name: 'toggle_off' }} text={t('models.bulk.disable')} disabled={busy} onclick={ondisable} />
     <Button
       icon={{ name: testing ? 'stop' : 'network_check' }}
-      text={testing ? t('credentials.testing_click_cancel') : t('models.bulk.test')}
+      text={testing ? t('credentials.testing') : t('models.bulk.test')}
       onclick={ontest}
     />
   {/snippet}

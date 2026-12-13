@@ -519,7 +519,7 @@
           onchange={(v) => { disableFailedCredentials = v; void saveCredAutomation().then(() => { if (v && !testingAllCreds) void testAllCredentials() }) }}
         />
         <Button icon={{ name: testingAllCreds ? 'stop' : 'network_check' }} onclick={testAllCredentials}>
-          {testingAllCreds ? t('credentials.testing_click_cancel') : t('credentials.test_all')}
+          {testingAllCreds ? t('credentials.testing') : t('credentials.test_all')}
         </Button>
       </HStack>
       <Table

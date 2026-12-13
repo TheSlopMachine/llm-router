@@ -148,7 +148,6 @@ export const en: TranslationRecord = {
   'credentials.refresh': 'Refresh credential',
   'credentials.test_all': 'Test all',
   'credentials.testing': 'Testing...',
-  'credentials.testing_click_cancel': 'Testing... click to cancel',
   'credentials.status.healthy': 'is healthy',
   'credentials.status.failed': 'failed',
   'credentials.status.refreshed': 'refreshed',
