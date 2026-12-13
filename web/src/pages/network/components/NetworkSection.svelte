@@ -18,7 +18,7 @@
     { key: 'node', title: t('network.members.node'), width: '1fr', priority: 1 },
     { key: 'status', title: t('network.members.status'), width: 'var(--fui-table-col-xl)', priority: 1 },
     { key: 'sharing', title: t('network.members.sharing'), width: 'var(--fui-table-col-lg)', priority: 2 },
-    { key: 'actions', title: t('common.labels.actions'), width: 'auto', align: 'right', priority: 1 },
+    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-xs)', align: 'right', priority: 1 },
   ]
 
   const shareColumns: TableColumn[] = [
@@ -26,8 +26,12 @@
     { key: 'scope', title: t('network.shares.scope'), width: 'var(--fui-table-col-xl)', priority: 2 },
     { key: 'limit', title: t('network.shares.limit'), width: 'var(--fui-table-col-lg)', priority: 3 },
     { key: 'served', title: t('network.shares.served'), width: 'var(--fui-table-col-lg)', priority: 3 },
-    { key: 'actions', title: t('common.labels.actions'), width: 'auto', align: 'right', priority: 1 },
+    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-md)', align: 'right', priority: 1 },
   ]
+
+  // A node row is a name over an address; an open invite is one line in a row of the same height.
+  const NODE_ROW_HEIGHT = 'calc(var(--fui-ctl-xl) + var(--fui-ctl-xs))'
+  const TABLE_MAX_HEIGHT = '40vh'
 
   let removed = $derived(Boolean(network.removed_by))
   let subtitle = $derived(`${n(network.members.length, 'units.node.one', 'units.node.many')} · ${n(network.model_count, 'units.model.one', 'units.model.many')}`)
@@ -152,11 +156,14 @@
 
 {#snippet node(member: NetworkMember)}
   {@const problem = problemText(member)}
-  <Text size="md" weight="medium">{member.name}</Text>
+  <!-- the problem sits beside the name: a node row stays two lines tall -->
+  <HStack valign="center" spacing="tight">
+    <Text size="md" weight="medium">{member.name}</Text>
+    {#if problem}
+      <Label text={problem} tint="warning" icon="error" />
+    {/if}
+  </HStack>
   <Text size="sm" foregroundStyle="secondary">{member.address || t('network.members.outbound_only')}</Text>
-  {#if problem}
-    <Label text={problem} tint="warning" icon="error" />
-  {/if}
 {/snippet}
 
 {#snippet nodeActions(row: NodeRow)}
@@ -200,7 +207,7 @@
       <Banner tint="warning" text={tx('network.removed.banner', { name: network.removed_by ?? '' })} />
     {/if}
 
-    <Table columns={nodeColumns} rows={nodeRows} rowKey={(row) => rowKey(row as NodeRow)}>
+    <Table columns={nodeColumns} rows={nodeRows} rowKey={(row) => rowKey(row as NodeRow)} lazy maxHeight={TABLE_MAX_HEIGHT} rowHeight={NODE_ROW_HEIGHT}>
       {#snippet card({ row })}
         {@const item = row as NodeRow}
         <HStack valign="center">
@@ -238,7 +245,7 @@
 
     <VStack>
       <SectionHeader title={t('network.shares.title')} count={network.shares.length} actions={shareActions} />
-      <Table columns={shareColumns} rows={network.shares} rowKey={(row) => (row as NetworkShare).id}>
+      <Table columns={shareColumns} rows={network.shares} rowKey={(row) => (row as NetworkShare).id} lazy maxHeight={TABLE_MAX_HEIGHT}>
         {#snippet card({ row })}
           {@const share = row as NetworkShare}
           <HStack valign="center">
