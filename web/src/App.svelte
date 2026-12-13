@@ -43,8 +43,8 @@
     return requested && deadline ? { requested, deadline } : null
   }
 
-  // The login form, the update page and the dashboard switch in place: the address changes
-  // through the history API, so the document never loads a second time.
+  // The login form, the update page and the initial dashboard switch in place through the
+  // history API; returning from an update reloads the document to pick up the new bundle.
   function showLogin(): void {
     if (window.location.pathname !== '/login' || window.location.hash) {
       window.history.replaceState(null, '', '/login')
@@ -57,6 +57,16 @@
       window.history.replaceState(null, '', '/' + hash)
     }
     appState = 'dashboard'
+  }
+
+  // Reload from the server after an update so the browser drops the pre-update bundle.
+  function reloadDashboard(hash: string): void {
+    if (window.location.pathname === '/') {
+      window.location.hash = hash
+      window.location.reload()
+      return
+    }
+    window.location.replace('/' + hash)
   }
 
   // A reload of the update page keeps waiting for the same update.
@@ -91,7 +101,7 @@
 {:else if appState === 'login'}
   <Login ondone={onLogin} />
 {:else if appState === 'update' && update}
-  <Update started={update} ondone={() => showDashboard('#/settings')} />
+  <Update started={update} ondone={() => reloadDashboard('#/settings')} />
 {:else}
   <Dashboard onlogout={onLogout} />
 {/if}

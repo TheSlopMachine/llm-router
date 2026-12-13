@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-13, v3.1.1)
+
+- **Fresh dashboard after update.** Opening the dashboard from the update page now reloads the page from the server so the updated UI appears right away.
+
 ## Done (2026-12-13, v3.1.0)
 
 - **Plugin permissions review and compatibility labels.** Update all now opens a review dialog for plugins whose permissions changed, showing added and removed network hosts, unrestricted network changes, and Docker limit, image, or build diffs instead of failing with an error. Single-plugin installs, file uploads, and permission-changing updates open the same dialog. Plugins that require a different plugin API version now show an Incompatible chip with version details instead of replacing their description with an error, and stay out of the Updates tab and Update all.

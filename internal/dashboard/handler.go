@@ -354,17 +354,21 @@ func (h *Handler) RegisterSPA(mux *http.ServeMux) {
 			return
 		}
 
-		if r.URL.Path == "/" {
+		serveIndex := func(w http.ResponseWriter) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
 			w.Write(indexBytes)
+		}
+
+		if r.URL.Path == "/" {
+			serveIndex(w)
 			return
 		}
 
 		file, err := webRoot.Open(strings.TrimPrefix(r.URL.Path, "/"))
 		if err != nil {
 			// File not found - serve index.html for SPA client-side routing
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Write(indexBytes)
+			serveIndex(w)
 			return
 		}
 		defer file.Close()
@@ -372,8 +376,7 @@ func (h *Handler) RegisterSPA(mux *http.ServeMux) {
 		fileInfo, err := file.Stat()
 		if err != nil || fileInfo.IsDir() {
 			// Error or directory - serve index.html for SPA client-side routing
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Write(indexBytes)
+			serveIndex(w)
 			return
 		}
 

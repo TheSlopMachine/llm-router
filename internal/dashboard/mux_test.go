@@ -239,6 +239,9 @@ func TestSPARoutesServeEmbeddedArchive(t *testing.T) {
 	if contentType := rootRecorder.Header().Get("Content-Type"); !strings.Contains(contentType, "text/html") {
 		t.Fatalf("GET / Content-Type = %q, want text/html", contentType)
 	}
+	if cacheControl := rootRecorder.Header().Get("Cache-Control"); cacheControl != "no-cache" {
+		t.Fatalf("GET / Cache-Control = %q, want no-cache", cacheControl)
+	}
 	if rootRecorder.Body.Len() == 0 {
 		t.Fatal("GET / returned empty body")
 	}
@@ -247,6 +250,9 @@ func TestSPARoutesServeEmbeddedArchive(t *testing.T) {
 	mux.ServeHTTP(routeRecorder, httptest.NewRequest(http.MethodGet, "/some/client/route", nil))
 	if routeRecorder.Code != http.StatusOK || routeRecorder.Body.String() != rootRecorder.Body.String() {
 		t.Fatalf("SPA fallback mismatch: status=%d len=%d", routeRecorder.Code, routeRecorder.Body.Len())
+	}
+	if cacheControl := routeRecorder.Header().Get("Cache-Control"); cacheControl != "no-cache" {
+		t.Fatalf("GET /some/client/route Cache-Control = %q, want no-cache", cacheControl)
 	}
 
 	apiRecorder := httptest.NewRecorder()
