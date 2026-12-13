@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, CodeBlock, DeleteButton, FloatingView, HStack, SearchField, Section, Table, Text, TextField, VStack, Banner, Header, Spacer, RelativeTime, confirmAt, type TableColumn, ContentUnavailable, modal } from '@fuckyouryan/fui'
+  import { Button, CodeBlock, DeleteButton, FloatingView, HStack, SearchField, Section, Table, Text, TextField, VStack, Banner, Header, RelativeTime, confirmAt, type TableColumn, ContentUnavailable, modal } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { filterByFields } from '$lib/filter'
@@ -199,11 +199,12 @@
     {#snippet card({ row })}
       {@const tok = row as Token}
       <HStack valign="center">
-        <Text variant="value">{tok.name}</Text>
-        <Spacer />
+        <VStack spacing="tight" grow>
+          <Text variant="value">{tok.name}</Text>
+          <Text variant="caption">{fmt(tok.created_at)} · {@render lastUsed(tok)} · {n(getUsage(tok.id), 'units.api_call.one', 'units.api_call.many')}</Text>
+        </VStack>
         {@render tokenActions(tok)}
       </HStack>
-      <Text variant="caption">{fmt(tok.created_at)} · {@render lastUsed(tok)} · {n(getUsage(tok.id), 'units.api_call.one', 'units.api_call.many')}</Text>
     {/snippet}
     {#snippet cell({ column, row })}
       {@const tok = row as Token}
