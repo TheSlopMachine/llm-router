@@ -9,11 +9,11 @@
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
-  import type { AvailableModel, VirtualModel } from '$lib/types'
+  import type { AvailableModel, Provider, VirtualModel } from '$lib/types'
   import { t, tx } from '$lib/i18n.svelte'
   import { Button, Checkbox, ContentUnavailable, DeleteButton, HStack, Picker, SearchField, Section, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
   import { hasFeature } from '$lib/capabilities'
-  import { ModelChecks, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
+  import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
   import { ModelSelection } from '$lib/model-selection.svelte'
   import { rankModels, matchesVirtualModel } from '$lib/model-search'
   import { unionMembers as unionIds, minPositive, maxPositive } from '$lib/model-aggregates'
@@ -46,6 +46,7 @@
   // replaced as a whole on load, never mutated: raw state keeps the rows out of deep proxies
   let allModels = $state.raw<AvailableModel[]>([])
   let virtualModels = $state.raw<VirtualModel[]>([])
+  let disableFailedProviders = $state.raw<Set<string>>(new Set())
   let loading = $state(true)
   let error = $state('')
   let query = $state('')
@@ -134,17 +135,27 @@
 
   onMount(load)
 
-  // The two lists load apart: a failing one leaves the other listed and shows its error.
+  // The lists load apart: a failing one leaves the others listed and shows its error.
   async function load() {
-    const [models, virtual] = await Promise.allSettled([
+    const [models, virtual, providers] = await Promise.allSettled([
       api.models.available({ includeDisabled: true }),
       api.virtualModels.list(),
+      api.providers.list(),
     ])
     const failures: string[] = []
     if (models.status === 'fulfilled') allModels = models.value
     else failures.push(getErrorMessage(models.reason))
     if (virtual.status === 'fulfilled') virtualModels = Array.isArray(virtual.value) ? (virtual.value as VirtualModel[]) : []
     else failures.push(getErrorMessage(virtual.reason))
+    if (providers.status === 'fulfilled') {
+      disableFailedProviders = new Set(
+        (providers.value as Provider[])
+          .filter((p) => p.config?.disable_failed_models === true)
+          .map((p) => p.id),
+      )
+    } else {
+      failures.push(getErrorMessage(providers.reason))
+    }
     error = failures.join('\n')
     loading = false
   }
@@ -178,17 +189,38 @@
     allModels = allModels.map((model) => (model.provider_id === target.providerId && model.model_name === target.name ? { ...model, ...verified } : model))
   }
 
-  // A failed test never disables a model here: that switch belongs to each provider.
   async function testModel(model: AvailableModel): Promise<void> {
     const target = targetOf(model)
     const outcome = await checks.probe(target)
     applyProbe(target, outcome)
-    reportTest(model.full_model_id, outcome.result)
+    let disabled = 0
+    if (!outcome.result.ok && disableFailedProviders.has(model.provider_id) && isFailingModel(outcome.result)) {
+      try {
+        await api.models.setOverride(model.provider_id, model.model_name, { disabled: true })
+        disabled = 1
+        await load()
+      } catch (e) {
+        error = getErrorMessage(e)
+      }
+    }
+    reportTest(model.full_model_id, outcome.result, disabled)
   }
 
   async function testTargets(targets: CheckTarget[], picked: boolean): Promise<void> {
     const outcome = await checks.run(targets, { picked, onProbed: applyProbe })
-    if (outcome) reportCheck(outcome.tested, outcome.failedCount, 0)
+    if (!outcome) return
+    let disabledCount = 0
+    const failing = outcome.failing.filter((target) => disableFailedProviders.has(target.providerId))
+    if (!outcome.cancelled && failing.length > 0) {
+      try {
+        for (const target of failing) await api.models.setOverride(target.providerId, target.name, { disabled: true })
+        disabledCount = failing.length
+        await load()
+      } catch (e) {
+        error = getErrorMessage(e)
+      }
+    }
+    reportCheck(outcome.tested, outcome.failedCount, disabledCount)
   }
 
   const visibleRealModels = $derived(kind === 'real' ? tableModels.map((row) => row.source as AvailableModel) : [])
