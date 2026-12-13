@@ -3,7 +3,8 @@ import { confirmAt, modal, toast } from '@fuckyouryan/fui'
 import DockerWizard from '../../../components/domain/DockerWizard.svelte'
 import { getErrorMessage } from '$lib/errors'
 import { t, tx } from '$lib/i18n.svelte'
-import type { Plugin, PluginPreview, PluginUpdate, StoreFile } from '$lib/types'
+import type { PluginRow } from '$lib/plugin-search'
+import type { Plugin, PluginPreview } from '$lib/types'
 
 /** an uploaded file waiting for the operator to approve its permissions */
 export interface PendingFile {
@@ -17,25 +18,27 @@ export interface PendingFile {
 }
 
 /**
- * Shared installed-plugin behavior for Installed and Catalog tabs.
+ * Plugin actions for the Plugins page: install, update, toggle, delete and file upload.
  * Mutations report back through onPluginSaved/onPluginRemoved; no full reload.
  */
 export function createPluginState(options: {
   onPluginSaved: (plugin: Plugin) => void
   onPluginRemoved: (id: string) => void
-  onUpdatesRefresh?: () => Promise<void>
+  onUpdatesRefresh: () => Promise<void>
   onError: (message: string) => void
-  findUpdate: (plugin: Plugin) => PluginUpdate | null
-  findRepoPath: (plugin: Plugin) => { repo_id: string; path: string } | null
-  findStoreFile?: (plugin: Plugin) => StoreFile | null
-  findPlugin?: (id: string) => Plugin | null
+  findPlugin: (id: string) => Plugin | null
 }) {
   let pendingFile = $state<PendingFile | null>(null)
   let installingFile = $state(false)
   let togglingIds = $state<string[]>([])
+  let installingKeys = $state<string[]>([])
 
   function isToggling(id: string): boolean {
     return togglingIds.includes(id)
+  }
+
+  function isInstalling(key: string): boolean {
+    return installingKeys.includes(key)
   }
 
   /** applies the switch; false when the plugin keeps its state */
@@ -83,18 +86,30 @@ export function createPluginState(options: {
     }
   }
 
-  /** installs the store version when it requests the approved permissions */
-  async function updatePlugin(plugin: Plugin, approvedDigest: string): Promise<void> {
-    const update = options.findUpdate(plugin)
-    const target = update ?? options.findRepoPath(plugin)
-    if (!target) return
-    const file = options.findStoreFile?.(plugin) ?? null
-    const latest = update?.latest || file?.version || plugin.version
+  /** installs a catalog file when it requests the approved permissions */
+  async function install(row: PluginRow, approvedDigest: string): Promise<void> {
+    const file = row.file
+    if (!file || installingKeys.includes(row.key)) return
+    installingKeys = [...installingKeys, row.key]
     try {
-      const rec = await api.plugins.installFromRepo(target.repo_id, target.path, approvedDigest)
-      toast.success(tx('plugins.toast.updated', { name: plugin.display_name, version: latest }))
+      options.onPluginSaved(await api.plugins.installFromRepo(file.repo_id, file.path, approvedDigest))
+      await options.onUpdatesRefresh()
+    } catch (e) {
+      options.onError(getErrorMessage(e))
+    } finally {
+      installingKeys = installingKeys.filter((key) => key !== row.key)
+    }
+  }
+
+  /** installs the store version when it requests the approved permissions */
+  async function updatePlugin(row: PluginRow, approvedDigest: string): Promise<void> {
+    const { plugin, update } = row
+    if (!plugin || !update) return
+    try {
+      const rec = await api.plugins.installFromRepo(update.repo_id, update.path, approvedDigest)
+      toast.success(tx('plugins.toast.updated', { name: plugin.display_name, version: update.latest }))
       options.onPluginSaved(rec)
-      await options.onUpdatesRefresh?.()
+      await options.onUpdatesRefresh()
     } catch (e) {
       options.onError(getErrorMessage(e))
     }
@@ -102,30 +117,25 @@ export function createPluginState(options: {
 
   let updatingAll = $state(false)
 
-  async function updateAll(plugins: Plugin[]): Promise<void> {
+  async function updateAll(rows: PluginRow[]): Promise<void> {
     if (updatingAll) return
-    const pending = plugins.filter((p) => options.findUpdate(p) !== null)
+    const pending = rows.flatMap(({ plugin, update }) => (plugin && update ? [{ plugin, update }] : []))
     if (pending.length === 0) return
     updatingAll = true
     const failures: string[] = []
     let succeeded = 0
     try {
-      for (const plugin of pending) {
-        const target = options.findUpdate(plugin) ?? options.findRepoPath(plugin)
-        if (!target) {
-          failures.push(`${plugin.display_name}: ${t('plugins.update_all.no_origin.error')}`)
-          continue
-        }
+      for (const { plugin, update } of pending) {
         try {
           // Without a review only updates that keep the approved permissions install.
-          const rec = await api.plugins.installFromRepo(target.repo_id, target.path, plugin.permissions.digest)
+          const rec = await api.plugins.installFromRepo(update.repo_id, update.path, plugin.permissions.digest)
           options.onPluginSaved(rec)
           succeeded++
         } catch (e) {
           failures.push(`${plugin.display_name}: ${getErrorMessage(e)}`)
         }
       }
-      await options.onUpdatesRefresh?.()
+      await options.onUpdatesRefresh()
       if (failures.length === 0) {
         toast.success(tx('plugins.toast.updated_many', { count: succeeded }))
       } else {
@@ -141,7 +151,7 @@ export function createPluginState(options: {
     try {
       const source = await file.text()
       const preview = await api.plugins.previewFile(source)
-      pendingFile = { source, preview, current: options.findPlugin?.(preview.id) ?? null, target, anchor }
+      pendingFile = { source, preview, current: options.findPlugin(preview.id), target, anchor }
     } catch (e) {
       options.onError(getErrorMessage(e))
     }
@@ -190,10 +200,12 @@ export function createPluginState(options: {
   }
 
   return {
+    install,
     updatePlugin,
     updateAll,
     togglePlugin,
     isToggling,
+    isInstalling,
     handleAction,
     reviewFile,
     installReviewedFile,

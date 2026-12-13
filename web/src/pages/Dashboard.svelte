@@ -101,7 +101,10 @@
   // animate inside their page.
   let pageKey = $derived(panel === 'providers' || panel === 'virtual' ? `${panel}/${routeSegments[0] ?? ''}` : panel)
 
-  let pluginsTab = $derived<PluginsTab>(routeSegments[0] === 'catalog' ? 'catalog' : 'installed')
+  // #/plugins leaves the tab to the page, which picks it from what is installed and updatable.
+  let pluginsTab = $derived<PluginsTab | undefined>(
+    routeSegments[0] === 'catalog' || routeSegments[0] === 'installed' || routeSegments[0] === 'updates' ? routeSegments[0] : undefined
+  )
 
   function selectPluginsTab(next: PluginsTab): void {
     window.location.hash = '#/plugins/' + next

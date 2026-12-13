@@ -109,7 +109,7 @@ Suffix conventions:
 'virtual.models_plural': 'Virtual models',
 'virtual.enable_decision': 'Enable decision-based routing',
 'plugins.tabs.catalog': 'Catalog',
-'plugins.repo.add': 'Add repository',
+'plugins.repo.manage': 'Manage repositories',
 'plugins.update.new_hosts': 'New hosts',
 'proxy.mode.title': 'Proxy mode',
 'proxy.pool.refresh': 'Refresh pool',

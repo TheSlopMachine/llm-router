@@ -751,6 +751,13 @@ export interface StoreFile {
   error?: string
 }
 
+/** one repository with the files its index lists; error is set when the index failed to load */
+export interface PluginRepoEntry {
+  repo: PluginRepo
+  files: StoreFile[]
+  error: string
+}
+
 export interface PluginUpdate {
   plugin_id: string
   current: string
