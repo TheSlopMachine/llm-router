@@ -1,6 +1,7 @@
 // Package pluginrepo manages external plugin repositories (the plugin store).
-// Repositories are JSON indexes listing plugin file names; the luaplugin
-// service owns installation from downloaded bytes.
+// Repositories are either Git repositories accessed via go-git or simple
+// index.json HTTP URLs; repository data and parsed version metadata are cached
+// in cache.db.
 package pluginrepo
 
 import (
@@ -16,20 +17,30 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	RepoKindGit   = "git"
+	RepoKindIndex = "index"
 )
 
 // ErrBuiltinRepoProtected is returned when removing a built-in repository.
 var ErrBuiltinRepoProtected = errors.New("built-in repository cannot be removed")
 
-// BuiltinRepo is one code-defined repository: the source URL shown in the
-// UI and the resolved index.json URL used for downloads.
+// BuiltinRepo is one code-defined repository.
 type BuiltinRepo struct {
+	Kind   string
 	Source string
 	Index  string
 }
@@ -37,14 +48,15 @@ type BuiltinRepo struct {
 // BuiltinRepos lists repositories seeded in code on every startup.
 var BuiltinRepos = []BuiltinRepo{
 	{
+		Kind:   RepoKindGit,
 		Source: "https://github.com/TheSlopMachine/llm-router-store",
-		Index:  "https://raw.githubusercontent.com/TheSlopMachine/llm-router-store/main/llm-router-plugins/index.json",
 	},
 }
 
 // RepoRef identifies one repository.
 type RepoRef struct {
 	ID       string
+	Kind     string
 	IndexURL string
 }
 
@@ -56,14 +68,41 @@ type RepoFile struct {
 
 // RepoRecord is the stored repository row.
 type RepoRecord struct {
-	ID          string    `json:"id"`
-	Kind        string    `json:"kind"`
-	IndexURL    string    `json:"index_url"`
-	SourceURL   string    `json:"source_url"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Builtin     bool      `json:"builtin"`
-	AddedAt     time.Time `json:"added_at"`
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind"`
+	IndexURL    string     `json:"index_url"`
+	SourceURL   string     `json:"source_url"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Builtin     bool       `json:"builtin"`
+	AddedAt     time.Time  `json:"added_at"`
+	SyncedAt    *time.Time `json:"synced_at,omitempty"`
+}
+
+// RepoVersion is one cached plugin version entry (from a Git commit or index).
+type RepoVersion struct {
+	RepoID           string                      `json:"repo_id"`
+	Path             string                      `json:"path"`
+	CommitHash       string                      `json:"commit"`
+	Version          string                      `json:"version"`
+	PluginAPIVersion string                      `json:"plugin_api_version"`
+	DisplayName      string                      `json:"display_name"`
+	Author           string                      `json:"author"`
+	Description      string                      `json:"description"`
+	Permissions      *luaplugin.Permissions      `json:"permissions"`
+	Compatibility    *luaplugin.APICompatibility `json:"compatibility,omitempty"`
+	Subsystems       []string                    `json:"subsystems"`
+	IconURL          string                      `json:"icon_url"`
+	CommittedAt      time.Time                   `json:"committed_at"`
+	CommitMessage    string                      `json:"commit_message"`
+	Error            string                      `json:"error,omitempty"`
+}
+
+// IndexDoc is a fetched index: display info plus resolved plugin files.
+type IndexDoc struct {
+	Title       string
+	Description string
+	Files       []RepoFile
 }
 
 // indexProvider fetches plugin files from an index.json listing bare file
@@ -73,21 +112,31 @@ type indexProvider struct {
 	logger *slog.Logger
 }
 
-// Service owns repository records in the plugin_repositories table.
+// Service owns repository records in plugin_repositories and cached repository
+// state in cache.db.
 type Service struct {
-	index  *indexProvider
-	sqlite *repository.GormRepository[record.PluginRepository]
-	logger *slog.Logger
+	index     *indexProvider
+	sqlite    *repository.GormRepository[record.PluginRepository]
+	cache     *gorm.DB
+	describer DescribeFunc
+	logger    *slog.Logger
+
+	syncMu    sync.Mutex
+	syncLocks map[string]*sync.Mutex
 }
 
-// New constructs a pluginrepo Service on the SQLite handle.
+// New constructs a pluginrepo Service on the SQLite handles.
 func New(sqliteDatabase *db.Database) *Service {
 	client := &http.Client{Timeout: 30 * time.Second}
 	service := &Service{
-		index: &indexProvider{client: client},
+		index:     &indexProvider{client: client},
+		syncLocks: map[string]*sync.Mutex{},
 	}
-	if sqliteDatabase != nil && sqliteDatabase.Handle != nil {
-		service.sqlite = repository.NewGormRepository[record.PluginRepository](sqliteDatabase.Handle, "id")
+	if sqliteDatabase != nil {
+		if sqliteDatabase.Handle != nil {
+			service.sqlite = repository.NewGormRepository[record.PluginRepository](sqliteDatabase.Handle, "id")
+		}
+		service.cache = sqliteDatabase.Cache
 	}
 	return service
 }
@@ -103,176 +152,257 @@ func (s *Service) SetLogger(logger *slog.Logger) {
 	}
 }
 
-func (s *Service) referenceOf(value *RepoRecord) RepoRef {
-	return RepoRef{ID: value.ID, IndexURL: value.IndexURL}
+// SetDescriber wires plugin registration inspection for cached metadata.
+func (s *Service) SetDescriber(describer DescribeFunc) {
+	if s == nil {
+		return
+	}
+	s.describer = describer
 }
 
-// List returns all added repositories sorted by ID.
+func (s *Service) repoLock(id string) *sync.Mutex {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	lock, ok := s.syncLocks[id]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.syncLocks[id] = lock
+	}
+	return lock
+}
+
+func (s *Service) requireCache() (*gorm.DB, error) {
+	if s == nil || s.cache == nil {
+		return nil, fmt.Errorf("pluginrepo cache handle is not configured")
+	}
+	return s.cache, nil
+}
+
+func (s *Service) referenceOf(value *RepoRecord) RepoRef {
+	return RepoRef{ID: value.ID, Kind: value.Kind, IndexURL: value.IndexURL}
+}
+
+// List returns all added repositories sorted by ID, enriched with cached sync timestamps.
 func (s *Service) List() ([]*RepoRecord, error) {
-	return s.listRecords()
+	records, err := s.listRecords()
+	if err != nil {
+		return nil, err
+	}
+	if s.cache != nil {
+		states, err := query.Find[record.PluginRepoSyncState](context.Background(), s.cache)
+		if err == nil {
+			byID := make(map[string]*time.Time, len(states))
+			for _, state := range states {
+				byID[state.RepoID] = state.SyncedAt
+			}
+			for _, rec := range records {
+				rec.SyncedAt = byID[rec.ID]
+			}
+		}
+	}
+	return records, nil
 }
 
 // Get returns one repository by ID.
 func (s *Service) Get(id string) (*RepoRecord, error) {
-	return s.getRecord(id)
+	rec, err := s.getRecord(id)
+	if err != nil {
+		return nil, err
+	}
+	if s.cache != nil {
+		state, err := query.First[record.PluginRepoSyncState](
+			context.Background(), s.cache,
+			clause.Eq{Column: "repo_id", Value: id},
+		)
+		if err == nil {
+			rec.SyncedAt = state.SyncedAt
+		}
+	}
+	return rec, nil
 }
 
-// repositoryIDForIndex derives a stable record ID from a resolved index URL.
 func repositoryIDForIndex(indexURL string) string {
 	sum := fnv.New32a()
 	_, _ = sum.Write([]byte(indexURL))
 	return "index/" + slugURL(indexURL) + "-" + strconv.FormatUint(uint64(sum.Sum32()), 16)
 }
 
-// resolveIndexCandidates turns user input into candidate index.json URLs:
-// either the URL itself when it points at index.json, or the conventional
-// index locations for a repository URL on a known git host.
-func resolveIndexCandidates(raw string) ([]string, error) {
-	raw = strings.TrimSpace(raw)
-	repositoryURL, err := url.Parse(raw)
-	if err != nil || (repositoryURL.Scheme != "http" && repositoryURL.Scheme != "https") || repositoryURL.Host == "" {
-		return nil, fmt.Errorf("invalid repository url")
-	}
-	if repositoryURL.Path == "/index.json" || strings.HasSuffix(repositoryURL.Path, "/index.json") {
-		repositoryURL.Fragment = ""
-		return []string{repositoryURL.String()}, nil
-	}
-	repositoryPath := strings.Trim(strings.TrimSuffix(strings.Trim(repositoryURL.Path, "/"), ".git"), "/")
-	if repositoryPath == "" || strings.Contains(repositoryPath, "..") {
-		return nil, fmt.Errorf("invalid repository url")
-	}
-	segments := strings.Split(repositoryPath, "/")
-	for _, segment := range segments {
-		if segment == "" || segment == "." {
-			return nil, fmt.Errorf("invalid repository url")
-		}
-	}
-	branchIndex := func(base string) []string {
-		return []string{
-			base + "/main/llm-router-plugins/index.json",
-			base + "/master/llm-router-plugins/index.json",
-		}
-	}
-	switch strings.ToLower(repositoryURL.Host) {
-	case "github.com":
-		if len(segments) != 2 {
-			return nil, fmt.Errorf("github url must be owner/repo, or paste the index.json url directly")
-		}
-		return branchIndex("https://raw.githubusercontent.com/" + repositoryPath), nil
-	case "gitlab.com":
-		if len(segments) < 2 {
-			return nil, fmt.Errorf("gitlab url must be group/repo, or paste the index.json url directly")
-		}
-		return branchIndex("https://" + repositoryURL.Host + "/" + repositoryPath + "/-/raw"), nil
-	case "bitbucket.org":
-		if len(segments) != 2 {
-			return nil, fmt.Errorf("bitbucket url must be owner/repo, or paste the index.json url directly")
-		}
-		return branchIndex("https://bitbucket.org/" + repositoryPath + "/raw"), nil
-	case "codeberg.org":
-		if len(segments) != 2 {
-			return nil, fmt.Errorf("codeberg url must be owner/repo, or paste the index.json url directly")
-		}
-		return branchIndex("https://codeberg.org/" + repositoryPath + "/raw/branch"), nil
-	default:
-		return nil, fmt.Errorf("unsupported host %q: paste the index.json url directly", repositoryURL.Host)
-	}
+func repositoryIDForGit(sourceURL string) string {
+	sum := fnv.New32a()
+	_, _ = sum.Write([]byte(sourceURL))
+	return "git/" + slugURL(sourceURL) + "-" + strconv.FormatUint(uint64(sum.Sum32()), 16)
 }
 
-// AddRepo validates a repository or index URL and stores the repo. The first
-// candidate index that parses with a non-empty plugin list wins.
+func canonicalGitURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", fmt.Errorf("invalid repository url")
+	}
+	parsed.Fragment = ""
+	parsed.RawQuery = ""
+	cleaned := strings.TrimRight(parsed.String(), "/")
+	return cleaned, nil
+}
+
+// AddRepo validates a Git repository URL or index.json URL, performs an initial
+// sync into cache.db, and stores the repository record.
 func (s *Service) AddRepo(ctx context.Context, rawURL string) (*RepoRecord, error) {
-	candidates, err := resolveIndexCandidates(rawURL)
+	trimmed := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil, fmt.Errorf("invalid repository url")
+	}
+
+	if parsed.Path == "/index.json" || strings.HasSuffix(parsed.Path, "/index.json") {
+		parsed.Fragment = ""
+		return s.addIndexRepo(ctx, parsed.String(), trimmed)
+	}
+
+	gitURL, err := canonicalGitURL(trimmed)
 	if err != nil {
 		return nil, err
 	}
-	var lastErr error
-	for position, indexURL := range candidates {
-		id := repositoryIDForIndex(indexURL)
-		if existing, err := s.getRecord(id); err == nil && existing != nil {
-			if s != nil && s.logger != nil {
-				s.logger.Debug("Repository already stored", "repo_id", id, "index_url", indexURL)
-			}
-			return existing, nil
-		}
-		repositoryIndex, err := s.index.fetchIndex(ctx, indexURL)
-		if err != nil {
-			lastErr = err
-			if s != nil && s.logger != nil {
-				s.logger.Debug("Index candidate fetch fails", "index_url", indexURL, "source_url", strings.TrimSpace(rawURL), "error", err)
-				if position+1 < len(candidates) {
-					s.logger.Debug("Falling back to alternate branch index", "index_url", indexURL, "source_url", strings.TrimSpace(rawURL), "reason", "alternate_branch")
-				}
-			}
-			continue
-		}
-		stored := &RepoRecord{
-			ID: id, Kind: "index", IndexURL: indexURL, SourceURL: strings.TrimSpace(rawURL),
-			Title: repositoryIndex.Title, Description: repositoryIndex.Description, AddedAt: time.Now(),
-		}
-		if err := s.putRecord(stored); err != nil {
+	gitID := repositoryIDForGit(gitURL)
+	if existing, err := s.getRecord(gitID); err == nil && existing != nil {
+		return s.Get(gitID)
+	}
+
+	candidate := &RepoRecord{
+		ID:        gitID,
+		Kind:      RepoKindGit,
+		SourceURL: gitURL,
+		AddedAt:   time.Now(),
+	}
+	if err := s.syncGitRepoRecord(ctx, candidate); err == nil {
+		if err := s.putRecord(candidate); err != nil {
 			return nil, err
 		}
-		if s != nil && s.logger != nil {
-			s.logger.Info("Repository stored", "repo_id", id, "index_url", indexURL, "source_url", strings.TrimSpace(rawURL))
+		if s.logger != nil {
+			s.logger.Info("Git repository stored", "repo_id", candidate.ID, "source_url", candidate.SourceURL)
 		}
-		return stored, nil
+		return s.Get(candidate.ID)
+	} else {
+		s.purgeRepoCache(ctx, gitID)
+		// Fall back to probing <url>/index.json for simple HTTP directory stores.
+		fallbackIndexURL := strings.TrimRight(trimmed, "/") + "/index.json"
+		if indexRec, indexErr := s.addIndexRepo(ctx, fallbackIndexURL, trimmed); indexErr == nil {
+			return indexRec, nil
+		}
+		return nil, fmt.Errorf("no usable git repository or index: %w", err)
 	}
-	if lastErr != nil {
-		return nil, fmt.Errorf("no usable index: %w", lastErr)
+}
+
+func (s *Service) addIndexRepo(ctx context.Context, indexURL, sourceURL string) (*RepoRecord, error) {
+	id := repositoryIDForIndex(indexURL)
+	if existing, err := s.getRecord(id); err == nil && existing != nil {
+		return s.Get(id)
 	}
-	return nil, fmt.Errorf("no usable index")
+	stored := &RepoRecord{
+		ID:        id,
+		Kind:      RepoKindIndex,
+		IndexURL:  indexURL,
+		SourceURL: sourceURL,
+		AddedAt:   time.Now(),
+	}
+	if err := s.syncIndexRepoRecord(ctx, stored); err != nil {
+		s.purgeRepoCache(ctx, id)
+		return nil, fmt.Errorf("no usable index: %w", err)
+	}
+	if err := s.putRecord(stored); err != nil {
+		return nil, err
+	}
+	if s.logger != nil {
+		s.logger.Info("Repository stored", "repo_id", id, "index_url", indexURL, "source_url", sourceURL)
+	}
+	return s.Get(id)
 }
 
 // EnsureBuiltinRepos seeds the code-defined repositories without network
-// validation, so startup never depends on store availability. Existing rows
-// with the same ID are marked built-in.
+// validation, so startup never depends on store availability.
 func (s *Service) EnsureBuiltinRepos() error {
 	for _, builtin := range BuiltinRepos {
-		id := repositoryIDForIndex(builtin.Index)
+		kind := builtin.Kind
+		if kind == "" {
+			kind = RepoKindGit
+		}
+		var id string
+		if kind == RepoKindGit {
+			id = repositoryIDForGit(builtin.Source)
+		} else {
+			id = repositoryIDForIndex(builtin.Index)
+		}
 		if existing, err := s.getRecord(id); err == nil && existing != nil {
-			if !existing.Builtin || existing.IndexURL != builtin.Index || existing.SourceURL != builtin.Source {
+			if !existing.Builtin || existing.Kind != kind || existing.IndexURL != builtin.Index || existing.SourceURL != builtin.Source {
 				existing.Builtin = true
+				existing.Kind = kind
 				existing.IndexURL = builtin.Index
 				existing.SourceURL = builtin.Source
 				if err := s.putRecord(existing); err != nil {
 					return err
 				}
-				if s != nil && s.logger != nil {
-					s.logger.Info("Builtin repository marked built-in", "repo_id", id, "index_url", builtin.Index, "source_url", builtin.Source)
-				}
-			} else if s != nil && s.logger != nil {
-				s.logger.Debug("Builtin repository already present", "repo_id", id, "index_url", builtin.Index)
 			}
 			continue
 		}
 		seeded := &RepoRecord{
-			ID: id, Kind: "index", IndexURL: builtin.Index, SourceURL: builtin.Source,
-			Builtin: true, AddedAt: time.Now(),
+			ID:        id,
+			Kind:      kind,
+			IndexURL:  builtin.Index,
+			SourceURL: builtin.Source,
+			Builtin:   true,
+			AddedAt:   time.Now(),
 		}
 		if err := s.putRecord(seeded); err != nil {
 			return err
 		}
-		if s != nil && s.logger != nil {
-			s.logger.Info("Builtin repository seeded", "repo_id", id, "index_url", builtin.Index, "source_url", builtin.Source)
+		if s.logger != nil {
+			s.logger.Info("Builtin repository seeded", "repo_id", id, "kind", kind, "source_url", builtin.Source)
 		}
 	}
 	return nil
 }
 
-// Remove deletes a repository record.
-// Restore stores a backup repository without fetching its index, so a
-// restore works while the store is unreachable. The identifier derives from
-// the index URL; a stored repository with it stays as it is.
-func (s *Service) Restore(repository *RepoRecord) error {
-	if repository == nil || strings.TrimSpace(repository.IndexURL) == "" {
-		return fmt.Errorf("repository index url is required")
+// Restore stores a backup repository without fetching from the network.
+func (s *Service) Restore(repo *RepoRecord) error {
+	if repo == nil {
+		return fmt.Errorf("repository is required")
 	}
-	restored := *repository
-	restored.IndexURL = strings.TrimSpace(repository.IndexURL)
-	restored.ID = repositoryIDForIndex(restored.IndexURL)
-	restored.Kind = "index"
+	restored := *repo
 	restored.Builtin = false
+	if restored.Kind == "" {
+		if strings.TrimSpace(restored.IndexURL) != "" {
+			restored.Kind = RepoKindIndex
+		} else {
+			restored.Kind = RepoKindGit
+		}
+	}
+
+	if restored.Kind == RepoKindGit {
+		source := strings.TrimSpace(restored.SourceURL)
+		if source == "" {
+			return fmt.Errorf("git repository source url is required")
+		}
+		restored.SourceURL = source
+		restored.IndexURL = ""
+		restored.ID = repositoryIDForGit(source)
+	} else {
+		indexURL := strings.TrimSpace(restored.IndexURL)
+		if indexURL == "" {
+			return fmt.Errorf("repository index url is required")
+		}
+		restored.IndexURL = indexURL
+		restored.ID = repositoryIDForIndex(indexURL)
+		// Map legacy official store index backups to the built-in git store.
+		for _, builtin := range BuiltinRepos {
+			if builtin.Kind == RepoKindGit && strings.TrimSpace(restored.SourceURL) == builtin.Source {
+				restored.ID = repositoryIDForGit(builtin.Source)
+				restored.Kind = RepoKindGit
+				restored.IndexURL = ""
+				break
+			}
+		}
+	}
+
 	existing, err := s.getRecord(restored.ID)
 	if err == nil && existing != nil {
 		return nil
@@ -287,14 +417,15 @@ func (s *Service) Restore(repository *RepoRecord) error {
 		return err
 	}
 	if s.logger != nil {
-		s.logger.Info("Repository restored", "repo_id", restored.ID, "index_url", restored.IndexURL)
+		s.logger.Info("Repository restored", "repo_id", restored.ID, "kind", restored.Kind)
 	}
 	return nil
 }
 
+// Remove deletes a repository record and its cached state.
 func (s *Service) Remove(id string) error {
 	if existing, err := s.getRecord(id); err == nil && existing != nil && existing.Builtin {
-		if s != nil && s.logger != nil {
+		if s.logger != nil {
 			s.logger.Warn("Builtin repository removal blocked", "repo_id", id, "reason", "builtin_protected")
 		}
 		return fmt.Errorf("remove repo %q: %w", id, ErrBuiltinRepoProtected)
@@ -302,59 +433,472 @@ func (s *Service) Remove(id string) error {
 	if err := s.deleteRecord(id); err != nil {
 		return err
 	}
-	if s != nil && s.logger != nil {
+	s.purgeRepoCache(context.Background(), id)
+	if s.logger != nil {
 		s.logger.Info("Repository deleted", "repo_id", id)
 	}
 	return nil
 }
 
-// GetIndex fetches the index document with display info and files.
+// Sync fetches the latest repository state from its remote into cache.db.
+func (s *Service) Sync(ctx context.Context, id string) error {
+	rec, err := s.getRecord(id)
+	if err != nil {
+		return err
+	}
+	lock := s.repoLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+
+	if rec.Kind == RepoKindGit {
+		err = s.syncGitRepoRecord(ctx, rec)
+	} else {
+		err = s.syncIndexRepoRecord(ctx, rec)
+	}
+	if err != nil {
+		s.recordSyncError(ctx, id, err)
+		return err
+	}
+	return s.putRecord(rec)
+}
+
+// SyncAll syncs every configured repository into cache.db and returns per-repo errors.
+func (s *Service) SyncAll(ctx context.Context) map[string]error {
+	records, err := s.listRecords()
+	if err != nil {
+		return map[string]error{"": err}
+	}
+	results := make(map[string]error, len(records))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, rec := range records {
+		wg.Add(1)
+		go func(rec *RepoRecord) {
+			defer wg.Done()
+			syncErr := s.Sync(ctx, rec.ID)
+			mu.Lock()
+			results[rec.ID] = syncErr
+			mu.Unlock()
+		}(rec)
+	}
+	wg.Wait()
+	return results
+}
+
+func (s *Service) ensureSynced(ctx context.Context, rec *RepoRecord) error {
+	cache, err := s.requireCache()
+	if err != nil {
+		return err
+	}
+	state, err := query.First[record.PluginRepoSyncState](
+		ctx, cache,
+		clause.Eq{Column: "repo_id", Value: rec.ID},
+	)
+	if err == nil && state.SyncedAt != nil {
+		return nil
+	}
+	return s.Sync(ctx, rec.ID)
+}
+
+func (s *Service) syncGitRepoRecord(ctx context.Context, rec *RepoRecord) error {
+	cache, err := s.requireCache()
+	if err != nil {
+		return err
+	}
+	previousHead := ""
+	if prev, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: rec.ID}); err == nil {
+		previousHead = prev.HeadCommit
+	}
+	res, err := syncGitRepository(ctx, cache, rec, previousHead, s.describer, s.logger)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	state := record.PluginRepoSyncState{
+		RepoID:        rec.ID,
+		HeadCommit:    res.HeadCommit,
+		DefaultBranch: res.DefaultBranch,
+		SyncedAt:      &now,
+		LastError:     "",
+		IndexJSON:     res.IndexJSON,
+		Readme:        res.Readme,
+		License:       res.License,
+	}
+	if err := query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true}); err != nil {
+		return err
+	}
+	rec.Title = res.Index.Title
+	rec.Description = res.Index.Description
+	rec.SyncedAt = &now
+	return nil
+}
+
+func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) error {
+	cache, err := s.requireCache()
+	if err != nil {
+		return err
+	}
+	ref := s.referenceOf(rec)
+	files, idx, err := s.index.listWithIndex(ctx, ref)
+	if err != nil {
+		return err
+	}
+	indexJSON, err := json.Marshal(idx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, file := range files {
+		source, err := s.index.download(ctx, file.URL, maxGitBlobBytes)
+		if err != nil {
+			continue
+		}
+		blobRow := record.PluginRepoBlob{
+			RepoID:    rec.ID,
+			Path:      file.Path,
+			Source:    source,
+			FetchedAt: now,
+		}
+		if err := query.Create(ctx, cache, &blobRow, clause.OnConflict{UpdateAll: true}); err != nil {
+			return err
+		}
+		verRow := buildIndexVersionRow(rec.ID, file.Path, source, now, s.describer, s.logger)
+		if err := query.Create(ctx, cache, &verRow, clause.OnConflict{UpdateAll: true}); err != nil {
+			return err
+		}
+	}
+	readme, _, _ := s.index.ReadMe(ctx, ref)
+	license, _, _ := s.index.License(ctx, ref)
+	state := record.PluginRepoSyncState{
+		RepoID:    rec.ID,
+		SyncedAt:  &now,
+		LastError: "",
+		IndexJSON: indexJSON,
+		Readme:    readme,
+		License:   license,
+	}
+	if err := query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true}); err != nil {
+		return err
+	}
+	rec.Title = idx.Title
+	rec.Description = idx.Description
+	rec.SyncedAt = &now
+	return nil
+}
+
+func buildIndexVersionRow(repoID, path string, source []byte, now time.Time, describer DescribeFunc, logger *slog.Logger) record.PluginRepoVersion {
+	row := record.PluginRepoVersion{
+		RepoID:      repoID,
+		Path:        path,
+		CommitHash:  "",
+		CommittedAt: now,
+	}
+	manifest, err := luaplugin.ParseManifest(source)
+	if err != nil {
+		row.ParseError = "manifest: " + err.Error()
+		return row
+	}
+	row.Version = manifest.Version
+	row.PluginAPIVersion = manifest.PluginAPI
+	row.DisplayName = manifest.Plugin
+	row.Author = manifest.Author
+	row.Description = manifest.Description
+	if rawPerms, err := json.Marshal(manifest.Permissions()); err == nil {
+		row.PermissionsJSON = rawPerms
+	}
+	compatibility := luaplugin.CheckManifestCompatibility(manifest)
+	subsystems := []string{}
+	if compatibility.Compatible && describer != nil {
+		if desc, err := describer(source, manifest); err == nil {
+			if desc.Subsystems != nil {
+				subsystems = desc.Subsystems
+			}
+			row.IconURL = desc.Icon
+		} else if logger != nil {
+			logger.Debug("Plugin description fails", "repository_id", repoID, "path", path, "error", err)
+		}
+	}
+	if rawSubs, err := json.Marshal(subsystems); err == nil {
+		row.SubsystemsJSON = rawSubs
+	}
+	return row
+}
+
+func (s *Service) recordSyncError(ctx context.Context, repoID string, syncErr error) {
+	if s.cache == nil || syncErr == nil {
+		return
+	}
+	existing, err := query.First[record.PluginRepoSyncState](ctx, s.cache, clause.Eq{Column: "repo_id", Value: repoID})
+	if err != nil {
+		existing = record.PluginRepoSyncState{RepoID: repoID}
+	}
+	existing.LastError = syncErr.Error()
+	_ = query.Create(ctx, s.cache, &existing, clause.OnConflict{UpdateAll: true})
+}
+
+func (s *Service) purgeRepoCache(ctx context.Context, repoID string) {
+	if s.cache == nil {
+		return
+	}
+	cond := clause.Eq{Column: "repo_id", Value: repoID}
+	_, _ = query.Delete[record.PluginRepoSyncState](ctx, s.cache, cond)
+	_, _ = query.Delete[record.PluginRepoGitRef](ctx, s.cache, cond)
+	_, _ = query.Delete[record.PluginRepoGitObject](ctx, s.cache, cond)
+	_, _ = query.Delete[record.PluginRepoGitShallow](ctx, s.cache, cond)
+	_, _ = query.Delete[record.PluginRepoVersion](ctx, s.cache, cond)
+	_, _ = query.Delete[record.PluginRepoBlob](ctx, s.cache, cond)
+}
+
+// GetIndex returns the cached index document with display info and files.
 func (s *Service) GetIndex(ctx context.Context, id string) (IndexDoc, error) {
-	record, err := s.getRecord(id)
+	rec, err := s.getRecord(id)
 	if err != nil {
 		return IndexDoc{}, err
 	}
-	files, repositoryIndex, err := s.index.listWithIndex(ctx, s.referenceOf(record))
+	if err := s.ensureSynced(ctx, rec); err != nil {
+		return IndexDoc{}, err
+	}
+	cache, err := s.requireCache()
 	if err != nil {
 		return IndexDoc{}, err
 	}
-	return IndexDoc{Title: repositoryIndex.Title, Description: repositoryIndex.Description, Files: files}, nil
+	state, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: id})
+	if err != nil {
+		return IndexDoc{}, err
+	}
+	var idx repositoryIndex
+	if err := json.Unmarshal(state.IndexJSON, &idx); err != nil {
+		return IndexDoc{}, fmt.Errorf("decode cached index: %w", err)
+	}
+	files := buildRepoFilesFromIndex(&idx, rec)
+	return IndexDoc{Title: idx.Title, Description: idx.Description, Files: files}, nil
 }
 
-// ListPluginFiles lists plugin files for one repository.
+func buildRepoFilesFromIndex(idx *repositoryIndex, rec *RepoRecord) []RepoFile {
+	output := make([]RepoFile, 0, len(idx.Plugins))
+	seen := map[string]bool{}
+	directory := ""
+	if rec.Kind == RepoKindIndex {
+		directory = indexDirectory(rec.IndexURL)
+	}
+	for _, name := range idx.Plugins {
+		name = strings.TrimSpace(name)
+		if name == "" || !strings.HasSuffix(name, ".lua") || strings.Contains(name, "/") {
+			continue
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		file := RepoFile{Path: "llm-router-plugins/" + name}
+		if directory != "" {
+			file.URL = directory + "/" + name
+		}
+		output = append(output, file)
+	}
+	sort.Slice(output, func(i, j int) bool { return output[i].Path < output[j].Path })
+	return output
+}
+
+// ListPluginFiles lists plugin files for one repository from cache.db.
 func (s *Service) ListPluginFiles(ctx context.Context, id string) ([]RepoFile, error) {
-	record, err := s.getRecord(id)
+	doc, err := s.GetIndex(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return s.index.ListPluginFiles(ctx, s.referenceOf(record))
+	return doc.Files, nil
 }
 
-// FetchFile downloads one plugin file.
+// ListCachedVersions returns cached version entries for one plugin path in a repo,
+// ordered newest first.
+func (s *Service) ListCachedVersions(ctx context.Context, id, path string) ([]RepoVersion, bool, error) {
+	rec, err := s.getRecord(id)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := s.ensureSynced(ctx, rec); err != nil {
+		return nil, rec.Kind == RepoKindGit, err
+	}
+	cache, err := s.requireCache()
+	if err != nil {
+		return nil, rec.Kind == RepoKindGit, err
+	}
+	rows, err := query.Find[record.PluginRepoVersion](
+		ctx, cache,
+		clause.Eq{Column: "repo_id", Value: id},
+		clause.Eq{Column: "path", Value: path},
+		clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "committed_at"}, Desc: true}}},
+	)
+	if err != nil {
+		return nil, rec.Kind == RepoKindGit, err
+	}
+	out := make([]RepoVersion, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toRepoVersion(row))
+	}
+	return out, rec.Kind == RepoKindGit, nil
+}
+
+// HeadVersion returns the cached HEAD version entry for (id, path) when available.
+func (s *Service) HeadVersion(ctx context.Context, id, path string) (*RepoVersion, bool) {
+	cache, err := s.requireCache()
+	if err != nil {
+		return nil, false
+	}
+	state, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: id})
+	if err != nil || state.SyncedAt == nil {
+		return nil, false
+	}
+	if state.HeadCommit != "" {
+		rows, err := query.Find[record.PluginRepoVersion](
+			ctx, cache,
+			clause.Eq{Column: "repo_id", Value: id},
+			clause.Eq{Column: "path", Value: path},
+			clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "committed_at"}, Desc: true}}},
+		)
+		if err == nil && len(rows) > 0 {
+			ver := toRepoVersion(rows[0])
+			return &ver, true
+		}
+		return nil, false
+	}
+	row, err := query.First[record.PluginRepoVersion](
+		ctx, cache,
+		clause.Eq{Column: "repo_id", Value: id},
+		clause.Eq{Column: "path", Value: path},
+		clause.Eq{Column: "commit_hash", Value: ""},
+	)
+	if err != nil {
+		return nil, false
+	}
+	ver := toRepoVersion(row)
+	return &ver, true
+}
+
+func toRepoVersion(row record.PluginRepoVersion) RepoVersion {
+	ver := RepoVersion{
+		RepoID:           row.RepoID,
+		Path:             row.Path,
+		CommitHash:       row.CommitHash,
+		Version:          row.Version,
+		PluginAPIVersion: row.PluginAPIVersion,
+		DisplayName:      row.DisplayName,
+		Author:           row.Author,
+		Description:      row.Description,
+		Subsystems:       []string{},
+		IconURL:          row.IconURL,
+		CommittedAt:      row.CommittedAt,
+		CommitMessage:    row.CommitMessage,
+		Error:            row.ParseError,
+	}
+	if len(row.PermissionsJSON) > 0 {
+		var perms luaplugin.Permissions
+		if err := json.Unmarshal(row.PermissionsJSON, &perms); err == nil {
+			ver.Permissions = &perms
+		}
+	}
+	if len(row.SubsystemsJSON) > 0 {
+		var subs []string
+		if err := json.Unmarshal(row.SubsystemsJSON, &subs); err == nil && subs != nil {
+			ver.Subsystems = subs
+		}
+	}
+	if row.Version != "" && row.PluginAPIVersion != "" {
+		compat := luaplugin.CheckManifestCompatibility(&luaplugin.Manifest{
+			Version:   row.Version,
+			PluginAPI: row.PluginAPIVersion,
+		})
+		ver.Compatibility = &compat
+	}
+	return ver
+}
+
+// FetchFile reads one plugin file at the repository's HEAD from cache.db.
 func (s *Service) FetchFile(ctx context.Context, id, path string) ([]byte, error) {
-	record, err := s.getRecord(id)
+	return s.FetchFileAtCommit(ctx, id, path, "")
+}
+
+// FetchFileAtCommit reads one plugin file at a specific Git commit (or HEAD when
+// commit is empty) from cache.db.
+func (s *Service) FetchFileAtCommit(ctx context.Context, id, path, commit string) ([]byte, error) {
+	rec, err := s.getRecord(id)
 	if err != nil {
 		return nil, err
 	}
-	return s.index.FetchFile(ctx, s.referenceOf(record), path)
+	if err := s.ensureSynced(ctx, rec); err != nil {
+		return nil, err
+	}
+	cache, err := s.requireCache()
+	if err != nil {
+		return nil, err
+	}
+	if rec.Kind == RepoKindGit {
+		// Support both llm-router-plugins/<name> and root <name> in git repos.
+		source, err := readGitBlob(ctx, cache, id, path, commit)
+		if err == nil {
+			return source, nil
+		}
+		if strings.HasPrefix(path, "llm-router-plugins/") {
+			rootPath := strings.TrimPrefix(path, "llm-router-plugins/")
+			if rootSource, rootErr := readGitBlob(ctx, cache, id, rootPath, commit); rootErr == nil {
+				return rootSource, nil
+			}
+		}
+		return nil, err
+	}
+
+	if commit != "" {
+		return nil, fmt.Errorf("version rollback is not supported for index repositories")
+	}
+	blob, err := query.First[record.PluginRepoBlob](
+		ctx, cache,
+		clause.Eq{Column: "repo_id", Value: id},
+		clause.Eq{Column: "path", Value: path},
+	)
+	if err == nil {
+		return blob.Source, nil
+	}
+	return s.index.FetchFile(ctx, s.referenceOf(rec), path)
 }
 
 // ReadMe returns the repository README when present.
 func (s *Service) ReadMe(ctx context.Context, id string) (string, bool, error) {
-	record, err := s.getRecord(id)
+	rec, err := s.getRecord(id)
 	if err != nil {
 		return "", false, err
 	}
-	return s.index.ReadMe(ctx, s.referenceOf(record))
+	if err := s.ensureSynced(ctx, rec); err != nil {
+		return "", false, err
+	}
+	cache, err := s.requireCache()
+	if err != nil {
+		return "", false, err
+	}
+	state, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: id})
+	if err != nil {
+		return "", false, err
+	}
+	return state.Readme, state.Readme != "", nil
 }
 
 // License returns the repository license when present.
 func (s *Service) License(ctx context.Context, id string) (string, bool, error) {
-	record, err := s.getRecord(id)
+	rec, err := s.getRecord(id)
 	if err != nil {
 		return "", false, err
 	}
-	return s.index.License(ctx, s.referenceOf(record))
+	if err := s.ensureSynced(ctx, rec); err != nil {
+		return "", false, err
+	}
+	cache, err := s.requireCache()
+	if err != nil {
+		return "", false, err
+	}
+	state, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: id})
+	if err != nil {
+		return "", false, err
+	}
+	return state.License, state.License != "", nil
 }
 
 func slugURL(value string) string {
@@ -440,18 +984,6 @@ func indexDirectory(indexURL string) string {
 	return strings.TrimSuffix(indexURL, "/index.json")
 }
 
-func (p *indexProvider) ListPluginFiles(ctx context.Context, repositoryRef RepoRef) ([]RepoFile, error) {
-	files, _, err := p.listWithIndex(ctx, repositoryRef)
-	return files, err
-}
-
-// IndexDoc is a fetched index: display info plus resolved plugin files.
-type IndexDoc struct {
-	Title       string
-	Description string
-	Files       []RepoFile
-}
-
 func (p *indexProvider) listWithIndex(ctx context.Context, repositoryRef RepoRef) ([]RepoFile, *repositoryIndex, error) {
 	index, err := p.fetchIndex(ctx, repositoryRef.IndexURL)
 	if err != nil {
@@ -463,24 +995,15 @@ func (p *indexProvider) listWithIndex(ctx context.Context, repositoryRef RepoRef
 	for _, name := range index.Plugins {
 		name = strings.TrimSpace(name)
 		if name == "" || !strings.HasSuffix(name, ".lua") || strings.Contains(name, "/") {
-			if p != nil && p.logger != nil {
-				p.logger.Debug("Plugin entry skipped", "repo_id", repositoryRef.ID, "index_url", repositoryRef.IndexURL, "reason", name)
-			}
 			continue
 		}
 		if seen[name] {
-			if p != nil && p.logger != nil {
-				p.logger.Debug("Duplicate plugin entry skipped", "repo_id", repositoryRef.ID, "index_url", repositoryRef.IndexURL, "reason", name)
-			}
 			continue
 		}
 		seen[name] = true
 		output = append(output, RepoFile{Path: "llm-router-plugins/" + name, URL: directory + "/" + name})
 	}
 	sort.Slice(output, func(i, j int) bool { return output[i].Path < output[j].Path })
-	if p != nil && p.logger != nil {
-		p.logger.Debug("Plugin list built", "repo_id", repositoryRef.ID, "index_url", repositoryRef.IndexURL, "count", len(output))
-	}
 	return output, index, nil
 }
 
@@ -488,7 +1011,7 @@ func (p *indexProvider) FetchFile(ctx context.Context, repositoryRef RepoRef, pa
 	if !strings.HasPrefix(path, "llm-router-plugins/") || strings.Contains(strings.TrimPrefix(path, "llm-router-plugins/"), "/") {
 		return nil, fmt.Errorf("invalid plugin path %q", path)
 	}
-	files, err := p.ListPluginFiles(ctx, repositoryRef)
+	files, _, err := p.listWithIndex(ctx, repositoryRef)
 	if err != nil {
 		return nil, err
 	}
@@ -497,18 +1020,12 @@ func (p *indexProvider) FetchFile(ctx context.Context, repositoryRef RepoRef, pa
 			body, err := p.download(ctx, file.URL, 1<<20)
 			if err != nil {
 				if errors.Is(err, errRawNotFound) {
-					if p != nil && p.logger != nil {
-						p.logger.Debug("Plugin file probe missed", "repo_id", repositoryRef.ID, "index_url", repositoryRef.IndexURL, "reason", path)
-					}
 					return nil, fmt.Errorf("plugin %q not found", path)
 				}
 				return nil, err
 			}
 			return body, nil
 		}
-	}
-	if p != nil && p.logger != nil {
-		p.logger.Debug("Plugin file probe missed", "repo_id", repositoryRef.ID, "index_url", repositoryRef.IndexURL, "reason", path)
 	}
 	return nil, fmt.Errorf("plugin %q not in index", path)
 }
@@ -521,8 +1038,6 @@ func (p *indexProvider) fetchText(ctx context.Context, url string) (string, bool
 	return string(body), true
 }
 
-// documentCandidates probes well-known doc names next to the index, then one
-// level up, covering flat layouts and llm-router-plugins/ subdirectories.
 func (p *indexProvider) documentCandidates(ctx context.Context, repositoryRef RepoRef, names []string) (string, bool) {
 	directory := indexDirectory(repositoryRef.IndexURL)
 	parent := directory
@@ -539,9 +1054,6 @@ func (p *indexProvider) documentCandidates(ctx context.Context, repositoryRef Re
 				return content, true
 			}
 		}
-	}
-	if p != nil && p.logger != nil {
-		p.logger.Debug("Document probe missed", "repo_id", repositoryRef.ID, "index_url", repositoryRef.IndexURL, "count", len(directories)*len(names))
 	}
 	return "", false
 }

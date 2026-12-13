@@ -54,6 +54,7 @@ func pluginRowFromRecord(pluginRecord *PluginRecord, installedAt time.Time, upda
 		Unsafe:           pluginRecord.Unsafe,
 		Disabled:         pluginRecord.Disabled,
 		OriginPath:       pluginRecord.Origin.Path,
+		OriginCommit:     pluginRecord.Origin.Commit,
 		OriginManual:     pluginRecord.Origin.Manual,
 		Declarations:     pluginDeclarationsFromRecord(pluginRecord),
 		Source:           append([]byte(nil), pluginRecord.Source...),
@@ -87,6 +88,7 @@ func pluginRecordFromRows(pluginRow record.Plugin, hostRows []record.PluginAllow
 		pluginRecord.Origin.RepoID = *pluginRow.OriginRepositoryID
 	}
 	pluginRecord.Origin.Path = pluginRow.OriginPath
+	pluginRecord.Origin.Commit = pluginRow.OriginCommit
 	pluginRecord.Origin.Manual = pluginRow.OriginManual
 	hosts := make([]string, 0, len(hostRows))
 	for _, hostRow := range hostRows {

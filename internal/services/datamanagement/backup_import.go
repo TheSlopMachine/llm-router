@@ -464,8 +464,14 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		if partial && !slices.Contains(storeRepositories, repository.ID) {
 			continue
 		}
-		exists := slices.ContainsFunc(repositories, func(current *pluginrepo.RepoRecord) bool { return current.IndexURL == repository.IndexURL })
-		planner.step(SectionPlugins, KindRepositories, changeAction(exists, true), repository.IndexURL, func(context.Context) error {
+		exists := slices.ContainsFunc(repositories, func(current *pluginrepo.RepoRecord) bool {
+			return sameRepoIdentity(current, repository)
+		})
+		label := repository.SourceURL
+		if label == "" {
+			label = repository.IndexURL
+		}
+		planner.step(SectionPlugins, KindRepositories, changeAction(exists, true), label, func(context.Context) error {
 			return planner.dependencies().Repositories.Restore(repository)
 		})
 	}
@@ -473,10 +479,16 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 	planner.plan.steps = append(planner.plan.steps, installs...)
 	if removes {
 		for _, current := range repositories {
-			if current.Builtin || slices.ContainsFunc(planner.content.repositories, func(repository *pluginrepo.RepoRecord) bool { return repository.IndexURL == current.IndexURL }) {
+			if current.Builtin || slices.ContainsFunc(planner.content.repositories, func(repository *pluginrepo.RepoRecord) bool {
+				return sameRepoIdentity(current, repository)
+			}) {
 				continue
 			}
-			planner.step(SectionPlugins, KindRepositories, actionRemove, current.IndexURL, func(context.Context) error {
+			label := current.SourceURL
+			if label == "" {
+				label = current.IndexURL
+			}
+			planner.step(SectionPlugins, KindRepositories, actionRemove, label, func(context.Context) error {
 				return planner.dependencies().Repositories.Remove(current.ID)
 			})
 		}
@@ -514,7 +526,13 @@ func (planner *importPlanner) pluginSource(ctx context.Context, plugin backupPlu
 		return plugin.source, nil
 	}
 	origin := plugin.entry.Origin
-	source, err := planner.dependencies().Repositories.FetchFile(ctx, origin.RepoID, origin.Path)
+	var source []byte
+	var err error
+	if origin.Commit != "" {
+		source, err = planner.dependencies().Repositories.FetchFileAtCommit(ctx, origin.RepoID, origin.Path, origin.Commit)
+	} else {
+		source, err = planner.dependencies().Repositories.FetchFile(ctx, origin.RepoID, origin.Path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("download plugin %q from its store: %w", plugin.entry.ID, err)
 	}
@@ -533,6 +551,19 @@ func (planner *importPlanner) pluginSource(ctx context.Context, plugin backupPlu
 		return nil, fmt.Errorf("plugin %q in the store: %w", plugin.entry.ID, err)
 	}
 	return source, nil
+}
+
+func sameRepoIdentity(a, b *pluginrepo.RepoRecord) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if a.ID != "" && a.ID == b.ID {
+		return true
+	}
+	if a.Kind == pluginrepo.RepoKindGit && b.Kind == pluginrepo.RepoKindGit {
+		return a.SourceURL != "" && a.SourceURL == b.SourceURL
+	}
+	return a.IndexURL != "" && a.IndexURL == b.IndexURL
 }
 
 // ─────────────────────────────────────────────

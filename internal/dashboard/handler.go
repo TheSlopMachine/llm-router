@@ -257,8 +257,11 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/llm-router/dashboard/plugin-repos", h.requireAuth(h.apiReposAdd))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/plugin-repos/{id}", h.requireAuth(h.apiReposDelete))
 	mux.HandleFunc("GET /api/llm-router/dashboard/plugin-repos/{id}/files", h.requireAuth(h.apiReposFiles))
+	mux.HandleFunc("POST /api/llm-router/dashboard/plugin-repos/{id}/sync", h.requireAuth(h.apiRepoSync))
+	mux.HandleFunc("GET /api/llm-router/dashboard/plugin-repos/{id}/versions", h.requireAuth(h.apiRepoVersions))
 	mux.HandleFunc("GET /api/llm-router/dashboard/plugin-store/search", h.requireAuth(h.apiStoreSearch))
 	mux.HandleFunc("GET /api/llm-router/dashboard/plugin-store/updates", h.requireAuth(h.apiStoreUpdates))
+	mux.HandleFunc("POST /api/llm-router/dashboard/plugin-store/refresh", h.requireAuth(h.apiStoreRefresh))
 
 	// Docker host
 	mux.HandleFunc("GET /api/llm-router/dashboard/docker/connection", h.requireAuth(h.apiDockerConnectionGet))

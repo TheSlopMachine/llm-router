@@ -5,21 +5,36 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 )
 
 type repositoryView struct {
-	ID          string `json:"id"`
-	URL         string `json:"url"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Builtin     bool   `json:"builtin"`
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind"`
+	URL         string     `json:"url"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Builtin     bool       `json:"builtin"`
+	SyncedAt    *time.Time `json:"synced_at,omitempty"`
 }
 
 func toRepositoryView(record *pluginrepo.RepoRecord) repositoryView {
-	return repositoryView{ID: record.ID, URL: record.SourceURL, Title: record.Title, Description: record.Description, Builtin: record.Builtin}
+	url := record.SourceURL
+	if url == "" {
+		url = record.IndexURL
+	}
+	return repositoryView{
+		ID:          record.ID,
+		Kind:        record.Kind,
+		URL:         url,
+		Title:       record.Title,
+		Description: record.Description,
+		Builtin:     record.Builtin,
+		SyncedAt:    record.SyncedAt,
+	}
 }
 
 // apiReposList lists added plugin repositories.
@@ -206,7 +221,35 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 	channel := make(chan fileResult, len(files))
 	for _, file := range files {
 		go func(file pluginrepo.RepoFile) {
-			view := storeFileView{RepoID: repoID, Path: file.Path}
+			view := storeFileView{RepoID: repoID, Path: file.Path, Subsystems: []string{}}
+			if cached, ok := h.repositoryService.HeadVersion(r.Context(), repoID, file.Path); ok {
+				if cached.Error != "" {
+					view.Error = cached.Error
+					channel <- fileResult{view: view}
+					return
+				}
+				view.DisplayName = cached.DisplayName
+				view.Author = cached.Author
+				view.Version = cached.Version
+				view.Description = cached.Description
+				view.Compatibility = cached.Compatibility
+				view.Permissions = cached.Permissions
+				view.Subsystems = cached.Subsystems
+				view.IconURL = cached.IconURL
+				if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, &luaplugin.Manifest{Author: cached.Author, Plugin: cached.DisplayName}); err == nil {
+					if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
+						view.Installed = true
+						view.InstalledVersion = existing.Version
+						if cached.Compatibility != nil && cached.Compatibility.Compatible {
+							if comparison, comparisonError := luaplugin.CompareVersions(cached.Version, existing.Version); comparisonError == nil && comparison > 0 {
+								view.UpdateAvailable = true
+							}
+						}
+					}
+				}
+				channel <- fileResult{view: view}
+				return
+			}
 			source, err := h.repositoryService.FetchFile(r.Context(), repoID, file.Path)
 			if err != nil {
 				view.Error = err.Error()
@@ -275,6 +318,7 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		RepoID            string `json:"repo_id"`
 		Path              string `json:"path"`
+		Commit            string `json:"commit"`
 		PermissionsDigest string `json:"permissions_digest"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -285,12 +329,18 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 		h.jsonErr(w, http.StatusBadRequest, "repo_id and path are required")
 		return
 	}
-	source, err := h.repositoryService.FetchFile(r.Context(), body.RepoID, body.Path)
+	source, err := h.repositoryService.FetchFileAtCommit(r.Context(), body.RepoID, body.Path, body.Commit)
 	if err != nil {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	record, ok := h.installPlugin(w, r, source, luaplugin.PluginOrigin{RepoID: body.RepoID, Path: body.Path}, body.PermissionsDigest)
+	resolvedCommit := body.Commit
+	if resolvedCommit == "" {
+		if head, ok := h.repositoryService.HeadVersion(r.Context(), body.RepoID, body.Path); ok && head.CommitHash != "" {
+			resolvedCommit = head.CommitHash
+		}
+	}
+	record, ok := h.installPlugin(w, r, source, luaplugin.PluginOrigin{RepoID: body.RepoID, Path: body.Path, Commit: resolvedCommit}, body.PermissionsDigest)
 	if !ok {
 		return
 	}
@@ -334,6 +384,23 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 		count++
 		go func(record *luaplugin.PluginRecord) {
 			view := updateView{PluginID: record.ID, Current: record.Version, RepoID: record.Origin.RepoID, Path: record.Origin.Path}
+			if cached, ok := h.repositoryService.HeadVersion(r.Context(), record.Origin.RepoID, record.Origin.Path); ok {
+				if cached.Error != "" {
+					view.Error = cached.Error
+					channel <- view
+					return
+				}
+				view.Latest = cached.Version
+				view.Compatibility = cached.Compatibility
+				view.NewPermissions = cached.Permissions
+				if cached.Compatibility != nil && cached.Compatibility.Compatible {
+					if comparison, comparisonError := luaplugin.CompareVersions(cached.Version, record.Version); comparisonError == nil && comparison > 0 {
+						view.UpdateAvailable = true
+					}
+				}
+				channel <- view
+				return
+			}
 			source, err := h.repositoryService.FetchFile(r.Context(), record.Origin.RepoID, record.Origin.Path)
 			if err != nil {
 				view.Error = err.Error()
@@ -365,4 +432,124 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PluginID < out[j].PluginID })
 	h.json(w, http.StatusOK, map[string]any{"updates": out})
+}
+
+// apiStoreRefresh syncs all repositories into cache.db.
+// @Summary      Refresh plugin store
+// @Description  Fetches the latest commits or indexes for all configured plugin repositories into cache.
+// @Tags         PluginStore
+// @Produce      json
+// @Success      200 {object} object{results=array}
+// @Failure      401 {object} models.ErrorResponse
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/plugin-store/refresh [post]
+func (h *Handler) apiStoreRefresh(w http.ResponseWriter, r *http.Request) {
+	syncErrors := h.repositoryService.SyncAll(r.Context())
+	type syncResult struct {
+		RepoID string `json:"repo_id"`
+		Error  string `json:"error,omitempty"`
+	}
+	out := make([]syncResult, 0, len(syncErrors))
+	for repoID, syncErr := range syncErrors {
+		item := syncResult{RepoID: repoID}
+		if syncErr != nil {
+			item.Error = syncErr.Error()
+		}
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RepoID < out[j].RepoID })
+	h.json(w, http.StatusOK, map[string]any{"results": out})
+}
+
+// apiRepoSync syncs a single repository into cache.db.
+// @Summary      Sync plugin repository
+// @Description  Fetches the latest commits or index for one plugin repository into cache.
+// @Tags         PluginStore
+// @Produce      json
+// @Param        id path string true "Repository ID"
+// @Success      200 {object} object{message=string}
+// @Failure      400 {object} models.ErrorResponse
+// @Failure      401 {object} models.ErrorResponse
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/plugin-repos/{id}/sync [post]
+func (h *Handler) apiRepoSync(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := h.repositoryService.Sync(r.Context(), id); err != nil {
+		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.json(w, http.StatusOK, map[string]string{"message": "repository synced"})
+}
+
+type pluginVersionView struct {
+	Commit        string                      `json:"commit"`
+	Version       string                      `json:"version"`
+	CommittedAt   time.Time                   `json:"committed_at"`
+	CommitMessage string                      `json:"commit_message"`
+	Compatibility *luaplugin.APICompatibility `json:"compatibility,omitempty"`
+	Permissions   *luaplugin.Permissions      `json:"permissions"`
+	Installed     bool                        `json:"installed"`
+	Error         string                      `json:"error,omitempty"`
+}
+
+// apiRepoVersions lists cached version history for one plugin in a repository.
+// @Summary      List plugin versions
+// @Description  Lists cached commit versions for a plugin file in a repository.
+// @Tags         PluginStore
+// @Produce      json
+// @Param        id path string true "Repository ID"
+// @Param        path query string true "Plugin path in repository"
+// @Success      200 {object} object{repo_id=string,path=string,history_supported=bool,versions=array}
+// @Failure      400 {object} models.ErrorResponse
+// @Failure      401 {object} models.ErrorResponse
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/plugin-repos/{id}/versions [get]
+func (h *Handler) apiRepoVersions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		h.jsonErr(w, http.StatusBadRequest, "path is required")
+		return
+	}
+	versions, historySupported, err := h.repositoryService.ListCachedVersions(r.Context(), id, path)
+	if err != nil {
+		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var installedPlugin *luaplugin.PluginRecord
+	if installed, listErr := h.luaService.ListSQLite(r.Context()); listErr == nil {
+		for _, candidate := range installed {
+			if !candidate.Origin.Manual && candidate.Origin.RepoID == id && candidate.Origin.Path == path {
+				installedPlugin = candidate
+				break
+			}
+		}
+	}
+	out := make([]pluginVersionView, 0, len(versions))
+	for _, ver := range versions {
+		isInstalled := false
+		if installedPlugin != nil {
+			if installedPlugin.Origin.Commit != "" && ver.CommitHash != "" {
+				isInstalled = installedPlugin.Origin.Commit == ver.CommitHash
+			} else {
+				isInstalled = installedPlugin.Version == ver.Version
+			}
+		}
+		out = append(out, pluginVersionView{
+			Commit:        ver.CommitHash,
+			Version:       ver.Version,
+			CommittedAt:   ver.CommittedAt,
+			CommitMessage: ver.CommitMessage,
+			Compatibility: ver.Compatibility,
+			Permissions:   ver.Permissions,
+			Installed:     isInstalled,
+			Error:         ver.Error,
+		})
+	}
+	h.json(w, http.StatusOK, map[string]any{
+		"repo_id":           id,
+		"path":              path,
+		"history_supported": historySupported,
+		"versions":          out,
+	})
 }

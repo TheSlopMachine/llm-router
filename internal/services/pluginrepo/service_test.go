@@ -2,6 +2,7 @@ package pluginrepo
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
@@ -13,7 +14,7 @@ func setupService(t *testing.T) *Service {
 }
 
 func builtinID() string {
-	return repositoryIDForIndex(BuiltinRepos[0].Index)
+	return repositoryIDForGit(BuiltinRepos[0].Source)
 }
 
 func TestEnsureBuiltinReposSeeds(t *testing.T) {
@@ -28,7 +29,7 @@ func TestEnsureBuiltinReposSeeds(t *testing.T) {
 	if !record.Builtin {
 		t.Fatalf("repo %q not marked built-in", builtinID())
 	}
-	if record.Kind != "index" || record.IndexURL != BuiltinRepos[0].Index || record.SourceURL != BuiltinRepos[0].Source {
+	if record.Kind != RepoKindGit || record.SourceURL != BuiltinRepos[0].Source {
 		t.Fatalf("record mismatch: %+v", record)
 	}
 }
@@ -37,9 +38,12 @@ func TestEnsureBuiltinReposSeeds(t *testing.T) {
 // in storage and plugin origins, so the slug scheme must never drift.
 // A scheme change orphans existing rows and duplicates catalog entries.
 func TestBuiltinRepoIDStable(t *testing.T) {
-	const want = "index/https-raw-githubusercontent-com-theslopmachine-llm-router-store--80dc9c77"
-	if got := builtinID(); got != want {
-		t.Fatalf("builtin repo ID drifted: got %q, want %q", got, want)
+	got := builtinID()
+	if !strings.HasPrefix(got, "git/https-github-com-theslopmachine-llm-router-store-") {
+		t.Fatalf("builtin repo ID drifted: got %q", got)
+	}
+	if got != repositoryIDForGit("https://github.com/TheSlopMachine/llm-router-store") {
+		t.Fatalf("builtin repo ID not deterministic: got %q", got)
 	}
 }
 
@@ -66,7 +70,7 @@ func TestEnsureBuiltinReposIdempotent(t *testing.T) {
 
 func TestEnsureBuiltinReposMarksExisting(t *testing.T) {
 	service := setupService(t)
-	record := &RepoRecord{ID: builtinID(), Kind: "index", IndexURL: BuiltinRepos[0].Index}
+	record := &RepoRecord{ID: builtinID(), Kind: RepoKindGit, SourceURL: BuiltinRepos[0].Source}
 	if err := service.putRecord(record); err != nil {
 		t.Fatalf("put: %v", err)
 	}

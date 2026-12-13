@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { Table, type TableColumn, Button, Chip, DeleteButton, HStack, Icon, Image, Text, VStack } from '@fuckyouryan/fui'
+  import { Table, type TableColumn, Button, Chip, HStack, Icon, Image, SplitButton, type SplitButtonItem, Text, VStack } from '@fuckyouryan/fui'
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
+  import { api } from '$lib/api'
   import { describeCompatibility, type PluginRow } from '$lib/plugin-search'
   import { subsystemIcon } from '$lib/subsystems'
+  import type { PluginVersion } from '$lib/types'
   import { viewport } from '$lib/viewport.svelte'
   import { t } from '$lib/i18n.svelte'
 
@@ -25,6 +27,59 @@
 
   // One column: the text takes the width the chips and buttons leave, and they sit against each other.
   const columns = $derived<TableColumn[]>([{ key: 'plugin', title: t('plugins.title') }])
+
+  let versionCache = $state<Record<string, PluginVersion[]>>({})
+  let loadingVersions = $state<Record<string, boolean>>({})
+
+  function repoLocation(row: PluginRow): { repoId: string; path: string } | null {
+    if (row.repo?.kind !== 'git') return null
+    if (row.file) return { repoId: row.file.repo_id, path: row.file.path }
+    if (row.plugin && !row.plugin.origin.manual && row.plugin.origin.repo_id && row.plugin.origin.path) {
+      return { repoId: row.plugin.origin.repo_id, path: row.plugin.origin.path }
+    }
+    return null
+  }
+
+  async function loadCompatibleVersions(row: PluginRow): Promise<void> {
+    const loc = repoLocation(row)
+    if (!loc) return
+    const cacheKey = `${loc.repoId}:${loc.path}`
+    if (loadingVersions[cacheKey]) return
+    loadingVersions = { ...loadingVersions, [cacheKey]: true }
+    try {
+      const res = await api.repos.versions(loc.repoId, loc.path)
+      const compatible = (res.versions ?? []).filter(
+        (ver) => ver.compatibility?.compatible !== false && ver.permissions !== null,
+      )
+      versionCache = { ...versionCache, [cacheKey]: compatible }
+    } catch {
+      versionCache = { ...versionCache, [cacheKey]: [] }
+    } finally {
+      loadingVersions = { ...loadingVersions, [cacheKey]: false }
+    }
+  }
+
+  function versionItems(row: PluginRow): SplitButtonItem[] {
+    const loc = repoLocation(row)
+    if (!loc) return []
+    const cacheKey = `${loc.repoId}:${loc.path}`
+    const versions = versionCache[cacheKey] ?? []
+    return versions.map((ver) => ({
+      id: ver.commit,
+      label: `v${ver.version || '?'}`,
+      detail: ver.commit.slice(0, 7),
+      badge: ver.installed ? t('plugins.version_current') : undefined,
+      selected: ver.installed,
+      disabled: ver.installed,
+      onclick: () => pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, row.plugin),
+    }))
+  }
+
+  function isLoadingVersions(row: PluginRow): boolean {
+    const loc = repoLocation(row)
+    if (!loc) return false
+    return Boolean(loadingVersions[`${loc.repoId}:${loc.path}`])
+  }
 </script>
 
 {#snippet mark(row: PluginRow)}
@@ -70,17 +125,37 @@
         <Button buttonStyle="neutral" icon={{ name: 'upgrade' }} title={t('common.actions.update')} ariaLabel={t('common.actions.update')}
           loading={updating} disabled={updating} onclick={() => pluginState.reviewOrApply(row)} />
       {/if}
-      <DeleteButton onclick={(e) => pluginState.handleAction(plugin, 'delete', e.currentTarget as HTMLElement)} />
+      <SplitButton
+        buttonStyle="neutral"
+        icon={{ name: 'delete' }}
+        iconTint="danger"
+        title={t('plugins.uninstall')}
+        ariaLabel={t('plugins.uninstall')}
+        menuAriaLabel={t('plugins.versions')}
+        hasMenu
+        menuDisabled={!repoLocation(row)}
+        items={versionItems(row)}
+        menuLoading={isLoadingVersions(row)}
+        emptyText={t('plugins.versions')}
+        onMenuOpen={() => loadCompatibleVersions(row)}
+        onclick={(e) => pluginState.handleAction(plugin, 'delete', e.currentTarget as HTMLElement)}
+      />
       <PluginToggle disabled={plugin.disabled} busy={pluginState.isToggling(plugin.id)} onchange={(enabled) => pluginState.togglePlugin(plugin, enabled)} />
     {:else if !row.incompatible}
       {@const installing = pluginState.isInstalling(row.key)}
-      <Button
+      <SplitButton
         buttonStyle="neutral"
         icon={{ name: 'download' }}
         text={viewport.narrow ? '' : (installing ? t('plugins.installing') : t('plugins.install'))}
         ariaLabel={t('plugins.install')}
+        menuAriaLabel={t('plugins.versions')}
         loading={installing}
         disabled={installing || !row.permissions}
+        hasMenu
+        menuDisabled={!repoLocation(row)}
+        items={versionItems(row)}
+        menuLoading={isLoadingVersions(row)}
+        onMenuOpen={() => loadCompatibleVersions(row)}
         onclick={() => pluginState.reviewOrApply(row)}
       />
     {/if}

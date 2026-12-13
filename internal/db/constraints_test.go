@@ -68,18 +68,18 @@ func TestVirtualNameKeyUnique(t *testing.T) {
 	}
 }
 
-func TestRepositoryIndexURLUnique(t *testing.T) {
+func TestRepositoryGitAllowsEmptyIndexURL(t *testing.T) {
 	ctx := context.Background()
 	database := openConstraintDatabase(t)
 	repositories := repository.NewGormRepository[record.PluginRepository](database.Handle, "id")
 	now := time.Now().UTC()
-	first := record.PluginRepository{ID: "repo-one", Kind: "index", IndexURL: "https://example.com/index.json", AddedAt: now}
+	first := record.PluginRepository{ID: "git-one", Kind: "git", SourceURL: "https://example.com/a.git", AddedAt: now}
 	if err := repositories.Upsert(ctx, first); err != nil {
 		t.Fatalf("upsert first: %v", err)
 	}
-	second := record.PluginRepository{ID: "repo-two", Kind: "index", IndexURL: "https://example.com/index.json", AddedAt: now}
-	if err := repositories.Upsert(ctx, second); !errors.Is(db.Translate(err), apierrors.ErrAlreadyExists) {
-		t.Errorf("duplicate index url returns %v, want already exists", err)
+	second := record.PluginRepository{ID: "git-two", Kind: "git", SourceURL: "https://example.com/b.git", AddedAt: now}
+	if err := repositories.Upsert(ctx, second); err != nil {
+		t.Errorf("second git repo with empty index url returns %v, want nil", err)
 	}
 }
 

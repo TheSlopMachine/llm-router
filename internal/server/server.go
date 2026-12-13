@@ -140,6 +140,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	configService.SetLogger(logger)
 	repositoryService := pluginrepo.New(sqliteDatabase)
 	repositoryService.SetLogger(logger)
+	repositoryService.SetDescriber(luaService.Describe)
 	if err := repositoryService.EnsureBuiltinRepos(); err != nil {
 		return nil, fmt.Errorf("seed built-in plugin repos: %w", err)
 	}

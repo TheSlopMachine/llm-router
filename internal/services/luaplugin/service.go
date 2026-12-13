@@ -27,6 +27,7 @@ const maxPluginSource = 1 << 20
 type PluginOrigin struct {
 	RepoID string `json:"repo_id"`
 	Path   string `json:"path"`
+	Commit string `json:"commit,omitempty"`
 	Manual bool   `json:"manual"`
 }
 

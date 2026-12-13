@@ -4,12 +4,13 @@ import (
 	"time"
 )
 
-// PluginRepository is one added plugin store: a single-URL index repo.
-// Built-in repos seed on startup and reject removal in the service.
+// PluginRepository is one added plugin store: either a Git repository or a
+// single-URL index repo. Built-in repos seed on startup and reject removal in
+// the service.
 type PluginRepository struct {
 	ID          string    `gorm:"primaryKey"`
 	Kind        string    `gorm:"not null"`
-	IndexURL    string    `gorm:"not null;uniqueIndex"`
+	IndexURL    string    `gorm:"not null"`
 	SourceURL   string    `gorm:"not null"`
 	Title       string    `gorm:"not null"`
 	Description string    `gorm:"not null"`
@@ -39,6 +40,7 @@ type Plugin struct {
 	OriginRepositoryID *string           `gorm:""`
 	OriginRepository   *PluginRepository `gorm:"foreignKey:OriginRepositoryID;references:ID;belongsTo;constraint:OnDelete:SET NULL"`
 	OriginPath         string            `gorm:"not null"`
+	OriginCommit       string            `gorm:"not null;default:''"`
 	OriginManual       bool              `gorm:"not null"`
 	Declarations       map[string]any    `gorm:"serializer:json"`
 	Source             []byte            `gorm:"not null"`

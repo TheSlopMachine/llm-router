@@ -1,0 +1,431 @@
+package pluginrepo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sort"
+	"strings"
+
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	maxGitIndexBytes = 64 << 10
+	maxGitDocBytes   = 256 << 10
+	maxGitBlobBytes  = 1 << 20
+)
+
+type gitSyncResult struct {
+	HeadCommit    string
+	DefaultBranch string
+	Index         *repositoryIndex
+	IndexJSON     []byte
+	IndexDir      string
+	Readme        string
+	License       string
+}
+
+// DescribeFunc resolves plugin subsystems and icon without installing.
+type DescribeFunc func(source []byte, manifest *luaplugin.Manifest) (luaplugin.Description, error)
+
+func syncGitRepository(
+	ctx context.Context,
+	cache *gorm.DB,
+	repoRecord *RepoRecord,
+	previousHead string,
+	describer DescribeFunc,
+	logger *slog.Logger,
+) (*gitSyncResult, error) {
+	storer := newSQLiteGitStorer(ctx, cache, repoRecord.ID)
+	repo, err := git.Open(storer, nil)
+	if err != nil {
+		if !errors.Is(err, git.ErrRepositoryNotExists) {
+			return nil, fmt.Errorf("open cached git repository: %w", err)
+		}
+		repo, err = cloneGitRepository(ctx, storer, repoRecord.SourceURL)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := fetchGitRepository(ctx, storer, repo, repoRecord.SourceURL); err != nil {
+			return nil, err
+		}
+	}
+
+	headRef, err := repo.Head()
+	if err != nil {
+		return nil, fmt.Errorf("resolve git head: %w", err)
+	}
+	headHash := headRef.Hash()
+	defaultBranch := strings.TrimPrefix(headRef.Name().String(), "refs/heads/")
+
+	headCommit, err := repo.CommitObject(headHash)
+	if err != nil {
+		return nil, fmt.Errorf("read head commit %s: %w", headHash.String(), err)
+	}
+	headTree, err := headCommit.Tree()
+	if err != nil {
+		return nil, fmt.Errorf("read head tree %s: %w", headHash.String(), err)
+	}
+
+	indexDir, indexBytes, indexDoc, err := readGitIndex(headTree)
+	if err != nil {
+		return nil, err
+	}
+
+	readme := readGitDocCandidates(headTree, indexDir, []string{"README.md"})
+	license := readGitDocCandidates(headTree, indexDir, []string{"LICENSE.md", "LICENSE", "LICENSE.txt"})
+
+	paths := resolveGitPluginPaths(indexDoc, indexDir)
+	if err := indexGitVersions(ctx, cache, repo, repoRecord.ID, headHash, previousHead, paths, describer, logger); err != nil {
+		return nil, fmt.Errorf("index git plugin versions: %w", err)
+	}
+
+	return &gitSyncResult{
+		HeadCommit:    headHash.String(),
+		DefaultBranch: defaultBranch,
+		Index:         indexDoc,
+		IndexJSON:     indexBytes,
+		IndexDir:      indexDir,
+		Readme:        readme,
+		License:       license,
+	}, nil
+}
+
+func cloneGitRepository(ctx context.Context, storer *sqliteGitStorer, sourceURL string) (*git.Repository, error) {
+	candidates := []string{sourceURL}
+	if !strings.HasSuffix(strings.ToLower(sourceURL), ".git") {
+		candidates = append(candidates, sourceURL+".git")
+	}
+	var lastErr error
+	for _, candidate := range candidates {
+		repo, err := git.CloneContext(ctx, storer, nil, &git.CloneOptions{
+			URL:          candidate,
+			SingleBranch: true,
+			Tags:         git.NoTags,
+		})
+		if err == nil {
+			return repo, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return nil, fmt.Errorf("git clone %q: %w", sourceURL, lastErr)
+}
+
+func fetchGitRepository(ctx context.Context, storer *sqliteGitStorer, repo *git.Repository, sourceURL string) error {
+	if _, err := repo.Remote("origin"); errors.Is(err, git.ErrRemoteNotFound) {
+		if _, err := repo.CreateRemote(&config.RemoteConfig{
+			Name: "origin",
+			URLs: []string{sourceURL},
+		}); err != nil {
+			return fmt.Errorf("create origin remote: %w", err)
+		}
+	}
+	err := repo.FetchContext(ctx, &git.FetchOptions{
+		RemoteName: "origin",
+		RefSpecs:   []config.RefSpec{"+refs/heads/*:refs/remotes/origin/*"},
+		Force:      true,
+		Tags:       git.NoTags,
+	})
+	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		return fmt.Errorf("git fetch: %w", err)
+	}
+	symRef, err := storer.Reference(plumbing.HEAD)
+	if err != nil || symRef.Type() != plumbing.SymbolicReference {
+		return nil
+	}
+	branchName := strings.TrimPrefix(symRef.Target().String(), "refs/heads/")
+	remoteRef, err := storer.Reference(plumbing.NewRemoteReferenceName("origin", branchName))
+	if err != nil {
+		return nil
+	}
+	return storer.SetReference(plumbing.NewHashReference(symRef.Target(), remoteRef.Hash()))
+}
+
+func readGitIndex(tree *object.Tree) (string, []byte, *repositoryIndex, error) {
+	candidates := []struct {
+		dir  string
+		path string
+	}{
+		{dir: "llm-router-plugins", path: "llm-router-plugins/index.json"},
+		{dir: "", path: "index.json"},
+	}
+	for _, candidate := range candidates {
+		file, err := tree.File(candidate.path)
+		if err != nil {
+			continue
+		}
+		data, err := readGitFileBytes(file, maxGitIndexBytes)
+		if err != nil {
+			return "", nil, nil, fmt.Errorf("read %s: %w", candidate.path, err)
+		}
+		var index repositoryIndex
+		if err := json.Unmarshal(data, &index); err != nil {
+			return "", nil, nil, fmt.Errorf("decode %s: %w", candidate.path, err)
+		}
+		if len(index.Plugins) == 0 {
+			return "", nil, nil, fmt.Errorf("%s lists no plugins", candidate.path)
+		}
+		return candidate.dir, data, &index, nil
+	}
+	return "", nil, nil, fmt.Errorf("repository does not contain llm-router-plugins/index.json or index.json")
+}
+
+func readGitDocCandidates(tree *object.Tree, indexDir string, names []string) string {
+	dirs := []string{}
+	if indexDir != "" {
+		dirs = append(dirs, indexDir)
+	}
+	dirs = append(dirs, "")
+	for _, dir := range dirs {
+		for _, name := range names {
+			path := name
+			if dir != "" {
+				path = dir + "/" + name
+			}
+			file, err := tree.File(path)
+			if err != nil {
+				continue
+			}
+			data, err := readGitFileBytes(file, maxGitDocBytes)
+			if err == nil {
+				return string(data)
+			}
+		}
+	}
+	return ""
+}
+
+func readGitFileBytes(file *object.File, limit int64) ([]byte, error) {
+	reader, err := file.Reader()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(io.LimitReader(reader, limit))
+}
+
+func resolveGitPluginPaths(index *repositoryIndex, indexDir string) []string {
+	seen := map[string]bool{}
+	paths := make([]string, 0, len(index.Plugins))
+	for _, name := range index.Plugins {
+		name = strings.TrimSpace(name)
+		if name == "" || !strings.HasSuffix(name, ".lua") || strings.Contains(name, "/") {
+			continue
+		}
+		fullPath := name
+		if indexDir != "" {
+			fullPath = indexDir + "/" + name
+		}
+		if seen[fullPath] {
+			continue
+		}
+		seen[fullPath] = true
+		paths = append(paths, fullPath)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+func indexGitVersions(
+	ctx context.Context,
+	cache *gorm.DB,
+	repo *git.Repository,
+	repoID string,
+	headHash plumbing.Hash,
+	previousHead string,
+	paths []string,
+	describer DescribeFunc,
+	logger *slog.Logger,
+) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	// If any plugin path has never been indexed, walk full history so newly
+	// added index entries get their commit history too.
+	stopAt := previousHead
+	if stopAt != "" {
+		for _, p := range paths {
+			count, err := query.Count[record.PluginRepoVersion](
+				ctx, cache,
+				clause.Eq{Column: "repo_id", Value: repoID},
+				clause.Eq{Column: "path", Value: p},
+			)
+			if err != nil || count == 0 {
+				stopAt = ""
+				break
+			}
+		}
+	}
+	if stopAt == headHash.String() {
+		return nil
+	}
+
+	iter, err := repo.Log(&git.LogOptions{
+		From:  headHash,
+		Order: git.LogOrderCommitterTime,
+	})
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		commit, err := iter.Next()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return err
+		}
+		commitSHA := commit.Hash.String()
+		if stopAt != "" && commitSHA == stopAt {
+			break
+		}
+		tree, err := commit.Tree()
+		if err != nil {
+			continue
+		}
+		var parentTree *object.Tree
+		if commit.NumParents() > 0 {
+			if parent, err := commit.Parent(0); err == nil {
+				parentTree, _ = parent.Tree()
+			}
+		}
+
+		for _, path := range paths {
+			entry, err := tree.FindEntry(path)
+			if err != nil {
+				continue
+			}
+			if parentTree != nil {
+				if parentEntry, err := parentTree.FindEntry(path); err == nil && parentEntry.Hash == entry.Hash {
+					continue
+				}
+			}
+			versionRow := buildPluginVersionRow(repo, repoID, path, commit, entry.Hash, describer, logger)
+			if err := query.Create(ctx, cache, &versionRow, clause.OnConflict{UpdateAll: true}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func buildPluginVersionRow(
+	repo *git.Repository,
+	repoID string,
+	path string,
+	commit *object.Commit,
+	blobHash plumbing.Hash,
+	describer DescribeFunc,
+	logger *slog.Logger,
+) record.PluginRepoVersion {
+	firstLine := strings.TrimSpace(strings.SplitN(commit.Message, "\n", 2)[0])
+	row := record.PluginRepoVersion{
+		RepoID:        repoID,
+		Path:          path,
+		CommitHash:    commit.Hash.String(),
+		BlobHash:      blobHash.String(),
+		CommittedAt:   commit.Committer.When.UTC(),
+		CommitMessage: firstLine,
+	}
+	blob, err := repo.BlobObject(blobHash)
+	if err != nil {
+		row.ParseError = err.Error()
+		return row
+	}
+	reader, err := blob.Reader()
+	if err != nil {
+		row.ParseError = err.Error()
+		return row
+	}
+	defer reader.Close()
+	source, err := io.ReadAll(io.LimitReader(reader, maxGitBlobBytes))
+	if err != nil {
+		row.ParseError = err.Error()
+		return row
+	}
+
+	manifest, err := luaplugin.ParseManifest(source)
+	if err != nil {
+		row.ParseError = "manifest: " + err.Error()
+		return row
+	}
+	row.Version = manifest.Version
+	row.PluginAPIVersion = manifest.PluginAPI
+	row.DisplayName = manifest.Plugin
+	row.Author = manifest.Author
+	row.Description = manifest.Description
+
+	permissions := manifest.Permissions()
+	if rawPerms, err := json.Marshal(permissions); err == nil {
+		row.PermissionsJSON = rawPerms
+	}
+
+	compatibility := luaplugin.CheckManifestCompatibility(manifest)
+	subsystems := []string{}
+	if compatibility.Compatible && describer != nil {
+		if desc, err := describer(source, manifest); err == nil {
+			if desc.Subsystems != nil {
+				subsystems = desc.Subsystems
+			}
+			row.IconURL = desc.Icon
+		} else if logger != nil {
+			logger.Debug("Plugin description fails", "repository_id", repoID, "path", path, "commit", row.CommitHash, "error", err)
+		}
+	}
+	if rawSubs, err := json.Marshal(subsystems); err == nil {
+		row.SubsystemsJSON = rawSubs
+	}
+	return row
+}
+
+func readGitBlob(ctx context.Context, cache *gorm.DB, repoID, path, commitHash string) ([]byte, error) {
+	storer := newSQLiteGitStorer(ctx, cache, repoID)
+	repo, err := git.Open(storer, nil)
+	if err != nil {
+		return nil, fmt.Errorf("open cached git repository %q: %w", repoID, err)
+	}
+	var targetHash plumbing.Hash
+	if commitHash == "" {
+		headRef, err := repo.Head()
+		if err != nil {
+			return nil, fmt.Errorf("resolve git head: %w", err)
+		}
+		targetHash = headRef.Hash()
+	} else {
+		targetHash = plumbing.NewHash(commitHash)
+	}
+	commit, err := repo.CommitObject(targetHash)
+	if err != nil {
+		return nil, fmt.Errorf("commit %q not found: %w", targetHash.String(), err)
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, fmt.Errorf("tree for commit %q: %w", targetHash.String(), err)
+	}
+	file, err := tree.File(path)
+	if err != nil {
+		return nil, fmt.Errorf("plugin %q not found at commit %s", path, targetHash.String())
+	}
+	return readGitFileBytes(file, maxGitBlobBytes)
+}

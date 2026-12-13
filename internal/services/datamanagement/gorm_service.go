@@ -74,6 +74,7 @@ type RepositoryBackend interface {
 	Restore(repository *pluginrepo.RepoRecord) error
 	Remove(identifier string) error
 	FetchFile(ctx context.Context, identifier, path string) ([]byte, error)
+	FetchFileAtCommit(ctx context.Context, identifier, path, commit string) ([]byte, error)
 }
 
 // ModelInfoBackend is the model override surface backups need.

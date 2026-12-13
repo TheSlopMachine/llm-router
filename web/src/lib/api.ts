@@ -221,8 +221,8 @@ export const api = {
       }).then(assertOk),
 
     /** installs when the file requests the permissions with this digest */
-    installFromRepo: (repo_id: string, path: string, permissionsDigest: string): Promise<Plugin> =>
-      postJson('/api/llm-router/dashboard/plugins/install-from-repo', { repo_id, path, permissions_digest: permissionsDigest }),
+    installFromRepo: (repo_id: string, path: string, permissionsDigest: string, commit?: string): Promise<Plugin> =>
+      postJson('/api/llm-router/dashboard/plugins/install-from-repo', { repo_id, path, commit, permissions_digest: permissionsDigest }),
 
     remove: (id: string): Promise<void> =>
       fetch(`/api/llm-router/dashboard/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(assertOkVoid),
@@ -251,6 +251,12 @@ export const api = {
 
     files: (id: string): Promise<StoreFile[]> =>
       fetch(`/api/llm-router/dashboard/plugin-repos/${encodeURIComponent(id)}/files`).then(assertOk),
+
+    sync: (id: string): Promise<void> =>
+      postJson(`/api/llm-router/dashboard/plugin-repos/${encodeURIComponent(id)}/sync`, {}).then(() => undefined),
+
+    versions: (id: string, path: string): Promise<import('./types').PluginVersionsResponse> =>
+      fetch(`/api/llm-router/dashboard/plugin-repos/${encodeURIComponent(id)}/versions?path=${encodeURIComponent(path)}`).then(assertOk),
   },
 
   store: {
@@ -259,6 +265,9 @@ export const api = {
 
     updates: (): Promise<{ updates: PluginUpdate[] }> =>
       fetch('/api/llm-router/dashboard/plugin-store/updates').then(assertOk),
+
+    refresh: (): Promise<{ results: Array<{ repo_id: string; error?: string }> }> =>
+      postJson('/api/llm-router/dashboard/plugin-store/refresh', {}),
   },
 
   // Tokens

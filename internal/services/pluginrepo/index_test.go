@@ -11,88 +11,28 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
-func TestResolveIndexCandidates(t *testing.T) {
+func TestCanonicalGitURL(t *testing.T) {
 	cases := []struct {
-		name string
 		in   string
-		want []string
+		want string
 	}{
-		{
-			name: "direct index url",
-			in:   "https://example.com/files/index.json",
-			want: []string{"https://example.com/files/index.json"},
-		},
-		{
-			name: "github repo",
-			in:   "https://github.com/o/r",
-			want: []string{
-				"https://raw.githubusercontent.com/o/r/main/llm-router-plugins/index.json",
-				"https://raw.githubusercontent.com/o/r/master/llm-router-plugins/index.json",
-			},
-		},
-		{
-			name: "github repo with git suffix and slash",
-			in:   "https://github.com/o/r.git/",
-			want: []string{
-				"https://raw.githubusercontent.com/o/r/main/llm-router-plugins/index.json",
-				"https://raw.githubusercontent.com/o/r/master/llm-router-plugins/index.json",
-			},
-		},
-		{
-			name: "gitlab subgroups",
-			in:   "https://gitlab.com/g/sub/r",
-			want: []string{
-				"https://gitlab.com/g/sub/r/-/raw/main/llm-router-plugins/index.json",
-				"https://gitlab.com/g/sub/r/-/raw/master/llm-router-plugins/index.json",
-			},
-		},
-		{
-			name: "bitbucket",
-			in:   "https://bitbucket.org/o/r",
-			want: []string{
-				"https://bitbucket.org/o/r/raw/main/llm-router-plugins/index.json",
-				"https://bitbucket.org/o/r/raw/master/llm-router-plugins/index.json",
-			},
-		},
-		{
-			name: "codeberg",
-			in:   "https://codeberg.org/o/r",
-			want: []string{
-				"https://codeberg.org/o/r/raw/branch/main/llm-router-plugins/index.json",
-				"https://codeberg.org/o/r/raw/branch/master/llm-router-plugins/index.json",
-			},
-		},
+		{"https://github.com/o/r", "https://github.com/o/r"},
+		{"https://github.com/o/r/", "https://github.com/o/r"},
+		{"https://git.example.com/team/plugins.git?foo=1#bar", "https://git.example.com/team/plugins.git"},
 	}
-	for _, testCase := range cases {
-		got, err := resolveIndexCandidates(testCase.in)
+	for _, tc := range cases {
+		got, err := canonicalGitURL(tc.in)
 		if err != nil {
-			t.Errorf("%s: unexpected error: %v", testCase.name, err)
+			t.Errorf("canonicalGitURL(%q): unexpected error: %v", tc.in, err)
 			continue
 		}
-		if len(got) != len(testCase.want) {
-			t.Errorf("%s: got %v, want %v", testCase.name, got, testCase.want)
-			continue
-		}
-		for i := range got {
-			if got[i] != testCase.want[i] {
-				t.Errorf("%s: got %v, want %v", testCase.name, got, testCase.want)
-				break
-			}
+		if got != tc.want {
+			t.Errorf("canonicalGitURL(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-
-	invalid := []string{
-		"",
-		"not a url",
-		"ftp://example.com/index.json",
-		"https://github.com/owner",
-		"https://github.com/o/r/tree/main/x",
-		"https://example.com/files/plugins.json",
-		"https://unknown.example/o/r",
-	}
-	for _, in := range invalid {
-		if _, err := resolveIndexCandidates(in); err == nil {
-			t.Errorf("resolve(%q): expected error", in)
+	for _, in := range []string{"", "not a url", "ftp://example.com/repo"} {
+		if _, err := canonicalGitURL(in); err == nil {
+			t.Errorf("canonicalGitURL(%q): expected error", in)
 		}
 	}
 }
@@ -138,7 +78,7 @@ func TestIndexProvider(t *testing.T) {
 	defer cancel()
 	repositoryRef := RepoRef{ID: "index/test", IndexURL: server.URL + "/files/index.json"}
 
-	files, err := provider.ListPluginFiles(ctx, repositoryRef)
+	files, _, err := provider.listWithIndex(ctx, repositoryRef)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

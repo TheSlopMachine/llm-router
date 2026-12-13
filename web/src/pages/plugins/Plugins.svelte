@@ -91,6 +91,7 @@
     if (refreshing) return
     refreshing = true
     try {
+      await api.store.refresh()
       const [search, updateList] = await Promise.all([
         api.store.search(),
         api.store.updates().catch(() => ({ updates: [] as PluginUpdate[] }))
@@ -119,7 +120,12 @@
       title: t('plugins.repo.manage'),
       content: ManageRepositoriesModal,
       size: 'md',
-      props: { repos: () => resource.data.repos, onAdded: applyRepoAdded, onRemoved: applyRepoRemoved }
+      props: {
+        repos: () => resource.data.repos,
+        onAdded: applyRepoAdded,
+        onRemoved: applyRepoRemoved,
+        onSynced: () => void refreshRepos(),
+      }
     })
   }
 

@@ -1,0 +1,212 @@
+package pluginrepo
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/TheSlopMachine/llm-router/internal/testutil"
+	"github.com/go-git/go-billy/v5/osfs"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
+	"github.com/go-git/go-git/v5/plumbing/storer"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	"github.com/go-git/go-git/v5/plumbing/transport/server"
+	"github.com/go-git/go-git/v5/storage/filesystem"
+)
+
+func commitTestFile(t *testing.T, worktree *git.Worktree, dir, relPath, content, message string, when time.Time) string {
+	t.Helper()
+	full := filepath.Join(dir, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", full, err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", full, err)
+	}
+	if _, err := worktree.Add(relPath); err != nil {
+		t.Fatalf("git add %s: %v", relPath, err)
+	}
+	hash, err := worktree.Commit(message, &git.CommitOptions{
+		Author: &object.Signature{Name: "Tester", Email: "tester@example.com", When: when},
+	})
+	if err != nil {
+		t.Fatalf("git commit %s: %v", message, err)
+	}
+	return hash.String()
+}
+
+type testRepoLoader struct {
+	storer storer.Storer
+}
+
+func (l testRepoLoader) Load(*transport.Endpoint) (storer.Storer, error) {
+	return l.storer, nil
+}
+
+func newGitHTTPServer(t *testing.T, repoDir string) *httptest.Server {
+	t.Helper()
+	srv := server.NewServer(testRepoLoader{
+		storer: filesystem.NewStorage(osfs.New(filepath.Join(repoDir, ".git")), cache.NewObjectLRUDefault()),
+	})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repo.git/info/refs", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("service") != "git-upload-pack" {
+			http.Error(w, "unsupported service", http.StatusForbidden)
+			return
+		}
+		ep := &transport.Endpoint{Protocol: "file", Path: "/repo.git"}
+		session, err := srv.NewUploadPackSession(ep, nil)
+		if err != nil {
+			t.Logf("NewUploadPackSession error: %v", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer session.Close()
+		adv, err := session.AdvertisedReferencesContext(r.Context())
+		if err != nil {
+			t.Logf("AdvertisedReferencesContext error: %v", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+		var buf bytes.Buffer
+		_ = adv.Encode(&buf)
+		pkt := fmt.Sprintf("%04x# service=git-upload-pack\n0000", len("# service=git-upload-pack\n")+4)
+		_, _ = w.Write([]byte(pkt))
+		_, _ = w.Write(buf.Bytes())
+	})
+	mux.HandleFunc("/repo.git/git-upload-pack", func(w http.ResponseWriter, r *http.Request) {
+		ep := &transport.Endpoint{Protocol: "file", Path: "/repo.git"}
+		session, err := srv.NewUploadPackSession(ep, nil)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer session.Close()
+
+		var bodyReader io.ReadCloser = r.Body
+		if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
+			gz, err := gzip.NewReader(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			defer gz.Close()
+			bodyReader = gz
+		}
+		req := packp.NewUploadPackRequest()
+		if err := req.Decode(bodyReader); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		resp, err := session.UploadPack(r.Context(), req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer resp.Close()
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-result")
+		_ = resp.Encode(w)
+	})
+	return httptest.NewServer(mux)
+}
+
+func pluginSourceForVersion(version string) string {
+	return fmt.Sprintf("--- @plugin Demo\n--- @author tester\n--- @version %s\n--- @plugin_api 2.0.0\n--- @allow_host example.com\n\nllm_router.register(\"demo\", {\n  complete = function() end,\n})\n", version)
+}
+
+func TestGitRepoAddSyncCacheAndRollback(t *testing.T) {
+	repoDir := t.TempDir()
+	repo, err := git.PlainInit(repoDir, false)
+	if err != nil {
+		t.Fatalf("init git repo: %v", err)
+	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+
+	baseTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	commitTestFile(t, worktree, repoDir, "README.md", "# Demo Store", "add readme", baseTime)
+	commitTestFile(t, worktree, repoDir, "LICENSE", "MIT", "add license", baseTime.Add(time.Minute))
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/index.json", `{"title":"Git Store","description":"Cached via git","plugins":["demo.lua"]}`, "add index", baseTime.Add(2*time.Minute))
+	c1 := commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("1.0.0"), "release 1.0.0", baseTime.Add(3*time.Minute))
+	c2 := commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("1.1.0"), "release 1.1.0", baseTime.Add(4*time.Minute))
+	c3 := commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("1.2.0"), "release 1.2.0", baseTime.Add(5*time.Minute))
+
+	httpSrv := newGitHTTPServer(t, repoDir)
+	defer httpSrv.Close()
+
+	db := testutil.SetupTestSQLite(t)
+	svc := New(db)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	rec, err := svc.AddRepo(ctx, httpSrv.URL+"/repo.git")
+	if err != nil {
+		t.Fatalf("AddRepo git: %v", err)
+	}
+	if rec.Kind != RepoKindGit || rec.Title != "Git Store" || rec.SyncedAt == nil {
+		t.Fatalf("unexpected repo record: %+v", rec)
+	}
+
+	versions, historySupported, err := svc.ListCachedVersions(ctx, rec.ID, "llm-router-plugins/demo.lua")
+	if err != nil {
+		t.Fatalf("ListCachedVersions: %v", err)
+	}
+	if !historySupported || len(versions) != 3 {
+		t.Fatalf("expected 3 versions with historySupported=true, got %d (%v)", len(versions), historySupported)
+	}
+	if versions[0].Version != "1.2.0" || versions[0].CommitHash != c3 || versions[1].Version != "1.1.0" || versions[1].CommitHash != c2 || versions[2].Version != "1.0.0" || versions[2].CommitHash != c1 {
+		t.Fatalf("unexpected version order: %+v", versions)
+	}
+
+	// Incremental sync with a new commit v1.3.0.
+	c4 := commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("1.3.0"), "release 1.3.0", baseTime.Add(6*time.Minute))
+	if err := svc.Sync(ctx, rec.ID); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+
+	// Stop the remote server: a fresh Service instance must still serve index,
+	// docs, versions, and historical commit blobs purely from cache.db.
+	httpSrv.Close()
+	offlineSvc := New(db)
+
+	doc, err := offlineSvc.GetIndex(ctx, rec.ID)
+	if err != nil || doc.Title != "Git Store" || len(doc.Files) != 1 {
+		t.Fatalf("offline GetIndex: %+v, err=%v", doc, err)
+	}
+	readme, ok, err := offlineSvc.ReadMe(ctx, rec.ID)
+	if err != nil || !ok || readme != "# Demo Store" {
+		t.Fatalf("offline ReadMe: %q ok=%v err=%v", readme, ok, err)
+	}
+	license, ok, err := offlineSvc.License(ctx, rec.ID)
+	if err != nil || !ok || license != "MIT" {
+		t.Fatalf("offline License: %q ok=%v err=%v", license, ok, err)
+	}
+
+	versions, _, err = offlineSvc.ListCachedVersions(ctx, rec.ID, "llm-router-plugins/demo.lua")
+	if err != nil || len(versions) != 4 || versions[0].CommitHash != c4 || versions[0].Version != "1.3.0" {
+		t.Fatalf("offline ListCachedVersions after incremental sync: len=%d err=%v", len(versions), err)
+	}
+
+	rolledBack, err := offlineSvc.FetchFileAtCommit(ctx, rec.ID, "llm-router-plugins/demo.lua", c1)
+	if err != nil {
+		t.Fatalf("FetchFileAtCommit: %v", err)
+	}
+	if !strings.Contains(string(rolledBack), "@version 1.0.0") {
+		t.Fatalf("expected v1.0.0 content, got %q", string(rolledBack))
+	}
+}

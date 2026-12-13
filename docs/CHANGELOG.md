@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (v3.3.0)
+
+- **Git-backed plugin store and version rollback.** Plugin repositories now support any HTTP/HTTPS Git repository using an embedded pure-Go Git client (`go-git`) with no external `git` binary or working-tree clones on disk. Repository objects, refs, parsed plugin metadata, and simple `index.json` URL snapshots are cached in `cache.db`, making catalog browsing and update checks local and offline-capable until an explicit refresh or per-repository sync. The official built-in store now uses its Git repository directly, and plugin install and delete buttons for Git repositories include a compact scrollable dropdown of compatible versions so you can install or roll back to any compatible version through the permissions review flow.
+
 ## Done (2026-12-13, v3.2.0)
 
 - **Disable failing models from the Models page.** Testing or re-testing models on the Models page now disables models that report unavailable or not found when their provider has `Disable failing models` enabled, matching the provider page.

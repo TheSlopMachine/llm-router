@@ -7,7 +7,7 @@ import { errorCode, getErrorMessage } from '$lib/errors'
 import { t, tx } from '$lib/i18n.svelte'
 import { diffPermissions, permissionsChanged } from '$lib/plugin-permissions'
 import type { PluginRow } from '$lib/plugin-search'
-import type { Plugin, PluginPreview, PluginUpdate } from '$lib/types'
+import type { Plugin, PluginPreview, PluginUpdate, PluginVersion } from '$lib/types'
 
 /**
  * Plugin actions for the Plugins page: install, update, toggle, delete and file upload.
@@ -330,8 +330,60 @@ export function createPluginState(options: {
     }
   }
 
+  async function installVersion(
+    repoId: string,
+    path: string,
+    version: PluginVersion,
+    approvedDigest: string,
+    plugin: Plugin | null,
+  ): Promise<boolean> {
+    const key = `${repoId}:${path}:${version.commit}`
+    if (updatingKeys.includes(key)) return false
+    updatingKeys = [...updatingKeys, key]
+    try {
+      const rec = await api.plugins.installFromRepo(repoId, path, approvedDigest, version.commit)
+      toast.success(tx('plugins.toast.updated', { name: plugin?.display_name ?? rec.display_name, version: version.version }))
+      options.onPluginSaved(rec)
+      await options.onUpdatesRefresh()
+      return true
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+      return false
+    } finally {
+      updatingKeys = updatingKeys.filter((item) => item !== key)
+    }
+  }
+
+  function reviewOrInstallVersion(
+    repoId: string,
+    path: string,
+    version: PluginVersion,
+    plugin: Plugin | null,
+  ): void {
+    const permissions = version.permissions
+    if (!permissions || version.compatibility?.compatible === false) return
+    if (!plugin || permissionsChanged(plugin.permissions, permissions)) {
+      modal.open({
+        title: plugin?.display_name ?? path,
+        subtitle: plugin ? `v${plugin.version} -> v${version.version}` : `v${version.version}`,
+        size: 'md',
+        severity: 'medium',
+        content: PluginPermissionsModal,
+        props: {
+          permissions,
+          diff: plugin ? diffPermissions(plugin.permissions, permissions) : null,
+          confirmLabel: plugin ? t('plugins.rollback') : t('plugins.install'),
+          onConfirm: () => installVersion(repoId, path, version, permissions.digest, plugin),
+        },
+      })
+      return
+    }
+    void installVersion(repoId, path, version, plugin.permissions.digest, plugin)
+  }
+
   return {
     reviewOrApply,
+    reviewOrInstallVersion,
     updateAll,
     togglePlugin,
     isToggling,

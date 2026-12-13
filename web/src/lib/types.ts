@@ -489,7 +489,7 @@ export interface Plugin {
   type_keys: string[]
   subsystems: string[]
   icon_url: string
-  origin: { repo_id: string; path: string; manual: boolean }
+  origin: { repo_id: string; path: string; commit?: string; manual: boolean }
   installed_at: string
   updated_at: string
 }
@@ -738,10 +738,30 @@ export type DockerTestResult =
 
 export interface PluginRepo {
   id: string
+  kind: 'git' | 'index'
   url: string
   title: string
   description: string
   builtin: boolean
+  synced_at?: string
+}
+
+export interface PluginVersion {
+  commit: string
+  version: string
+  committed_at: string
+  commit_message: string
+  compatibility?: APICompatibility
+  permissions: PluginPermissions | null
+  installed: boolean
+  error?: string
+}
+
+export interface PluginVersionsResponse {
+  repo_id: string
+  path: string
+  history_supported: boolean
+  versions: PluginVersion[]
 }
 
 export interface StoreFile {
