@@ -2,6 +2,7 @@
 // records kept in this browser, and the toasts. A model is addressed by its provider id and name,
 // so a test from either page shows on both.
 import { toast } from '@fuckyouryan/fui'
+import { createSubscriber } from 'svelte/reactivity'
 import { api } from './api'
 import { hasModalities } from './capabilities'
 import { getErrorMessage } from './errors'
@@ -39,6 +40,21 @@ export interface RunOutcome {
   /** models whose failure proves them missing or unavailable */
   failing: CheckTarget[]
   cancelled: boolean
+}
+
+export type BatchRetestMode = 'failed' | 'outdated'
+
+export interface BatchPlan {
+  mode: BatchRetestMode
+  targets: CheckTarget[]
+  hasEligible: boolean
+}
+
+export const MODEL_RETEST_COOLDOWN_MS = 15 * 60 * 1000
+
+/** Batch re-tests skip non-local, disabled, and billed media models. */
+export function isBatchCheckEligible(target: CheckTarget): boolean {
+  return target.local && !target.disabled && target.probeEndpoint !== 'video' && target.probeEndpoint !== 'image'
 }
 
 const VERIFIED_MODALITIES: Record<string, { in: string[]; out: string[] }> = {
@@ -96,6 +112,11 @@ export class ModelChecks {
   #running = $state<Record<string, true>>({})
   // one store per provider, created when first needed; the key is the one the provider page used
   #stores = new Map<string, Persisted<Record<string, CheckRecord>>>()
+  // Re-evaluates cooldown-dependent UI state while a page is mounted.
+  #subscribeNow = createSubscriber((update) => {
+    const timer = setInterval(update, 15_000)
+    return () => clearInterval(timer)
+  })
 
   #store(providerId: string): Persisted<Record<string, CheckRecord>> {
     let store = this.#stores.get(providerId)
@@ -122,6 +143,35 @@ export class ModelChecks {
 
   isRunning(providerId: string, name: string): boolean {
     return this.#running[`${providerId}/${name}`] === true
+  }
+
+  #isFresh(target: CheckTarget, now: number): boolean {
+    const record = this.record(target.providerId, target.name)
+    if (!record) return false
+    const checkedAt = Date.parse(record.at)
+    return Number.isFinite(checkedAt) && now - checkedAt < MODEL_RETEST_COOLDOWN_MS
+  }
+
+  /**
+   * Plans the next batch re-test: eligible failed models >= 15m old take priority over
+   * outdated (never-checked or >= 15m old) models.
+   */
+  batchPlan(targets: CheckTarget[]): BatchPlan {
+    this.#subscribeNow()
+    const now = Date.now()
+    const failed: CheckTarget[] = []
+    const outdated: CheckTarget[] = []
+    let hasEligible = false
+    for (const target of targets) {
+      if (!isBatchCheckEligible(target)) continue
+      hasEligible = true
+      if (this.#isFresh(target, now)) continue
+      const record = this.record(target.providerId, target.name)
+      if (record && !record.result.ok) failed.push(target)
+      else outdated.push(target)
+    }
+    if (failed.length > 0) return { mode: 'failed', targets: failed, hasEligible }
+    return { mode: 'outdated', targets: outdated, hasEligible }
   }
 
   #remember(providerId: string, name: string, result: TestResult): void {
@@ -178,13 +228,14 @@ export class ModelChecks {
     this.testing = true
     this.#cancelled = false
     const outcome: RunOutcome = { tested: 0, failedCount: 0, failing: [], cancelled: false }
+    const startedAt = Date.now()
     try {
       for (const target of targets) {
         if (this.#cancelled) break
         if (!target.local) continue
         if (!options.picked) {
-          if (target.disabled) continue
-          if (target.probeEndpoint === 'video' || target.probeEndpoint === 'image') continue
+          if (!isBatchCheckEligible(target)) continue
+          if (this.#isFresh(target, startedAt)) continue
         }
         const probed = await this.probe(target)
         options.onProbed?.(target, probed)

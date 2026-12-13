@@ -6,6 +6,7 @@
   import ModelCheckButton from '../../../components/domain/ModelCheckButton.svelte'
   import ModelCheckStatus from '../../../components/domain/ModelCheckStatus.svelte'
   import ModelFeatureFilter from '../../../components/domain/ModelFeatureFilter.svelte'
+  import ModelRetestButton from '../../../components/domain/ModelRetestButton.svelte'
   import ModelSelectionBar from '../../../components/domain/ModelSelectionBar.svelte'
   import RankingNotice from '../../../components/domain/RankingNotice.svelte'
   import ProviderVirtualModels from './ProviderVirtualModels.svelte'
@@ -214,8 +215,8 @@
     reportTest(m.name, outcome.result, disabled)
   }
 
-  async function testModels(only?: ProviderModel[]): Promise<void> {
-    const outcome = await checks.run((only ?? models).map(targetOf), { picked: only !== undefined, onProbed: applyProbe })
+  async function testTargets(targets: CheckTarget[], picked: boolean): Promise<void> {
+    const outcome = await checks.run(targets, { picked, onProbed: applyProbe })
     if (!outcome) return
     let disabledCount = 0
     if (!outcome.cancelled && disableFailedModels && outcome.failing.length > 0) {
@@ -232,6 +233,7 @@
 
   // Selection: a checkbox per row; picking any row brings up the bulk action bar.
   let bulkBusy = $state(false)
+  const allTargets = $derived(models.map(targetOf))
   const visibleKeys = $derived(filteredRows.map((row) => row.fullId ?? ''))
   const pickedModels = $derived(models.filter((m) => selection.has(`${providerId}/${m.name}`)))
 
@@ -318,11 +320,7 @@
           />
         </ToolbarItem>
         <ToolbarItem priority={1}>
-          <Button
-            icon={{ name: checks.testing ? 'stop' : 'network_check' }}
-            text={checks.testing ? t('credentials.testing_click_cancel') : t('credentials.test_all')}
-            onclick={() => void testModels()}
-          />
+          <ModelRetestButton {checks} targets={allTargets} onrun={(targets) => void testTargets(targets, false)} />
         </ToolbarItem>
       {/if}
     </Toolbar>
@@ -389,7 +387,7 @@
         ontoggleall={() => selection.toggleAll(visibleKeys)}
         onenable={() => void setSelectedDisabled(false)}
         ondisable={() => void setSelectedDisabled(true)}
-        ontest={() => void testModels(checks.testing ? undefined : pickedModels)}
+        ontest={() => void testTargets(checks.testing ? [] : pickedModels.map(targetOf), true)}
       />
     {/if}
   </Section>

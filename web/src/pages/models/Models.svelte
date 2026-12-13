@@ -4,6 +4,7 @@
   import ModelCheckButton from '../../components/domain/ModelCheckButton.svelte'
   import ModelCheckStatus from '../../components/domain/ModelCheckStatus.svelte'
   import ModelFeatureFilter from '../../components/domain/ModelFeatureFilter.svelte'
+  import ModelRetestButton from '../../components/domain/ModelRetestButton.svelte'
   import ModelSelectionBar from '../../components/domain/ModelSelectionBar.svelte'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
@@ -185,12 +186,13 @@
     reportTest(model.full_model_id, outcome.result)
   }
 
-  async function testModels(models: AvailableModel[], picked: boolean): Promise<void> {
-    const outcome = await checks.run(models.map(targetOf), { picked, onProbed: applyProbe })
+  async function testTargets(targets: CheckTarget[], picked: boolean): Promise<void> {
+    const outcome = await checks.run(targets, { picked, onProbed: applyProbe })
     if (outcome) reportCheck(outcome.tested, outcome.failedCount, 0)
   }
 
   const visibleRealModels = $derived(kind === 'real' ? tableModels.map((row) => row.source as AvailableModel) : [])
+  const visibleRealTargets = $derived(visibleRealModels.map(targetOf))
   const visibleKeys = $derived(tableModels.map((row) => row.fullId ?? ''))
   const pickedModels = $derived(allModels.filter((model) => selection.has(model.full_model_id)))
   let bulkBusy = $state(false)
@@ -315,11 +317,7 @@
       onchange={(next) => selectStatus(next as ModelStatus)}
     />
     {#if kind === 'real'}
-      <Button
-        icon={{ name: checks.testing ? 'stop' : 'network_check' }}
-        text={checks.testing ? t('credentials.testing_click_cancel') : t('credentials.test_all')}
-        onclick={() => void testModels(visibleRealModels, false)}
-      />
+      <ModelRetestButton {checks} targets={visibleRealTargets} onrun={(targets) => void testTargets(targets, false)} />
     {/if}
   </HStack>
   <SearchField bind:value={query} placeholder={t('models.search.placeholder')} />
@@ -382,7 +380,7 @@
       ontoggleall={() => selection.toggleAll(visibleKeys)}
       onenable={() => void setPickedDisabled(false)}
       ondisable={() => void setPickedDisabled(true)}
-      ontest={() => void testModels(pickedModels, true)}
+      ontest={() => void testTargets(pickedModels.map(targetOf), true)}
     />
   {/if}
 </Section>
