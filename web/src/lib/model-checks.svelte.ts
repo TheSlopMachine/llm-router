@@ -145,16 +145,16 @@ export class ModelChecks {
     return this.#running[`${providerId}/${name}`] === true
   }
 
-  #isFresh(target: CheckTarget, now: number): boolean {
+  #isFreshPassing(target: CheckTarget, now: number): boolean {
     const record = this.record(target.providerId, target.name)
-    if (!record) return false
+    if (!record || !record.result.ok) return false
     const checkedAt = Date.parse(record.at)
     return Number.isFinite(checkedAt) && now - checkedAt < MODEL_RETEST_COOLDOWN_MS
   }
 
   /**
-   * Plans the next batch re-test: eligible failed models >= 15m old take priority over
-   * outdated (never-checked or >= 15m old) models.
+   * Plans the next batch re-test: eligible failed models take priority regardless of age,
+   * followed by outdated (never-checked or passing >= 15m old) models.
    */
   batchPlan(targets: CheckTarget[]): BatchPlan {
     this.#subscribeNow()
@@ -165,10 +165,9 @@ export class ModelChecks {
     for (const target of targets) {
       if (!isBatchCheckEligible(target)) continue
       hasEligible = true
-      if (this.#isFresh(target, now)) continue
       const record = this.record(target.providerId, target.name)
       if (record && !record.result.ok) failed.push(target)
-      else outdated.push(target)
+      else if (!this.#isFreshPassing(target, now)) outdated.push(target)
     }
     if (failed.length > 0) return { mode: 'failed', targets: failed, hasEligible }
     return { mode: 'outdated', targets: outdated, hasEligible }
@@ -235,7 +234,7 @@ export class ModelChecks {
         if (!target.local) continue
         if (!options.picked) {
           if (!isBatchCheckEligible(target)) continue
-          if (this.#isFresh(target, startedAt)) continue
+          if (this.#isFreshPassing(target, startedAt)) continue
         }
         const probed = await this.probe(target)
         options.onProbed?.(target, probed)

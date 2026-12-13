@@ -2,7 +2,7 @@
 
 ## Done (2026-12-13, v3.1.1)
 
-- **Model re-test button.** The model Test all button on the Models and provider pages now shows Re-test failed while eligible failed models exist and Re-test outdated otherwise, skipping models checked less than 15 minutes ago and disabling when all eligible models are recent. Individual row test buttons and bulk-selected tests still run on demand.
+- **Model re-test button.** The model Test all button on the Models and provider pages now shows Re-test failed while eligible failed models exist and Re-test outdated otherwise, skipping passing models checked less than 15 minutes ago and disabling when all eligible models are recent. Individual row test buttons and bulk-selected tests still run on demand.
 - **Fresh dashboard after update.** Opening the dashboard from the update page now reloads the page from the server so the updated UI appears right away.
 - **Token regeneration modal.** Regenerating a router token now displays the new secret in the token summary modal instead of inline on the tokens page.
 
