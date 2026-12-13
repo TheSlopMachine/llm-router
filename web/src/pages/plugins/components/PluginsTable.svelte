@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { Table, type TableColumn, Button, Chip, HStack, Icon, Image, SplitButton, type SplitButtonItem, Text, VStack } from '@fuckyouryan/fui'
+  import { Table, type TableColumn, Button, Chip, DeleteButton, FloatingView, HStack, Icon, Image, ProgressView, SplitButton, type SplitButtonItem, Text, VStack } from '@fuckyouryan/fui'
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
   import { api } from '$lib/api'
@@ -80,6 +80,13 @@
     if (!loc) return false
     return Boolean(loadingVersions[`${loc.repoId}:${loc.path}`])
   }
+
+  let versionsMenu = $state<{ row: PluginRow; anchor: HTMLElement } | null>(null)
+
+  function openVersions(row: PluginRow, anchor: HTMLElement): void {
+    versionsMenu = { row, anchor }
+    void loadCompatibleVersions(row)
+  }
 </script>
 
 {#snippet mark(row: PluginRow)}
@@ -116,31 +123,20 @@
   <HStack valign="center" halign="end">
     {#if row.plugin}
       {@const plugin = row.plugin}
-      {#if plugin.origin.manual}
-        <Button buttonStyle="neutral" icon={{ name: 'upload_file' }} title={t('plugins.update_from_file')} ariaLabel={t('plugins.update_from_file')}
-          onclick={(e) => pluginState.handleAction(plugin, 'update_file', e.currentTarget as HTMLElement)} />
-      {/if}
       {#if row.update}
         {@const updating = pluginState.isUpdating(row.key)}
         <Button buttonStyle="neutral" icon={{ name: 'upgrade' }} title={t('common.actions.update')} ariaLabel={t('common.actions.update')}
           loading={updating} disabled={updating} onclick={() => pluginState.reviewOrApply(row)} />
       {/if}
+      <DeleteButton label={t('plugins.uninstall')} onclick={(e) => pluginState.handleAction(plugin, 'delete', e.currentTarget as HTMLElement)} />
+      {#if plugin.origin.manual}
+        <Button buttonStyle="neutral" icon={{ name: 'upload_file' }} title={t('plugins.update_from_file')} ariaLabel={t('plugins.update_from_file')}
+          onclick={(e) => pluginState.handleAction(plugin, 'update_file', e.currentTarget as HTMLElement)} />
+      {:else}
+        <Button buttonStyle="neutral" icon={{ name: 'history' }} title={t('plugins.versions')} ariaLabel={t('plugins.versions')}
+          disabled={!repoLocation(row)} onclick={(e) => openVersions(row, e.currentTarget as HTMLElement)} />
+      {/if}
       <PluginToggle disabled={plugin.disabled} busy={pluginState.isToggling(plugin.id)} onchange={(enabled) => pluginState.togglePlugin(plugin, enabled)} />
-      <SplitButton
-        buttonStyle="neutral"
-        icon={{ name: 'delete' }}
-        iconTint="danger"
-        title={t('plugins.uninstall')}
-        ariaLabel={t('plugins.uninstall')}
-        menuAriaLabel={t('plugins.versions')}
-        hasMenu
-        menuDisabled={!repoLocation(row)}
-        items={versionItems(row)}
-        menuLoading={isLoadingVersions(row)}
-        emptyText={t('plugins.versions')}
-        onMenuOpen={() => loadCompatibleVersions(row)}
-        onclick={(e) => pluginState.handleAction(plugin, 'delete', e.currentTarget as HTMLElement)}
-      />
     {:else if !row.incompatible}
       {@const installing = pluginState.isInstalling(row.key)}
       <SplitButton
@@ -159,7 +155,17 @@
         onclick={() => pluginState.reviewOrApply(row)}
       />
     {/if}
-    <Button buttonStyle="text" icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
+  </HStack>
+{/snippet}
+
+{#snippet nameLine(row: PluginRow, card: boolean)}
+  <HStack valign="center" spacing="tight">
+    {#if card}
+      <Text variant="value">{row.name}</Text>
+    {:else}
+      <Text size="md" weight="medium" lineLimit={1}>{row.name}</Text>
+    {/if}
+    <Button buttonStyle="text" size="sm" icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
       onclick={(e) => ondetails(row, e.currentTarget as HTMLElement)} />
   </HStack>
 {/snippet}
@@ -181,7 +187,7 @@
       <HStack valign="center" grow style="gap: var(--fui-content-margin)">
         {@render mark(plugin)}
         <VStack spacing="tight" grow>
-          <Text size="md" weight="medium" lineLimit={1}>{plugin.name}</Text>
+          {@render nameLine(plugin, false)}
           {@render summary(plugin)}
         </VStack>
       </HStack>
@@ -195,7 +201,7 @@
       <HStack valign="center" grow style="gap: var(--fui-content-margin)">
         {@render mark(plugin)}
         <VStack spacing="tight" grow>
-          <Text variant="value">{plugin.name}</Text>
+          {@render nameLine(plugin, true)}
           {@render summary(plugin)}
           {@render chips(plugin)}
         </VStack>
@@ -204,3 +210,31 @@
     </HStack>
   {/snippet}
 </Table>
+
+<FloatingView
+  open={Boolean(versionsMenu)}
+  anchor={versionsMenu?.anchor}
+  width="sm"
+  role="menu"
+  onclose={() => { versionsMenu = null }}
+  label={t('plugins.versions')}
+>
+  {#snippet children({ close })}
+    {#if versionsMenu}
+      {@const row = versionsMenu.row}
+      {@const items = versionItems(row)}
+      {#if isLoadingVersions(row)}
+        <HStack halign="center"><ProgressView size="sm" /></HStack>
+      {:else if items.length === 0}
+        <Text size="sm" foregroundStyle="secondary">{t('plugins.versions')}</Text>
+      {:else}
+        <VStack spacing="tight">
+          {#each items as item (item.id)}
+            <Button buttonStyle="text" text={item.badge ? `${item.label} ${item.detail} (${item.badge})` : `${item.label} ${item.detail}`}
+              disabled={item.disabled} onclick={() => { close(); item.onclick() }} />
+          {/each}
+        </VStack>
+      {/if}
+    {/if}
+  {/snippet}
+</FloatingView>

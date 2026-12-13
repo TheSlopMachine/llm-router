@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-13, v3.2.1)
+
+- **Plugin row buttons.** On an installed plugin the delete button and the version button are separate buttons instead of one split button. A plugin installed from a file shows the upload button where the version button would be. Plugins in the catalog keep the split install button.
+
 ## Done (2026-12-13, v3.2.0)
 
 - **Git-backed plugin store and version rollback.** Plugin repositories now support any HTTP/HTTPS Git repository using an embedded pure-Go Git client (`go-git`) with no external `git` binary or working-tree clones on disk. Repository objects, refs, parsed plugin metadata, and simple `index.json` URL snapshots are cached in `cache.db`, making catalog browsing and update checks local and offline-capable until an explicit refresh or per-repository sync. The official built-in store now uses its Git repository directly, and plugin install and delete buttons for Git repositories include a compact scrollable dropdown of compatible versions so you can install or roll back to any compatible version through the permissions review flow.
