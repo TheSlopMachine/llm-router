@@ -3,8 +3,10 @@
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { createListResource } from '$lib/list-resource.svelte'
+  import { resolveTokenScopeLabel } from '$lib/token-scope'
+  import TokenSuccessView from './components/TokenSuccessView.svelte'
   import TokenWizard from './components/TokenWizard.svelte'
-  import type { Token, Provider, TokenUsageInfo } from '$lib/types'
+  import type { Token, Provider, TokenUsageInfo, CredentialScope } from '$lib/types'
   import { n, t, tx } from '$lib/i18n.svelte'
 
   const tokenColumns: TableColumn[] = [
@@ -81,17 +83,54 @@
   async function regenerate(token: Token, anchor: HTMLElement): Promise<void> {
     resource.error = ''
     try {
+      const outcome: {
+        token: Token | null
+        credentials: Array<{ id: string; provider_id: string }>
+      } = { token: null, credentials: [] }
       const regenerated = await confirmAt(anchor, {
         title: t('tokens.actions.regenerate_title'),
         body: `${t('tokens.actions.regenerate_for')} "${token.name}"? ${t('tokens.actions.regenerate_warning')}`,
         confirmLabel: t('tokens.actions.regenerate'),
         busyLabel: t('tokens.actions.regenerating'),
         run: async () => {
-          const result: any = await api.tokens.regenerate(token.id)
-          newTokenSecret = result?.token ?? result?.Token ?? result?.token_hash ?? null
+          const result = await api.tokens.regenerate(token.id)
+          outcome.token = result
+          const rules = result.rules
+          const needsCredentialList =
+            !rules.allow_all_credentials && (rules.credential_scopes ?? []).some((scope: CredentialScope) => scope.all)
+          if (needsCredentialList) {
+            try {
+              const listed: unknown = await api.credentials.list()
+              const raw = Array.isArray(listed) ? listed : ((listed as { credentials?: unknown[] } | null)?.credentials ?? [])
+              outcome.credentials = Array.isArray(raw) ? (raw as Array<{ id: string; provider_id: string }>) : []
+            } catch {
+              outcome.credentials = []
+            }
+          }
         },
       })
-      if (regenerated) await resource.reload()
+      if (!regenerated) return
+      await resource.reload()
+      const rotated = outcome.token
+      const tokenSecret = rotated?.token ?? rotated?.token_hash ?? null
+      if (!tokenSecret) {
+        resource.error = t('tokens.errors.missing_secret')
+        return
+      }
+      modal.open({
+        title: t('tokens.actions.regenerate_title'),
+        subtitle: t('tokens.success.regenerated_done'),
+        size: 'lg',
+        severity: 'medium',
+        buttons: [{ label: t('common.actions.done'), buttonStyle: 'prominent', onclick: () => modal.close() }],
+        content: TokenSuccessView,
+        props: {
+          token: tokenSecret,
+          tokenName: rotated?.name || token.name,
+          mode: 'regenerate',
+          scopeLabel: resolveTokenScopeLabel(rotated?.rules ?? token.rules, outcome.credentials, t, n),
+        },
+      })
     } catch (e) {
       resource.error = getErrorMessage(e)
     }

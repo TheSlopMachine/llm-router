@@ -3,6 +3,7 @@
 ## Done (2026-12-13, v3.1.1)
 
 - **Fresh dashboard after update.** Opening the dashboard from the update page now reloads the page from the server so the updated UI appears right away.
+- **Token regeneration modal.** Regenerating a router token now displays the new secret in the token summary modal instead of inline on the tokens page.
 
 ## Done (2026-12-13, v3.1.0)
 

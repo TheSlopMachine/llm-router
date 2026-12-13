@@ -9,7 +9,7 @@
   import type { Token, Provider, VirtualModel, AvailableModel, ProviderModel, CredentialScope } from '$lib/types'
   import { type ModalButton, type StepperConfig, ModalChrome, Toggle, Checkbox, SearchField, Text, TextField, Spacer, Swap, VStack, HStack, List, Banner, ContentUnavailable } from '@fuckyouryan/fui'
   import { buildBackendTokenRules } from '$lib/token-rules'
-  import { hasFullAccess, resolveWizardSubtitle, resolveStepValidity, resolveModelId } from '$lib/token-scope'
+  import { hasFullAccess, resolveWizardSubtitle, resolveStepValidity, resolveModelId, resolveTokenScopeLabel } from '$lib/token-scope'
   import { unionMembers as unionIds, minPositive, maxPositive } from '$lib/model-aggregates'
   import { filterByFields } from '$lib/filter'
   import TokenSuccessView from './TokenSuccessView.svelte'
@@ -244,17 +244,6 @@
 
   let hasAnyModelAvailable = $derived(tableModels.length > 0)
 
-  let coveredCredIds = $derived.by((): Set<string> => {
-    const out = new Set<string>()
-    if (allowAllProvidersCredentials) return out
-    for (const pid of activeProviderIds) {
-      if (pid === 'virtual') continue
-      const ids = providerUseAll.has(pid) ? credsOf(pid).map((c) => c.id) : [...providerCreds].filter((id) => credsOf(pid).some((c) => c.id === id))
-      for (const id of ids) out.add(id)
-    }
-    return out
-  })
-
   let step1Valid = $derived(!!tokenName.trim())
   let step2Valid = $derived(allowAllProvidersCredentials || activeProviderIds.length > 0)
   let step3Valid = $derived.by(() => {
@@ -270,7 +259,6 @@
   let isModelsStep = $derived(wizardStep === 3)
   let isProviderScopeLocked = $derived(allowAllProvidersCredentials)
   let isModelScopeLocked = $derived(allowAllModels)
-  let hasBroadProviderScope = $derived(fullAccess || allowAllProvidersCredentials)
 
   const buttons = $derived.by((): ModalButton[] => {
     switch (wizardStep) {
@@ -388,11 +376,7 @@
   <TokenSuccessView
     token={createdToken ?? ''}
     tokenName={tokenName.trim()}
-    scopeLabel={{
-      providers: hasBroadProviderScope ? t('tokens.permissions.allow_all_providers') : n(activeProviderIds.length, 'units.provider.one', 'units.provider.many'),
-      models: isModelScopeLocked ? t('tokens.permissions.allow_all_models') : n(selectedModels.size, 'units.model.one', 'units.model.many'),
-      credentials: hasBroadProviderScope ? t('credentials.all') : n(coveredCredIds.size, 'units.credential.one', 'units.credential.many')
-    }}
+    scopeLabel={resolveTokenScopeLabel(buildBackendTokenRules(wizardState()), allCredentials, t, n)}
     {error}
   />
 {:else if isNameStep}

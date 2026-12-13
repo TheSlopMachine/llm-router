@@ -6,18 +6,26 @@
     token,
     tokenName,
     scopeLabel,
+    mode = 'create',
     error = ''
   }: {
     token: string | null
     tokenName: string
     scopeLabel: { providers: string; models: string; credentials: string }
+    mode?: 'create' | 'regenerate'
     error?: string
   } = $props()
+
+  let title = $derived(
+    mode === 'regenerate'
+      ? tx('tokens.success.regenerated_named', { name: tokenName })
+      : tx('tokens.success.created_named', { name: tokenName })
+  )
 </script>
 
 <VStack spacing="group">
   <VStack spacing="tight" halign="center">
-    <Text variant="section-title" align="center">{tx('tokens.success.created_named', { name: tokenName })}</Text>
+    <Text variant="section-title" align="center">{title}</Text>
     <Text tag="h3" size="sm" foregroundStyle="secondary" align="center">{t('tokens.success.copy_now')}</Text>
   </VStack>
 

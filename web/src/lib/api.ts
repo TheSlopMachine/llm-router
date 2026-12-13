@@ -278,8 +278,10 @@ export const api = {
     delete: (id: string) =>
       apiCall('delete', `/api/llm-router/dashboard/tokens/${id}` as '/api/llm-router/dashboard/tokens/{id}'),
 
-    regenerate: (id: string) =>
-      apiCall('post', `/api/llm-router/dashboard/tokens/${id}/regenerate` as '/api/llm-router/dashboard/tokens/{id}/regenerate'),
+    regenerate: async (id: string): Promise<Token> => {
+      const raw = (await apiCall('post', `/api/llm-router/dashboard/tokens/${id}/regenerate` as '/api/llm-router/dashboard/tokens/{id}/regenerate')) as unknown
+      return toToken((raw as Record<string, unknown>) ?? {})
+    },
 
     usage: async (): Promise<Record<string, TokenUsageInfo>> => {
       const raw = (await apiCall('get', '/api/llm-router/dashboard/tokens/usage')) as unknown as Record<string, unknown>
