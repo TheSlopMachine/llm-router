@@ -305,14 +305,14 @@
           {:else}
             <Text variant="caption" mono>{fullId(model)}</Text>
           {/if}
+          <HStack wrap>
+            {#if model.contextWindow || model.maxTokens}<Text variant="caption">{model.contextWindow ? `${(model.contextWindow / 1000).toFixed(0)}k` : '—'} / {model.maxTokens ? `${(model.maxTokens / 1000).toFixed(0)}k` : '—'}</Text>{/if}
+            {#if (model.capabilities ?? []).length > 0}<Text variant="caption">{(model.capabilities ?? []).join(', ')}</Text>{/if}
+          </HStack>
+          {#if status}{@render status({ model })}{/if}
         </VStack>
         {#if actions}<HStack>{@render actions({ model })}</HStack>{/if}
       </HStack>
-      <HStack wrap>
-        {#if model.contextWindow || model.maxTokens}<Text variant="caption">{model.contextWindow ? `${(model.contextWindow / 1000).toFixed(0)}k` : '—'} / {model.maxTokens ? `${(model.maxTokens / 1000).toFixed(0)}k` : '—'}</Text>{/if}
-        {#if (model.capabilities ?? []).length > 0}<Text variant="caption">{(model.capabilities ?? []).join(', ')}</Text>{/if}
-      </HStack>
-      {#if status}{@render status({ model })}{/if}
     {/snippet}
   </Table>
 

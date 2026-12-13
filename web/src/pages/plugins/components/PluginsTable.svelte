@@ -197,10 +197,10 @@
         <VStack spacing="tight" grow>
           <Text variant="value">{plugin.name}</Text>
           {@render summary(plugin)}
+          {@render chips(plugin)}
         </VStack>
       </HStack>
       {@render actions(plugin)}
     </HStack>
-    {@render chips(plugin)}
   {/snippet}
 </Table>
