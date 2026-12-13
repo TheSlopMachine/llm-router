@@ -81,6 +81,8 @@ export type TranslationKey =
   | 'providers.list.title'
   | 'providers.list.subtitle'
   | 'providers.list.empty'
+  | 'providers.list.no_match'
+  | 'providers.search.placeholder'
   | 'providers.list.loading'
   | 'providers.actions.new'
   | 'providers.detail.title'

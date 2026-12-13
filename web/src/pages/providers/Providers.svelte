@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Text, Toggle, Banner, Table, Header, ListRow, type TableColumn, ContentUnavailable } from '@fuckyouryan/fui'
+  import { Text, Toggle, Banner, SearchField, Section, Table, Header, ListRow, type TableColumn, ContentUnavailable } from '@fuckyouryan/fui'
   import { PROVIDERS_ICON } from '$lib/subsystems'
   import { openFormModal } from '$lib/modal-helpers'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { providerSubtitle } from '$lib/format'
+  import { filterByFields } from '$lib/filter'
   import { createListResource } from '$lib/list-resource.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
   import type { Provider, ProviderStats } from '$lib/types'
@@ -18,11 +19,16 @@
     { providers: [], providerStats: {} }
   )
 
+  let query = $state('')
+  const visibleProviders = $derived(
+    filterByFields(resource.data.providers, query, (provider) => [provider.name, provider.id, providerSubtitle(provider)])
+  )
+
   const providerColumns: TableColumn[] = [
     { key: 'name', title: t('providers.detail.title'), width: '1fr', priority: 1 },
     { key: 'creds', title: t('credentials.title_plural'), width: 'var(--fui-table-col-xl)', priority: 2 },
     { key: 'models', title: t('models.list.title'), width: 'var(--fui-table-col-md)', priority: 2 },
-    { key: 'toggle', title: '', width: 'auto', align: 'right', priority: 1 }
+    { key: 'toggle', title: '', contentWidth: 'var(--fui-switch-sm-w)', align: 'right', priority: 1 }
   ]
 
   function openProviderDetail(provider: Provider): void {
@@ -68,15 +74,20 @@
 
 <Header title={t('providers.list.title')} subtitle={t('providers.list.subtitle')} primary={{ id: 'new', text: t('providers.actions.new'), icon: 'add', onclick: openCreate }} />
 
+<Section grow>
   {#if resource.error}
     <Banner tint="danger" text={resource.error} />
   {/if}
 
+  <SearchField bind:value={query} placeholder={t('providers.search.placeholder')} />
+
   <Table
     columns={providerColumns}
-    rows={resource.data.providers}
+    rows={visibleProviders}
     rowKey={(p) => (p as Provider).id}
     loading={resource.loading}
+    lazy
+    grow
     onrowclick={(p) => openProviderDetail(p as Provider)}
   >
     {#snippet cell({ column, row })}
@@ -96,6 +107,11 @@
       {@render identity(row as Provider, true)}
     {/snippet}
     {#snippet empty()}
-      <ContentUnavailable title={t('providers.list.empty')} icon="cloud" />
+      {#if resource.data.providers.length === 0}
+        <ContentUnavailable title={t('providers.list.empty')} icon="cloud" />
+      {:else}
+        <ContentUnavailable title={t('providers.list.no_match')} icon="search" />
+      {/if}
     {/snippet}
   </Table>
+</Section>

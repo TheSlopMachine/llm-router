@@ -83,6 +83,8 @@ export const en: TranslationRecord = {
   'providers.list.title': 'Providers',
   'providers.list.subtitle': 'Registered upstream LLM backends.',
   'providers.list.empty': 'No providers yet. Add one to get started.',
+  'providers.list.no_match': 'No providers match the search.',
+  'providers.search.placeholder': 'Search providers...',
   'providers.list.loading': 'Loading providers...',
   'providers.actions.new': 'New Provider',
   'providers.detail.title': 'Provider',

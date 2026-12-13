@@ -83,6 +83,8 @@ export const ru: TranslationRecord = {
   'providers.list.title': 'Провайдеры',
   'providers.list.subtitle': 'Зарегистрированные внешние LLM-бэкенды.',
   'providers.list.empty': 'Провайдеров пока нет. Добавьте первого.',
+  'providers.list.no_match': 'Нет провайдеров по запросу.',
+  'providers.search.placeholder': 'Поиск провайдеров...',
   'providers.list.loading': 'Загрузка провайдеров...',
   'providers.actions.new': 'Новый провайдер',
   'providers.detail.title': 'Провайдер',
