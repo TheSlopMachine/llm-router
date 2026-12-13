@@ -322,10 +322,13 @@ func TestNetworkBackedProviderRow(t *testing.T) {
 		instance, err := gamma.providers.Get(context.Background(), "custom:pool")
 		return err == nil && instance.TypeKey == provider.TypeNetwork
 	}, "the origin creates the network-backed row")
-	views, err := gamma.modelInfo.PeekMergedView(context.Background(), "custom:pool")
-	if err != nil {
-		t.Fatalf("merged view: %v", err)
-	}
+	// The row appears before the peer's catalog arrives: wait for the models.
+	var views []modelinfo.ModelView
+	testutil.Eventually(t, 30*time.Second, func() bool {
+		var err error
+		views, err = gamma.modelInfo.PeekMergedView(context.Background(), "custom:pool")
+		return err == nil && len(views) > 0
+	}, "the peer catalog reaches the origin")
 	if len(views) != 1 || views[0].Name != "model" || views[0].Local || views[0].Nodes != 1 {
 		t.Fatalf("merged view = %+v, want the peer model on one node", views)
 	}
