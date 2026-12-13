@@ -1,12 +1,19 @@
 <script lang="ts">
   import ModelsTable from '../../components/domain/ModelsTable.svelte'
   import type { ModelsTableModel } from '../../components/domain/ModelsTable.svelte'
+  import ModelCheckButton from '../../components/domain/ModelCheckButton.svelte'
+  import ModelCheckStatus from '../../components/domain/ModelCheckStatus.svelte'
+  import ModelFeatureFilter from '../../components/domain/ModelFeatureFilter.svelte'
+  import ModelSelectionBar from '../../components/domain/ModelSelectionBar.svelte'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import type { AvailableModel, VirtualModel } from '$lib/types'
   import { t, tx } from '$lib/i18n.svelte'
-  import { Button, ContentUnavailable, DeleteButton, HStack, Picker, SearchField, Section, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
+  import { Button, Checkbox, ContentUnavailable, DeleteButton, HStack, Picker, SearchField, Section, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
+  import { hasFeature } from '$lib/capabilities'
+  import { ModelChecks, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
+  import { ModelSelection } from '$lib/model-selection.svelte'
   import { rankModels, matchesVirtualModel } from '$lib/model-search'
   import { unionMembers as unionIds, minPositive, maxPositive } from '$lib/model-aggregates'
   import { setPendingClone } from '$lib/virtual-clone'
@@ -19,8 +26,16 @@
   const kindChoice = new Persisted<ModelKind>('llm-router:models-kind', 'real', { parse: oneOf(['real', 'virtual'] as const) })
   const statusChoice = new Persisted<ModelStatus>('llm-router:models-status', 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) })
 
+  const checks = new ModelChecks()
+  const selection = new ModelSelection()
+  // Filters: modalities and capabilities; a model must match every picked one.
+  let featureFilter = $state<string[]>([])
+
+  // The two kinds offer other filters and rows to pick, so a switch starts clean.
   function selectKind(next: ModelKind): void {
     kindChoice.value = next
+    featureFilter = []
+    selection.clear()
   }
 
   function selectStatus(next: ModelStatus): void {
@@ -38,6 +53,26 @@
 
   let isEmptyCatalog = $derived(allModels.length + virtualModels.length === 0)
 
+  const toRealRow = (model: AvailableModel): ModelsTableModel => ({
+    kind: 'model',
+    id: model.model_name,
+    fullId: model.full_model_id,
+    name: model.display_name,
+    providerId: model.provider_id,
+    providerName: model.provider_name,
+    contextWindow: model.context_window,
+    maxTokens: model.max_tokens,
+    inputModalities: model.input_modalities,
+    outputModalities: model.output_modalities,
+    capabilities: model.capabilities,
+    disabled: model.disabled,
+    custom: model.custom,
+    source: model,
+  })
+
+  // Every row before the search, so the filter chips do not follow what the search leaves.
+  const allRealRows = $derived(allModels.map(toRealRow))
+
   let realRows = $derived.by((): ModelsTableModel[] =>
     rankModels(allModels, query)
       .sort((a, b) => {
@@ -47,55 +82,44 @@
         if (a.display_name !== b.display_name) return a.display_name.localeCompare(b.display_name)
         return a.full_model_id.localeCompare(b.full_model_id)
       })
-      .map((model) => ({
-        kind: 'model',
-        id: model.model_name,
-        fullId: model.full_model_id,
-        name: model.display_name,
-        providerId: model.provider_id,
-        providerName: model.provider_name,
-        contextWindow: model.context_window,
-        maxTokens: model.max_tokens,
-        inputModalities: model.input_modalities,
-        outputModalities: model.output_modalities,
-        capabilities: model.capabilities,
-        disabled: model.disabled,
-        source: model,
-      })),
+      .map(toRealRow),
   )
 
   const candidateById = $derived(new Map(allModels.map((m) => [m.full_model_id, m])))
 
   // A virtual model shows the union of its members' modalities and capabilities, the
   // largest context window and the smallest output limit.
-  let virtualRows = $derived.by((): ModelsTableModel[] =>
-    virtualModels
-      .filter((vm) => matchesVirtualModel(vm, query))
-      .map((vm) => {
-        const memberIds = (vm.models ?? []).map((entry) => entry.model_id)
-        const members = memberIds.map((id) => candidateById.get(id))
-        const union = (pick: (m: AvailableModel | undefined) => string[] | undefined): string[] =>
-          unionIds(memberIds, (id) => pick(candidateById.get(id)))
-        return {
-          kind: 'virtual',
-          id: vm.id,
-          fullId: `virtual/${vm.id}`,
-          description: vm.description || '—',
-          contextWindow: maxPositive(members.map((m) => m?.context_window)) || undefined,
-          maxTokens: minPositive(members.map((m) => m?.max_tokens)) || undefined,
-          inputModalities: union((m) => m?.input_modalities),
-          outputModalities: union((m) => m?.output_modalities),
-          capabilities: union((m) => m?.capabilities),
-          disabled: vm.disabled,
-          source: vm,
-        }
-      }),
+  const allVirtualRows = $derived.by((): ModelsTableModel[] =>
+    virtualModels.map((vm) => {
+      const memberIds = (vm.models ?? []).map((entry) => entry.model_id)
+      const members = memberIds.map((id) => candidateById.get(id))
+      const union = (pick: (m: AvailableModel | undefined) => string[] | undefined): string[] =>
+        unionIds(memberIds, (id) => pick(candidateById.get(id)))
+      return {
+        kind: 'virtual',
+        id: vm.id,
+        fullId: `virtual/${vm.id}`,
+        description: vm.description || '—',
+        contextWindow: maxPositive(members.map((m) => m?.context_window)) || undefined,
+        maxTokens: minPositive(members.map((m) => m?.max_tokens)) || undefined,
+        inputModalities: union((m) => m?.input_modalities),
+        outputModalities: union((m) => m?.output_modalities),
+        capabilities: union((m) => m?.capabilities),
+        disabled: vm.disabled,
+        source: vm,
+      }
+    }),
   )
+  const virtualRows = $derived(allVirtualRows.filter((row) => matchesVirtualModel(row.source as VirtualModel, query)))
 
   const matchesStatus = (row: ModelsTableModel, wanted: ModelStatus): boolean =>
     wanted === 'all' || (wanted === 'disabled') === Boolean(row.disabled)
 
-  let tableModels = $derived((kind === 'real' ? realRows : virtualRows).filter((row) => matchesStatus(row, status)))
+  const tableModels = $derived(
+    (kind === 'real' ? realRows : virtualRows)
+      .filter((row) => matchesStatus(row, status))
+      .filter((row) => featureFilter.every((key) => hasFeature(row, key))),
+  )
 
   // The pickers count what each choice lists, before the search: the status counts are the
   // selected kind's.
@@ -128,6 +152,73 @@
     try {
       await api.models.setOverride(model.provider_id, model.model_name, { disabled: !enabled })
       await load()
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  }
+
+  function targetOf(model: AvailableModel): CheckTarget {
+    return {
+      providerId: model.provider_id,
+      name: model.model_name,
+      probeEndpoint: model.probe_endpoint,
+      local: model.local,
+      disabled: model.disabled,
+      inputModalities: model.input_modalities,
+      outputModalities: model.output_modalities,
+    }
+  }
+
+  // The list shows the modalities a probe stored.
+  function applyProbe(target: CheckTarget, outcome: ProbeOutcome): void {
+    if (outcome.writeError) error = outcome.writeError
+    const verified = outcome.verified
+    if (!verified) return
+    allModels = allModels.map((model) => (model.provider_id === target.providerId && model.model_name === target.name ? { ...model, ...verified } : model))
+  }
+
+  // A failed test never disables a model here: that switch belongs to each provider.
+  async function testModel(model: AvailableModel): Promise<void> {
+    const target = targetOf(model)
+    const outcome = await checks.probe(target)
+    applyProbe(target, outcome)
+    reportTest(model.full_model_id, outcome.result)
+  }
+
+  async function testModels(models: AvailableModel[], picked: boolean): Promise<void> {
+    const outcome = await checks.run(models.map(targetOf), { picked, onProbed: applyProbe })
+    if (outcome) reportCheck(outcome.tested, outcome.failedCount, 0)
+  }
+
+  const visibleRealModels = $derived(kind === 'real' ? tableModels.map((row) => row.source as AvailableModel) : [])
+  const visibleKeys = $derived(tableModels.map((row) => row.fullId ?? ''))
+  const pickedModels = $derived(allModels.filter((model) => selection.has(model.full_model_id)))
+  let bulkBusy = $state(false)
+
+  async function setPickedDisabled(disabled: boolean): Promise<void> {
+    if (bulkBusy || pickedModels.length === 0) return
+    bulkBusy = true
+    error = ''
+    try {
+      for (const model of pickedModels) await api.models.setOverride(model.provider_id, model.model_name, { disabled })
+      await load()
+    } catch (e) {
+      error = getErrorMessage(e)
+    } finally {
+      bulkBusy = false
+    }
+  }
+
+  async function deleteCustomModel(model: AvailableModel, anchor: HTMLElement): Promise<void> {
+    error = ''
+    try {
+      const deleted = await confirmAt(anchor, {
+        title: t('models.actions.delete_custom'),
+        body: `${t('common.actions.remove')} "${model.model_name}" ${t('providers.models.delete_from')}`,
+        busyLabel: t('common.actions.deleting'),
+        run: () => api.models.deleteOverride(model.provider_id, model.model_name),
+      })
+      if (deleted) await load()
     } catch (e) {
       error = getErrorMessage(e)
     }
@@ -185,9 +276,20 @@
   primary={{ id: 'new', text: t('virtual.actions.new_model'), icon: 'add', onclick: openNewVirtualModel }}
 />
 
+{#snippet selectCell({ model }: { model: ModelsTableModel })}
+  <Checkbox checked={selection.has(model.fullId ?? '')} ariaLabel={t('models.bulk.select_row')} onchange={(next) => selection.set(model.fullId ?? '', next)} />
+{/snippet}
+
+{#snippet statusCell({ model }: { model: ModelsTableModel })}
+  {@const source = model.source as AvailableModel}
+  <ModelCheckStatus {checks} providerId={source.provider_id} name={source.model_name} local={source.local} nodes={source.nodes} />
+{/snippet}
+
 {#if error}
   <Banner tint="danger" text={error} />
 {/if}
+
+<ModelFeatureFilter models={kind === 'real' ? allRealRows : allVirtualRows} bind:picked={featureFilter} />
 
 <Section grow>
   <HStack wrap valign="center">
@@ -212,10 +314,26 @@
       ariaLabel={t('models.filter.visibility')}
       onchange={(next) => selectStatus(next as ModelStatus)}
     />
+    {#if kind === 'real'}
+      <Button
+        icon={{ name: checks.testing ? 'stop' : 'network_check' }}
+        text={checks.testing ? t('credentials.testing_click_cancel') : t('credentials.test_all')}
+        onclick={() => void testModels(visibleRealModels, false)}
+      />
+    {/if}
   </HStack>
   <SearchField bind:value={query} placeholder={t('models.search.placeholder')} />
 
-  <ModelsTable models={tableModels} sortable showProviderLink lazy {loading}>
+  <ModelsTable
+    models={tableModels}
+    sortable
+    showProviderLink
+    lazy
+    {loading}
+    select={kind === 'real' ? selectCell : undefined}
+    status={kind === 'real' ? statusCell : undefined}
+    statusValue={(model) => checks.statusOrder(model.providerId ?? '', model.id)}
+  >
     {#snippet actions({ model })}
       {#if model.kind === 'virtual'}
         {@const vm = model.source as VirtualModel}
@@ -229,7 +347,15 @@
         </HStack>
       {:else}
         {@const realModel = model.source as AvailableModel}
-        <Toggle checked={!realModel.disabled} ariaLabel={t('common.labels.enabled')} onchange={(enabled) => void toggleModel(realModel, enabled)} />
+        <HStack valign="center" halign="end">
+          {#if realModel.local}
+            <ModelCheckButton {checks} providerId={realModel.provider_id} name={realModel.model_name} onclick={() => void testModel(realModel)} />
+          {/if}
+          {#if realModel.custom}
+            <DeleteButton label={t('models.actions.delete_custom')} onclick={(e) => void deleteCustomModel(realModel, e.currentTarget as HTMLElement)} />
+          {/if}
+          <Toggle checked={!realModel.disabled} ariaLabel={t('common.labels.enabled')} onchange={(enabled) => void toggleModel(realModel, enabled)} />
+        </HStack>
       {/if}
     {/snippet}
     {#snippet empty()}
@@ -245,4 +371,18 @@
       {/if}
     {/snippet}
   </ModelsTable>
+  {#if kind === 'real' && selection.keys.length > 0}
+    <ModelSelectionBar
+      count={selection.keys.length}
+      allSelected={selection.covers(visibleKeys)}
+      canSelectAll={visibleKeys.length > 0}
+      busy={bulkBusy}
+      testing={checks.testing}
+      onclear={() => selection.clear()}
+      ontoggleall={() => selection.toggleAll(visibleKeys)}
+      onenable={() => void setPickedDisabled(false)}
+      ondisable={() => void setPickedDisabled(true)}
+      ontest={() => void testModels(pickedModels, true)}
+    />
+  {/if}
 </Section>

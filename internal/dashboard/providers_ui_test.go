@@ -426,6 +426,11 @@ func TestAvailableModelsListsDisabledOnlyOnRequest(t *testing.T) {
 	if disabled, ok := listed["on-model"]; !ok || disabled {
 		t.Fatalf("include_disabled lists the enabled model unmarked: %+v", listed)
 	}
+	for _, item := range items {
+		if !item.Custom || !item.Local || item.ProbeEndpoint == "" {
+			t.Fatalf("model %q lacks the test fields of a custom local model: %+v", item.ModelName, item)
+		}
+	}
 
 	if code, _ := request("?include_disabled=maybe"); code != http.StatusBadRequest {
 		t.Fatalf("invalid include_disabled: status %d, want 400", code)

@@ -315,8 +315,15 @@ export interface AvailableModel {
   supported_parameters?: string[]
   /** listed only when the request includes disabled models */
   disabled: boolean
+  custom: boolean
+  /** endpoint a model test uses */
+  probe_endpoint: string
   /** place in the model ranking; absent when unranked */
   rank?: number
+  /** this router serves the model with its own keys */
+  local: boolean
+  /** network nodes that offer the model under the same provider id */
+  nodes: number
 }
 
 export interface VirtualModel {

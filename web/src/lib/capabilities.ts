@@ -22,6 +22,18 @@ export function hasModalities(m: {
   )
 }
 
+/** a filter key is "mod:<name>" for a modality (input or output) or a capability name */
+export function hasFeature(
+  m: { inputModalities?: string[]; outputModalities?: string[]; capabilities?: string[] },
+  key: string,
+): boolean {
+  if (key.startsWith('mod:')) {
+    const modality = key.slice(4)
+    return (m.inputModalities ?? []).includes(modality) || (m.outputModalities ?? []).includes(modality)
+  }
+  return (m.capabilities ?? []).includes(key)
+}
+
 export function hasCapabilities(m: { capabilities?: string[]; custom?: boolean }): boolean {
   return (m.capabilities?.length ?? 0) > 0 || !!m.custom
 }

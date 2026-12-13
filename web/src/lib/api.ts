@@ -367,7 +367,11 @@ export const api = {
         reasoning: r.reasoning as AvailableModel['reasoning'],
         supported_parameters: r.supported_parameters as string[] | undefined,
         disabled: r.disabled === true,
+        custom: r.custom === true,
+        probe_endpoint: r.probe_endpoint as string,
         rank: r.rank as number | undefined,
+        local: r.local as boolean,
+        nodes: r.nodes as number,
       }))
     },
 

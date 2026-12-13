@@ -1,7 +1,8 @@
 # Changelog
 
-## Done (2026-12-13, v3.0.1)
+## Done (2026-12-13, v3.1.0)
 
+- **Model tools on the Models page.** The Models page now has what a provider's model list has: the Test button per model, Test all, the Status column, row selection with Enable, Disable and Test, the modality and capability filters, and Delete for custom models. A test from either page shows on both. Disabling failing models stays a provider setting, so a test here never disables a model.
 - **Disable failing models on requests.** A request that fails because the model is missing or unavailable now tests that model in the background. With Disable failing models on, the router disables the model when the test confirms it is unavailable. Before, only Import models and automatic sync tested models. Image and video models are not tested, and one model is tested at most once in 5 minutes. Disable failing models is on by default.
 - **Disable failing credentials on requests.** A request that fails for a reason a key can cause now runs the credential health check on the keys that request used. With Disable failing credentials on, the router disables a key the check finds unhealthy. Failures caused by the request or the model, such as an invalid request or a missing model, check no key. Plugin API `2.3.1` documents when the router runs `check_health` and `check_model`.
 
