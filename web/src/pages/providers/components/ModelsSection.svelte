@@ -288,10 +288,7 @@
 {:else if discoveryFailed && !modelsLoading}
   <Banner tint="danger" text={modelsError} />
 {:else}
-  {#snippet addCustomModelAction()}
-    <Button buttonStyle="prominent" icon={{ name: 'add' }} text={t('models.actions.add_custom')} onclick={openAddCustomModel} />
-  {/snippet}
-  <Section title={t('models.list.available')} actions={networkBacked ? undefined : addCustomModelAction}>
+  <Section title={t('models.list.available')}>
     {#if error}
       <Banner tint="danger" text={error} />
     {/if}
@@ -345,7 +342,12 @@
 
   <!-- the search sits right over the table it narrows -->
   <Section>
-    <SearchField bind:value={modelSearch} placeholder={t('models.filter.placeholder')} />
+    <HStack valign="center">
+      <SearchField bind:value={modelSearch} placeholder={t('models.filter.placeholder')} fill="sm" />
+      {#if !networkBacked}
+        <Button buttonStyle="prominent" icon={{ name: 'add' }} text={t('models.actions.add_custom')} onclick={openAddCustomModel} />
+      {/if}
+    </HStack>
 
     {#if modelsError}
       <Banner tint="danger" text={modelsError} />
