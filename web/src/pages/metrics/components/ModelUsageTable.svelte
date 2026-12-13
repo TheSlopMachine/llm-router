@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, ContentUnavailable, RowText, StatusDot, Table, Text, type TableColumn, type Tint } from '@fuckyouryan/fui'
+  import { Checkbox, ContentUnavailable, HStack, StatusDot, Table, Text, VStack, type TableColumn, type Tint } from '@fuckyouryan/fui'
   import { formatCount, formatPercent } from '$lib/format'
   import { t } from '$lib/i18n.svelte'
   import type { MetricsModelUsage } from '$lib/types'
@@ -74,9 +74,15 @@
   {#snippet card({ row })}
     {@const usage = row as MetricsModelUsage}
     {@const rate = errorRate(usage)}
-    <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={(next) => onpick(usage.model, next)} />
-    <RowText title={usage.model} subtitle={`${t('metrics.usage.requests.label')}: ${formatCount(usage.requests)}`} />
-    <RowText title={`${t('metrics.usage.errors.label')}: ${formatPercent(rate)}`} tint={errorTint(rate)} />
+    <HStack valign="center">
+      <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={(next) => onpick(usage.model, next)} />
+      <StatusDot tint={tints.get(usage.model) ?? 'neutral'} />
+      <VStack spacing="tight" grow>
+        <Text variant="value">{usage.model}</Text>
+        <Text variant="caption">{t('metrics.usage.requests.label')}: {formatCount(usage.requests)}</Text>
+        <Text variant="caption" tint={errorTint(rate)}>{t('metrics.usage.errors.label')}: {formatPercent(rate)}</Text>
+      </VStack>
+    </HStack>
   {/snippet}
   {#snippet empty()}
     <ContentUnavailable title={t('metrics.usage.empty')} />
