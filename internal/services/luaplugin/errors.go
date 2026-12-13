@@ -22,7 +22,7 @@ var ErrPluginDisabled = errors.New("luaplugin: plugin is disabled")
 
 // ErrPermissionsChanged is returned when a plugin source requests other
 // permissions than the ones the operator approved.
-var ErrPermissionsChanged = errors.New("plugin permissions changed: review and approve them on the plugin card")
+var ErrPermissionsChanged = errors.New("plugin permissions changed: review and approve the new permissions")
 
 // ErrDockerUnconfigured is returned when enabling a plugin that needs the
 // Docker API while no Docker host is configured.

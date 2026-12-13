@@ -183,19 +183,20 @@ func (h *Handler) apiStoreSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 type storeFileView struct {
-	RepoID           string                 `json:"repo_id"`
-	Path             string                 `json:"path"`
-	DisplayName      string                 `json:"display_name"`
-	Author           string                 `json:"author"`
-	Version          string                 `json:"version"`
-	Description      string                 `json:"description"`
-	Permissions      *luaplugin.Permissions `json:"permissions"`
-	Subsystems       []string               `json:"subsystems"`
-	IconURL          string                 `json:"icon_url"`
-	Installed        bool                   `json:"installed"`
-	InstalledVersion string                 `json:"installed_version"`
-	UpdateAvailable  bool                   `json:"update_available"`
-	Error            string                 `json:"error,omitempty"`
+	RepoID           string                      `json:"repo_id"`
+	Path             string                      `json:"path"`
+	DisplayName      string                      `json:"display_name"`
+	Author           string                      `json:"author"`
+	Version          string                      `json:"version"`
+	Description      string                      `json:"description"`
+	Permissions      *luaplugin.Permissions      `json:"permissions"`
+	Compatibility    *luaplugin.APICompatibility `json:"compatibility,omitempty"`
+	Subsystems       []string                    `json:"subsystems"`
+	IconURL          string                      `json:"icon_url"`
+	Installed        bool                        `json:"installed"`
+	InstalledVersion string                      `json:"installed_version"`
+	UpdateAvailable  bool                        `json:"update_available"`
+	Error            string                      `json:"error,omitempty"`
 }
 
 func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginrepo.RepoFile) []storeFileView {
@@ -223,25 +224,26 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 			view.Version = manifest.Version
 			view.Description = manifest.Description
 			view.Subsystems = []string{}
-			if err := luaplugin.CheckPluginAPI(manifest); err != nil {
-				view.Error = err.Error()
-				channel <- fileResult{view: view}
-				return
-			}
+			compatibility := luaplugin.CheckManifestCompatibility(manifest)
+			view.Compatibility = &compatibility
 			permissions := manifest.Permissions()
 			view.Permissions = &permissions
-			if description, err := h.luaService.Describe(source, manifest); err == nil {
-				view.Subsystems = description.Subsystems
-				view.IconURL = description.Icon
-			} else {
-				h.logDebug("Plugin description fails", "repository_id", repoID, "path", file.Path, "error", err)
+			if compatibility.Compatible {
+				if description, err := h.luaService.Describe(source, manifest); err == nil {
+					view.Subsystems = description.Subsystems
+					view.IconURL = description.Icon
+				} else {
+					h.logDebug("Plugin description fails", "repository_id", repoID, "path", file.Path, "error", err)
+				}
 			}
 			if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, manifest); err == nil {
 				if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
 					view.Installed = true
 					view.InstalledVersion = existing.Version
-					if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, existing.Version); comparisonError == nil && comparison > 0 {
-						view.UpdateAvailable = true
+					if compatibility.Compatible {
+						if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, existing.Version); comparisonError == nil && comparison > 0 {
+							view.UpdateAvailable = true
+						}
 					}
 				}
 			}
@@ -313,14 +315,15 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type updateView struct {
-		PluginID        string                 `json:"plugin_id"`
-		Current         string                 `json:"current"`
-		Latest          string                 `json:"latest"`
-		RepoID          string                 `json:"repo_id"`
-		Path            string                 `json:"path"`
-		NewPermissions  *luaplugin.Permissions `json:"new_permissions"`
-		UpdateAvailable bool                   `json:"update_available"`
-		Error           string                 `json:"error,omitempty"`
+		PluginID        string                      `json:"plugin_id"`
+		Current         string                      `json:"current"`
+		Latest          string                      `json:"latest"`
+		RepoID          string                      `json:"repo_id"`
+		Path            string                      `json:"path"`
+		NewPermissions  *luaplugin.Permissions      `json:"new_permissions"`
+		Compatibility   *luaplugin.APICompatibility `json:"compatibility,omitempty"`
+		UpdateAvailable bool                        `json:"update_available"`
+		Error           string                      `json:"error,omitempty"`
 	}
 	channel := make(chan updateView, len(installed))
 	count := 0
@@ -344,15 +347,14 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			view.Latest = manifest.Version
-			if err := luaplugin.CheckPluginAPI(manifest); err != nil {
-				view.Error = err.Error()
-				channel <- view
-				return
-			}
+			compatibility := luaplugin.CheckManifestCompatibility(manifest)
+			view.Compatibility = &compatibility
 			permissions := manifest.Permissions()
 			view.NewPermissions = &permissions
-			if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, record.Version); comparisonError == nil && comparison > 0 {
-				view.UpdateAvailable = true
+			if compatibility.Compatible {
+				if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, record.Version); comparisonError == nil && comparison > 0 {
+					view.UpdateAvailable = true
+				}
 			}
 			channel <- view
 		}(record)

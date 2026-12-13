@@ -211,9 +211,11 @@ func TestStoreSearchAndUpdatesRejectIncompatiblePluginAPI(t *testing.T) {
 	var searchBody struct {
 		Repos []struct {
 			Files []struct {
-				Permissions     *luaplugin.Permissions `json:"permissions"`
-				UpdateAvailable bool                   `json:"update_available"`
-				Error           string                 `json:"error"`
+				Permissions     *luaplugin.Permissions      `json:"permissions"`
+				Compatibility   *luaplugin.APICompatibility `json:"compatibility"`
+				Installed       bool                        `json:"installed"`
+				UpdateAvailable bool                        `json:"update_available"`
+				Error           string                      `json:"error"`
 			} `json:"files"`
 		} `json:"repos"`
 	}
@@ -221,8 +223,8 @@ func TestStoreSearchAndUpdatesRejectIncompatiblePluginAPI(t *testing.T) {
 		t.Fatalf("decode search: %v", err)
 	}
 	file := searchBody.Repos[0].Files[0]
-	if file.Error == "" || file.Permissions != nil || file.UpdateAvailable {
-		t.Fatalf("incompatible store file must report error, nil permissions, and no update: %+v", file)
+	if file.Error != "" || file.Compatibility == nil || file.Compatibility.Compatible || file.Compatibility.Reason != "too_old" || !file.Installed || file.UpdateAvailable {
+		t.Fatalf("incompatible store file must report structured compatibility without error or update: %+v", file)
 	}
 
 	updatesReq := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/updates", nil)
@@ -230,15 +232,51 @@ func TestStoreSearchAndUpdatesRejectIncompatiblePluginAPI(t *testing.T) {
 	h.apiStoreUpdates(updatesRec, updatesReq)
 	var updatesBody struct {
 		Updates []struct {
-			UpdateAvailable bool   `json:"update_available"`
-			Error           string `json:"error"`
+			Compatibility   *luaplugin.APICompatibility `json:"compatibility"`
+			UpdateAvailable bool                        `json:"update_available"`
+			Error           string                      `json:"error"`
 		} `json:"updates"`
 	}
 	if err := json.Unmarshal(updatesRec.Body.Bytes(), &updatesBody); err != nil {
 		t.Fatalf("decode updates: %v", err)
 	}
 	update := updatesBody.Updates[0]
-	if update.Error == "" || update.UpdateAvailable {
-		t.Fatalf("incompatible store update must report error and update_available=false: %+v", update)
+	if update.Error != "" || update.Compatibility == nil || update.Compatibility.Compatible || update.Compatibility.Reason != "too_old" || update.UpdateAvailable {
+		t.Fatalf("incompatible store update must report structured compatibility with update_available=false: %+v", update)
+	}
+}
+
+func TestInstallFromRepoPermissionsChangedReturnsErrorCode(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/index.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"title":"Perm store","description":"Perm plugins","plugins":["a.lua"]}`))
+	})
+	mux.HandleFunc("/files/a.lua", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("--- @plugin Perm\n--- @author tester\n--- @version 1.1.0\n--- @plugin_api 2.0.0\n--- @allow_host new.example.com\n\nllm_router.register(\"perm-type\", {\n  complete = function() end,\n})\n"))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	repositoryService := pluginrepo.New(database)
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("lua service: %v", err)
+	}
+	seedPluginRepo(t, database, "index/perm", "index", server.URL+"/files/index.json")
+
+	h := &Handler{repositoryService: repositoryService, luaService: luaService}
+	body := strings.NewReader(`{"repo_id":"index/perm","path":"llm-router-plugins/a.lua","permissions_digest":"stale-digest"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo", body)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	h.apiPluginsInstallFromRepo(recorder, request)
+
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status: got %d, want %d (%s)", recorder.Code, http.StatusConflict, recorder.Body.String())
+	}
+	if code := responseErrorCode(t, recorder); code != errorCodePermissionsChanged {
+		t.Fatalf("error code: got %q, want %q", code, errorCodePermissionsChanged)
 	}
 }

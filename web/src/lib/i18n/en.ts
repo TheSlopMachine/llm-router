@@ -1030,5 +1030,19 @@ export const en: TranslationRecord = {
   'units.free_key.few': 'free keys',
   'units.use_left.one': 'use left',
   'units.use_left.many': 'uses left',
-  'units.use_left.few': 'uses left'
+  'units.use_left.few': 'uses left',
+  'plugins.permissions.added.status': 'Added',
+  'plugins.permissions.removed.status': 'Removed',
+  'plugins.permissions.docker_removed.desc': 'No longer runs containers on your Docker host.',
+  'plugins.permissions.was_value': 'was {value}',
+  'plugins.update_all.review.title': 'Review permission changes',
+  'plugins.update_all.review.desc': 'Approve new permissions to include these updates.',
+  'plugins.update_all.select_all': 'Select all',
+  'plugins.update_all.apply': 'Update ({count})',
+  'plugins.update_all.unchanged_summary': 'Unchanged permissions ({plugins}) will update too.',
+  'plugins.incompatible.status': 'Incompatible',
+  'plugins.incompatible.too_new': 'Requires plugin API {plugin_api} (router serves {router_api}). Update the router.',
+  'plugins.incompatible.too_old': 'Built for older plugin API {plugin_api} (router serves {router_api}).',
+  'plugins.incompatible.no_api_version': 'Missing required @plugin_api version.',
+  'plugins.incompatible.invalid': 'Invalid @plugin_api version ({plugin_api}).'
 }

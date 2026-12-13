@@ -1030,5 +1030,19 @@ export const ru: TranslationRecord = {
   'units.free_key.few': 'свободных ключа',
   'units.use_left.one': 'использование осталось',
   'units.use_left.many': 'использований осталось',
-  'units.use_left.few': 'использования осталось'
+  'units.use_left.few': 'использования осталось',
+  'plugins.permissions.added.status': 'Добавлено',
+  'plugins.permissions.removed.status': 'Удалено',
+  'plugins.permissions.docker_removed.desc': 'Больше не запускает контейнеры на хосте Docker.',
+  'plugins.permissions.was_value': 'было {value}',
+  'plugins.update_all.review.title': 'Проверка изменений разрешений',
+  'plugins.update_all.review.desc': 'Подтвердите новые разрешения, чтобы включить эти обновления.',
+  'plugins.update_all.select_all': 'Выбрать все',
+  'plugins.update_all.apply': 'Обновить ({count})',
+  'plugins.update_all.unchanged_summary': 'Плагины без изменений разрешений ({plugins}) также обновятся.',
+  'plugins.incompatible.status': 'Несовместим',
+  'plugins.incompatible.too_new': 'Требует API плагинов {plugin_api} (роутер: {router_api}). Обновите роутер.',
+  'plugins.incompatible.too_old': 'Собран для старого API плагинов {plugin_api} (роутер: {router_api}).',
+  'plugins.incompatible.no_api_version': 'Отсутствует обязательный тег @plugin_api.',
+  'plugins.incompatible.invalid': 'Некорректная версия @plugin_api ({plugin_api}).'
 }

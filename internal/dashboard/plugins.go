@@ -17,21 +17,22 @@ import (
 )
 
 type pluginView struct {
-	ID          string                 `json:"id"`
-	DisplayName string                 `json:"display_name"`
-	Author      string                 `json:"author"`
-	Version     string                 `json:"version"`
-	PluginAPI   string                 `json:"plugin_api_version"`
-	Description string                 `json:"description"`
-	License     string                 `json:"license"`
-	Permissions luaplugin.Permissions  `json:"permissions"`
-	Disabled    bool                   `json:"disabled"`
-	TypeKeys    []string               `json:"type_keys"`
-	Subsystems  []string               `json:"subsystems"`
-	IconURL     string                 `json:"icon_url"`
-	Origin      luaplugin.PluginOrigin `json:"origin"`
-	InstalledAt time.Time              `json:"installed_at"`
-	UpdatedAt   time.Time              `json:"updated_at"`
+	ID            string                     `json:"id"`
+	DisplayName   string                     `json:"display_name"`
+	Author        string                     `json:"author"`
+	Version       string                     `json:"version"`
+	PluginAPI     string                     `json:"plugin_api_version"`
+	Compatibility luaplugin.APICompatibility `json:"compatibility"`
+	Description   string                     `json:"description"`
+	License       string                     `json:"license"`
+	Permissions   luaplugin.Permissions      `json:"permissions"`
+	Disabled      bool                       `json:"disabled"`
+	TypeKeys      []string                   `json:"type_keys"`
+	Subsystems    []string                   `json:"subsystems"`
+	IconURL       string                     `json:"icon_url"`
+	Origin        luaplugin.PluginOrigin     `json:"origin"`
+	InstalledAt   time.Time                  `json:"installed_at"`
+	UpdatedAt     time.Time                  `json:"updated_at"`
 }
 
 func (h *Handler) pluginView(record *luaplugin.PluginRecord) (pluginView, error) {
@@ -44,7 +45,8 @@ func (h *Handler) pluginView(record *luaplugin.PluginRecord) (pluginView, error)
 	return pluginView{
 		ID: record.ID, DisplayName: record.DisplayName, Author: record.Author,
 		Version: record.Version, PluginAPI: record.PluginAPI,
-		Description: record.Description, License: record.License,
+		Compatibility: luaplugin.CheckManifestCompatibility(&luaplugin.Manifest{PluginAPI: record.PluginAPI}),
+		Description:   record.Description, License: record.License,
 		Permissions: permissions, Disabled: record.Disabled,
 		TypeKeys: typeKeys, Subsystems: record.Subsystems(), IconURL: record.Icon(), Origin: record.Origin,
 		InstalledAt: record.InstalledAt, UpdatedAt: record.UpdatedAt,
@@ -203,11 +205,11 @@ func (h *Handler) readPluginSource(w http.ResponseWriter, r *http.Request) ([]by
 // An empty digest approves nothing: API clients install without a review.
 func (h *Handler) installPlugin(w http.ResponseWriter, r *http.Request, source []byte, origin luaplugin.PluginOrigin, approved string) (*luaplugin.PluginRecord, bool) {
 	if err := luaplugin.CheckApproval(source, approved); err != nil {
-		status := http.StatusBadRequest
 		if stdErrors.Is(err, luaplugin.ErrPermissionsChanged) {
-			status = http.StatusConflict
+			h.jsonErrCode(w, http.StatusConflict, errorCodePermissionsChanged, err.Error())
+			return nil, false
 		}
-		h.jsonErr(w, status, err.Error())
+		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return nil, false
 	}
 	record, err := h.luaService.InstallSQLite(r.Context(), source, origin)

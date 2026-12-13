@@ -356,6 +356,15 @@ func (manifest *Manifest) DockerPolicy(pluginID string) (dockerhost.Policy, bool
 	return dockerhost.Policy{PluginID: pluginID, Directives: manifest.Docker, AllowHosts: manifest.AllowHosts}, true
 }
 
+// APICompatibility describes whether a plugin's declared @plugin_api
+// matches the contract served by this router.
+type APICompatibility struct {
+	Compatible bool   `json:"compatible"`
+	Reason     string `json:"reason,omitempty"`
+	PluginAPI  string `json:"plugin_api_version,omitempty"`
+	RouterAPI  string `json:"router_api_version"`
+}
+
 // CheckPluginAPI compares the plugin @plugin_api against the served contract
 // using SemVer:
 //   - Major mismatch: > reports too_new, < reports too_old.
@@ -379,6 +388,34 @@ func CheckPluginAPI(manifest *Manifest) error {
 	default:
 		return nil
 	}
+}
+
+// CheckManifestCompatibility evaluates CheckPluginAPI into a structured wire
+// summary so dashboard endpoints and UI never match error strings.
+func CheckManifestCompatibility(manifest *Manifest) APICompatibility {
+	compatibility := APICompatibility{
+		Compatible: true,
+		RouterAPI:  PluginAPIVersion.String(),
+	}
+	if manifest != nil {
+		compatibility.PluginAPI = manifest.PluginAPI
+	}
+	err := CheckPluginAPI(manifest)
+	if err == nil {
+		return compatibility
+	}
+	compatibility.Compatible = false
+	var compatError *APICompatError
+	if errors.As(err, &compatError) {
+		compatibility.Reason = compatError.Reason
+		if compatError.PluginAPI != (SemVer{}) {
+			compatibility.PluginAPI = compatError.PluginAPI.String()
+		}
+		compatibility.RouterAPI = compatError.RouterAPI.String()
+		return compatibility
+	}
+	compatibility.Reason = "invalid"
+	return compatibility
 }
 
 // CompareVersions compares two MAJOR.MINOR[.PATCH] versions.

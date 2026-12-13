@@ -466,12 +466,22 @@ export type UIContainerNode = {
   grow?: boolean
 }
 
+export type APICompatibilityReason = 'too_new' | 'too_old' | 'no_api_version' | 'invalid'
+
+export interface APICompatibility {
+  compatible: boolean
+  reason?: APICompatibilityReason
+  plugin_api_version?: string
+  router_api_version: string
+}
+
 export interface Plugin {
   id: string
   display_name: string
   author: string
   version: string
   plugin_api_version: string
+  compatibility: APICompatibility
   description: string
   license: string
   permissions: PluginPermissions
@@ -743,6 +753,7 @@ export interface StoreFile {
   description: string
   /** null when the file failed to load */
   permissions: PluginPermissions | null
+  compatibility?: APICompatibility
   subsystems: string[]
   icon_url: string
   installed: boolean
@@ -766,6 +777,7 @@ export interface PluginUpdate {
   path: string
   /** null when the upstream file failed to load */
   new_permissions: PluginPermissions | null
+  compatibility?: APICompatibility
   update_available: boolean
   error?: string
 }

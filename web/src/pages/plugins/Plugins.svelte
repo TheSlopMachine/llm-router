@@ -1,16 +1,14 @@
 <script lang="ts">
   import { api } from '$lib/api'
   import { createListResource } from '$lib/list-resource.svelte'
-  import { Banner, Button, ContentUnavailable, FilePicker, FloatingView, Header, Picker, SearchField, Section, Toolbar, ToolbarItem, ToolbarSpacer, modal } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, FilePicker, FloatingView, Header, Picker, SearchField, Section, Toolbar, ToolbarItem, ToolbarSpacer, modal, toast } from '@fuckyouryan/fui'
   import PluginsTable from './components/PluginsTable.svelte'
-  import InstallConfirm from './components/InstallConfirm.svelte'
   import PluginDetails from './components/PluginDetails.svelte'
   import ManageRepositoriesModal from './components/ManageRepositoriesModal.svelte'
   import { createPluginState } from './components/plugin-state.svelte'
-  import { diffPermissions } from '$lib/plugin-permissions'
   import { buildPluginRows, matchesRow, type PluginRow } from '$lib/plugin-search'
   import { getErrorMessage } from '$lib/errors'
-  import type { Plugin, PluginPermissions, PluginRepo, PluginRepoEntry, PluginUpdate } from '$lib/types'
+  import type { Plugin, PluginRepo, PluginRepoEntry, PluginUpdate } from '$lib/types'
   import { t } from '$lib/i18n.svelte'
 
   export type PluginsTab = 'catalog' | 'installed' | 'updates'
@@ -19,7 +17,7 @@
     tab,
     ontabchange
   }: {
-    /** unset: Updates while an update is available, Catalog while nothing is installed, else Installed */
+    /** unset: Updates while a compatible update is available, Catalog while nothing is installed, else Installed */
     tab?: PluginsTab
     ontabchange: (next: PluginsTab) => void
   } = $props()
@@ -45,17 +43,17 @@
         repos: search.repos ?? [],
         updates: updateList.updates ?? []
       }
-      defaultTab ??= data.updates.some((u) => u.update_available) ? 'updates' : data.plugins.length === 0 ? 'catalog' : 'installed'
+      const compatibleUpdateExists = data.updates.some(
+        (u) => u.update_available && (u.compatibility?.compatible ?? true) && u.new_permissions !== null,
+      )
+      defaultTab ??= compatibleUpdateExists ? 'updates' : data.plugins.length === 0 ? 'catalog' : 'installed'
       return data
     },
     { plugins: [], repos: [], updates: [] }
   )
 
   let query = $state('')
-  let actionError = $state('')
   let refreshing = $state(false)
-  let uploadAnchor = $state<HTMLElement>()
-  let review = $state<{ row: PluginRow; anchor: HTMLElement } | null>(null)
   let details = $state<{ row: PluginRow; anchor: HTMLElement } | null>(null)
 
   // only the first load draws placeholders; a reload keeps the rows on screen
@@ -92,7 +90,6 @@
   async function refreshRepos(): Promise<void> {
     if (refreshing) return
     refreshing = true
-    actionError = ''
     try {
       const [search, updateList] = await Promise.all([
         api.store.search(),
@@ -100,7 +97,7 @@
       ])
       resource.data = { ...resource.data, repos: search.repos ?? [], updates: updateList.updates ?? [] }
     } catch (e) {
-      actionError = getErrorMessage(e)
+      toast.error(getErrorMessage(e))
     } finally {
       refreshing = false
     }
@@ -118,7 +115,6 @@
   }
 
   function openManageRepositories(): void {
-    actionError = ''
     modal.open({
       title: t('plugins.repo.manage'),
       content: ManageRepositoriesModal,
@@ -131,26 +127,9 @@
     onPluginSaved: applySaved,
     onPluginRemoved: applyRemoved,
     onUpdatesRefresh: refreshUpdates,
-    onError: (message: string) => {
-      actionError = message
-    },
-    findPlugin: (id) => resource.data.plugins.find((plugin) => plugin.id === id) ?? null
+    findPlugin: (id) => resource.data.plugins.find((plugin) => plugin.id === id) ?? null,
+    findUpdate: (id) => resource.data.updates.find((update) => update.plugin_id === id) ?? null
   })
-
-  /** what installing or updating approves */
-  function reviewedPermissions(row: PluginRow): PluginPermissions | null {
-    return row.update?.new_permissions ?? row.permissions
-  }
-
-  function confirmReview(): void {
-    const current = review
-    const permissions = current && reviewedPermissions(current.row)
-    if (!current || !permissions) return
-    review = null
-    void (current.row.plugin
-      ? pluginState.updatePlugin(current.row, permissions.digest)
-      : pluginState.install(current.row, permissions.digest))
-  }
 </script>
 
 <Header title={t('plugins.title')} subtitle={t('plugins.manage_desc')} />
@@ -181,10 +160,6 @@
   <Banner tint="danger" text={resource.error} />
 {:else}
   <Section grow>
-    {#if actionError}
-      <Banner tint="danger" text={actionError} />
-    {/if}
-
     <Toolbar overflow="menu" moreLabel={t('providers.detail.more_actions')}>
       <Picker
         pickerStyle="segmented"
@@ -216,17 +191,15 @@
           />
         </ToolbarItem>
       {:else if view === 'installed'}
-        <div bind:this={uploadAnchor} class="upload-anchor">
-          <FilePicker
-            accept=".lua"
-            label={t('plugins.upload_file')}
-            buttonText={t('upload.file')}
-            icon="upload_file"
-            hideFileName
-            disabled={pluginState.installingFile}
-            onpick={(files) => { actionError = ''; void pluginState.reviewFile(files[0], null, uploadAnchor) }}
-          />
-        </div>
+        <FilePicker
+          accept=".lua"
+          label={t('plugins.upload_file')}
+          buttonText={t('upload.file')}
+          icon="upload_file"
+          hideFileName
+          disabled={pluginState.installingFile}
+          onpick={(files) => { void pluginState.reviewFile(files[0], null) }}
+        />
       {:else}
         <ToolbarItem priority={1}>
           <Button
@@ -234,7 +207,7 @@
             icon={{ name: 'upgrade' }}
             text={pluginState.updatingAll ? t('plugins.updating') : `${t('plugins.update_all')} (${rows.updates.length})`}
             disabled={pluginState.updatingAll || rows.updates.length === 0}
-            onclick={() => void pluginState.updateAll(rows.updates)}
+            onclick={() => pluginState.updateAll(rows.updates)}
           />
         </ToolbarItem>
       {/if}
@@ -246,33 +219,8 @@
       {/each}
     {/if}
 
-    <PluginsTable rows={visibleRows} {loading} {pluginState} onreview={(row, anchor) => { review = { row, anchor } }} ondetails={(row, anchor) => { details = { row, anchor } }} {empty} />
+    <PluginsTable rows={visibleRows} {loading} {pluginState} ondetails={(row, anchor) => { details = { row, anchor } }} {empty} />
   </Section>
-
-  <FloatingView
-    open={Boolean(review)}
-    anchor={review?.anchor}
-    width="md"
-    onclose={() => { review = null }}
-    label={review?.row.plugin ? t('common.actions.update') : t('plugins.install')}
-  >
-    {#snippet children({ close })}
-      {#if review}
-        {@const row = review.row}
-        {@const permissions = reviewedPermissions(row)}
-        {#if permissions}
-          <InstallConfirm
-            {permissions}
-            diff={row.plugin && row.update ? diffPermissions(row.plugin.permissions, permissions) : null}
-            confirmLabel={row.plugin ? t('common.actions.update') : t('plugins.install')}
-            busy={pluginState.isInstalling(row.key)}
-            oncancel={close}
-            onconfirm={confirmReview}
-          />
-        {/if}
-      {/if}
-    {/snippet}
-  </FloatingView>
 
   <FloatingView
     open={Boolean(details)}
@@ -285,33 +233,4 @@
       {#if details}<PluginDetails row={details.row} />{/if}
     {/snippet}
   </FloatingView>
-
-  <FloatingView
-    open={Boolean(pluginState.pendingFile)}
-    anchor={pluginState.pendingFile?.anchor}
-    width="md"
-    onclose={() => { pluginState.pendingFile = null }}
-    label={t('plugins.install')}
-  >
-    {#snippet children({ close })}
-      {#if pluginState.pendingFile}
-        {@const pending = pluginState.pendingFile}
-        <InstallConfirm
-          permissions={pending.preview.permissions}
-          diff={pending.current ? diffPermissions(pending.current.permissions, pending.preview.permissions) : null}
-          confirmLabel={pending.current ? t('common.actions.update') : t('plugins.install')}
-          busy={pluginState.installingFile}
-          oncancel={close}
-          onconfirm={() => void pluginState.installReviewedFile()}
-        />
-      {/if}
-    {/snippet}
-  </FloatingView>
 {/if}
-
-<style>
-  /* The file review popover anchors to the upload button. */
-  .upload-anchor {
-    display: inline-flex;
-  }
-</style>

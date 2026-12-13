@@ -1,21 +1,13 @@
 import { api } from '$lib/api'
 import { confirmAt, modal, toast } from '@fuckyouryan/fui'
 import DockerWizard from '../../../components/domain/DockerWizard.svelte'
-import { getErrorMessage } from '$lib/errors'
+import PluginPermissionsModal from './PluginPermissionsModal.svelte'
+import BatchUpdateModal, { type BatchPermissionChangeItem, type BatchUnchangedItem } from './BatchUpdateModal.svelte'
+import { errorCode, getErrorMessage } from '$lib/errors'
 import { t, tx } from '$lib/i18n.svelte'
+import { diffPermissions, permissionsChanged } from '$lib/plugin-permissions'
 import type { PluginRow } from '$lib/plugin-search'
-import type { Plugin, PluginPreview } from '$lib/types'
-
-/** an uploaded file waiting for the operator to approve its permissions */
-export interface PendingFile {
-  source: string
-  preview: PluginPreview
-  /** the installed plugin with the same id, compared against */
-  current: Plugin | null
-  /** the plugin the operator chose Update From File on */
-  target: Plugin | null
-  anchor?: HTMLElement
-}
+import type { Plugin, PluginPreview, PluginUpdate } from '$lib/types'
 
 /**
  * Plugin actions for the Plugins page: install, update, toggle, delete and file upload.
@@ -25,13 +17,14 @@ export function createPluginState(options: {
   onPluginSaved: (plugin: Plugin) => void
   onPluginRemoved: (id: string) => void
   onUpdatesRefresh: () => Promise<void>
-  onError: (message: string) => void
   findPlugin: (id: string) => Plugin | null
+  findUpdate: (id: string) => PluginUpdate | null
 }) {
-  let pendingFile = $state<PendingFile | null>(null)
   let installingFile = $state(false)
   let togglingIds = $state<string[]>([])
   let installingKeys = $state<string[]>([])
+  let updatingKeys = $state<string[]>([])
+  let updatingAll = $state(false)
 
   function isToggling(id: string): boolean {
     return togglingIds.includes(id)
@@ -39,6 +32,10 @@ export function createPluginState(options: {
 
   function isInstalling(key: string): boolean {
     return installingKeys.includes(key)
+  }
+
+  function isUpdating(key: string): boolean {
+    return updatingKeys.includes(key)
   }
 
   /** applies the switch; false when the plugin keeps its state */
@@ -54,7 +51,7 @@ export function createPluginState(options: {
       options.onPluginSaved(rec)
       return true
     } catch (e) {
-      options.onError(getErrorMessage(e))
+      toast.error(getErrorMessage(e))
       return false
     } finally {
       togglingIds = togglingIds.filter((id) => id !== plugin.id)
@@ -82,53 +79,119 @@ export function createPluginState(options: {
       })
       if (deleted) options.onPluginRemoved(plugin.id)
     } catch (e) {
-      options.onError(getErrorMessage(e))
+      toast.error(getErrorMessage(e))
     }
   }
 
   /** installs a catalog file when it requests the approved permissions */
-  async function install(row: PluginRow, approvedDigest: string): Promise<void> {
+  async function install(row: PluginRow, approvedDigest: string): Promise<boolean> {
     const file = row.file
-    if (!file || installingKeys.includes(row.key)) return
+    if (!file || installingKeys.includes(row.key)) return false
     installingKeys = [...installingKeys, row.key]
     try {
       options.onPluginSaved(await api.plugins.installFromRepo(file.repo_id, file.path, approvedDigest))
       await options.onUpdatesRefresh()
+      return true
     } catch (e) {
-      options.onError(getErrorMessage(e))
+      toast.error(getErrorMessage(e))
+      return false
     } finally {
       installingKeys = installingKeys.filter((key) => key !== row.key)
     }
   }
 
   /** installs the store version when it requests the approved permissions */
-  async function updatePlugin(row: PluginRow, approvedDigest: string): Promise<void> {
+  async function updatePlugin(row: PluginRow, approvedDigest: string): Promise<boolean> {
     const { plugin, update } = row
-    if (!plugin || !update) return
+    if (!plugin || !update || updatingKeys.includes(row.key)) return false
+    updatingKeys = [...updatingKeys, row.key]
     try {
       const rec = await api.plugins.installFromRepo(update.repo_id, update.path, approvedDigest)
       toast.success(tx('plugins.toast.updated', { name: plugin.display_name, version: update.latest }))
       options.onPluginSaved(rec)
       await options.onUpdatesRefresh()
+      return true
     } catch (e) {
-      options.onError(getErrorMessage(e))
+      if (errorCode(e) === 'permissions_changed') {
+        await options.onUpdatesRefresh()
+        const refreshed = options.findUpdate(plugin.id)
+        const latestPlugin = options.findPlugin(plugin.id)
+        if (latestPlugin && refreshed?.new_permissions) {
+          openUpdateReview(
+            { ...row, plugin: latestPlugin, update: refreshed },
+            latestPlugin,
+            refreshed,
+          )
+          return false
+        }
+      }
+      toast.error(getErrorMessage(e))
+      return false
+    } finally {
+      updatingKeys = updatingKeys.filter((key) => key !== row.key)
     }
   }
 
-  let updatingAll = $state(false)
+  function openInstallReview(row: PluginRow): void {
+    const permissions = row.permissions
+    if (!row.file || !permissions || row.incompatible) return
+    modal.open({
+      title: row.name,
+      subtitle: row.version ? `v${row.version}` : undefined,
+      size: 'md',
+      severity: 'medium',
+      content: PluginPermissionsModal,
+      props: {
+        permissions,
+        diff: null,
+        confirmLabel: t('plugins.install'),
+        onConfirm: () => install(row, permissions.digest),
+      },
+    })
+  }
 
-  async function updateAll(rows: PluginRow[]): Promise<void> {
-    if (updatingAll) return
-    const pending = rows.flatMap(({ plugin, update }) => (plugin && update ? [{ plugin, update }] : []))
-    if (pending.length === 0) return
+  function openUpdateReview(row: PluginRow, plugin: Plugin, update: PluginUpdate): void {
+    const nextPermissions = update.new_permissions
+    if (!nextPermissions) return
+    modal.open({
+      title: plugin.display_name,
+      subtitle: `v${plugin.version} -> v${update.latest}`,
+      size: 'md',
+      severity: 'medium',
+      content: PluginPermissionsModal,
+      props: {
+        permissions: nextPermissions,
+        diff: diffPermissions(plugin.permissions, nextPermissions),
+        confirmLabel: t('common.actions.update'),
+        onConfirm: () => updatePlugin(row, nextPermissions.digest),
+      },
+    })
+  }
+
+  /** starts an install or update: unchanged update permissions run immediately, changes open a modal */
+  function reviewOrApply(row: PluginRow): void {
+    if (!row.plugin) {
+      openInstallReview(row)
+      return
+    }
+    const { plugin, update } = row
+    if (!update || !update.new_permissions) return
+    if (permissionsChanged(plugin.permissions, update.new_permissions)) {
+      openUpdateReview(row, plugin, update)
+      return
+    }
+    void updatePlugin(row, plugin.permissions.digest)
+  }
+
+  async function applyBatchUpdates(items: Array<{ plugin: Plugin; update: PluginUpdate; digest: string }>): Promise<void> {
+    if (updatingAll || items.length === 0) return
     updatingAll = true
     const failures: string[] = []
     let succeeded = 0
     try {
-      for (const { plugin, update } of pending) {
+      for (const { plugin, update, digest } of items) {
         try {
-          // Without a review only updates that keep the approved permissions install.
-          const rec = await api.plugins.installFromRepo(update.repo_id, update.path, plugin.permissions.digest)
+          const rec = await api.plugins.installFromRepo(update.repo_id, update.path, digest)
           options.onPluginSaved(rec)
           succeeded++
         } catch (e) {
@@ -136,54 +199,122 @@ export function createPluginState(options: {
         }
       }
       await options.onUpdatesRefresh()
-      if (failures.length === 0) {
+      if (succeeded > 0) {
         toast.success(tx('plugins.toast.updated_many', { count: succeeded }))
-      } else {
-        options.onError(failures.join('\n'))
+      }
+      if (failures.length > 0) {
+        toast.error(failures.join('; '))
       }
     } finally {
       updatingAll = false
     }
   }
 
-  /** reads an uploaded file and asks the operator to approve its permissions */
-  async function reviewFile(file: File, target: Plugin | null, anchor?: HTMLElement): Promise<void> {
-    try {
-      const source = await file.text()
-      const preview = await api.plugins.previewFile(source)
-      pendingFile = { source, preview, current: options.findPlugin(preview.id), target, anchor }
-    } catch (e) {
-      options.onError(getErrorMessage(e))
+  function updateAll(rows: PluginRow[]): void {
+    if (updatingAll) return
+    const unchanged: BatchUnchangedItem[] = []
+    const changed: BatchPermissionChangeItem[] = []
+    for (const { plugin, update } of rows) {
+      if (!plugin || !update || !update.update_available || !update.new_permissions) continue
+      if (update.compatibility && !update.compatibility.compatible) continue
+      if (permissionsChanged(plugin.permissions, update.new_permissions)) {
+        changed.push({
+          plugin,
+          update,
+          permissions: update.new_permissions,
+          diff: diffPermissions(plugin.permissions, update.new_permissions),
+        })
+      } else {
+        unchanged.push({ plugin, update })
+      }
     }
+    if (unchanged.length === 0 && changed.length === 0) return
+    if (changed.length === 0) {
+      void applyBatchUpdates(
+        unchanged.map((item) => ({
+          plugin: item.plugin,
+          update: item.update,
+          digest: item.plugin.permissions.digest,
+        })),
+      )
+      return
+    }
+    modal.open({
+      title: t('plugins.update_all.review.title'),
+      size: 'md',
+      severity: 'medium',
+      content: BatchUpdateModal,
+      props: {
+        unchanged,
+        changed,
+        onApply: (approvedChanged: BatchPermissionChangeItem[]) =>
+          applyBatchUpdates([
+            ...unchanged.map((item) => ({
+              plugin: item.plugin,
+              update: item.update,
+              digest: item.plugin.permissions.digest,
+            })),
+            ...approvedChanged.map((item) => ({
+              plugin: item.plugin,
+              update: item.update,
+              digest: item.permissions.digest,
+            })),
+          ]),
+      },
+    })
   }
 
-  async function installReviewedFile(): Promise<void> {
-    const pending = pendingFile
-    if (!pending || installingFile) return
+  async function installReviewedFile(source: string, preview: PluginPreview, target: Plugin | null): Promise<boolean> {
+    if (installingFile) return false
     installingFile = true
     try {
-      const rec = await api.plugins.installFile(pending.source, pending.preview.permissions.digest)
-      pendingFile = null
-      if (pending.target && rec.id !== pending.target.id) {
+      const rec = await api.plugins.installFile(source, preview.permissions.digest)
+      if (target && rec.id !== target.id) {
         toast.success(tx('plugins.toast.installed_separately', { name: rec.display_name, version: rec.version }))
-      } else if (pending.target) {
+      } else if (target) {
         toast.success(tx('plugins.toast.updated', { name: rec.display_name, version: rec.version }))
       }
       options.onPluginSaved(rec)
+      return true
     } catch (e) {
-      options.onError(getErrorMessage(e))
+      toast.error(getErrorMessage(e))
+      return false
     } finally {
       installingFile = false
     }
   }
 
-  function updateFromFile(plugin: Plugin, anchor?: HTMLElement): void {
+  /** reads an uploaded file and asks the operator to approve its permissions */
+  async function reviewFile(file: File, target: Plugin | null): Promise<void> {
+    try {
+      const source = await file.text()
+      const preview = await api.plugins.previewFile(source)
+      const current = options.findPlugin(preview.id)
+      modal.open({
+        title: preview.display_name,
+        subtitle: current ? `v${current.version} -> v${preview.version}` : `v${preview.version}`,
+        size: 'md',
+        severity: 'medium',
+        content: PluginPermissionsModal,
+        props: {
+          permissions: preview.permissions,
+          diff: current ? diffPermissions(current.permissions, preview.permissions) : null,
+          confirmLabel: current ? t('common.actions.update') : t('plugins.install'),
+          onConfirm: () => installReviewedFile(source, preview, target),
+        },
+      })
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    }
+  }
+
+  function updateFromFile(plugin: Plugin): void {
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = '.lua'
     input.onchange = () => {
       const file = input.files?.[0]
-      if (file) void reviewFile(file, plugin, anchor)
+      if (file) void reviewFile(file, plugin)
     }
     input.click()
   }
@@ -191,7 +322,7 @@ export function createPluginState(options: {
   function handleAction(plugin: Plugin, id: string, anchor: HTMLElement): void {
     switch (id) {
       case 'update_file':
-        updateFromFile(plugin, anchor)
+        updateFromFile(plugin)
         break
       case 'delete':
         void deletePlugin(plugin, anchor)
@@ -200,26 +331,19 @@ export function createPluginState(options: {
   }
 
   return {
-    install,
-    updatePlugin,
+    reviewOrApply,
     updateAll,
     togglePlugin,
     isToggling,
     isInstalling,
+    isUpdating,
     handleAction,
     reviewFile,
-    installReviewedFile,
     get updatingAll(): boolean {
       return updatingAll
     },
-    get pendingFile(): PendingFile | null {
-      return pendingFile
-    },
-    set pendingFile(v: PendingFile | null) {
-      pendingFile = v
-    },
     get installingFile(): boolean {
       return installingFile
-    }
+    },
   }
 }

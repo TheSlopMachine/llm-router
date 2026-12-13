@@ -427,6 +427,7 @@ const (
 	errorCodeConcurrentUpdate      = "concurrent_update"
 	errorCodeAuthFlowUnsupported   = "auth_flow_unsupported"
 	errorCodeAutoProxyPoolRejected = "auto_proxy_pool_rejected"
+	errorCodePermissionsChanged    = "permissions_changed"
 )
 
 func (h *Handler) jsonErrCode(w http.ResponseWriter, status int, code string, message string) {

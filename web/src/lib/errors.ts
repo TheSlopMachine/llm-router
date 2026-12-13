@@ -21,6 +21,7 @@ export type ApiErrorCode =
   | 'provider_unshareable'
   | 'provider_offered_by_network'
   | 'auto_proxy_pool_rejected'
+  | 'permissions_changed'
 
 /** A failed dashboard request: the server's message, its HTTP status and its code when it sent one. */
 export class ApiRequestError extends Error {

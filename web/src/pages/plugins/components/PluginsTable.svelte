@@ -3,7 +3,7 @@
   import { Table, type TableColumn, Button, Chip, DeleteButton, HStack, Icon, Image, Text, VStack } from '@fuckyouryan/fui'
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
-  import type { PluginRow } from '$lib/plugin-search'
+  import { describeCompatibility, type PluginRow } from '$lib/plugin-search'
   import { subsystemIcon } from '$lib/subsystems'
   import { viewport } from '$lib/viewport.svelte'
   import { t } from '$lib/i18n.svelte'
@@ -12,16 +12,13 @@
     rows,
     loading,
     pluginState,
-    onreview,
     ondetails,
-    empty
+    empty,
   }: {
     rows: PluginRow[]
     /** the first load is running: placeholder rows stand in for the plugins */
     loading: boolean
     pluginState: ReturnType<typeof createPluginState>
-    /** the operator reviews the permissions of an install or an update at the clicked button */
-    onreview: (row: PluginRow, anchor: HTMLElement) => void
     ondetails: (row: PluginRow, anchor: HTMLElement) => void
     empty: Snippet<[]>
   } = $props()
@@ -43,16 +40,19 @@
   {#if row.file?.error}
     <Text size="sm" tint="danger" lineLimit={1}>{row.file.error}</Text>
   {:else}
-    <Text size="sm" foregroundStyle="secondary" lineLimit={1}>{row.description || '—'}</Text>
+    <Text size="sm" foregroundStyle="secondary" lineLimit={1}>{row.description || '-'}</Text>
   {/if}
 {/snippet}
 
 {#snippet chips(row: PluginRow)}
   <HStack spacing="tight" valign="center">
+    {#if row.incompatible && row.incompatibleDetail}
+      <Chip text={t('plugins.incompatible.status')} tint="warning" size="sm" title={describeCompatibility(row.incompatibleDetail)} />
+    {/if}
     {#if row.permissions?.docker}<Chip text={t('plugins.docker.label')} tint="warning" size="sm" />{/if}
     {#if row.permissions?.unsafe}<Chip text={t('plugins.network.unrestricted')} tint="danger" size="sm" />{/if}
     {#if row.version}
-      <Chip text={row.update ? `v${row.version} → v${row.update.latest}` : `v${row.version}`} tint="accent" size="sm" />
+      <Chip text={row.update ? `v${row.version} -> v${row.update.latest}` : `v${row.version}`} tint="accent" size="sm" />
     {/if}
   </HStack>
 {/snippet}
@@ -66,20 +66,22 @@
           onclick={(e) => pluginState.handleAction(plugin, 'update_file', e.currentTarget as HTMLElement)} />
       {/if}
       {#if row.update}
+        {@const updating = pluginState.isUpdating(row.key)}
         <Button buttonStyle="neutral" icon={{ name: 'upgrade' }} title={t('common.actions.update')} ariaLabel={t('common.actions.update')}
-          onclick={(e) => onreview(row, e.currentTarget as HTMLElement)} />
+          loading={updating} disabled={updating} onclick={() => pluginState.reviewOrApply(row)} />
       {/if}
       <DeleteButton onclick={(e) => pluginState.handleAction(plugin, 'delete', e.currentTarget as HTMLElement)} />
       <PluginToggle disabled={plugin.disabled} busy={pluginState.isToggling(plugin.id)} onchange={(enabled) => pluginState.togglePlugin(plugin, enabled)} />
-    {:else}
+    {:else if !row.incompatible}
       {@const installing = pluginState.isInstalling(row.key)}
       <Button
         buttonStyle="neutral"
         icon={{ name: 'download' }}
         text={viewport.narrow ? '' : (installing ? t('plugins.installing') : t('plugins.install'))}
         ariaLabel={t('plugins.install')}
+        loading={installing}
         disabled={installing || !row.permissions}
-        onclick={(e) => onreview(row, e.currentTarget as HTMLElement)}
+        onclick={() => pluginState.reviewOrApply(row)}
       />
     {/if}
     <Button buttonStyle="text" icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}

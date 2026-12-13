@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Text, VStack } from '@fuckyouryan/fui'
+  import { Banner, Text, VStack } from '@fuckyouryan/fui'
   import PluginPermissionList from '../../../components/domain/PluginPermissionList.svelte'
   import { t } from '$lib/i18n.svelte'
-  import type { PluginRow } from '$lib/plugin-search'
+  import { describeCompatibility, type PluginRow } from '$lib/plugin-search'
 
   let { row }: { row: PluginRow } = $props()
 
@@ -18,6 +18,9 @@
 
 <VStack controlSize="sm">
   <Text weight="medium" size="md">{row.name}</Text>
+  {#if row.incompatible && row.incompatibleDetail}
+    <Banner tint="warning" text={describeCompatibility(row.incompatibleDetail)} />
+  {/if}
   {#if row.description}<Text size="sm" foregroundStyle="secondary">{row.description}</Text>{/if}
   {#if row.author}{@render fact(t('plugins.author'), row.author)}{/if}
   {#if row.license}{@render fact(t('plugins.license'), row.license)}{/if}

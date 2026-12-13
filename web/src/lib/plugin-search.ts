@@ -1,6 +1,7 @@
-// Plugin table rows and their search. Single owner for the catalog / installed / updates row model
-// and for the name/id/description chains the search reads.
-import type { Plugin, PluginPermissions, PluginRepo, PluginRepoEntry, PluginUpdate, StoreFile } from './types'
+// Plugin table rows and their search. Single owner for the catalog / installed / updates row model,
+// compatibility status, and the name/id/description chains the search reads.
+import { t, tx } from './i18n.svelte'
+import type { APICompatibility, Plugin, PluginPermissions, PluginRepo, PluginRepoEntry, PluginUpdate, StoreFile } from './types'
 
 /** one table row: an installed plugin, a catalog entry, or both */
 export interface PluginRow {
@@ -17,8 +18,16 @@ export interface PluginRow {
   permissions: PluginPermissions | null
   plugin: Plugin | null
   file: StoreFile | null
-  /** set only while an update is available */
+  /** set only while a compatible update is available */
   update: PluginUpdate | null
+  /** compatibility of the installed plugin with the current router */
+  installedCompatibility: APICompatibility | null
+  /** compatibility of the catalog file or upstream update with the current router */
+  upstreamCompatibility: APICompatibility | null
+  /** true when either the installed plugin or its upstream update is incompatible */
+  incompatible: boolean
+  /** the failing compatibility record for tooltip and detail banners */
+  incompatibleDetail: APICompatibility | null
   /** null for a manual upload or a repository that was removed */
   repo: PluginRepo | null
 }
@@ -37,7 +46,43 @@ function hasStoreOrigin(p: Plugin): boolean {
   return !!p.origin && !p.origin.manual && !!p.origin.repo_id && !!p.origin.path
 }
 
-function installedRow(plugin: Plugin, file: StoreFile | null, update: PluginUpdate | null, repo: PluginRepo | null): PluginRow {
+function failingCompatibility(
+  installedCompatibility: APICompatibility | null,
+  upstreamCompatibility: APICompatibility | null,
+): APICompatibility | null {
+  if (installedCompatibility && !installedCompatibility.compatible) return installedCompatibility
+  if (upstreamCompatibility && !upstreamCompatibility.compatible) return upstreamCompatibility
+  return null
+}
+
+export function describeCompatibility(compat: APICompatibility): string {
+  const pluginApi = compat.plugin_api_version || '?'
+  const routerApi = compat.router_api_version || '?'
+  switch (compat.reason) {
+    case 'too_new':
+      return tx('plugins.incompatible.too_new', { plugin_api: pluginApi, router_api: routerApi })
+    case 'too_old':
+      return tx('plugins.incompatible.too_old', { plugin_api: pluginApi, router_api: routerApi })
+    case 'no_api_version':
+      return t('plugins.incompatible.no_api_version')
+    default:
+      return tx('plugins.incompatible.invalid', { plugin_api: pluginApi })
+  }
+}
+
+function installedRow(
+  plugin: Plugin,
+  file: StoreFile | null,
+  updateEntry: PluginUpdate | null,
+  repo: PluginRepo | null,
+): PluginRow {
+  const installedCompatibility = plugin.compatibility ?? null
+  const upstreamCompatibility = updateEntry?.compatibility ?? file?.compatibility ?? null
+  const compatibleUpdate =
+    updateEntry && updateEntry.update_available && updateEntry.new_permissions && (updateEntry.compatibility?.compatible ?? true)
+      ? updateEntry
+      : null
+  const incompatibleDetail = failingCompatibility(installedCompatibility, upstreamCompatibility)
   return {
     key: file ? storeKey(file.repo_id, file.path) : `plugin::${plugin.id}`,
     name: plugin.display_name,
@@ -50,12 +95,18 @@ function installedRow(plugin: Plugin, file: StoreFile | null, update: PluginUpda
     permissions: plugin.permissions,
     plugin,
     file,
-    update,
+    update: compatibleUpdate,
+    installedCompatibility,
+    upstreamCompatibility,
+    incompatible: incompatibleDetail !== null,
+    incompatibleDetail,
     repo,
   }
 }
 
 function catalogRow(file: StoreFile, repo: PluginRepo | null): PluginRow {
+  const upstreamCompatibility = file.compatibility ?? null
+  const incompatibleDetail = failingCompatibility(null, upstreamCompatibility)
   return {
     key: storeKey(file.repo_id, file.path),
     name: file.display_name || file.path,
@@ -69,6 +120,10 @@ function catalogRow(file: StoreFile, repo: PluginRepo | null): PluginRow {
     plugin: null,
     file,
     update: null,
+    installedCompatibility: null,
+    upstreamCompatibility,
+    incompatible: incompatibleDetail !== null,
+    incompatibleDetail,
     repo,
   }
 }
@@ -79,7 +134,7 @@ function catalogRow(file: StoreFile, repo: PluginRepo | null): PluginRow {
  */
 export function buildPluginRows(plugins: Plugin[], repos: PluginRepoEntry[], updates: PluginUpdate[]): PluginRows {
   const repoById = new Map(repos.map((entry) => [entry.repo.id, entry.repo]))
-  const updateByPlugin = new Map(updates.filter((u) => u.update_available).map((u) => [u.plugin_id, u]))
+  const updateEntryByPlugin = new Map(updates.map((u) => [u.plugin_id, u]))
   const files = new Map<string, StoreFile>()
   for (const entry of repos) {
     for (const file of entry.files) files.set(storeKey(file.repo_id, file.path), file)
@@ -87,7 +142,7 @@ export function buildPluginRows(plugins: Plugin[], repos: PluginRepoEntry[], upd
 
   const installed = plugins.map((plugin) => {
     const file = hasStoreOrigin(plugin) ? files.get(storeKey(plugin.origin.repo_id, plugin.origin.path)) ?? null : null
-    return installedRow(plugin, file, updateByPlugin.get(plugin.id) ?? null, repoById.get(plugin.origin.repo_id) ?? null)
+    return installedRow(plugin, file, updateEntryByPlugin.get(plugin.id) ?? null, repoById.get(plugin.origin.repo_id) ?? null)
   })
   const installedByFile = new Map(installed.filter((row) => row.file).map((row) => [row.key, row]))
 
@@ -95,7 +150,7 @@ export function buildPluginRows(plugins: Plugin[], repos: PluginRepoEntry[], upd
     entry.files.map((file) => installedByFile.get(storeKey(file.repo_id, file.path)) ?? catalogRow(file, entry.repo)),
   )
 
-  return { catalog, installed, updates: installed.filter((row) => row.update) }
+  return { catalog, installed, updates: installed.filter((row) => row.update !== null) }
 }
 
 export function matchesRow(row: PluginRow, query: string): boolean {
