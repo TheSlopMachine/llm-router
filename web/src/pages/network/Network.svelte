@@ -53,7 +53,7 @@
 {:else if resource.data.length === 0}
   <ContentUnavailable icon="hub" title={t('network.empty.title')} caption={t('network.empty.desc')} />
 {:else}
-  <VStack spacing="section">
+  <VStack spacing="section" grow>
     {#each resource.data as network (network.id)}
       <NetworkSection {network} onchanged={refresh} />
     {/each}

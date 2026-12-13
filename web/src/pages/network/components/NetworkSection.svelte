@@ -31,7 +31,6 @@
 
   // A node row is a name over an address; an open invite is one line in a row of the same height.
   const NODE_ROW_HEIGHT = 'calc(var(--fui-ctl-xl) + var(--fui-ctl-xs))'
-  const TABLE_MAX_HEIGHT = '40vh'
 
   let removed = $derived(Boolean(network.removed_by))
   let subtitle = $derived(`${n(network.members.length, 'units.node.one', 'units.node.many')} · ${n(network.model_count, 'units.model.one', 'units.model.many')}`)
@@ -201,13 +200,14 @@
   {/if}
 {/snippet}
 
-<Section title={network.name} {subtitle} actions={sectionActions}>
-  <VStack spacing="section">
+<!-- the section takes the height left in the page: the nodes table hugs its rows, the shares take the rest -->
+<Section title={network.name} {subtitle} actions={sectionActions} grow minHeight="var(--app-section-min-h)">
+  <VStack spacing="section" grow>
     {#if removed}
       <Banner tint="warning" text={tx('network.removed.banner', { name: network.removed_by ?? '' })} />
     {/if}
 
-    <Table columns={nodeColumns} rows={nodeRows} rowKey={(row) => rowKey(row as NodeRow)} lazy maxHeight={TABLE_MAX_HEIGHT} rowHeight={NODE_ROW_HEIGHT}>
+    <Table columns={nodeColumns} rows={nodeRows} rowKey={(row) => rowKey(row as NodeRow)} lazy grow rowHeight={NODE_ROW_HEIGHT}>
       {#snippet card({ row })}
         {@const item = row as NodeRow}
         <HStack valign="center">
@@ -243,9 +243,9 @@
       {/snippet}
     </Table>
 
-    <VStack>
+    <VStack grow minHeight="var(--app-section-min-h-compact)">
       <SectionHeader title={t('network.shares.title')} count={network.shares.length} actions={shareActions} />
-      <Table columns={shareColumns} rows={network.shares} rowKey={(row) => (row as NetworkShare).id} lazy maxHeight={TABLE_MAX_HEIGHT}>
+      <Table columns={shareColumns} rows={network.shares} rowKey={(row) => (row as NetworkShare).id} lazy grow>
         {#snippet card({ row })}
           {@const share = row as NetworkShare}
           <HStack valign="center">
