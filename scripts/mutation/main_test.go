@@ -83,6 +83,26 @@ func TestFilterDiffFilesToPackages_SelectsChangedRootPackages(t *testing.T) {
 	}
 }
 
+func TestShardPackagesDealsRoundRobin(t *testing.T) {
+	packages := []string{"./a", "./b", "./c", "./d", "./e"}
+	got := shardPackages(packages, 2)
+	want := []string{"./a ./c ./e", "./b ./d"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("shards = %v, want %v", got, want)
+	}
+}
+
+func TestShardPackagesNeverMakesEmptyShards(t *testing.T) {
+	got := shardPackages([]string{"./a", "./b"}, 8)
+	want := []string{"./a", "./b"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("shards = %v, want %v", got, want)
+	}
+	if empty := shardPackages(nil, 8); empty == nil || len(empty) != 0 {
+		t.Fatalf("no packages gave %#v, want an empty non-nil list that encodes as []", empty)
+	}
+}
+
 func TestFilterDiffFilesToPackages_IntersectsExplicitPackages(t *testing.T) {
 	files := []string{
 		"internal/services/admin/gorm_service.go",

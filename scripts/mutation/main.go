@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/TheSlopMachine/llm-router/scripts/shared"
@@ -33,18 +35,23 @@ func main() {
 		shared.Failf("%v", err)
 	}
 	arguments, packages := buildArguments()
-	if diff := strings.TrimSpace(os.Getenv("MUTATION_DIFF")); diff != "" {
+	diff := strings.TrimSpace(os.Getenv("MUTATION_DIFF"))
+	if diff != "" {
 		explicit := strings.Fields(os.Getenv("MUTATION_PKG"))
 		changed, err := resolveDiffPackages(root, diff, explicit)
 		if err != nil {
 			shared.Failf("resolve diff packages: %v", err)
 		}
-		if len(changed) == 0 {
-			shared.OKf("mutation-test skipped: no mutatable Go files changed since %s", diff)
-			return
-		}
 		packages = changed
 		arguments = replaceTrailingPackages(arguments, len(explicit), defaultMutationPackages, packages)
+	}
+	if planOutput := strings.TrimSpace(os.Getenv("MUTATION_PLAN_OUTPUT")); planOutput != "" {
+		writePlan(root, planOutput, packages)
+		return
+	}
+	if len(packages) == 0 {
+		shared.OKf("mutation-test skipped: no mutatable Go files changed since %s", diff)
+		return
 	}
 	if err := shared.EnsureEmbedStub(root, shared.Getenv("HOST", "localhost"), shared.Getenv("PORT", "38080")); err != nil {
 		shared.Failf("embed stub: %v", err)
@@ -62,6 +69,44 @@ func main() {
 		shared.Failf("mutation-test: %v", err)
 	}
 	shared.OKf("mutation-test passed")
+}
+
+// writePlan writes the packages as a JSON array of at most MUTATION_SHARDS
+// space-separated groups, one per CI job. Nothing to mutate gives [].
+func writePlan(root, output string, packages []string) {
+	shards := 1
+	if raw := strings.TrimSpace(os.Getenv("MUTATION_SHARDS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			shared.Failf("MUTATION_SHARDS must be a positive integer, got %q", raw)
+		}
+		shards = parsed
+	}
+	encoded, err := json.Marshal(shardPackages(packages, shards))
+	if err != nil {
+		shared.Failf("encode mutation plan: %v", err)
+	}
+	if !filepath.IsAbs(output) {
+		output = filepath.Join(root, output)
+	}
+	if err := os.WriteFile(output, append(encoded, '\n'), 0o644); err != nil {
+		shared.Failf("write mutation plan: %v", err)
+	}
+	shared.OKf("mutation plan: %d packages in %s", len(packages), output)
+}
+
+// shardPackages deals the packages round-robin into at most shards groups,
+// so the groups differ in size by one package at most.
+func shardPackages(packages []string, shards int) []string {
+	groups := make([][]string, min(shards, len(packages)))
+	for i, pkg := range packages {
+		groups[i%len(groups)] = append(groups[i%len(groups)], pkg)
+	}
+	joined := make([]string, len(groups))
+	for i, group := range groups {
+		joined[i] = strings.Join(group, " ")
+	}
+	return joined
 }
 
 func replaceTrailingPackages(arguments []string, explicitCount int, defaults, replacement []string) []string {

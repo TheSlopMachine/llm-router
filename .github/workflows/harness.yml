@@ -1,26 +1,19 @@
 name: harness
 
+# A suite: ci.yml and release.yml call it and own concurrency.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'cmd/**'
-      - 'internal/api/**'
-      - 'internal/errors/**'
-      - 'internal/models/**'
-      - 'internal/services/**'
-      - 'providers/**'
-      - 'scripts/harness/**'
-      - 'scripts/shared/**'
-      - 'scripts/start/**'
-      - 'scripts/stop/**'
-      - 'test/harness/**'
-      - 'Makefile'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/harness.yml'
-      - '.github/actions/**'
+  workflow_call:
+    inputs:
+      harness:
+        description: 'Harness to run: all, claude, codex, opencode or antigravity'
+        required: false
+        default: all
+        type: string
+      scenarios:
+        description: 'Comma-separated scenarios or all'
+        required: false
+        default: all
+        type: string
   workflow_dispatch:
     inputs:
       harness:
@@ -40,21 +33,20 @@ on:
         default: all
         type: string
 
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
   driver-tests:
     name: driver and plugin tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Go
         uses: ./.github/actions/setup-go
@@ -77,6 +69,7 @@ jobs:
   matrix:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions: {}
     outputs:
       include: ${{ steps.select.outputs.include }}
     steps:
@@ -92,23 +85,32 @@ jobs:
             {"harness":"antigravity","binary":"agy","package":""}
           ]'
           if [ "$SELECTED" = "all" ]; then
-            echo "include=$(echo "$all" | jq -c .)" >> "$GITHUB_OUTPUT"
+            include=$(echo "$all" | jq -c .)
           else
-            echo "include=$(echo "$all" | jq -c --arg h "$SELECTED" '[.[] | select(.harness == $h)]')" >> "$GITHUB_OUTPUT"
+            include=$(echo "$all" | jq -c --arg h "$SELECTED" '[.[] | select(.harness == $h)]')
           fi
+          if [ "$include" = "[]" ]; then
+            echo "unknown harness: $SELECTED" >&2
+            exit 1
+          fi
+          echo "include=$include" >> "$GITHUB_OUTPUT"
 
   harness:
     name: harness (${{ matrix.harness }})
     needs: matrix
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.matrix.outputs.include) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set harness paths
         run: |
@@ -120,7 +122,7 @@ jobs:
 
       - name: Setup Node
         if: matrix.package != ''
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -147,7 +149,9 @@ jobs:
           make upload-plugins UPLOAD_STORE_DIR="$PLUGIN_STORE"
 
       - name: Run harness
-        run: make harness-test HARNESS=${{ matrix.harness }} HARNESS_SCENARIOS="${{ inputs.scenarios || 'all' }}"
+        env:
+          SCENARIOS: ${{ inputs.scenarios || 'all' }}
+        run: make harness-test HARNESS=${{ matrix.harness }} HARNESS_SCENARIOS="$SCENARIOS"
 
       - name: Router events on failure
         if: failure()
@@ -156,7 +160,7 @@ jobs:
 
       - name: Upload run artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-${{ matrix.harness }}
           path: |

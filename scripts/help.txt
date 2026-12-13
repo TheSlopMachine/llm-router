@@ -18,7 +18,7 @@ Targets:
   build             Init, then build frontend + all PLATFORMS binaries
   platforms         Print PLATFORMS
   install           Init, then build host release binary into ~/.local/bin (refuses when running)
-  publish           Cut and push the next release tag (TYPE or VERSION; CI builds)
+  publish           Cut and push the next release tag once HEAD passed CI (TYPE or VERSION; requires gh signed in; CI builds)
   go-vet            Run go vet (PKG scopes packages, default "./...")
   go-test           Run go test (PKG scopes packages, default "./...")
   go-test-race      Run go test -race (PKG scopes packages, default "./...")
@@ -29,7 +29,8 @@ Targets:
   go-tidy           Tidy both Go modules
   check-frontend    Check layout spacing, then run svelte-check (frontend type check)
   check-go          Run go-fmt-check, go-vet, sql-policy-test, root go-test, and scripts tests
-  check             Run check-go and check-frontend
+  check-actions     Lint GitHub Actions workflows with actionlint and shellcheck (requires shellcheck)
+  check             Run check-go, check-actions and check-frontend
 
 Variables:
   VERSION            Release version for build. Default: latest git tag, else "dev"
@@ -67,6 +68,8 @@ Variables:
   MUTATION_MUTANT    Test only one mutant ID or unique prefix
   MUTATION_TEST_SELECTION  Run only tests executing the mutated line (1/true)
   MUTATION_OUTPUT    JSON report file path for mutation-test
+  MUTATION_PLAN_OUTPUT  Write the resolved packages as a JSON array of shards to this file and exit
+  MUTATION_SHARDS    Most shards in MUTATION_PLAN_OUTPUT. Default: "1"
   PLATFORMS          Platforms for build. Default: "windows/amd64 ..."
   BUILD_WORKERS      Platforms built at once by build. Default: CPU count
   TYPE               Release bump for publish: fix|minor|major (or VERSION=X.Y[.Z] to force)

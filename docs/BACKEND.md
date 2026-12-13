@@ -62,7 +62,7 @@ scripts/                 separate Go module: build and dev helpers, never import
 scripts/e2e/             black-box e2e suite (live upstreams and deterministic mock mode)
 docs/                    PLUGIN-API.md (plugin contract), BACKEND.md (this map), EVENT-KEYS.md (event keys), CHANGELOG.md
 Makefile                 thin launcher for scripts/ (targets: `make help`, `AGENTS.md`)
-.github/workflows/       CI: validate, harness, release (one build job per `make platforms` entry, then one publish job)
+.github/workflows/       CI: ci (each branch push: the validate, mutation and harness suites its changes since the last passed run touch, then one ci-passed gate), release (each tag: every suite next to one build job per `make platforms` entry; publish needs all of them), scheduled (weekly full mutation sweep)
 ```
 
 ## Frontend map

@@ -1,0 +1,19 @@
+name: scheduled
+
+# The weekly full mutation sweep keeps its own concurrency group, so it never
+# cancels a push run or gets cancelled by one.
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+
+permissions: {}
+
+concurrency:
+  group: mutation-sweep
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    uses: ./.github/workflows/mutation.yml
+    permissions:
+      contents: read

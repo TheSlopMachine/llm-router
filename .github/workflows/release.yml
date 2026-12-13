@@ -1,5 +1,8 @@
 name: release
 
+# A tag push runs every suite next to the build. publish needs all of them, so
+# a failed suite publishes nothing. A manual run on a branch checks the same
+# gates and the build without publishing.
 on:
   push:
     tags:
@@ -7,22 +10,68 @@ on:
       - 'v*.*'
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  previous-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the previous release tag
+        id: find
+        run: |
+          if tag=$(git describe --tags --abbrev=0 --match 'v*' HEAD^); then
+            echo "Mutation covers the changes since $tag." >> "$GITHUB_STEP_SUMMARY"
+          else
+            tag=""
+            echo "No earlier release tag: mutation covers the default packages in full." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  validate:
+    uses: ./.github/workflows/validate.yml
+    permissions:
+      contents: read
+
+  mutation:
+    needs: previous-release
+    uses: ./.github/workflows/mutation.yml
+    permissions:
+      contents: read
+    with:
+      base: ${{ needs.previous-release.outputs.tag }}
+
+  harness:
+    uses: ./.github/workflows/harness.yml
+    permissions:
+      contents: read
+
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     outputs:
       platforms: ${{ steps.list.outputs.list }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Go
         uses: ./.github/actions/setup-go
@@ -50,7 +99,7 @@ jobs:
             internal/services/ranking/snapshot/models.csv.zst
 
       - name: Upload release assets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           retention-days: 1
@@ -61,21 +110,24 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
         platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: ./.github/actions/setup-go
 
       - name: Download release assets
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
           path: .
@@ -87,43 +139,69 @@ jobs:
         run: make build VERSION=${{ github.ref_name }} PLATFORMS=${{ matrix.platform }} BUILD_SKIP_ASSETS=1
 
       - name: Upload build
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ strategy.job-index }}
+          name: build-${{ strategy.job-index }}
           retention-days: 1
           if-no-files-found: error
           path: |
             build/release/*/*.zip
             build/release/checksums.txt
 
+  # Only a tag push publishes: a manual run, even on a tag, must never touch a
+  # release that already exists.
   publish:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, mutation, harness, build]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: release
+    # Two tags never publish at once: both would race for Latest and for the
+    # package dispatch.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download builds
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-*
+          pattern: build-*
           path: build/release
 
       - name: Merge checksums
         working-directory: build/release
         run: |
-          cat release-*/checksums.txt | LC_ALL=C sort > checksums.txt
+          cat build-*/checksums.txt | LC_ALL=C sort > checksums.txt
           ls -R
           cat checksums.txt
 
-      - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v3
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
+          subject-path: build/release/**/*.zip
+
+      # Immutable releases freeze a release once it is published, so the
+      # assets go up while it is still a draft.
+      - name: Create draft release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          draft: true
           generate_release_notes: true
           files: |
             build/release/**/*.zip
             build/release/checksums.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
 
       # llm-packages rebuilds Scoop, Homebrew, Nix, APT, RPM, APK and FreeBSD packages from the latest release.
       - name: Update package repositories

@@ -1,0 +1,135 @@
+name: ci
+
+# One run per branch push. ci-passed is the single result: make publish
+# refuses a commit whose ci run did not succeed.
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions: {}
+
+# Cancelling an older run loses no coverage: changes diffs against the last
+# green run, so a cancelled commit is checked again by the next one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.select.outputs.base }}
+      validate: ${{ steps.select.outputs.validate }}
+      mutation: ${{ steps.select.outputs.mutation }}
+      harness: ${{ steps.select.outputs.harness }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select suites
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # The base is the newest commit of this history whose ci run passed,
+          # so a failed or cancelled commit stays in the diff until one passes.
+          # Without such a commit every suite runs.
+          base=""
+          if [ "$EVENT" = push ]; then
+            for branch in "$BRANCH" "$DEFAULT_BRANCH"; do
+              candidate=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$branch" \
+                --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+              if [ -n "$candidate" ] && git merge-base --is-ancestor "$candidate" HEAD; then
+                base=$candidate
+                break
+              fi
+            done
+          fi
+
+          validate=true
+          mutation=true
+          harness=true
+          if [ -z "$base" ]; then
+            echo "No passed ci run in this history: every suite runs." >> "$GITHUB_STEP_SUMMARY"
+          else
+            changed=$(git diff --name-only "$base" HEAD)
+            echo "Changes since $base: $(printf '%s\n' "$changed" | grep -c . || true) files." >> "$GITHUB_STEP_SUMMARY"
+            touched() { [ -n "$changed" ] && grep -Eq "$1" <<<"$changed"; }
+            touched_outside() { [ -n "$changed" ] && grep -Evq "$1" <<<"$changed"; }
+            if ! touched '^\.github/workflows/ci\.yml$'; then
+              touched_outside '^(docs/|\.agents/)|\.md$' || validate=false
+              touched '\.go$|^go\.(mod|sum)$|^\.gremlins\.yaml$|^\.github/(workflows/mutation\.yml$|actions/)' || mutation=false
+              touched '^(cmd|internal/(api|errors|models|services)|providers|scripts/(harness|shared|start|stop)|test/harness|\.github/actions)/|^(Makefile|go\.mod|go\.sum|\.github/workflows/harness\.yml)$' || harness=false
+            fi
+          fi
+          {
+            echo "base=$base"
+            echo "validate=$validate"
+            echo "mutation=$mutation"
+            echo "harness=$harness"
+          } >> "$GITHUB_OUTPUT"
+          echo "Suites: validate=$validate mutation=$mutation harness=$harness" >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    needs: changes
+    if: needs.changes.outputs.validate == 'true'
+    uses: ./.github/workflows/validate.yml
+    permissions:
+      contents: read
+
+  mutation:
+    needs: changes
+    if: needs.changes.outputs.mutation == 'true'
+    uses: ./.github/workflows/mutation.yml
+    permissions:
+      contents: read
+    with:
+      base: ${{ needs.changes.outputs.base }}
+
+  harness:
+    needs: changes
+    if: needs.changes.outputs.harness == 'true'
+    uses: ./.github/workflows/harness.yml
+    permissions:
+      contents: read
+
+  ci-passed:
+    name: ci passed
+    needs: [changes, validate, mutation, harness]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check suite results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          status=0
+          changes=$(jq -r '.changes.result' <<<"$NEEDS")
+          echo "changes: $changes"
+          [ "$changes" = success ] || status=1
+          # A suite passes when it succeeded, or when changes left it out.
+          for suite in validate mutation harness; do
+            selected=$(jq -r --arg suite "$suite" '.changes.outputs[$suite] // ""' <<<"$NEEDS")
+            result=$(jq -r --arg suite "$suite" '.[$suite].result' <<<"$NEEDS")
+            want=skipped
+            [ "$selected" = true ] && want=success
+            echo "$suite: selected=$selected result=$result want=$want"
+            [ "$result" = "$want" ] || status=1
+          done
+          exit "$status"

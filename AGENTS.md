@@ -57,7 +57,8 @@ The `Makefile` is the entry point (`make <target> VAR=value`, never shell-prefix
 | `make init` | Run `init-agents`, install `web/` deps, regenerate OpenAPI/API types, build Docker gateway payload, download ranking snapshot (`NO_SKIP=1` forces) |
 | `make check-go` | Run `go-fmt-check`, `go-vet`, `sql-policy-test`, root `go-test`, and `scripts/` tests |
 | `make check-frontend` | Check layout spacing rules and run `svelte-check` |
-| `make check` | Run `check-go` and `check-frontend` |
+| `make check-actions` | Lint `.github/workflows` with actionlint and shellcheck |
+| `make check` | Run `check-go`, `check-actions` and `check-frontend` |
 | `make go-vet` / `make go-test` / `make go-test-race` | Scoped static checks (`PKG=`), race tests, or `go-fmt` / `go-tidy` |
 | `make mutation-test` | Run Gremlins mutation tests (`MUTATION_PKG=`, `MUTATION_DIFF=`) |
 | `make start` / `make restart` / `make stop` / `make status` | Dev stack lifecycle and state |
@@ -65,7 +66,7 @@ The `Makefile` is the entry point (`make <target> VAR=value`, never shell-prefix
 | `make e2e` | Run black-box e2e tests on running stack (`E2E_MODE=`, `E2E_PLUGINS=`, `E2E_TARGETS=`, `E2E_SCENARIOS=`) |
 | `make upload-plugins` | Upload sibling store `.lua` plugins via admin listener (`UPLOAD_STORE_DIR=`) |
 
-- `check-frontend-deps` and `check-build-deps` are internal prerequisites.
+- `check-frontend-deps`, `check-build-deps`, `check-actions-deps` (shellcheck) and `check-publish-deps` (`gh` signed in) are internal prerequisites.
 - `make harness-test` is CI-only; agents never run it.
 - **Human-only targets**: `browser`, `build`, `install`, `clean`. Ask the human to run them and paste output.
 
@@ -92,6 +93,7 @@ Run every long-running command (tests, builds, type checks, installs, linters, f
 - Verify changes before finishing:
   - Go changes: `make check-go` (plus `make go-test-race` for concurrency changes).
   - Frontend changes: `make check-frontend`.
+  - Workflow changes (`.github/`): `make check-actions`.
   - Cross-stack changes: `make check`.
   - Handler/wire-type changes: `make init`.
   - Request-path changes (`router`, `proxypool`, `virtual`, `luaplugin`, `api/v1`, `errors`): `make restart` then `make e2e`.

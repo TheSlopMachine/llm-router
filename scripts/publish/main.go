@@ -6,11 +6,13 @@
 //
 //	or: make publish VERSION=X.Y[.Z] [NOTES=...] (force a version)
 //
-// TYPE and VERSION are mutually exclusive. The tree must be clean and
-// HEAD must equal origin/main. This command never builds: CI builds on tag.
+// TYPE and VERSION are mutually exclusive. The tree must be clean, HEAD must
+// equal origin/main, and the ci workflow must have passed on HEAD. This
+// command never builds: CI builds on tag.
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,6 +100,54 @@ func gitRemote(args ...string) error {
 	return cmd.Run()
 }
 
+// ciWorkflow is the workflow whose final job gates every commit on main.
+const ciWorkflow = "ci.yml"
+
+type workflowRun struct {
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	URL        string `json:"url"`
+}
+
+// requirePassedCI refuses a commit that has no successful ci run, so a tag
+// never points at a commit whose checks failed, were cancelled or still run.
+func requirePassedCI(commit string) error {
+	command := exec.Command("gh", "run", "list", "--workflow", ciWorkflow, "--commit", commit,
+		"--json", "status,conclusion,url", "--limit", "50")
+	command.Stderr = os.Stderr
+	output, err := command.Output()
+	if err != nil {
+		return fmt.Errorf("gh run list for %s: %w (install gh and run gh auth login)", commit, err)
+	}
+	var runs []workflowRun
+	if err := json.Unmarshal(output, &runs); err != nil {
+		return fmt.Errorf("parse gh run list output: %w", err)
+	}
+	return checkRuns(commit, runs)
+}
+
+func checkRuns(commit string, runs []workflowRun) error {
+	var running, failed []string
+	for _, run := range runs {
+		switch {
+		case run.Status == "completed" && run.Conclusion == "success":
+			return nil
+		case run.Status == "completed":
+			failed = append(failed, run.Conclusion+" "+run.URL)
+		default:
+			running = append(running, run.URL)
+		}
+	}
+	switch {
+	case len(running) > 0:
+		return fmt.Errorf("CI for %s is still running: wait with gh run watch, then publish:\n%s", commit, strings.Join(running, "\n"))
+	case len(failed) > 0:
+		return fmt.Errorf("CI for %s did not pass: fix it, push, and publish after it passes:\n%s", commit, strings.Join(failed, "\n"))
+	default:
+		return fmt.Errorf("no %s run found for %s: push main and wait for its CI", ciWorkflow, commit)
+	}
+}
+
 func main() {
 	releaseType := strings.ToLower(strings.TrimSpace(os.Getenv("TYPE")))
 	forced := strings.TrimSpace(os.Getenv("VERSION"))
@@ -133,6 +183,9 @@ func main() {
 	}
 	if head != upstream {
 		shared.Failf("HEAD (%s) differs from origin/main (%s): push or pull first", head, upstream)
+	}
+	if err := requirePassedCI(head); err != nil {
+		shared.Failf("%v", err)
 	}
 
 	latestRaw, ok := gitOK("describe", "--tags", "--abbrev=0", "--match", "v*")

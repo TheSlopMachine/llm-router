@@ -1,61 +1,109 @@
 name: mutation
 
+# A suite: ci.yml, release.yml and scheduled.yml call it and own concurrency.
+# The caller passes the diff base: inside a called workflow the event is the
+# caller's, so github.event.before means nothing on a tag push.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - '**/*.go'
-      - 'go.mod'
-      - 'go.sum'
-      - '.gremlins.yaml'
-      - '.github/workflows/mutation.yml'
-      - '.github/actions/**'
-  schedule:
-    - cron: '0 3 * * 1'
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      pkg:
+      base:
+        description: 'Git ref to diff against (empty mutates the packages in full)'
+        required: false
+        default: ''
+        type: string
+      packages:
         description: 'Space-separated packages to mutate (empty uses defaults)'
         required: false
         default: ''
-      diff:
-        description: 'Optional git diff base ref'
-        required: false
-        default: ''
+        type: string
       threshold:
         description: 'Minimum mutation efficacy threshold (0-100)'
         required: false
         default: ''
+        type: string
+      dry_run:
+        description: 'Run dry-run without executing tests'
+        required: false
+        default: false
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Git ref to diff against (empty mutates the packages in full)'
+        required: false
+        default: ''
+        type: string
+      packages:
+        description: 'Space-separated packages to mutate (empty uses defaults)'
+        required: false
+        default: ''
+        type: string
+      threshold:
+        description: 'Minimum mutation efficacy threshold (0-100)'
+        required: false
+        default: ''
+        type: string
       dry_run:
         description: 'Run dry-run without executing tests'
         required: false
         default: false
         type: boolean
 
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  mutation:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: ./.github/actions/setup-go
+
+      - name: Split packages into shards
+        id: plan
+        env:
+          BASE: ${{ inputs.base }}
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          make mutation-test MUTATION_DIFF="$BASE" MUTATION_PKG="$PACKAGES" MUTATION_PLAN_OUTPUT=mutation-plan.json MUTATION_SHARDS=8
+          echo "shards=$(cat mutation-plan.json)" >> "$GITHUB_OUTPUT"
+          echo "mutation plan: $(cat mutation-plan.json)" >> "$GITHUB_STEP_SUMMARY"
+
+  shard:
+    name: mutation (${{ matrix.packages }})
+    needs: plan
+    if: needs.plan.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        packages: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Go
         uses: ./.github/actions/setup-go
 
       - name: Cache gremlins binary
         id: gremlins-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/bin/gremlins
           key: ${{ runner.os }}-gremlins-v0.8.0-go-${{ hashFiles('go.mod') }}
@@ -67,42 +115,31 @@ jobs:
       - name: Expose Go bin on PATH
         run: echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
-      - name: Run mutation tests (diff on push)
-        if: github.event_name == 'push'
-        run: |
-          BASE_REF="${{ github.event.before }}"
-          if [ -z "$BASE_REF" ] || [ "$BASE_REF" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_REF}^{commit}" 2>/dev/null; then
-            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-              BASE_REF="HEAD~1"
-            else
-              BASE_REF=""
-            fi
-          fi
-          if [ -n "$BASE_REF" ]; then
-            make mutation-test MUTATION_DIFF="$BASE_REF" MUTATION_OUTPUT=mutation-report.json
-          else
-            make mutation-test MUTATION_PKG=./internal/errors MUTATION_OUTPUT=mutation-report.json
-          fi
-
-      - name: Run mutation sweep
-        if: github.event_name != 'push'
-        run: make mutation-test MUTATION_PKG="${{ inputs.pkg }}" MUTATION_DIFF="${{ inputs.diff }}" MUTATION_THRESHOLD="${{ inputs.threshold }}" MUTATION_DRY_RUN="${{ inputs.dry_run }}" MUTATION_OUTPUT=mutation-report.json
+      - name: Run mutation tests
+        env:
+          BASE: ${{ inputs.base }}
+          PACKAGES: ${{ matrix.packages }}
+          THRESHOLD: ${{ inputs.threshold }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: make mutation-test MUTATION_DIFF="$BASE" MUTATION_PKG="$PACKAGES" MUTATION_THRESHOLD="$THRESHOLD" MUTATION_DRY_RUN="$DRY_RUN" MUTATION_OUTPUT=mutation-report.json
 
       - name: Upload mutation report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutation-report
+          name: mutation-report-${{ strategy.job-index }}
           path: mutation-report.json
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Report summary
         if: always()
+        env:
+          PACKAGES: ${{ matrix.packages }}
         run: |
           if [ -f mutation-report.json ]; then
             {
-              echo "### Mutation testing (${{ job.status }})"
+              echo "### Mutation testing (${{ job.status }}): $PACKAGES"
               echo ""
               echo "| Metric | Value |"
               echo "|---|---|"
@@ -118,5 +155,5 @@ jobs:
               ' mutation-report.json
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "mutation: ${{ job.status }} (no report generated)" >> "$GITHUB_STEP_SUMMARY"
+            echo "mutation ($PACKAGES): ${{ job.status }} (no report generated)" >> "$GITHUB_STEP_SUMMARY"
           fi
