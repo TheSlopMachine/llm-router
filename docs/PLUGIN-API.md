@@ -5,7 +5,7 @@ be written from this file alone. The router core enforces every handler,
 argument, return shape and error form described here: a violation becomes
 `PluginInternalError` and counts as a plugin crash.
 
-Plugin API: **2.3.1** (`luaplugin.PluginAPIVersion`).
+Plugin API: **2.4.0** (`luaplugin.PluginAPIVersion`).
 
 ## What llm-router is
 
@@ -47,7 +47,7 @@ parks rate-limited keys and returns OpenAI-shaped errors.
 --- @plugin Example Provider
 --- @author example
 --- @version 1.0.0
---- @plugin_api 2.3.1
+--- @plugin_api 2.4.0
 --- @allow_host api.example.com
 --- @description OpenAI-compatible example provider.
 
@@ -60,8 +60,8 @@ local function headers_for(credential_entry)
   }
 end
 
--- Upstream payload. Never forward the request table: model_name and
--- cache_key are router-only fields.
+-- Upstream payload. Never forward the request table: model_name, cache_key,
+-- and session_id are router-only fields.
 local function chat_body(request, stream)
   return json.encode({
     model = request.model_name,
@@ -479,12 +479,14 @@ Every request table carries `model` (full
 payloads). Chat requests (`complete`, `complete_stream`) also carry
 `cache_key`, an opaque cross-turn prefix-cache partition derived from model,
 first message and sorted tool names (`pck_` plus 32 hex digits;
-`"prefix-boot"` for empty histories). `stream` is absent by contract:
-streaming is served by `complete_stream`, never by a flag. Never forward a
-request table verbatim upstream: `model_name` and `cache_key` are router-only
-and upstreams reject unknown properties. Optional fields are absent when the
-client did not set them (chat `max_tokens`, `temperature` and `top_p` are
-also absent when zero).
+`"prefix-boot"` for empty histories), and `session_id`, a canonical 36-char
+lowercase UUID identifying the conversation (honoring explicit client session
+hints or derived by dialogue prefix fingerprinting with a 15-minute TTL).
+`stream` is absent by contract: streaming is served by `complete_stream`, never
+by a flag. Never forward a request table verbatim upstream: `model_name`,
+`cache_key`, and `session_id` are router-only and upstreams reject unknown
+properties. Optional fields are absent when the client did not set them (chat
+`max_tokens`, `temperature` and `top_p` are also absent when zero).
 
 ### Return idiom
 
@@ -507,7 +509,7 @@ API signature:
 ```lua
 --- Serve unary chat completion.
 -- @param ctx table: execution context with optional provider_config.
--- @param request table: chat completion request without stream flag, with model, model_name, cache_key, messages, tools and the optional fields below.
+-- @param request table: chat completion request without stream flag, with model, model_name, cache_key, session_id, messages, tools and the optional fields below.
 -- @return table: ChatCompletionResponse with non-empty choices.
 -- @return nil: error slot, nil on success.
 complete = function(ctx, request) return result, nil end
@@ -521,6 +523,7 @@ Parameters:
 | `request.model` | Full routing identifier. |
 | `request.model_name` | Bare model name for upstream payload. |
 | `request.cache_key` | Cache partition string. |
+| `request.session_id` | Conversation UUID string (explicit client hint or fingerprinted, 15-minute TTL). Needs `@plugin_api 2.4.0` or newer. |
 | `request.messages` | Message array of `{role, content, tool_calls, tool_call_id, name, refusal, reasoning_content}`; `tool_calls` entries are `{id, type, function={name, arguments}}` with `arguments` a JSON string. `content` is a string or an OpenAI part array: `{type="text", text}`, `{type="image_url", image_url={url, detail}}`, `{type="input_audio", input_audio={data, format}}`, `{type="file", file={file_data, filename}}`. `image_url.url` is a remote `http(s)` URL or a `data:` URL, `input_audio.data` is base64 (`wav` or `mp3`), `file_data` is always a base64 `data:` URL; any number of file parts may appear. Responses `input_image`/`input_file` and Anthropic `document` blocks arrive in the same shapes. |
 | `request.tools` | Tool array when present. Entries are `{type, function={name, description, parameters, strict}}` or the flat form `{type, name, description, parameters, input_schema, strict}`. |
 | Sampling and limits | `tool_choice`, `parallel_tool_calls`, `max_tokens`, `max_completion_tokens`, `temperature`, `top_p`, `n`, `stop` (string or string array), `seed`, `frequency_penalty`, `presence_penalty`, `logprobs`, `top_logprobs`, `response_format`, `user`, `service_tier`, `reasoning_effort`, `verbosity`, `stream_options`. |
@@ -1539,7 +1542,7 @@ local proxy_url = result.proxies[1].url
 
 How the dashboard proxy switch reaches a plugin:
 
-- **Automatic proxy routing (recommended):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client. A type may also declare a static `proxy = { default_countries = { "US", ... }, allow_direct_fallback = boolean, allow_auto_pool = boolean }` table in `llm_router.register` to set default countries (overridable by the operator), forbid direct fallback when a pool is configured, or reject the built-in `"auto"` pool (`allow_auto_pool = false`, default `true`, requires `@plugin_api 2.2.0` or newer).
+- **Automatic proxy routing (recommended):** `llm_router.http_client()` routes automatically in-process through the provider's configured proxy pool, country filter, fallback policy, and sticky session TTL (15 minutes, defaulting `proxy.session` to `request.session_id` when unset on chat requests) without exposing proxy IP:port or opening host ports. Pass `proxy = false` to opt out, or `proxy = { session = ..., countries = ..., fallback = ... }` to tune routing per client. A type may also declare a static `proxy = { default_countries = { "US", ... }, allow_direct_fallback = boolean, allow_auto_pool = boolean }` table in `llm_router.register` to set default countries (overridable by the operator), forbid direct fallback when a pool is configured, or reject the built-in `"auto"` pool (`allow_auto_pool = false`, default `true`, requires `@plugin_api 2.2.0` or newer).
 - **Explicit proxy selection (supported):** When a plugin needs explicit proxy URLs, the router stores the operator choice in `ctx.provider_config` and exposes `llm_router.proxies.query` and `llm_router.proxies.require`; the plugin assigns `proxy_url` per request.
 
 Provider config keys:
@@ -1765,17 +1768,25 @@ llm_router.credentials.unpark(id)
 -- @param id string: credential identifier.
 -- @return table|nil: {reason=string, ["until"]=unix seconds} or nil when live.
 local state = llm_router.credentials.parked(id)
+
+--- Stick credential for session and provider/model affinity.
+-- @param id string: credential identifier.
+-- @return boolean: true on success. Ungated.
+llm_router.credentials.stick(id)
 ```
 
 Parameters: `id` string, `ttl` number seconds (greater than 0, at most 90
 days), `reason` optional string.
 
-Return values: `park` and `unpark` return `true`; `unpark` of a live
-credential succeeds. `parked` returns `nil` for a live credential or
+Return values: `park`, `unpark`, and `stick` return `true`; `unpark` of a live
+credential succeeds. `stick` pins `id` as the first entry returned by `list()`
+for the active conversation session and for the current provider and model until
+it is parked, disabled, or replaced by another `stick` call. Needs
+`@plugin_api 2.4.0` or newer. `parked` returns `nil` for a live credential or
 `{reason, until}` for a parked one. Misuse (non-numeric time to live, one
-outside the bounds, non-string reason, unknown `id` on `park`) raises a Lua
-error. All three serve request and job contexts with no switch; lifecycle
-hooks only read (`parked`).
+outside the bounds, non-string reason, unknown `id` on `park`, disallowed `id`
+on `stick`) raises a Lua error. All serve request and job contexts with no
+switch; lifecycle hooks only read (`parked`).
 
 Guidance: park (router-owned entry with time to live, invisible,
 self-healing) is for transient states: rate limits, quota windows. Disable

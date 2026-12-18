@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
@@ -541,5 +542,61 @@ func TestTruncateBody(t *testing.T) {
 	got := truncateBody(strings.Repeat("a", 1001))
 	if !strings.HasSuffix(got, "...[truncated]") || len(got) != 1000+len("...[truncated]") {
 		t.Errorf("1001 bytes must truncate, got %d", len(got))
+	}
+}
+
+func TestAdapterStickyCredentialsAndSessionHeader(t *testing.T) {
+	t.Parallel()
+	var seenKeys []string
+	var seenSessionHeaders []string
+	var seenSessionBodyField bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		seenKeys = append(seenKeys, authorization)
+		seenSessionHeaders = append(seenSessionHeaders, r.Header.Get("X-Session-ID"))
+		bodyBytes, _ := io.ReadAll(r.Body)
+		var decoded map[string]any
+		if json.Unmarshal(bodyBytes, &decoded) == nil {
+			if _, exists := decoded["session_id"]; exists {
+				seenSessionBodyField = true
+			}
+		}
+		if authorization == "first-key" && len(seenKeys) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"rate limit"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"c1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	defer server.Close()
+
+	adapter := &Adapter{}
+	credentials := []*models.Credential{credentialOf("first-key"), credentialOf("second-key")}
+	request := chatRequestFor(customModel)
+	request.SessionID = "explicit-session-9"
+	request.NormalizeAliases()
+
+	tracker := dialogue.NewTracker(nil, nil)
+	session := tracker.Acquire(context.Background(), request.ClientSessionID, request.Messages)
+	ctx := dialogue.WithSession(context.Background(), session)
+
+	if _, err := adapter.Complete(ctx, credentials, request, configFor(server)); err != nil {
+		t.Fatalf("first complete: %v", err)
+	}
+	if seenSessionBodyField {
+		t.Fatal("session_id must not leak into custom upstream JSON payload")
+	}
+	if seenSessionHeaders[0] != session.ID() {
+		t.Fatalf("X-Session-ID = %q, want %q", seenSessionHeaders[0], session.ID())
+	}
+
+	// Second call starts straight at the winning credential (second-key).
+	seenKeys = nil
+	if _, err := adapter.Complete(ctx, credentials, request, configFor(server)); err != nil {
+		t.Fatalf("second complete: %v", err)
+	}
+	if len(seenKeys) != 1 || seenKeys[0] != "second-key" {
+		t.Fatalf("second call keys = %v, want [second-key]", seenKeys)
 	}
 }

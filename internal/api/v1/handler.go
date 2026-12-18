@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -1336,6 +1337,9 @@ type authenticatedHandler func(w http.ResponseWriter, r *http.Request, grant *mo
 // and never read a bearer header. Every public request needs a valid token.
 func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if sessionHeader := strings.TrimSpace(r.Header.Get("X-Session-ID")); sessionHeader != "" {
+			r = r.WithContext(dialogue.WithClientSessionID(r.Context(), sessionHeader))
+		}
 		switch requestsource.SourceFromContext(r.Context()) {
 		case requestsource.RequestSourcePrivate:
 			next(w, r, nil)

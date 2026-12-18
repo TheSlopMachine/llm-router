@@ -1,7 +1,12 @@
 # Changelog
 
-## Done (2026-12-13, v3.2.1)
+## Done (2026-12-18, v3.3.0)
 
+- **Sticky virtual models.** A virtual model now tries the member model that last succeeded first, reducing KV-cache misses across turns. When that member fails before output starts, fall-through resumes from the top of the list so higher-priority members recover once available again. Editing or reordering a virtual model clears its sticky member immediately.
+- **Dialogue fingerprinting and sticky sessions (Plugin API 2.4.0).** Chat requests across `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1beta/models/*`, and `/v1/completions` now resolve a canonical UUID `session_id` from an explicit `X-Session-ID` header, `session_id`, or string `prompt_cache_key`, or by hashing the trimmed conversation prefix up to the last assistant reply in `cache.plugin_storage` with a 15-minute TTL. Entries are atomically popped on acquire and restored on pre-output failure so concurrent branches diverge while retries keep their session.
+- **Sticky credentials and proxy exit affinity (Plugin API 2.4.0).** Added `llm_router.credentials.stick(id)` and two-tier ordering in `llm_router.credentials.list()` so requests stick to the session's winning credential first and the provider/model sticky credential second until parked, disabled, or replaced. Built-in `custom` providers now apply the same sticky credential order and send `X-Session-ID`. `http_client` proxy routing defaults `proxy.session` to `request.session_id` with a 15-minute sticky TTL.
+- **Sticky network peer routing.** Pooled router network requests now pin continuing sessions to the node that served their previous turn before falling back to weighted ranking, keep weighted balancing for new sessions, and forward `X-Session-ID` to peers.
+- **TTL storage lock optimization and periodic pruning.** `GetStorageSQLite` now reads the cache database without opening a write transaction on hits or misses, and `SetStorageSQLite`/`DeleteStorageSQLite` skip write transactions on absent keys. Maintenance now prunes expired plugin storage entries and lapsed credential parks at startup and every 5 minutes.
 - **Plugin row buttons.** On an installed plugin the delete button and the version button are separate buttons instead of one split button. A plugin installed from a file shows the upload button where the version button would be. Plugins in the catalog keep the split install button.
 
 ## Done (2026-12-13, v3.2.0)

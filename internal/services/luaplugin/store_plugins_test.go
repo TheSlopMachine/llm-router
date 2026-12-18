@@ -14,7 +14,7 @@ import (
 // with -tags=store and a sibling llm-router-store checkout: store coverage
 // is opt-in, never a silent green skip in the default suite.
 func TestStorePluginsInstall(t *testing.T) {
-	storeDir := filepath.Join("..", "..", "llm-router-store", "llm-router-plugins")
+	storeDir := filepath.Join("..", "..", "..", "..", "llm-router-store", "llm-router-plugins")
 	entries, err := os.ReadDir(storeDir)
 	if err != nil {
 		t.Fatalf("plugin store not checked out: %v", err)

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -82,6 +83,9 @@ func send(ctx context.Context, target Target, method, path, contentType string, 
 		request.Header.Set("Content-Type", contentType)
 	}
 	request.Header.Set(ShareHeader, target.ShareID)
+	if session := dialogue.SessionFromContext(ctx); session != nil && session.ID() != "" {
+		request.Header.Set("X-Session-ID", session.ID())
+	}
 	response, err := target.Client().Do(request)
 	if err != nil {
 		if ctx.Err() != nil {

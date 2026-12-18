@@ -68,7 +68,7 @@ func ParseSemVer(text string) (SemVer, error) {
 //   - Major: cuts off backward compatibility (plugin major must equal served major).
 //   - Minor: allows backward compatibility (plugin minor must not exceed served minor).
 //   - Patch: allows backward and forward compatibility (any patch under matching major.minor passes).
-var PluginAPIVersion = SemVer{Major: 2, Minor: 3, Patch: 1}
+var PluginAPIVersion = SemVer{Major: 2, Minor: 4, Patch: 0}
 
 // subdomainAllowHostAPI is the first contract that serves "*.domain"
 // @allow_host values. Older routers accept the value but never match it, so

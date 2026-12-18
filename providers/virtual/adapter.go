@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
@@ -16,11 +17,24 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/virtual"
 )
 
+type stickyKey struct {
+	virtualModelID string
+	endpoint       string
+}
+
+type stickyTarget struct {
+	member  models.ModelId
+	version int
+}
+
 // Adapter implements the provider.GoAdapter interface for virtual models.
 type Adapter struct {
 	memberRouter   provider.MemberRouter
 	virtualService *virtual.GormService
 	logger         *slog.Logger
+
+	stickyMutex sync.RWMutex
+	sticky      map[stickyKey]stickyTarget
 }
 
 // New constructs an Adapter with all dependencies. The router dependency
@@ -30,7 +44,64 @@ func New(memberRouter provider.MemberRouter, virtualService *virtual.GormService
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Adapter{memberRouter: memberRouter, virtualService: virtualService, logger: logger}
+	return &Adapter{
+		memberRouter:   memberRouter,
+		virtualService: virtualService,
+		logger:         logger,
+		sticky:         map[stickyKey]stickyTarget{},
+	}
+}
+
+func (a *Adapter) orderedMembers(agent *models.VirtualModel, endpoint string, members []virtual.Member, requiredTokens int64) ([]virtual.Member, models.ModelId) {
+	key := stickyKey{virtualModelID: agent.ID, endpoint: endpoint}
+	a.stickyMutex.RLock()
+	target, found := a.sticky[key]
+	a.stickyMutex.RUnlock()
+	if !found || target.version != agent.Version {
+		return members, ""
+	}
+	stickyIndex := -1
+	for i, member := range members {
+		if member.ID == target.member {
+			stickyIndex = i
+			break
+		}
+	}
+	if stickyIndex < 0 {
+		return members, ""
+	}
+	if members[stickyIndex].ContextWindow > 0 && requiredTokens > members[stickyIndex].ContextWindow {
+		return members, ""
+	}
+	if stickyIndex == 0 {
+		return members, target.member
+	}
+	// Try the last winning member first; on failure fall through from index 0
+	// so higher-priority members recover once available again.
+	ordered := make([]virtual.Member, 0, len(members))
+	ordered = append(ordered, members[stickyIndex])
+	ordered = append(ordered, members[:stickyIndex]...)
+	ordered = append(ordered, members[stickyIndex+1:]...)
+	return ordered, target.member
+}
+
+func (a *Adapter) rememberSticky(agent *models.VirtualModel, endpoint string, member models.ModelId) {
+	key := stickyKey{virtualModelID: agent.ID, endpoint: endpoint}
+	a.stickyMutex.Lock()
+	if a.sticky == nil {
+		a.sticky = map[stickyKey]stickyTarget{}
+	}
+	a.sticky[key] = stickyTarget{member: member, version: agent.Version}
+	a.stickyMutex.Unlock()
+}
+
+func (a *Adapter) clearStickyIf(agent *models.VirtualModel, endpoint string, member models.ModelId) {
+	key := stickyKey{virtualModelID: agent.ID, endpoint: endpoint}
+	a.stickyMutex.Lock()
+	if current, exists := a.sticky[key]; exists && current.member == member && current.version == agent.Version {
+		delete(a.sticky, key)
+	}
+	a.stickyMutex.Unlock()
 }
 
 func (a *Adapter) currentLogger() *slog.Logger {
@@ -116,8 +187,9 @@ func fallThrough[Response any](
 		requiredTokens = measure(agent)
 	}
 	logger := adapter.currentLogger()
+	ordered, stickyMember := adapter.orderedMembers(agent, endpoint, members, requiredTokens)
 	var lastErr error
-	for i, member := range members {
+	for i, member := range ordered {
 		if err := ctx.Err(); err != nil {
 			logger.Warn("Virtual request canceled", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "error", err)
 			return empty, err
@@ -127,25 +199,29 @@ func fallThrough[Response any](
 				"reason", "context_too_small", "tokens", requiredTokens, "context_window", member.ContextWindow)
 			continue
 		}
-		logger.Debug("Trying member model", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "count", len(members))
+		logger.Debug("Trying member model", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "count", len(ordered))
 		response, err := try(agent, member.ID)
 		if err == nil {
+			adapter.rememberSticky(agent, endpoint, member.ID)
 			logger.Debug("Member model succeeded", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i)
 			return response, nil
+		}
+		if stickyMember != "" && member.ID == stickyMember {
+			adapter.clearStickyIf(agent, endpoint, member.ID)
 		}
 		lastErr = err
 		if committed != nil && committed() {
 			logger.Warn("Stopping failover after first byte", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "error", err)
 			return empty, err
 		}
-		if i < len(members)-1 {
-			logger.Warn("Member model failed, trying next", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "count", len(members), "error", err)
+		if i < len(ordered)-1 {
+			logger.Warn("Member model failed, trying next", "provider_id", agent.ID, "model", member.ID.String(), "endpoint", endpoint, "attempt", i, "count", len(ordered), "error", err)
 		}
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("%w: about %d tokens, no model of virtual model %q fits", apierrors.ErrContextLengthExceeded, requiredTokens, agent.Name)
 	}
-	logger.Warn("All member models failed", "provider_id", agent.ID, "endpoint", endpoint, "count", len(members), "error", lastErr)
+	logger.Warn("All member models failed", "provider_id", agent.ID, "endpoint", endpoint, "count", len(ordered), "error", lastErr)
 	return empty, lastErr
 }
 

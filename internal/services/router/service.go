@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -41,7 +42,10 @@ type Service struct {
 	// modelVerifier checks the local models client requests fail on. Nil
 	// skips the check.
 	modelVerifier ModelVerifier
-	logger        *slog.Logger
+	// dialogueTracker pins stateless /v1 conversations to a stable session id
+	// using canonical message prefix hashes. Nil disables fingerprinting.
+	dialogueTracker *dialogue.Tracker
+	logger          *slog.Logger
 }
 
 // ModelVerifier checks a model that a client request failed on. The
@@ -55,6 +59,24 @@ type ModelVerifier interface {
 // server.New).
 func (s *Service) SetModelVerifier(verifier ModelVerifier) {
 	s.modelVerifier = verifier
+}
+
+// SetDialogueTracker wires dialogue fingerprinting onto outer chat requests
+// (called once from server.New).
+func (s *Service) SetDialogueTracker(tracker *dialogue.Tracker) {
+	s.dialogueTracker = tracker
+}
+
+func (s *Service) acquireDialogueSession(ctx context.Context, request *models.ChatCompletionRequest, allowDisabled bool) (context.Context, *dialogue.Session) {
+	if allowDisabled || s.dialogueTracker == nil || dialogue.SessionFromContext(ctx) != nil {
+		return ctx, nil
+	}
+	clientSessionID := request.ClientSessionID
+	if clientSessionID == "" {
+		clientSessionID = dialogue.ClientSessionIDFromContext(ctx)
+	}
+	session := s.dialogueTracker.Acquire(ctx, clientSessionID, request.Messages)
+	return dialogue.WithSession(ctx, session), session
 }
 
 // New constructs a new router Service. videoJobsService may be nil (video
@@ -482,6 +504,17 @@ func (s *Service) complete(
 	if err := s.checkChatRequest(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request, false); err != nil {
 		return nil, err
 	}
+	ctx, session := s.acquireDialogueSession(ctx, request, allowDisabled)
+	finishSession := func(response *models.ChatCompletionResponse, callError error) {
+		if session == nil {
+			return
+		}
+		if callError == nil && response != nil && len(response.Choices) > 0 {
+			session.Commit(ctx, response.Choices[0].Message)
+			return
+		}
+		session.Rollback(ctx)
+	}
 	resolved := resolvedRequest.resolved
 	// Virtual agents resolve from the model name suffix and need no
 	// credentials of their own; the outer token snapshot in ctx still
@@ -489,6 +522,7 @@ func (s *Service) complete(
 	// member response arrives already stamped with the member id.
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
 		response, err := s.completeOne(ctx, BackendAttempt{Resolved: resolved}, request)
+		finishSession(response, err)
 		if err != nil {
 			s.debugFailure("Chat completion request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
@@ -504,6 +538,7 @@ func (s *Service) complete(
 		func(ctx context.Context, target network.Target) (*models.ChatCompletionResponse, network.Next, error) {
 			return network.RemoteComplete(ctx, target, request)
 		})
+	finishSession(response, err)
 	if err != nil {
 		s.debugFailure("Chat completion request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
@@ -531,9 +566,30 @@ func (s *Service) CompleteStream(
 	if err := s.checkChatRequest(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request, true); err != nil {
 		return err
 	}
+	ctx, session := s.acquireDialogueSession(ctx, request, false)
+	var accumulator *dialogue.StreamAccumulator
+	streamWriter := w
+	if session != nil {
+		accumulator = dialogue.NewStreamAccumulator(w)
+		streamWriter = accumulator
+	}
+	finishStream := func(callError error) {
+		if session == nil {
+			return
+		}
+		accumulator.Flush()
+		if callError == nil {
+			if message, ok := accumulator.Message(); ok {
+				session.Commit(ctx, message)
+				return
+			}
+		}
+		session.Rollback(ctx)
+	}
 	resolved := resolvedRequest.resolved
 	if resolved.Instance.TypeKey == provider.TypeVirtual {
-		err := s.completeStreamOne(ctx, BackendAttempt{Resolved: resolved}, request, w)
+		err := s.completeStreamOne(ctx, BackendAttempt{Resolved: resolved}, request, streamWriter)
+		finishStream(err)
 		if err != nil {
 			s.debugFailure("Chat stream request fails",
 				"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
@@ -544,7 +600,7 @@ func (s *Service) CompleteStream(
 	}
 	// Every leg writes through one gate: once a byte reached the client the
 	// stream belongs to that leg and the pool stops failing over.
-	gate := httpkit.NewFirstByteGate(w)
+	gate := httpkit.NewFirstByteGate(streamWriter)
 	_, err = pooled(s, ctx, resolvedRequest, request.Model, grant, gate.Written,
 		func(ctx context.Context, attempt BackendAttempt) (struct{}, error) {
 			stamped := newModelStampWriter(gate, request.Model.String())
@@ -556,6 +612,7 @@ func (s *Service) CompleteStream(
 			next, err := network.RemoteCompleteStream(ctx, target, request, gate)
 			return struct{}{}, next, err
 		})
+	finishStream(err)
 	if err != nil {
 		s.debugFailure("Chat stream request fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,

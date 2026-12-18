@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -18,6 +21,77 @@ import (
 type Adapter struct {
 	logger       *slog.Logger
 	proxyService *proxypool.Service
+
+	stickyMutex       sync.RWMutex
+	stickyCredentials map[string]string
+}
+
+func (a *Adapter) orderCredentials(ctx context.Context, providerID string, credentials []*models.Credential) ([]*models.Credential, string) {
+	if len(credentials) <= 1 {
+		return credentials, ""
+	}
+	var priority []string
+	if session := dialogue.SessionFromContext(ctx); session != nil {
+		if id := session.Credential(providerID); id != "" {
+			priority = append(priority, id)
+		}
+	}
+	a.stickyMutex.RLock()
+	stickyID := a.stickyCredentials[providerID]
+	a.stickyMutex.RUnlock()
+	if stickyID != "" && (len(priority) == 0 || priority[0] != stickyID) {
+		priority = append(priority, stickyID)
+	}
+	if len(priority) == 0 {
+		return credentials, ""
+	}
+	ordered := make([]*models.Credential, 0, len(credentials))
+	promoted := make(map[string]bool, len(priority))
+	for _, id := range priority {
+		for _, credential := range credentials {
+			if credential != nil && credential.ID == id {
+				ordered = append(ordered, credential)
+				promoted[id] = true
+				break
+			}
+		}
+	}
+	if len(ordered) == 0 {
+		return credentials, ""
+	}
+	for _, credential := range credentials {
+		if credential != nil && promoted[credential.ID] {
+			continue
+		}
+		ordered = append(ordered, credential)
+	}
+	return ordered, ordered[0].ID
+}
+
+func (a *Adapter) rememberCredential(ctx context.Context, providerID, credentialID string) {
+	if providerID == "" || credentialID == "" {
+		return
+	}
+	a.stickyMutex.Lock()
+	if a.stickyCredentials == nil {
+		a.stickyCredentials = map[string]string{}
+	}
+	a.stickyCredentials[providerID] = credentialID
+	a.stickyMutex.Unlock()
+	if session := dialogue.SessionFromContext(ctx); session != nil {
+		session.SetCredential(providerID, credentialID)
+	}
+}
+
+func (a *Adapter) clearStickyCredentialIf(providerID, credentialID string) {
+	if providerID == "" || credentialID == "" {
+		return
+	}
+	a.stickyMutex.Lock()
+	if a.stickyCredentials[providerID] == credentialID {
+		delete(a.stickyCredentials, providerID)
+	}
+	a.stickyMutex.Unlock()
 }
 
 // SetLogger wires the logger for backend lines.
@@ -118,14 +192,27 @@ func withCredentialFailoverLogged[Response any](
 }
 
 func (a *Adapter) clientFor(baseURL string, providerConfig map[string]any) *Client {
+	return a.clientForSession(context.Background(), "", baseURL, providerConfig)
+}
+
+func (a *Adapter) clientForSession(ctx context.Context, providerID string, baseURL string, providerConfig map[string]any) *Client {
 	var transport http.RoundTripper
 	if a.proxyService != nil {
 		if cfg, err := models.ParseProviderProxyConfig(providerConfig); err == nil && cfg.Pool != "" {
+			var stickyKey string
+			var stickyTTL time.Duration
+			if session := dialogue.SessionFromContext(ctx); session != nil && session.ID() != "" {
+				stickyKey = "custom:" + providerID + ":" + session.ID()
+				stickyTTL = dialogue.SessionTTL
+			}
 			transport = a.proxyService.NewHTTPTransport(proxypool.HTTPTransportOptions{
+				ProviderID:      providerID,
 				TypeKey:         provider.TypeCustom,
 				DirectTransport: newIPv4Transport(),
 				Overrides: proxypool.ProxyRouteOverrides{
 					ExplicitConfig: &cfg,
+					StickyKey:      stickyKey,
+					StickyTTL:      stickyTTL,
 					IPv4Only:       true,
 				},
 			})
@@ -134,6 +221,47 @@ func (a *Adapter) clientFor(baseURL string, providerConfig map[string]any) *Clie
 	client := newClientWithTransport(baseURL, transport)
 	client.SetLogger(a.currentLogger())
 	return client
+}
+
+func withStickyCredentialFailover[Response any](
+	ctx context.Context,
+	adapter *Adapter,
+	providerID string,
+	model string,
+	endpoint string,
+	credentials []*models.Credential,
+	attempt func(apiKey string) (Response, error),
+) (Response, error) {
+	logger := adapter.currentLogger()
+	ordered, stickyID := adapter.orderCredentials(ctx, providerID, credentials)
+	var empty Response
+	var lastErr error
+	for attemptIndex, credential := range ordered {
+		var apiKey string
+		var credentialID string
+		if credential != nil {
+			apiKey = credential.DataString("api_key")
+			credentialID = credential.ID
+		}
+		logger.Debug("Trying credential", "model", model, "endpoint", endpoint, "attempt", attemptIndex, "count", len(ordered))
+		response, err := attempt(apiKey)
+		if err == nil {
+			adapter.rememberCredential(ctx, providerID, credentialID)
+			return response, nil
+		}
+		if stickyID != "" && credentialID == stickyID {
+			adapter.clearStickyCredentialIf(providerID, credentialID)
+		}
+		lastErr = err
+		if attemptIndex < len(ordered)-1 {
+			logger.Warn("Credential attempt fails, trying next", "model", model, "endpoint", endpoint, "attempt", attemptIndex, "error", err)
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no credentials available")
+	}
+	logger.Debug("All credentials fail", "model", model, "endpoint", endpoint, "count", len(ordered), "error", lastErr)
+	return empty, lastErr
 }
 
 func (a *Adapter) Complete(
@@ -162,8 +290,9 @@ func (a *Adapter) Complete(
 		a.currentLogger().Debug("All credentials fail", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", err)
 		return nil, err
 	}
-	client := a.clientFor(baseURL, providerConfig)
-	return withCredentialFailoverLogged(a.currentLogger(), request.Model.String(), "/chat/completions", credentials, func(apiKey string) (*models.ChatCompletionResponse, error) {
+	providerID, _, _ := request.Model.Parse()
+	client := a.clientForSession(ctx, providerID, baseURL, providerConfig)
+	return withStickyCredentialFailover(ctx, a, providerID, request.Model.String(), "/chat/completions", credentials, func(apiKey string) (*models.ChatCompletionResponse, error) {
 		return client.ChatCompletion(ctx, apiKey, modelName, request)
 	})
 }
@@ -195,8 +324,9 @@ func (a *Adapter) CompleteStream(
 		a.currentLogger().Debug("All credentials fail", "endpoint", "/chat/completions", "model", request.Model.String(), "count", 0, "error", fault)
 		return fault
 	}
-	client := a.clientFor(baseURL, providerConfig)
-	_, err = withCredentialFailoverLogged(a.currentLogger(), request.Model.String(), "/chat/completions", credentials, func(apiKey string) (struct{}, error) {
+	providerID, _, _ := request.Model.Parse()
+	client := a.clientForSession(ctx, providerID, baseURL, providerConfig)
+	_, err = withStickyCredentialFailover(ctx, a, providerID, request.Model.String(), "/chat/completions", credentials, func(apiKey string) (struct{}, error) {
 		return struct{}{}, client.ChatCompletionStream(ctx, apiKey, modelName, request, writer)
 	})
 	return err

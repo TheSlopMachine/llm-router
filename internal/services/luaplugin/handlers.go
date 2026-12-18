@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	lua "github.com/yuin/gopher-lua"
@@ -50,6 +51,10 @@ func credentialTable(L *lua.LState, credential *models.Credential) *lua.LTable {
 }
 
 func requestTable(L *lua.LState, request *models.ChatCompletionRequest) *lua.LTable {
+	return requestTableWithSession(L, request, "")
+}
+
+func requestTableWithSession(L *lua.LState, request *models.ChatCompletionRequest, sessionID string) *lua.LTable {
 	v := goToLuaJSON(L, request)
 	table, ok := v.(*lua.LTable)
 	if !ok {
@@ -64,6 +69,9 @@ func requestTable(L *lua.LState, request *models.ChatCompletionRequest) *lua.LTa
 	// cache_key is the cross-turn prefix-cache partition, stable for the
 	// whole conversation (see prefixCacheKey).
 	table.RawSetString("cache_key", lua.LString(prefixCacheKey(request)))
+	if sessionID != "" {
+		table.RawSetString("session_id", lua.LString(sessionID))
+	}
 	return table
 }
 
@@ -107,9 +115,13 @@ func (s *Service) Complete(
 	handlerMetadata HandlerMeta,
 	request *models.ChatCompletionRequest,
 ) (*models.ChatCompletionResponse, error) {
+	sessionID := ""
+	if session := dialogue.SessionFromContext(goCtx); session != nil {
+		sessionID = session.ID()
+	}
 	return callAndDecode(s, goCtx, handlerMetadata, "complete", func(L *lua.LState) {
 		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(requestTable(L, request))
+		L.Push(requestTableWithSession(L, request, sessionID))
 	}, []string{"choices", "tool_calls"}, func(out *models.ChatCompletionResponse) error {
 		if len(out.Choices) == 0 {
 			return errEmptyChoices
@@ -167,9 +179,13 @@ func (s *Service) CompleteStream(
 		delivered.Store(true)
 		return 0
 	}
+	sessionID := ""
+	if session := dialogue.SessionFromContext(goCtx); session != nil {
+		sessionID = session.ID()
+	}
 	callError := s.handlerCallEx(goCtx, record, handlerMetadata, "complete_stream", func(L *lua.LState) {
 		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(requestTable(L, request))
+		L.Push(requestTableWithSession(L, request, sessionID))
 		L.Push(L.NewFunction(emitFunction))
 	}, 2, func(L *lua.LState) error {
 		_, returnError := splitReturn(L)

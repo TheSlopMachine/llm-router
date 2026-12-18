@@ -547,8 +547,15 @@ type ChatCompletionRequest struct {
 	KeepAlive any `json:"keep_alive,omitempty"`
 	// Reasoning carries the OpenRouter `reasoning{effort,max_tokens}` envelope.
 	Reasoning *ReasoningConfig `json:"reasoning,omitempty"`
-	// PromptCacheKey is accepted and ignored (provider-side caching hint).
+	// PromptCacheKey is accepted as a provider-side caching hint and also
+	// serves as a fallback session identifier when no explicit session_id is set.
 	PromptCacheKey any `json:"prompt_cache_key,omitempty"`
+	// SessionID accepts an explicit client session identifier and is cleared
+	// by NormalizeAliases into ClientSessionID so strict upstreams never see
+	// an unexpected JSON property.
+	SessionID string `json:"session_id,omitempty"`
+	// ClientSessionID carries the normalized explicit session hint internally.
+	ClientSessionID string `json:"-"`
 	// Guardrails is accepted and ignored (Mistral-side safety config).
 	Guardrails any `json:"guardrails,omitempty"`
 }
@@ -596,6 +603,17 @@ func (r *ChatCompletionRequest) InputTexts() []string {
 // counterparts. Canonical fields win on conflict; unmapped aliases stay
 // accepted and ignored.
 func (r *ChatCompletionRequest) NormalizeAliases() {
+	if r.SessionID != "" {
+		if r.ClientSessionID == "" {
+			r.ClientSessionID = strings.TrimSpace(r.SessionID)
+		}
+		r.SessionID = ""
+	}
+	if r.ClientSessionID == "" {
+		if key, ok := r.PromptCacheKey.(string); ok {
+			r.ClientSessionID = strings.TrimSpace(key)
+		}
+	}
 	if r.Seed == nil && r.RandomSeed != nil {
 		r.Seed = r.RandomSeed
 	}

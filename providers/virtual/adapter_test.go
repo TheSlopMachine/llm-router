@@ -110,6 +110,94 @@ func TestComplete_FallsThroughInListOrder(t *testing.T) {
 	}
 }
 
+func TestComplete_SticksToWinnerAndFallsThroughFromTopOnFailure(t *testing.T) {
+	virtualService := newVirtualModelStack(t)
+	virtualModel := &models.VirtualModel{
+		Name: "StickyFallback",
+		Models: []models.VirtualModelEntry{
+			{ModelID: "demo/model-a"},
+			{ModelID: "demo/model-b"},
+			{ModelID: "demo/model-c"},
+		},
+	}
+	if err := virtualService.Create(context.Background(), virtualModel); err != nil {
+		t.Fatalf("create virtual model: %v", err)
+	}
+
+	fake := &fakeMemberRouter{succeedAt: "demo/model-b"}
+	adapter := New(fake, virtualService, nil)
+	request := &models.ChatCompletionRequest{Model: models.ModelId("virtual/" + virtualModel.ID)}
+
+	if _, err := adapter.Complete(context.Background(), nil, request, nil); err != nil {
+		t.Fatalf("first complete: %v", err)
+	}
+	if !slices.Equal(fake.attempted, []string{"demo/model-a", "demo/model-b"}) {
+		t.Fatalf("first attempt = %v, want [demo/model-a demo/model-b]", fake.attempted)
+	}
+
+	// Second call starts straight at sticky member model-b.
+	fake.attempted = nil
+	if _, err := adapter.Complete(context.Background(), nil, request, nil); err != nil {
+		t.Fatalf("second complete: %v", err)
+	}
+	if !slices.Equal(fake.attempted, []string{"demo/model-b"}) {
+		t.Fatalf("second attempt = %v, want [demo/model-b]", fake.attempted)
+	}
+
+	// When model-b fails, fall-through restarts from model-a and promotes it.
+	fake.attempted = nil
+	fake.succeedAt = "demo/model-a"
+	if _, err := adapter.Complete(context.Background(), nil, request, nil); err != nil {
+		t.Fatalf("third complete: %v", err)
+	}
+	if !slices.Equal(fake.attempted, []string{"demo/model-b", "demo/model-a"}) {
+		t.Fatalf("third attempt = %v, want [demo/model-b demo/model-a]", fake.attempted)
+	}
+
+	fake.attempted = nil
+	if _, err := adapter.Complete(context.Background(), nil, request, nil); err != nil {
+		t.Fatalf("fourth complete: %v", err)
+	}
+	if !slices.Equal(fake.attempted, []string{"demo/model-a"}) {
+		t.Fatalf("fourth attempt = %v, want [demo/model-a]", fake.attempted)
+	}
+}
+
+func TestComplete_VirtualModelVersionInvalidatesStickyMember(t *testing.T) {
+	virtualService := newVirtualModelStack(t)
+	virtualModel := &models.VirtualModel{
+		Name: "VersionedSticky",
+		Models: []models.VirtualModelEntry{
+			{ModelID: "demo/model-a"},
+			{ModelID: "demo/model-b"},
+		},
+	}
+	if err := virtualService.Create(context.Background(), virtualModel); err != nil {
+		t.Fatalf("create virtual model: %v", err)
+	}
+
+	fake := &fakeMemberRouter{succeedAt: "demo/model-b"}
+	adapter := New(fake, virtualService, nil)
+	request := &models.ChatCompletionRequest{Model: models.ModelId("virtual/" + virtualModel.ID)}
+	if _, err := adapter.Complete(context.Background(), nil, request, nil); err != nil {
+		t.Fatalf("first complete: %v", err)
+	}
+
+	// Updating the virtual model bumps Version and clears sticky selection.
+	virtualModel.Name = "VersionedStickyUpdated"
+	if err := virtualService.Update(context.Background(), virtualModel.ID, virtualModel); err != nil {
+		t.Fatalf("update virtual model: %v", err)
+	}
+	fake.attempted = nil
+	fake.succeedAt = "demo/model-a"
+	if _, err := adapter.Complete(context.Background(), nil, request, nil); err != nil {
+		t.Fatalf("post-update complete: %v", err)
+	}
+	if !slices.Equal(fake.attempted, []string{"demo/model-a"}) {
+		t.Fatalf("post-update attempt = %v, want [demo/model-a]", fake.attempted)
+	}
+}
+
 func TestComplete_TriesEveryMemberInOrder(t *testing.T) {
 	// Every member fails. All members are attempted in list order and the
 	// last error surfaces: nothing is skipped or deprioritized.

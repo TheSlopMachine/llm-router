@@ -254,7 +254,7 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int, proxyOpts httpCli
 		var stickyTTL time.Duration
 		if proxyOpts.session != "" {
 			stickyKey = "lua:" + ctx.providerID + ":" + proxyOpts.session
-			stickyTTL = 10 * time.Minute
+			stickyTTL = 15 * time.Minute
 		}
 		c.routerTransport = ctx.proxyService.NewHTTPTransport(proxypool.HTTPTransportOptions{
 			ProviderID:      ctx.providerID,

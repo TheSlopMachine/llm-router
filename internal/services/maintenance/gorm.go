@@ -81,6 +81,11 @@ type GormService struct {
 	sessionCleanup     func(ctx context.Context) error
 	lastSessionCleanup time.Time
 
+	// cacheCleanup removes expired TTL cache rows such as dialogue sessions
+	// and lapsed credential parks (nil = disabled).
+	cacheCleanup     func(ctx context.Context) error
+	lastCacheCleanup time.Time
+
 	mutex       sync.Mutex
 	lastRun     map[string]time.Time
 	running     map[string]bool
@@ -97,9 +102,18 @@ type GormService struct {
 // hours, so an hourly pass keeps the table bounded without per-tick writes.
 const sessionCleanupInterval = time.Hour
 
+// cacheCleanupInterval spaces expired TTL cache pruning so short-lived
+// dialogue session hashes and lapsed credential parks stay bounded.
+const cacheCleanupInterval = 5 * time.Minute
+
 // SetSessionCleanup wires expired-session removal into the tick.
 func (s *GormService) SetSessionCleanup(cleanup func(ctx context.Context) error) {
 	s.sessionCleanup = cleanup
+}
+
+// SetCacheCleanup wires expired cache pruning into startup and periodic ticks.
+func (s *GormService) SetCacheCleanup(cleanup func(ctx context.Context) error) {
+	s.cacheCleanup = cleanup
 }
 
 // NewGormService constructs a GORM-backed maintenance service with the
@@ -141,6 +155,7 @@ func (s *GormService) WithInterval(duration time.Duration) *GormService {
 // startup: every outcome logs inside the pass, and cancellation only stops
 // launching new workers.
 func (s *GormService) RunStartupRefresh(ctx context.Context) {
+	s.cleanupCache(ctx, time.Now())
 	s.runStartupJobs(ctx)
 }
 
@@ -184,7 +199,23 @@ func (s *GormService) runCycle(ctx context.Context) {
 	s.runDueJobs(ctx, false)
 	s.syncProviderModels(ctx)
 	s.runDueModelRechecks(ctx)
-	s.cleanupSessions(ctx, time.Now())
+	now := time.Now()
+	s.cleanupCache(ctx, now)
+	s.cleanupSessions(ctx, now)
+}
+
+// cleanupCache runs the cache cleanup once per interval. The loop goroutine
+// and startup call are its only callers, so lastCacheCleanup needs no lock.
+func (s *GormService) cleanupCache(ctx context.Context, now time.Time) {
+	if s.cacheCleanup == nil || (!s.lastCacheCleanup.IsZero() && now.Sub(s.lastCacheCleanup) < cacheCleanupInterval) {
+		return
+	}
+	s.lastCacheCleanup = now
+	if err := s.cacheCleanup(ctx); err != nil {
+		s.logError("Expired cache cleanup fails", "operation", "cache_cleanup", "error", err)
+		return
+	}
+	s.logDebug("Expired cache cleanup completes", "operation", "cache_cleanup")
 }
 
 // cleanupSessions runs the session cleanup once per interval. The loop

@@ -42,7 +42,7 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.RaiseError("llm_router.credentials.list: %s", listError.Error())
 			return 0
 		}
-		out := L.NewTable()
+		usable := make([]*models.Credential, 0, len(credentials))
 		disabledCount := 0
 		deniedCount := 0
 		parkedCount := 0
@@ -61,6 +61,11 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 					continue
 				}
 			}
+			usable = append(usable, credential)
+		}
+		ordered := prioritizeCredentials(usable, ctx)
+		out := L.NewTable()
+		for _, credential := range ordered {
 			ctx.recordReadCredential(credential.ID)
 			out.Append(credentialTable(L, credential))
 		}
@@ -163,6 +168,9 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.RaiseError("llm_router.credentials.disable: %s", uerr.Error())
 			return 0
 		}
+		if ctx.stickyCredentialClear != nil {
+			ctx.stickyCredentialClear(ctx.providerID, id)
+		}
 		ctx.logCredentialDisabled(id, reason)
 		L.Push(lua.LTrue)
 		return 1
@@ -217,6 +225,9 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.RaiseError("llm_router.credentials.park: %s", uerr.Error())
 			return 0
 		}
+		if ctx.stickyCredentialClear != nil {
+			ctx.stickyCredentialClear(ctx.providerID, id)
+		}
 		ctx.logCredentialParked(id, reason, time.Duration(float64(secs))*time.Second)
 		L.Push(lua.LTrue)
 		return 1
@@ -264,7 +275,79 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		L.Push(out)
 		return 1
 	}))
+	table.RawSetString("stick", L.NewFunction(func(L *lua.LState) int {
+		id := L.CheckString(1)
+		if ctx == nil {
+			L.RaiseError("llm_router.credentials: no execution context")
+			return 0
+		}
+		if id == "" {
+			L.RaiseError("llm_router.credentials.stick: credential id is required")
+			return 0
+		}
+		if !credentialAllowed(ctx, id) {
+			L.RaiseError("llm_router.credentials.stick: credential %q is not allowed", id)
+			return 0
+		}
+		if ctx.stickyCredentialSet != nil {
+			ctx.stickyCredentialSet(ctx.providerID, ctx.model.Name(), id)
+		}
+		if ctx.session != nil {
+			ctx.session.SetCredential(ctx.providerID, id)
+		}
+		L.Push(lua.LTrue)
+		return 1
+	}))
 	return table
+}
+
+// prioritizeCredentials promotes the current session's credential first and
+// the provider+model sticky credential second, keeping remaining usable
+// credentials in deterministic database order.
+func prioritizeCredentials(usable []*models.Credential, ctx *executionContext) []*models.Credential {
+	if len(usable) <= 1 || ctx == nil {
+		return usable
+	}
+	var priority []string
+	if ctx.session != nil {
+		if id := ctx.session.Credential(ctx.providerID); id != "" {
+			priority = append(priority, id)
+		}
+	}
+	if ctx.stickyCredentialGet != nil {
+		if id := ctx.stickyCredentialGet(ctx.providerID, ctx.model.Name()); id != "" {
+			duplicate := false
+			for _, existing := range priority {
+				if existing == id {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				priority = append(priority, id)
+			}
+		}
+	}
+	if len(priority) == 0 {
+		return usable
+	}
+	ordered := make([]*models.Credential, 0, len(usable))
+	promoted := make(map[string]bool, len(priority))
+	for _, id := range priority {
+		for _, credential := range usable {
+			if credential.ID == id {
+				ordered = append(ordered, credential)
+				promoted[id] = true
+				break
+			}
+		}
+	}
+	for _, credential := range usable {
+		if !promoted[credential.ID] {
+			ordered = append(ordered, credential)
+		}
+	}
+	return ordered
 }
 
 const (

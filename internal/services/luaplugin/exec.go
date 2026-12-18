@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/statepool"
 	lua "github.com/yuin/gopher-lua"
@@ -101,41 +102,51 @@ func (s *Service) handlerCallEx(
 	automationOn := s.automationOn
 	dockerService := s.docker
 	s.wiringMu.RUnlock()
+	session := dialogue.SessionFromContext(goCtx)
+	sessionID := ""
+	if session != nil {
+		sessionID = session.ID()
+	}
 	ctx := &executionContext{
-		pluginID:             record.ID,
-		allowHosts:           record.AllowHosts,
-		unsafe:               record.Unsafe,
-		logger:               logger,
-		storage:              &serviceStorage{service: s, ctx: goCtx},
-		timeoutMs:            configuration.timeoutMs,
-		providerID:           configuration.providerID,
-		providerType:         isProviderType(record, typeKey),
-		typeKey:              typeKey,
-		traffic:              configuration.traffic,
-		model:                configuration.model,
-		allowedCredentials:   configuration.allowedCredentials,
-		allowCredentialWrite: configuration.allowCredentialWrite,
-		jobName:              configuration.jobName,
-		markDead:             markDead,
-		healthTrigger:        healthTrigger,
-		proxyQuery:           proxyQuery,
-		proxyRequire:         proxyRequire,
-		proxyAdmission:       proxyAdmission,
-		proxyService:         proxyService,
-		delivered:            handlerMetadata.delivered,
-		credentialList:       credentialList,
-		credentialGet:        credentialGet,
-		credentialUpdate:     credentialUpdate,
-		credentialDisable:    credentialDisable,
-		credentialEnable:     credentialEnable,
-		credentialPark:       credentialPark,
-		credentialUnpark:     credentialUnpark,
-		credentialParked:     credentialParked,
-		automationOn:         automationOn,
-		capabilities:         s.capabilitiesFor(typeKey),
-		goCtx:                goCtx,
-		registrations:        map[string]*lua.LTable{},
-		proxySources:         map[string]*lua.LTable{},
+		pluginID:              record.ID,
+		allowHosts:            record.AllowHosts,
+		unsafe:                record.Unsafe,
+		logger:                logger,
+		storage:               &serviceStorage{service: s, ctx: goCtx},
+		timeoutMs:             configuration.timeoutMs,
+		providerID:            configuration.providerID,
+		providerType:          isProviderType(record, typeKey),
+		typeKey:               typeKey,
+		traffic:               configuration.traffic,
+		model:                 configuration.model,
+		session:               session,
+		sessionID:             sessionID,
+		allowedCredentials:    configuration.allowedCredentials,
+		allowCredentialWrite:  configuration.allowCredentialWrite,
+		jobName:               configuration.jobName,
+		markDead:              markDead,
+		healthTrigger:         healthTrigger,
+		proxyQuery:            proxyQuery,
+		proxyRequire:          proxyRequire,
+		proxyAdmission:        proxyAdmission,
+		proxyService:          proxyService,
+		delivered:             handlerMetadata.delivered,
+		credentialList:        credentialList,
+		credentialGet:         credentialGet,
+		credentialUpdate:      credentialUpdate,
+		credentialDisable:     credentialDisable,
+		credentialEnable:      credentialEnable,
+		credentialPark:        credentialPark,
+		credentialUnpark:      credentialUnpark,
+		credentialParked:      credentialParked,
+		stickyCredentialGet:   s.getStickyCredential,
+		stickyCredentialSet:   s.setStickyCredential,
+		stickyCredentialClear: s.clearStickyCredential,
+		automationOn:          automationOn,
+		capabilities:          s.capabilitiesFor(typeKey),
+		goCtx:                 goCtx,
+		registrations:         map[string]*lua.LTable{},
+		proxySources:          map[string]*lua.LTable{},
 	}
 	if configuration.capabilitiesOverride != nil {
 		ctx.capabilities = *configuration.capabilitiesOverride

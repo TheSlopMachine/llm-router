@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -101,6 +102,9 @@ func (c *Client) ChatCompletion(
 
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+apiKey)
+	if session := dialogue.SessionFromContext(ctx); session != nil && session.ID() != "" {
+		httpRequest.Header.Set("X-Session-ID", session.ID())
+	}
 
 	response, err := c.httpClient.Do(httpRequest)
 	if err != nil {
@@ -153,6 +157,9 @@ func (c *Client) ChatCompletionStream(
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+apiKey)
 	httpRequest.Header.Set("Accept", "text/event-stream")
+	if session := dialogue.SessionFromContext(ctx); session != nil && session.ID() != "" {
+		httpRequest.Header.Set("X-Session-ID", session.ID())
+	}
 
 	response, err := c.httpClient.Do(httpRequest)
 	if err != nil {

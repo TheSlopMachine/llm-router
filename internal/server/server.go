@@ -7,6 +7,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
 	"github.com/TheSlopMachine/llm-router/internal/dashboard"
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/httpapi"
 	"github.com/TheSlopMachine/llm-router/internal/logging"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -177,6 +179,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	batchesService := batches.NewSQLiteService(sqliteDatabase)
 	batchesService.SetLogger(logger)
 	routerService := router.New(providerService, credentialService, modelInfoService, videoJobsService, responsesService, batchesService, logger)
+	routerService.SetDialogueTracker(dialogue.NewTracker(luaService, logger))
 	virtualAdapter := virtualadapter.New(routerService, virtualService, logger)
 	providerService.RegisterGoAdapter(virtualAdapter)
 	healthService := healthcheck.NewGormService(sqliteDatabase, luaService, credentialService, providerService)
@@ -253,6 +256,21 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	maintenanceService.SetModelProber(routerService)
 	routerService.SetModelVerifier(maintenanceService)
 	maintenanceService.SetSessionCleanup(adminService.CleanupExpiredSessions)
+	maintenanceService.SetCacheCleanup(func(ctx context.Context) error {
+		storageRemoved, storageError := luaService.PruneExpiredStorageSQLite(ctx)
+		if storageError != nil {
+			logger.Warn("Expired plugin storage prune fails", "error", storageError)
+		} else if storageRemoved > 0 {
+			logger.Debug("Expired plugin storage prune completes", "count", storageRemoved)
+		}
+		parksRemoved, parkError := credentialService.PurgeExpiredParks(ctx)
+		if parkError != nil {
+			logger.Warn("Expired credential park prune fails", "error", parkError)
+		} else if parksRemoved > 0 {
+			logger.Debug("Expired credential park prune completes", "count", parksRemoved)
+		}
+		return errors.Join(storageError, parkError)
+	})
 	metricsService := metrics.New(sqliteDatabase, logger)
 	metricsService.Start()
 

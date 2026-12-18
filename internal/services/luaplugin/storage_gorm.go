@@ -194,6 +194,7 @@ func (service *Service) SetStorageSQLite(ctx context.Context, pluginID string, s
 	if timeToLive > 0 {
 		target, other = other, target
 	}
+	conditions := []clause.Expression{clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key}}
 	if err := target.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		rows := []record.PluginStorage{storageRow}
 		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "plugin_id"}, {Name: "scope"}, {Name: "key"}}, UpdateAll: true}); err != nil {
@@ -204,22 +205,28 @@ func (service *Service) SetStorageSQLite(ctx context.Context, pluginID string, s
 		service.logStorageStoreFailed(pluginID, scope, key, err)
 		return err
 	}
-	if err := other.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		_, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key})
-		return db.Translate(err)
-	}); err != nil {
-		service.logStorageStoreFailed(pluginID, scope, key, err)
-		return err
+	// Probe outside a write transaction so hot TTL writes avoid taking an
+	// immediate write lock on the durable database when no durable key exists.
+	if _, err := query.First[record.PluginStorage](ctx, other, conditions...); err == nil {
+		if err := other.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+			_, err := query.Delete[record.PluginStorage](ctx, transaction, conditions...)
+			return db.Translate(err)
+		}); err != nil {
+			service.logStorageStoreFailed(pluginID, scope, key, err)
+			return err
+		}
+	} else if translated := db.Translate(err); !stdErrors.Is(translated, apierrors.ErrNotFound) {
+		service.logStorageStoreFailed(pluginID, scope, key, translated)
+		return translated
 	}
 	service.logStorageStored(pluginID, scope, key, timeToLive)
 	return nil
 }
 
-// GetStorageSQLite returns one plugin storage entry in one transaction per
-// handle. The durable database answers first; the cache answers second with
-// the expiry check. Expired rows read as missing and are removed in the
-// same transaction, matching the previous envelope behavior. A miss returns
-// nil without an error.
+// GetStorageSQLite returns one plugin storage entry without taking a write
+// transaction on hits or misses. The durable database answers first; the
+// cache answers second with the expiry check. Expired rows read as missing
+// and are removed only when still expired inside the delete transaction.
 func (service *Service) GetStorageSQLite(ctx context.Context, pluginID string, scope string, key string) (any, error) {
 	if err := requireStorageKey(scope, key); err != nil {
 		service.logStorageLoadFailed(pluginID, scope, key, err)
@@ -242,45 +249,96 @@ func (service *Service) GetStorageSQLite(ctx context.Context, pluginID string, s
 		service.logStorageLoadFailed(pluginID, scope, key, translated)
 		return nil, translated
 	}
-	var result any
+	storageRow, err := query.First[record.PluginStorage](ctx, service.cache, conditions...)
+	if err != nil {
+		translated := db.Translate(err)
+		if stdErrors.Is(translated, apierrors.ErrNotFound) {
+			service.logStorageMissing(pluginID, scope, key)
+			return nil, nil
+		}
+		service.logStorageLoadFailed(pluginID, scope, key, translated)
+		return nil, translated
+	}
+	now := util.Now()
+	if storageRow.ExpiresAt != nil && !now.Before(*storageRow.ExpiresAt) {
+		deleteConditions := append(append([]clause.Expression(nil), conditions...), clause.Lte{Column: "expires_at", Value: now})
+		if err := service.cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+			_, deleteError := query.Delete[record.PluginStorage](ctx, transaction, deleteConditions...)
+			return db.Translate(deleteError)
+		}); err != nil {
+			service.logStorageLoadFailed(pluginID, scope, key, err)
+			return nil, err
+		}
+		service.logStorageMissing(pluginID, scope, key)
+		return nil, nil
+	}
+	value, decodeError := storageValueFromBytes(storageRow.Value)
+	if decodeError != nil {
+		service.logStorageLoadFailed(pluginID, scope, key, decodeError)
+		return nil, decodeError
+	}
+	service.logStorageLoaded(pluginID, scope, key)
+	return value, nil
+}
+
+// TakeStorageSQLite atomically reads and deletes one live TTL entry from the
+// cache handle in a single transaction. It returns the decoded value, its
+// remaining TTL at read time, and whether a live row was found.
+func (service *Service) TakeStorageSQLite(ctx context.Context, pluginID string, scope string, key string) (any, time.Duration, bool, error) {
+	if err := requireStorageKey(scope, key); err != nil {
+		service.logStorageLoadFailed(pluginID, scope, key, err)
+		return nil, 0, false, err
+	}
+	if err := service.requireHandle(); err != nil {
+		service.logStorageLoadFailed(pluginID, scope, key, err)
+		return nil, 0, false, err
+	}
+	conditions := []clause.Expression{clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key}}
+	var (
+		result       any
+		remainingTTL time.Duration
+		found        bool
+	)
 	if err := service.cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		storageRow, err := query.First[record.PluginStorage](ctx, transaction, conditions...)
 		if err != nil {
 			translated := db.Translate(err)
 			if stdErrors.Is(translated, apierrors.ErrNotFound) {
-				result = nil
 				return nil
 			}
 			return translated
 		}
-		if storageRow.ExpiresAt != nil && !util.Now().Before(*storageRow.ExpiresAt) {
-			if _, err := query.Delete[record.PluginStorage](ctx, transaction, conditions...); err != nil {
-				return db.Translate(err)
+		if _, err := query.Delete[record.PluginStorage](ctx, transaction, conditions...); err != nil {
+			return db.Translate(err)
+		}
+		now := util.Now()
+		if storageRow.ExpiresAt != nil {
+			if !now.Before(*storageRow.ExpiresAt) {
+				return nil
 			}
-			result = nil
-			return nil
+			remainingTTL = storageRow.ExpiresAt.Sub(now)
 		}
 		value, err := storageValueFromBytes(storageRow.Value)
 		if err != nil {
 			return err
 		}
 		result = value
+		found = true
 		return nil
 	}); err != nil {
 		service.logStorageLoadFailed(pluginID, scope, key, err)
-		return nil, err
+		return nil, 0, false, err
 	}
-	if result == nil {
+	if !found {
 		service.logStorageMissing(pluginID, scope, key)
-		return nil, nil
+		return nil, 0, false, nil
 	}
 	service.logStorageLoaded(pluginID, scope, key)
-	return result, nil
+	return result, remainingTTL, true, nil
 }
 
-// DeleteStorageSQLite removes one plugin storage entry from both handles in
-// one transaction each. A miss is not an error, matching the previous
-// delete.
+// DeleteStorageSQLite removes one plugin storage entry from both handles.
+// Missing keys skip write transactions on both handles.
 func (service *Service) DeleteStorageSQLite(ctx context.Context, pluginID string, scope string, key string) error {
 	if err := requireStorageKey(scope, key); err != nil {
 		service.logStorageRemoveFailed(pluginID, scope, key, err)
@@ -290,9 +348,18 @@ func (service *Service) DeleteStorageSQLite(ctx context.Context, pluginID string
 		service.logStorageRemoveFailed(pluginID, scope, key, err)
 		return err
 	}
+	conditions := []clause.Expression{clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key}}
 	for _, handle := range []*gorm.DB{service.database, service.cache} {
+		if _, err := query.First[record.PluginStorage](ctx, handle, conditions...); err != nil {
+			translated := db.Translate(err)
+			if stdErrors.Is(translated, apierrors.ErrNotFound) {
+				continue
+			}
+			service.logStorageRemoveFailed(pluginID, scope, key, translated)
+			return translated
+		}
 		if err := handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-			_, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, clause.Eq{Column: "scope", Value: scope}, clause.Eq{Column: "key", Value: key})
+			_, err := query.Delete[record.PluginStorage](ctx, transaction, conditions...)
 			return db.Translate(err)
 		}); err != nil {
 			service.logStorageRemoveFailed(pluginID, scope, key, err)

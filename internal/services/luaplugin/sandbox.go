@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/logging"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
@@ -55,6 +56,8 @@ type executionContext struct {
 	providerType bool
 	typeKey      string
 	model        models.ModelId
+	session      *dialogue.Session
+	sessionID    string
 	// traffic marks a client request; readCredentials holds the credentials
 	// credentials.list/get handed out in this execution, suspect when the
 	// request fails.
@@ -101,14 +104,17 @@ type executionContext struct {
 	// Credential access: list/get serve every context, update serves jobs.
 	// disable/enable serve every context but require the provider
 	// automation switch (checkAutomation).
-	credentialList    func(ctx context.Context, providerID string) ([]*models.Credential, error)
-	credentialGet     func(ctx context.Context, id string) (*models.Credential, error)
-	credentialUpdate  func(ctx context.Context, id string, data map[string]any) error
-	credentialDisable func(ctx context.Context, id string, reason string) error
-	credentialEnable  func(ctx context.Context, id string) error
-	credentialPark    func(ctx context.Context, id string, ttl time.Duration, reason string) error
-	credentialUnpark  func(ctx context.Context, id string) error
-	credentialParked  func(ctx context.Context, id string) (*models.ParkEntry, error)
+	credentialList        func(ctx context.Context, providerID string) ([]*models.Credential, error)
+	credentialGet         func(ctx context.Context, id string) (*models.Credential, error)
+	credentialUpdate      func(ctx context.Context, id string, data map[string]any) error
+	credentialDisable     func(ctx context.Context, id string, reason string) error
+	credentialEnable      func(ctx context.Context, id string) error
+	credentialPark        func(ctx context.Context, id string, ttl time.Duration, reason string) error
+	credentialUnpark      func(ctx context.Context, id string) error
+	credentialParked      func(ctx context.Context, id string) (*models.ParkEntry, error)
+	stickyCredentialGet   func(providerID, modelName string) string
+	stickyCredentialSet   func(providerID, modelName, credentialID string)
+	stickyCredentialClear func(providerID, credentialID string)
 	// automationOn reports the provider disable_failed_credentials switch
 	// for shared disable/enable writes; nil reads off.
 	automationOn func(providerID string) bool // capabilities gates the credentials/proxies tables for this type key.
@@ -519,6 +525,9 @@ func installRouterTable(L *lua.LState, ctx *executionContext) {
 			if v := options.RawGetString("proxy"); v != lua.LNil {
 				proxyOpts = parseHTTPClientProxyOptions(L, v)
 			}
+		}
+		if proxyOpts.enabled && proxyOpts.session == "" && ctx.sessionID != "" {
+			proxyOpts.session = ctx.sessionID
 		}
 		if timeoutMs < minHTTPTimeoutMs {
 			timeoutMs = minHTTPTimeoutMs

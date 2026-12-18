@@ -93,6 +93,11 @@ type CrashEntry struct {
 	Cause   string    `json:"cause"`
 }
 
+type stickyCredentialKey struct {
+	providerID string
+	modelName  string
+}
+
 // Service owns the plugin lifecycle, the type key registry and handler calls.
 // Plugin rows live in SQLite; the in-memory registry rebuilds from it after
 // every lifecycle mutation.
@@ -179,6 +184,52 @@ type Service struct {
 	manifestCache sync.Map
 	// lifecycle orders detached lifecycle steps per plugin.
 	lifecycle lifecycleOrder
+	// stickyCredentials remembers the last winning credential per provider and
+	// model so new sessions stay on the warm credential until it fails or parks.
+	stickyCredentialsMutex sync.RWMutex
+	stickyCredentials      map[stickyCredentialKey]string
+}
+
+func (s *Service) getStickyCredential(providerID, modelName string) string {
+	if s == nil || providerID == "" {
+		return ""
+	}
+	s.stickyCredentialsMutex.RLock()
+	defer s.stickyCredentialsMutex.RUnlock()
+	if modelName != "" {
+		if id := s.stickyCredentials[stickyCredentialKey{providerID: providerID, modelName: modelName}]; id != "" {
+			return id
+		}
+	}
+	return s.stickyCredentials[stickyCredentialKey{providerID: providerID}]
+}
+
+func (s *Service) setStickyCredential(providerID, modelName, credentialID string) {
+	if s == nil || providerID == "" || credentialID == "" {
+		return
+	}
+	s.stickyCredentialsMutex.Lock()
+	if s.stickyCredentials == nil {
+		s.stickyCredentials = map[stickyCredentialKey]string{}
+	}
+	if modelName != "" {
+		s.stickyCredentials[stickyCredentialKey{providerID: providerID, modelName: modelName}] = credentialID
+	}
+	s.stickyCredentials[stickyCredentialKey{providerID: providerID}] = credentialID
+	s.stickyCredentialsMutex.Unlock()
+}
+
+func (s *Service) clearStickyCredential(providerID, credentialID string) {
+	if s == nil || providerID == "" || credentialID == "" {
+		return
+	}
+	s.stickyCredentialsMutex.Lock()
+	for key, current := range s.stickyCredentials {
+		if key.providerID == providerID && current == credentialID {
+			delete(s.stickyCredentials, key)
+		}
+	}
+	s.stickyCredentialsMutex.Unlock()
 }
 
 // SetHealthTrigger wires detached health-check dispatch for failed

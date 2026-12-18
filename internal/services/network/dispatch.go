@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
@@ -91,10 +92,61 @@ func (s *Service) Offered(providerID, modelName string) bool {
 	return false
 }
 
+type stickyOfferTarget struct {
+	local   bool
+	nodeID  string
+	shareID string
+}
+
+// orderStickyCandidates pins a continuing conversation to the node that served
+// its previous turn so KV cache stays warm; new conversations without a session
+// peer keep weighted load-balancing from s.rank.
+func (s *Service) orderStickyCandidates(ctx context.Context, ranked []candidate) []candidate {
+	if len(ranked) <= 1 {
+		return ranked
+	}
+	session := dialogue.SessionFromContext(ctx)
+	if session == nil {
+		return ranked
+	}
+	nodeID, shareID := session.Peer()
+	if nodeID == "" {
+		return ranked
+	}
+	target := stickyOfferTarget{local: nodeID == "local", nodeID: nodeID, shareID: shareID}
+	for i, chosen := range ranked {
+		matchesLocal := target.local && chosen.runtime == nil
+		matchesPeer := !target.local && chosen.runtime != nil && chosen.nodeID == target.nodeID && chosen.offer.ShareID == target.shareID
+		if matchesLocal || matchesPeer {
+			if i == 0 {
+				return ranked
+			}
+			reordered := make([]candidate, 0, len(ranked))
+			reordered = append(reordered, ranked[i])
+			reordered = append(reordered, ranked[:i]...)
+			reordered = append(reordered, ranked[i+1:]...)
+			return reordered
+		}
+	}
+	return ranked
+}
+
+func (s *Service) rememberStickyTarget(ctx context.Context, chosen candidate) {
+	session := dialogue.SessionFromContext(ctx)
+	if session == nil {
+		return
+	}
+	if chosen.runtime == nil {
+		session.SetPeer("local", "")
+		return
+	}
+	session.SetPeer(chosen.nodeID, chosen.offer.ShareID)
+}
+
 // Run runs a request on the pool of a provider model: the local leg, when
 // given, and the offers of every network this router is in. Each candidate
-// runs at most once, in rank order, until one succeeds or an attempt says
-// to stop.
+// runs at most once, preferring the session's previous node before falling
+// back to rank order, until one succeeds or an attempt says to stop.
 func (s *Service) Run(ctx context.Context, providerID, modelName string, local *LocalLeg, attempt AttemptFunc) error {
 	pool := []candidate{}
 	soonest := time.Time{}
@@ -108,7 +160,7 @@ func (s *Service) Run(ctx context.Context, providerID, modelName string, local *
 	if local != nil && local.Weight > 0 && (len(pool) == 0 || !s.localMuted(providerID)) {
 		pool = append(pool, candidate{offer: Offer{ProviderID: providerID, Weight: local.Weight}})
 	}
-	ranked := s.rank(pool)
+	ranked := s.orderStickyCandidates(ctx, s.rank(pool))
 	if len(ranked) == 0 {
 		if !soonest.IsZero() {
 			seconds := max(1, int(time.Until(soonest).Round(time.Second)/time.Second))
@@ -129,6 +181,7 @@ func (s *Service) Run(ctx context.Context, providerID, modelName string, local *
 			next, err = chosen.runtime.try(ctx, chosen, attempt)
 		}
 		if err == nil {
+			s.rememberStickyTarget(ctx, chosen)
 			return nil
 		}
 		lastErr = err

@@ -29,7 +29,7 @@ internal/services/
   ranking/               Veritas model ranking: the last download in the cache file, else the snapshot `make init`/`make build` downloads into `ranking/snapshot` and the binary embeds; downloads daily, keeps the last good file on failure; name matching drops vendor prefixes, dots and release suffixes
   metrics/               1m buckets with dimension children, 90d retention
   performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle; a read that restarts it waits for a fresh sample
-  maintenance/           plugin job scheduler, model sync and import, hourly expired-session cleanup
+  maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL + credential parks), hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
   videojobs/             router-side video job rows (local id → upstream job)
   healthcheck/           failure-triggered credential verification (check_health, cooldown, singleflight, disable on unhealthy only with automation on)
@@ -48,6 +48,7 @@ internal/requestsource/  RequestSource in request context (public, private liste
 internal/httpapi/        shared route tables + public/private mux builders
 internal/errors/         domain sentinels + ToAPIError + response header allow-list
 internal/db/             SQLite open (database + cache + events files), DSN, migrations, record shapes, maintenance allowlist
+internal/dialogue/       cross-protocol canonical message prefix hashing, SSE stream accumulator, 15m TTL session tracker backed by cache plugin_storage
 internal/repository/     typed SQLite operations (generics API)
 internal/dashboard/      admin REST API (providers, tokens, credentials, models, virtual-models, metrics and performance, plugins, repos, config, backups and clears, proxy status/refresh/pools, provider jobs, events, self-update over the lifecycle `Updater`)
 internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (grant-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
@@ -55,7 +56,7 @@ internal/models/         shared wire types
 internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one source per capability)
 internal/config/         settings schema, configuration migrations and the Config the server runs with
 internal/adapters/generic/ built-in custom backend (Go, single pass over gated pool)
-providers/virtual/       built-in virtual-models backend (Go, list-order fall-through + first-byte gate)
+providers/virtual/       built-in virtual-models backend (Go, sticky winning member with list-order fall-through on failure + first-byte gate)
 providers/network/       backend of network-backed rows (Go stub: no local capacity; the router pool runs their requests on peers)
 web/                     Svelte SPA (web/openapi.yaml and src/lib/generated/ are generated, never hand-edited)
 scripts/                 separate Go module: build and dev helpers, never imported by the main module
