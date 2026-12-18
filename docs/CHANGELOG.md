@@ -2,6 +2,7 @@
 
 ## Done (2026-12-18, v3.3.0)
 
+- **No gap beside short tables (FUI 4.6.3).** A table with few rows no longer leaves an empty strip at its right edge where the scrollbar would be. The strip appears only while the table scrolls.
 - **Faster Performance tab.** Opening the tab after a minute without reads shows the last sample at once, marked stale, and replaces it within about 2 seconds. A sample that reported a Docker fault is never shown again, and a failed new run shows its error instead of the old sample. The first sample after idle skips the slow disk read and takes it on the next tick.
 - **Sticky virtual models.** A virtual model now tries the member model that last succeeded first, reducing KV-cache misses across turns. When that member fails before output starts, fall-through resumes from the top of the list so higher-priority members recover once available again. Editing or reordering a virtual model clears its sticky member immediately.
 - **Dialogue fingerprinting and sticky sessions (Plugin API 2.4.0).** Chat requests across `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1beta/models/*`, and `/v1/completions` now resolve a canonical UUID `session_id` from an explicit `X-Session-ID` header, `session_id`, or string `prompt_cache_key`, or by hashing the trimmed conversation prefix up to the last assistant reply in `cache.plugin_storage` with a 15-minute TTL. Entries are atomically popped on acquire and restored on pre-output failure so concurrent branches diverge while retries keep their session.
