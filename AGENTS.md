@@ -90,10 +90,10 @@ Run every long-running command (tests, builds, type checks, installs, linters, f
 - After completing any user-visible or behavioral fix, feature, or breaking change, update `docs/CHANGELOG.md` using the `release-workflow` skill (check the latest `v*` git tag, prepend the next unreleased semver section if none exists, or upgrade the unreleased version if the change widens scope: patch -> minor -> major). Skip for pure doc, skill, test, or behavior-neutral internal changes.
 - Re-read the target region before every edit, batch edits per file, and inspect imports immediately after deleting code.
 - Review `git diff` of every modified file before moving on. Leave zero `TODO`s, draft notes, or reasoning asides.
-- Verify changes before finishing:
+- Verify changes before finishing (on Windows run every `make` target natively, never through WSL's `C:\Windows\System32\bash.exe`):
   - Go changes: `make check-go` (plus `make go-test-race` for concurrency changes).
   - Frontend changes: `make check-frontend`.
   - Workflow changes (`.github/`): `make check-actions`.
   - Cross-stack changes: `make check`.
   - Handler/wire-type changes: `make init`.
-  - Request-path changes (`router`, `proxypool`, `virtual`, `luaplugin`, `api/v1`, `errors`): `make restart` then `make e2e`.
+  - Request-path changes (`router`, `proxypool`, `virtual`, `luaplugin`, `api/v1`, `errors`): run `make restart` then `make e2e`. If the dev stack is stopped, start it with `make restart` and run `make e2e`; never skip e2e because the server is not running.
