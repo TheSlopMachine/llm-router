@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
@@ -123,39 +123,32 @@ func completionFromOpenAI(response *models.ChatCompletionResponse, request *mode
 // through untouched.
 type completionStreamWriter struct {
 	w      io.Writer
-	buffer bytes.Buffer
+	frames httpkit.SSEFrameSplitter
 }
 
 func (writer *completionStreamWriter) Write(p []byte) (int, error) {
-	writer.buffer.Write(p)
-	for {
-		raw := writer.buffer.String()
-		index := strings.Index(raw, "\n\n")
-		if index < 0 {
-			break
-		}
-		frame := raw[:index]
-		writer.buffer.Next(index + 2)
-		writer.emitFrame(frame)
+	if err := writer.frames.Feed(p, writer.emitFrame); err != nil {
+		return 0, err
 	}
 	return len(p), nil
 }
 
-func (writer *completionStreamWriter) emitFrame(frame string) {
+func (writer *completionStreamWriter) emitFrame(rawFrame []byte) error {
+	frame := string(rawFrame)
 	line := strings.TrimSpace(frame)
 	if !strings.HasPrefix(line, "data: ") {
-		_, _ = io.WriteString(writer.w, frame+"\n\n")
-		return
+		_, err := io.WriteString(writer.w, frame+"\n\n")
+		return err
 	}
 	payload := strings.TrimSpace(strings.TrimPrefix(line, "data: "))
 	if payload == "" || payload == "[DONE]" {
-		_, _ = io.WriteString(writer.w, frame+"\n\n")
-		return
+		_, err := io.WriteString(writer.w, frame+"\n\n")
+		return err
 	}
 	var chunk models.StreamChunk
 	if err := json.Unmarshal([]byte(payload), &chunk); err != nil || len(chunk.Choices) == 0 {
-		_, _ = io.WriteString(writer.w, frame+"\n\n")
-		return
+		_, err := io.WriteString(writer.w, frame+"\n\n")
+		return err
 	}
 	type completionDelta struct {
 		Text         string `json:"text"`
@@ -183,10 +176,10 @@ func (writer *completionStreamWriter) emitFrame(frame string) {
 	}
 	raw, err := json.Marshal(output)
 	if err != nil {
-		_, _ = io.WriteString(writer.w, frame+"\n\n")
-		return
+		return fmt.Errorf("marshal completion chunk: %w", err)
 	}
-	_, _ = io.WriteString(writer.w, "data: "+string(raw)+"\n\n")
+	_, err = io.WriteString(writer.w, "data: "+string(raw)+"\n\n")
+	return err
 }
 
 // handleCompletionStreamWithMetrics wraps completion streaming with metrics

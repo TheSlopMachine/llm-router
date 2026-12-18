@@ -106,16 +106,19 @@ func (s *Service) afterInitialize(record *PluginRecord, reason string) {
 }
 
 // manifestFacts are the manifest values read on every call, memoized per
-// source revision.
+// plugin for its current source revision.
 type manifestFacts struct {
+	revision    string
 	permissions Permissions
 	policy      dockerhost.Policy
 	declared    bool
 }
 
+// manifestFacts keys the cache by plugin id, so a new revision replaces the
+// facts of the old one instead of adding an entry per update.
 func (s *Service) manifestFacts(record *PluginRecord) (manifestFacts, error) {
-	key := record.ID + "\x00" + record.Version + "\x00" + record.UpdatedAt.String()
-	if cached, ok := s.manifestCache.Load(key); ok {
+	revision := record.Version + "\x00" + record.UpdatedAt.String()
+	if cached, ok := s.manifestCache.Load(record.ID); ok && cached.(manifestFacts).revision == revision {
 		return cached.(manifestFacts), nil
 	}
 	manifest, err := ParseManifest(record.Source)
@@ -123,8 +126,8 @@ func (s *Service) manifestFacts(record *PluginRecord) (manifestFacts, error) {
 		return manifestFacts{}, fmt.Errorf("parse manifest of %s: %w", record.ID, err)
 	}
 	policy, declared := manifest.DockerPolicy(record.ID)
-	facts := manifestFacts{permissions: manifest.Permissions(), policy: policy, declared: declared}
-	s.manifestCache.Store(key, facts)
+	facts := manifestFacts{revision: revision, permissions: manifest.Permissions(), policy: policy, declared: declared}
+	s.manifestCache.Store(record.ID, facts)
 	return facts, nil
 }
 

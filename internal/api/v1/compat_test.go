@@ -4,11 +4,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -151,6 +153,26 @@ func TestCompletionStreamWriter_Translates(t *testing.T) {
 	}
 	if !strings.Contains(got, "data: [DONE]") {
 		t.Fatalf("done passthrough: %q", got)
+	}
+}
+
+func TestCompletionStreamWriter_TranslatesRewrittenCRLFFrames(t *testing.T) {
+	var builder strings.Builder
+	translatedWriter := &completionStreamWriter{w: &builder}
+	chunk := `{"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}`
+	if _, err := translatedWriter.Write([]byte("data: " + chunk + "\n\r\ndata: [DONE]\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	got := builder.String()
+	if !strings.Contains(got, `"text":"hi"`) || !strings.HasSuffix(got, "data: [DONE]\n\n") {
+		t.Fatalf("translated: %q", got)
+	}
+}
+
+func TestCompletionStreamWriter_FailsOnOversizedFrame(t *testing.T) {
+	translatedWriter := &completionStreamWriter{w: io.Discard}
+	if _, err := translatedWriter.Write([]byte("data: " + strings.Repeat("x", httpkit.MaxSSEFrame))); err == nil {
+		t.Fatal("a frame over the cap must fail the stream")
 	}
 }
 

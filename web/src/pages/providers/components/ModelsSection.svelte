@@ -50,7 +50,10 @@
   const checks = new ModelChecks()
   const selection = new ModelSelection()
 
-  onMount(() => void reloadModels())
+  onMount(() => {
+    void reloadModels()
+    return () => checks.cancel()
+  })
 
   /** retries discovery: a key added to a credential-less provider, or containers that finished preparing */
   export function retryDiscovery(): void {
@@ -140,6 +143,7 @@
     discoveryFailed = false
     try {
       models = await api.models.forProvider(providerId)
+      checks.retainModels(providerId, models.map((model) => model.name))
     } catch (e) {
       modelsError = `${t('models.discovery_failed')}: ${getErrorMessage(e)}`
       models = []

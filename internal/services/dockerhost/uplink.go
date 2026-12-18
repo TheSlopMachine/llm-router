@@ -51,6 +51,10 @@ type gatewayUplink struct {
 	mu      sync.Mutex
 	session *yamux.Session
 	control io.Writer
+	// pushMu serializes policy pushes from route lookup to write: without
+	// it a push that read older routes could land after a newer one and
+	// leave the gateway on the old policy.
+	pushMu sync.Mutex
 }
 
 type uplinkManager struct {
@@ -67,7 +71,10 @@ func newUplinkManager(service *Service) *uplinkManager {
 	}
 }
 
-// ensure starts the uplink supervisor for policy.PluginID if not already running.
+// ensure starts the uplink supervisor for policy.PluginID if not already
+// running. A caller can still hold a session that resetSession replaced:
+// stopAll clears the live session under m.mu, so the check here never
+// starts a supervisor on a closed client.
 func (m *uplinkManager) ensure(current *session, policy Policy) {
 	if m == nil || current == nil {
 		return
@@ -76,6 +83,13 @@ func (m *uplinkManager) ensure(current *session, policy Policy) {
 	allowList := netguard.NewHostAllowList(policy.AllowHosts)
 
 	m.mu.Lock()
+	m.service.sessionMu.Lock()
+	live := m.service.current == current
+	m.service.sessionMu.Unlock()
+	if !live {
+		m.mu.Unlock()
+		return
+	}
 	if existing, ok := m.entries[policy.PluginID]; ok {
 		existing.mu.Lock()
 		existing.allowList = allowList
@@ -114,11 +128,20 @@ func (m *uplinkManager) stopPlugin(pluginID string) {
 	}
 }
 
-func (m *uplinkManager) stopAll() {
+// stopAll stops every uplink. detach, when set, runs under m.mu before the
+// stop: ensure checks the live session under the same lock, so a session
+// that detach clears never gets a new uplink.
+func (m *uplinkManager) stopAll(detach func()) {
 	if m == nil {
+		if detach != nil {
+			detach()
+		}
 		return
 	}
 	m.mu.Lock()
+	if detach != nil {
+		detach()
+	}
 	entries := m.entries
 	m.entries = make(map[string]*gatewayUplink)
 	m.mu.Unlock()
@@ -183,6 +206,10 @@ func (m *uplinkManager) runSession(ctx context.Context, current *session, entry 
 		return err
 	}
 	defer sess.Close()
+	// A stop can run before the session is stored on the entry, so
+	// closeSession misses it. Closing on ctx ends Accept in every case.
+	stopClose := context.AfterFunc(ctx, func() { _ = sess.Close() })
+	defer stopClose()
 
 	ctrlStream, err := sess.Open()
 	if err != nil {
@@ -225,6 +252,8 @@ func (m *uplinkManager) runSession(ctx context.Context, current *session, entry 
 }
 
 func (m *uplinkManager) pushPolicy(ctx context.Context, entry *gatewayUplink) {
+	entry.pushMu.Lock()
+	defer entry.pushMu.Unlock()
 	m.service.wiringMu.RLock()
 	provider := m.service.routePolicy
 	m.service.wiringMu.RUnlock()

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -361,4 +362,65 @@ func TestRelayBridgesOnePort(t *testing.T) {
 	if output.String() != "pong:ping" {
 		t.Fatalf("Relay output = %q", output.String())
 	}
+}
+
+// deadlineConn records whether a handler set a read deadline before its
+// first read.
+type deadlineConn struct {
+	net.Conn
+	mu             sync.Mutex
+	deadlineFirst  bool
+	readOrDeadline bool
+}
+
+func (conn *deadlineConn) SetReadDeadline(deadline time.Time) error {
+	conn.mu.Lock()
+	if !conn.readOrDeadline {
+		conn.readOrDeadline = true
+		conn.deadlineFirst = !deadline.IsZero()
+	}
+	conn.mu.Unlock()
+	return conn.Conn.SetReadDeadline(deadline)
+}
+
+func (conn *deadlineConn) Read(buffer []byte) (int, error) {
+	conn.mu.Lock()
+	conn.readOrDeadline = true
+	conn.mu.Unlock()
+	return conn.Conn.Read(buffer)
+}
+
+// assertHandshakeDeadline runs a handler on one side of a pipe whose peer
+// closes without a word, and fails unless the handler set a read deadline
+// before it read.
+func assertHandshakeDeadline(t *testing.T, handle func(net.Conn)) {
+	t.Helper()
+	clientSide, serverSide := net.Pipe()
+	recorded := &deadlineConn{Conn: serverSide}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handle(recorded)
+	}()
+	_ = clientSide.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not return after the peer closed")
+	}
+	recorded.mu.Lock()
+	defer recorded.mu.Unlock()
+	if !recorded.deadlineFirst {
+		t.Fatal("handler read before it set a read deadline")
+	}
+}
+
+func TestTunnelHandshakeHasReadDeadline(t *testing.T) {
+	proxy := NewProxy(nil, "token", io.Discard)
+	assertHandshakeDeadline(t, func(conn net.Conn) { proxy.handleTunnelConn(context.Background(), conn) })
+}
+
+func TestTCPDNSQueryHasReadDeadline(t *testing.T) {
+	server := NewDNSServer(nil, NewFakeIPPool(), "", nil, nil)
+	assertHandshakeDeadline(t, func(conn net.Conn) { server.serveTCPQuery(context.Background(), conn) })
 }

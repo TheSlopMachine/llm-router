@@ -133,7 +133,10 @@
     disabled: kindSource.filter((model) => model.disabled).length,
   })
 
-  onMount(load)
+  onMount(() => {
+    void load()
+    return () => checks.cancel()
+  })
 
   // The lists load apart: a failing one leaves the others listed and shows its error.
   async function load() {
@@ -143,11 +146,22 @@
       api.providers.list(),
     ])
     const failures: string[] = []
-    if (models.status === 'fulfilled') allModels = models.value
-    else failures.push(getErrorMessage(models.reason))
+    if (models.status === 'fulfilled') {
+      allModels = models.value
+      const namesByProvider = new Map<string, string[]>()
+      for (const model of allModels) {
+        const names = namesByProvider.get(model.provider_id)
+        if (names) names.push(model.model_name)
+        else namesByProvider.set(model.provider_id, [model.model_name])
+      }
+      for (const [providerId, names] of namesByProvider) checks.retainModels(providerId, names)
+    } else {
+      failures.push(getErrorMessage(models.reason))
+    }
     if (virtual.status === 'fulfilled') virtualModels = Array.isArray(virtual.value) ? (virtual.value as VirtualModel[]) : []
     else failures.push(getErrorMessage(virtual.reason))
     if (providers.status === 'fulfilled') {
+      checks.retainProviders(new Set((providers.value as Provider[]).map((p) => p.id)))
       disableFailedProviders = new Set(
         (providers.value as Provider[])
           .filter((p) => p.config?.disable_failed_models === true)

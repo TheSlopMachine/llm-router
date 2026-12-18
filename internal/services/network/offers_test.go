@@ -106,6 +106,28 @@ func TestBuildOffersPublishStateAndTraffic(t *testing.T) {
 		t.Fatalf("unchanged publish bumped version from %d to %d", firstVersion, second.Version)
 	}
 
+	// A changed model list publishes a new catalog digest; the past
+	// catalog goes with it.
+	firstDigest := state.CatalogDigest
+	if err := node.modelInfo.SetOverride(ctx, models.ModelOverride{ProviderID: enabledProv.ID, Name: "disabled-model"}); err != nil {
+		t.Fatalf("enable model override: %v", err)
+	}
+	if err := networkRuntime.publishLocalState(ctx); err != nil {
+		t.Fatalf("publish changed state: %v", err)
+	}
+	changed, _ := networkRuntime.stateOf(created.NodeID)
+	if changed.CatalogDigest == firstDigest {
+		t.Fatalf("catalog digest did not change: %s", firstDigest)
+	}
+	networkRuntime.mutex.RLock()
+	_, keptOld := networkRuntime.catalogs[firstDigest]
+	_, haveNew := networkRuntime.catalogs[changed.CatalogDigest]
+	catalogCount := len(networkRuntime.catalogs)
+	networkRuntime.mutex.RUnlock()
+	if keptOld || !haveNew || catalogCount != 1 {
+		t.Fatalf("catalogs: old kept=%v new held=%v count=%d, want only the new one", keptOld, haveNew, catalogCount)
+	}
+
 	// Removed runtime skips publishLocalState.
 	networkRuntime.mutex.Lock()
 	networkRuntime.removedBy = "remover"

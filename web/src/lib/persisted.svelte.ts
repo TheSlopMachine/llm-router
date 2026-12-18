@@ -47,6 +47,30 @@ export class Persisted<T> {
   }
 }
 
+/** the stored keys that start with prefix; a blocked storage lists none */
+export function persistedKeys(prefix: string): string[] {
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(prefix)) keys.push(key)
+    }
+    return keys
+  } catch (storageError) {
+    console.error(`Failed to list ${prefix} keys in localStorage:`, storageError)
+    return []
+  }
+}
+
+/** removes one stored value */
+export function removePersisted(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch (storageError) {
+    console.error(`Failed to remove ${key} from localStorage:`, storageError)
+  }
+}
+
 /** parse for a value out of a fixed list */
 export function oneOf<T extends string | number>(values: readonly T[]): (stored: string) => T | undefined {
   return (stored) => values.find((value) => String(value) === stored)

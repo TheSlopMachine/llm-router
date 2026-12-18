@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -102,6 +103,58 @@ func TestEnsureGatewayReplacesStaleNetworkAttachment(t *testing.T) {
 		if daemon.network(networkID) == nil {
 			t.Fatalf("gateway endpoint %s points at removed network %s", name, networkID)
 		}
+	}
+}
+
+// An ensure that still holds a session that resetSession replaced starts
+// no uplink: its supervisor would hold the closed client, and every later
+// ensure would find the entry and keep it.
+func TestUplinkEnsureSkipsReplacedSession(t *testing.T) {
+	service, current, _ := newFakeSession(t)
+	policy := testPolicy(t)
+	service.resetSession()
+	service.uplink.ensure(current, policy)
+	service.uplink.mu.Lock()
+	_, stale := service.uplink.entries[policy.PluginID]
+	service.uplink.mu.Unlock()
+	if stale {
+		t.Fatal("ensure started an uplink on a replaced session")
+	}
+
+	next := *current
+	service.sessionMu.Lock()
+	service.current = &next
+	service.sessionMu.Unlock()
+	service.uplink.ensure(&next, policy)
+	service.uplink.mu.Lock()
+	_, started := service.uplink.entries[policy.PluginID]
+	service.uplink.mu.Unlock()
+	if !started {
+		t.Fatal("ensure started no uplink on the live session")
+	}
+}
+
+// A client for a target that does not exist leaves no cached transport.
+func TestOpenHTTPCachesNoTransportForMissingTarget(t *testing.T) {
+	service, _, _ := newFakeSession(t)
+	policy := testPolicy(t)
+	opened, err := service.OpenHTTP(policy, "missing", 8080, 5*time.Second)
+	if err != nil {
+		t.Fatalf("open http: %v", err)
+	}
+	response, err := opened.Client.Get(opened.BaseURL + "/")
+	if err == nil {
+		_ = response.Body.Close()
+		t.Fatal("request to a missing container succeeded")
+	}
+	if fault, ok := AsFault(err); !ok || fault.Reason != ReasonNotFound {
+		t.Fatalf("request error = %v, want a not found fault", err)
+	}
+	service.transportsMu.Lock()
+	count := len(service.transports)
+	service.transportsMu.Unlock()
+	if count != 0 {
+		t.Fatalf("transports kept %d entries for a missing target", count)
 	}
 }
 

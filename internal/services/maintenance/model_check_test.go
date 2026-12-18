@@ -55,6 +55,26 @@ func TestSuspectModelDisablesUnavailableModel(t *testing.T) {
 	}
 }
 
+func TestPruneModelChecksDropsTimesPastCooldown(t *testing.T) {
+	service, _, _ := importStack(t, allAutomation(), nil)
+	now := time.Now()
+	service.mutex.Lock()
+	service.modelChecks["groq/old"] = now.Add(-modelCheckCooldown)
+	service.modelChecks["groq/recent"] = now.Add(-time.Minute)
+	service.mutex.Unlock()
+
+	service.pruneModelChecks(now)
+
+	service.mutex.Lock()
+	defer service.mutex.Unlock()
+	if _, kept := service.modelChecks["groq/old"]; kept {
+		t.Fatal("check time past the cooldown is kept")
+	}
+	if _, kept := service.modelChecks["groq/recent"]; !kept {
+		t.Fatal("check time inside the cooldown is dropped")
+	}
+}
+
 func TestSuspectModelKeepsModelWhenDisableIsOff(t *testing.T) {
 	config := allAutomation()
 	config["disable_failed_models"] = false

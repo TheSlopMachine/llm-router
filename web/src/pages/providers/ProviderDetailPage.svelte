@@ -80,6 +80,13 @@
 
   // The dashboard mounts this page once per provider id (its Swap key), so everything loads once
   // here. A refetch after a toggle replaces the provider object and keeps unsaved form edits.
+  // A credential test run and its result flashes end with the page: no one is left to see them.
+  onMount(() => () => {
+    testAllCredsCancel = true
+    for (const timer of resultTimers.values()) clearTimeout(timer)
+    resultTimers.clear()
+  })
+
   onMount(async () => {
     await loadPage()
     if (!provider) return
@@ -268,7 +275,10 @@
   function flashTimer(key: string, clear: () => void): void {
     const old = resultTimers.get(key)
     if (old) clearTimeout(old)
-    resultTimers.set(key, setTimeout(clear, 3000))
+    resultTimers.set(key, setTimeout(() => {
+      resultTimers.delete(key)
+      clear()
+    }, 3000))
   }
 
   async function saveCredAutomation(): Promise<void> {

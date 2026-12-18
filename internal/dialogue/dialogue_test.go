@@ -3,11 +3,13 @@ package dialogue
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -219,5 +221,41 @@ func TestStreamAccumulatorReconstructsTextAndToolCalls(t *testing.T) {
 	}
 	if len(message.ToolCalls) != 1 || message.ToolCalls[0].ID != "call_1" || message.ToolCalls[0].Function.Arguments != `{"q":"go"}` {
 		t.Fatalf("unexpected tool calls: %#v", message.ToolCalls)
+	}
+}
+
+func TestStreamAccumulatorReportsNoMessageOverCaps(t *testing.T) {
+	t.Parallel()
+	contentFrame := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + strings.Repeat("x", 1<<20) + "\"}}]}\n\n"
+	argumentsFrame := "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"write\",\"arguments\":\"" + strings.Repeat("y", 1<<20) + "\"}}]}}]}\n\n"
+	var callFrames strings.Builder
+	for index := range maxAccumulatedCalls + 1 {
+		fmt.Fprintf(&callFrames, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":%d,\"id\":\"call_%d\",\"function\":{\"name\":\"f\"}}]}}]}\n\n", index, index)
+	}
+	cases := map[string]string{
+		"content":   strings.Repeat(contentFrame, maxAccumulatedOutput>>20+1),
+		"arguments": strings.Repeat(argumentsFrame, maxAccumulatedOutput>>20+1),
+		"calls":     callFrames.String(),
+		"line":      "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + strings.Repeat("z", 2*httpkit.MaxSSEFrame) + "\"}}]}\n\n",
+	}
+	for name, stream := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var output bytes.Buffer
+			accumulator := NewStreamAccumulator(&output)
+			// Writes of 1 MiB keep a long line partial across writes.
+			for start := 0; start < len(stream); start += 1 << 20 {
+				if _, err := accumulator.Write([]byte(stream[start:min(start+1<<20, len(stream))])); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+			}
+			accumulator.Flush()
+			if output.String() != stream {
+				t.Fatal("forwarded bytes altered")
+			}
+			if _, ok := accumulator.Message(); ok {
+				t.Fatal("a stream over a cap must report no message, so it is never committed")
+			}
+		})
 	}
 }

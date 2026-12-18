@@ -147,29 +147,35 @@ func (s *DNSServer) ServeTCP(ctx context.Context, addr string) error {
 			}
 			return err
 		}
-		go func(conn net.Conn) {
-			defer conn.Close()
-			var lenBuf [2]byte
-			if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
-				return
-			}
-			qlen := int(binary.BigEndian.Uint16(lenBuf[:]))
-			if qlen <= 0 || qlen > 4096 {
-				return
-			}
-			pkt := make([]byte, qlen)
-			if _, err := io.ReadFull(conn, pkt); err != nil {
-				return
-			}
-			resp := s.handleQuery(ctx, pkt)
-			if len(resp) == 0 {
-				return
-			}
-			var outLen [2]byte
-			binary.BigEndian.PutUint16(outLen[:], uint16(len(resp)))
-			_, _ = conn.Write(append(outLen[:], resp...))
-		}(c)
+		go s.serveTCPQuery(ctx, c)
 	}
+}
+
+// serveTCPQuery answers one length-prefixed query and closes the
+// connection.
+func (s *DNSServer) serveTCPQuery(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	// A client that never sends its query would hold the goroutine forever.
+	_ = conn.SetReadDeadline(time.Now().Add(readHeaderTimeout))
+	var lenBuf [2]byte
+	if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
+		return
+	}
+	qlen := int(binary.BigEndian.Uint16(lenBuf[:]))
+	if qlen <= 0 || qlen > 4096 {
+		return
+	}
+	pkt := make([]byte, qlen)
+	if _, err := io.ReadFull(conn, pkt); err != nil {
+		return
+	}
+	resp := s.handleQuery(ctx, pkt)
+	if len(resp) == 0 {
+		return
+	}
+	var outLen [2]byte
+	binary.BigEndian.PutUint16(outLen[:], uint16(len(resp)))
+	_, _ = conn.Write(append(outLen[:], resp...))
 }
 
 func (s *DNSServer) handleQuery(ctx context.Context, pkt []byte) []byte {

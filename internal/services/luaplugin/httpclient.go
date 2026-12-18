@@ -31,6 +31,10 @@ const (
 	minHTTPTimeoutMs     = 1000
 	maxHTTPTimeoutMs     = 900000
 
+	// directIdleTimeout bounds an idle direct connection even when an
+	// execution never reaches its end, such as a stuck job.
+	directIdleTimeout = 30 * time.Second
+
 	// maxResponseBody caps buffered upstream bodies. Sized for the
 	// largest feed body (proxifly list, ~18MB JSON).
 	maxResponseBody = 32 << 20
@@ -154,10 +158,13 @@ func parseHTTPClientProxyOptions(L *lua.LState, value lua.LValue) httpClientProx
 
 // pluginHTTPClient is the Go backing of llm_router.http_client.
 type pluginHTTPClient struct {
-	ctx      *executionContext
-	guard    *ssrfGuard
-	client   *http.Client
-	ipv4Only bool
+	ctx    *executionContext
+	guard  *ssrfGuard
+	client *http.Client
+	// directTransport keeps connections alive for the requests of one
+	// execution; closeIdleConnections ends them with it.
+	directTransport *http.Transport
+	ipv4Only        bool
 	// timeout bounds one attempt; every key attempt gets a fresh budget.
 	timeout time.Duration
 	// proxyClients caches one transport per resolved proxy URL: handlers
@@ -202,6 +209,7 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int, proxyOpts httpCli
 	// allow-list and the dial pins the resolved IP, closing DNS rebinding.
 	dialer := &net.Dialer{Timeout: timeout}
 	directTransport := &http.Transport{
+		IdleConnTimeout: directIdleTimeout,
 		DialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
@@ -288,7 +296,24 @@ func newPluginHTTPClient(ctx *executionContext, timeoutMs int, proxyOpts httpCli
 		Transport:     roundTripper,
 		CheckRedirect: c.checkRedirect,
 	}
+	c.directTransport = directTransport
+	if ctx != nil {
+		ctx.trackHTTPClient(c)
+	}
 	return c
+}
+
+// closeIdleConnections closes the idle connections of the transports this
+// client built. Container clients share the container transport and own none.
+func (c *pluginHTTPClient) closeIdleConnections() {
+	if c.directTransport != nil {
+		c.directTransport.CloseIdleConnections()
+	}
+	c.proxyMu.Lock()
+	defer c.proxyMu.Unlock()
+	for _, client := range c.proxyClients {
+		client.CloseIdleConnections()
+	}
 }
 
 // proxyClient returns the cached client for one explicit proxy URL,

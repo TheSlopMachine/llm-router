@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -35,7 +36,7 @@ type googleStreamWriter struct {
 	wroteAny       bool
 	wroteArrayOpen bool
 	finished       bool
-	buffer         []byte
+	frames         httpkit.SSEFrameSplitter
 }
 
 func newGoogleStreamWriter(w io.Writer, flusher interface{ Flush() }, model string, sse, wrapInternal bool) *googleStreamWriter {
@@ -49,17 +50,8 @@ func newGoogleStreamWriter(w io.Writer, flusher interface{ Flush() }, model stri
 }
 
 func (s *googleStreamWriter) Write(p []byte) (int, error) {
-	s.buffer = append(s.buffer, p...)
-	for {
-		index := bytes.Index(s.buffer, []byte("\n\n"))
-		if index < 0 {
-			break
-		}
-		frame := s.buffer[:index]
-		s.buffer = s.buffer[index+2:]
-		if err := s.handleFrame(frame); err != nil {
-			return 0, err
-		}
+	if err := s.frames.Feed(p, s.handleFrame); err != nil {
+		return 0, err
 	}
 	return len(p), nil
 }
@@ -196,12 +188,8 @@ func (s *googleStreamWriter) Finish() error {
 		return nil
 	}
 	s.finished = true
-	if len(s.buffer) > 0 {
-		remaining := bytes.TrimSpace(s.buffer)
-		s.buffer = nil
-		if len(remaining) > 0 && !bytes.Equal(remaining, []byte("data: [DONE]")) {
-			_ = s.handleFrame(remaining)
-		}
+	if err := s.frames.End(s.handleFrame); err != nil {
+		return err
 	}
 	parts := s.drainPendingTools()
 	if s.wroteAny || len(parts) > 0 || s.finishReason != "" || s.usage != nil {

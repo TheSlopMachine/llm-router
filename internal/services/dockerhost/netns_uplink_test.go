@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -65,6 +66,44 @@ func TestEnsureCreatesNetnsSidecarAndUnprivilegedWorkload(t *testing.T) {
 	// ContainerLimit=1 must still allow the single workload container (netns does not count).
 	if _, err := service.Ensure(ctx, policy, "web", ContainerSpec{Image: "node:20-alpine", Ports: []int{8080}}); err != nil {
 		t.Fatalf("re-ensure within limit=1: %v", err)
+	}
+}
+
+// A service the project no longer lists leaves with its netns sidecar and
+// its cached transport.
+func TestComposeDropsServiceWithItsNetns(t *testing.T) {
+	ctx := context.Background()
+	service, current, daemon := newFakeSession(t)
+	policy := testPolicy(t)
+	spec := ContainerSpec{Image: "node:20-alpine"}
+	if _, err := service.Compose(ctx, policy, "app", ProjectSpec{Services: map[string]ContainerSpec{"api": spec, "worker": spec}}); err != nil {
+		t.Fatalf("first compose: %v", err)
+	}
+	kept := target{key: "app", service: "api"}
+	dropped := target{key: "app", service: "worker"}
+	service.transportsMu.Lock()
+	service.transports[transportKey{pluginID: policy.PluginID, target: dropped.String(), port: 8080}] = &http.Transport{}
+	service.transportsMu.Unlock()
+
+	if _, err := service.Compose(ctx, policy, "app", ProjectSpec{Services: map[string]ContainerSpec{"api": spec}}); err != nil {
+		t.Fatalf("compose without worker: %v", err)
+	}
+	daemon.mu.Lock()
+	droppedWorkload := daemon.container(current.containerName(policy.PluginID, dropped))
+	droppedNetns := daemon.container(current.netnsName(policy.PluginID, dropped))
+	keptNetns := daemon.container(current.netnsName(policy.PluginID, kept))
+	daemon.mu.Unlock()
+	if droppedWorkload != nil || droppedNetns != nil {
+		t.Fatalf("dropped service kept containers: workload=%v netns=%v", droppedWorkload != nil, droppedNetns != nil)
+	}
+	if keptNetns == nil {
+		t.Fatal("listed service lost its netns sidecar")
+	}
+	service.transportsMu.Lock()
+	count := len(service.transports)
+	service.transportsMu.Unlock()
+	if count != 0 {
+		t.Fatalf("transports kept %d entries of the dropped service", count)
 	}
 }
 

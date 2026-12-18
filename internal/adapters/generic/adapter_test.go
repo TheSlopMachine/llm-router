@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -310,6 +311,35 @@ func TestCompleteStreamForwardsBodyAndSetsStreamFlag(t *testing.T) {
 	}
 }
 
+func TestCompleteStreamStopsFailoverAfterFirstByte(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"id\":\"partial\"}\n\n")
+		w.(http.Flusher).Flush()
+		connection, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			connection.Close()
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	var buffer bytes.Buffer
+	credentials := []*models.Credential{credentialOf("first-key"), credentialOf("second-key")}
+	err := (&Adapter{}).CompleteStream(context.Background(), credentials, chatRequestFor(customModel), &buffer, configFor(server))
+	if err == nil {
+		t.Fatal("a stream cut after output must fail")
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("upstream requests = %d, want 1: a second key would append another answer", requests.Load())
+	}
+	if buffer.String() != "data: {\"id\":\"partial\"}\n\n" {
+		t.Fatalf("client body %q", buffer.String())
+	}
+}
+
 func TestCompleteStreamUpstreamErrorWritesNothing(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -501,7 +531,7 @@ func TestListVideoModels(t *testing.T) {
 			_, _ = io.WriteString(w, body)
 		}))
 		t.Cleanup(server.Close)
-		return newClient(server.URL)
+		return newClient(server.URL, server.Client().Transport)
 	}
 	if got, err := serve(404, "").ListVideoModels(context.Background(), "k"); err != nil || got != nil {
 		t.Errorf("404: %v %v", got, err)
@@ -598,5 +628,48 @@ func TestAdapterStickyCredentialsAndSessionHeader(t *testing.T) {
 	}
 	if len(seenKeys) != 1 || seenKeys[0] != "second-key" {
 		t.Fatalf("second call keys = %v, want [second-key]", seenKeys)
+	}
+}
+
+func TestAdapterReusesUpstreamConnections(t *testing.T) {
+	t.Parallel()
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path == "/v1/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"gpt-upstream"}]}`)
+			return
+		}
+		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"c1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	adapter := &Adapter{}
+	t.Cleanup(adapter.sharedDirectTransport().CloseIdleConnections)
+	pool := []*models.Credential{credentialOf("some-key")}
+
+	for attempt := range 3 {
+		if _, err := adapter.Complete(context.Background(), pool, chatRequestFor(customModel), configFor(server)); err != nil {
+			t.Fatalf("complete %d: %v", attempt, err)
+		}
+		if err := adapter.CompleteStream(context.Background(), pool, chatRequestFor(customModel), io.Discard, configFor(server)); err != nil {
+			t.Fatalf("stream %d: %v", attempt, err)
+		}
+		if _, err := adapter.GetModelInfos(context.Background(), credentialOf("some-key"), configFor(server)); err != nil {
+			t.Fatalf("models %d: %v", attempt, err)
+		}
+	}
+	if got := connections.Load(); got != 1 {
+		t.Fatalf("sequential requests opened %d upstream connections, want 1", got)
 	}
 }

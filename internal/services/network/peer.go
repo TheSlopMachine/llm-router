@@ -49,6 +49,9 @@ func (rt *runtime) servePeerHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		rt.mutex.Lock()
 		rt.inFlight[stored.ID]--
+		if rt.inFlight[stored.ID] <= 0 {
+			delete(rt.inFlight, stored.ID)
+		}
 		rt.mutex.Unlock()
 	}()
 	ctx := requestsource.ContextWithPeerGrant(r.Context(), shareGrant(rt.id, stored))

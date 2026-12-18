@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -371,12 +372,11 @@ func TestPluginLockOrdersTeardownAndTargets(t *testing.T) {
 	case <-time.After(settle):
 	}
 
-	gateway := service.targetLock("plugin", "\x00gateway")
 	gatewayTaken := make(chan struct{})
 	go func() {
-		gateway.Lock()
+		unlock := service.lockTarget("plugin", "\x00gateway")
 		close(gatewayTaken)
-		gateway.Unlock()
+		unlock()
 	}()
 	select {
 	case <-gatewayTaken:
@@ -413,6 +413,42 @@ func TestPluginLockOrdersTeardownAndTargets(t *testing.T) {
 	}
 }
 
+// Every released lock leaves its table, while a lock with a waiter stays
+// until the waiter is done.
+func TestLockTablesForgetReleasedLocks(t *testing.T) {
+	service := &Service{}
+	unlockTarget := service.lock("plugin", "web")
+	waiterDone := make(chan struct{})
+	go func() {
+		unlock := service.lock("plugin", "web")
+		unlock()
+		close(waiterDone)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		service.targetLocks.mu.Lock()
+		references := service.targetLocks.entries["plugin\x00web"].references
+		service.targetLocks.mu.Unlock()
+		if references == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waiter holds no reference: references = %d", references)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	unlockTarget()
+	<-waiterDone
+	service.lockPlugin("plugin")()
+	service.lockTarget("plugin", "\x00gateway")()
+	if count := len(service.pluginLocks.entries); count != 0 {
+		t.Errorf("plugin locks kept %d entries", count)
+	}
+	if count := len(service.targetLocks.entries); count != 0 {
+		t.Errorf("target locks kept %d entries", count)
+	}
+}
+
 func TestRecordProgress(t *testing.T) {
 	service := &Service{images: map[string]*imageTask{}}
 	task := &imageTask{progress: ImageProgress{Phase: PhasePull}}
@@ -432,6 +468,28 @@ func TestRecordProgress(t *testing.T) {
 	service.recordProgress(build, dockerengine.ProgressEvent{Stream: " ---> Running in 1234\n"})
 	if build.progress.Step != 4 || build.progress.Steps != 9 || build.progress.Detail != "RUN npm install --only=production" {
 		t.Errorf("build progress = %+v", build.progress)
+	}
+}
+
+// Finished image tasks leave the map unless a failure is still in its hold.
+func TestPruneImageTasksKeepsRunningAndHeldFailures(t *testing.T) {
+	now := time.Now()
+	finished := func(err error, at time.Time) *imageTask {
+		task := &imageTask{done: make(chan struct{}), err: err, finished: at}
+		close(task.done)
+		return task
+	}
+	failure := errors.New("pull failed")
+	service := &Service{images: map[string]*imageTask{
+		"running":      {done: make(chan struct{})},
+		"succeeded":    finished(nil, now),
+		"held-failure": finished(failure, now.Add(-imageFailureHold/2)),
+		"old-failure":  finished(failure, now.Add(-imageFailureHold)),
+	}}
+	service.pruneImageTasks(now)
+	kept := sortedKeys(service.images)
+	if !slices.Equal(kept, []string{"held-failure", "running"}) {
+		t.Fatalf("kept tasks %v, want held-failure and running", kept)
 	}
 }
 

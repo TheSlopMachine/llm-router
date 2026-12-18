@@ -93,9 +93,8 @@ func gatewayToken() (string, error) {
 // allow-list, running, attached to every network in networkIDs. Callers
 // hold a target lock of the plugin.
 func (service *Service) ensureGateway(ctx context.Context, current *session, policy Policy, networkIDs ...string) (gateway, error) {
-	gatewayLock := service.targetLock(policy.PluginID, "\x00gateway")
-	gatewayLock.Lock()
-	defer gatewayLock.Unlock()
+	unlockGateway := service.lockTarget(policy.PluginID, "\x00gateway")
+	defer unlockGateway()
 	image, err := service.ensureGatewayImage(ctx, current)
 	if err != nil {
 		return gateway{}, err

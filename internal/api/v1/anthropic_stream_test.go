@@ -97,6 +97,23 @@ func TestAnthropicStreamWriter_FragmentedFrames(t *testing.T) {
 	}
 }
 
+// The router stamp rewrites a CRLF data line to end with "\n" and passes
+// the blank "\r\n" line through, so frames end with "\n\r\n".
+func TestAnthropicStreamWriter_TranslatesRewrittenCRLFFrames(t *testing.T) {
+	var builder strings.Builder
+	translatedWriter := newAnthropicStreamWriter(&builder, nil, "mock/m")
+	chunk := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"content":"hi"}}]}`
+	for _, part := range []string{"data: " + chunk + "\n\r\n", "data: [DONE]\n\r\n"} {
+		if _, err := translatedWriter.Write([]byte(part)); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	got := strings.Join(anthropicEvents(builder.String()), ",")
+	if got != "message_start,content_block_start,content_block_delta,content_block_stop,message_delta,message_stop" {
+		t.Fatalf("events %q, transcript:\n%s", got, builder.String())
+	}
+}
+
 // A virtual request streams member chunks stamped with the member id: the
 // Anthropic message_start must name that member, not the requested virtual.
 func TestAnthropicStreamWriter_MessageStartNamesAnsweringModel(t *testing.T) {

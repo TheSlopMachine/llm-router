@@ -212,6 +212,7 @@ func (rt *runtime) publishLocalState(ctx context.Context) error {
 	rt.states[rt.identity.NodeID] = &stateEntry{state: state, signed: signed, persistedAt: now, persisted: state.Address}
 	rt.localInvites = openInvites
 	rt.catalogs[digest] = catalog
+	rt.dropUnusedCatalogsLocked()
 	rt.mutex.Unlock()
 	if addressChanged {
 		if err := rt.service.store.putState(ctx, rt.id, rt.identity.NodeID, signed); err != nil {

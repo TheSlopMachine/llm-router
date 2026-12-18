@@ -420,6 +420,9 @@ func serveNetnsLocalProxy(ctx context.Context, addr string, cfg NetnsConfig) err
 
 func handleNetnsLocalProxyConn(ctx context.Context, conn net.Conn, cfg NetnsConfig) {
 	defer conn.Close()
+	// A client that never finishes its handshake would hold the goroutine
+	// forever. Each handshake path clears the deadline before piping.
+	_ = conn.SetReadDeadline(time.Now().Add(readHeaderTimeout))
 	reader := bufio.NewReader(conn)
 	first, err := reader.Peek(1)
 	if err != nil {
@@ -433,6 +436,7 @@ func handleNetnsLocalProxyConn(ctx context.Context, conn net.Conn, cfg NetnsConf
 	if err != nil {
 		return
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 	if method == "CONNECT" {
 		host, portStr, err := net.SplitHostPort(target)
 		if err != nil {
@@ -533,6 +537,7 @@ func handleNetnsSOCKS5(ctx context.Context, conn net.Conn, reader *bufio.Reader,
 	if _, err := io.ReadFull(reader, portBuf[:]); err != nil {
 		return
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 	port := int(binary.BigEndian.Uint16(portBuf[:]))
 	upstream, err := dialGatewayTunnel(ctx, cfg, host, port)
 	if err != nil {

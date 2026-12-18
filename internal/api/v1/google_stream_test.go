@@ -78,6 +78,28 @@ func TestGoogleStreamWriter_JSONArrayAndInternalWrapper(t *testing.T) {
 	}
 }
 
+func TestGoogleStreamWriter_TranslatesCRLFAndTrailingFrames(t *testing.T) {
+	var builder strings.Builder
+	writer := newGoogleStreamWriter(&builder, nil, "mock/m", true, false)
+	chunk := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"content":"hi"}}]}`
+	if _, err := writer.Write([]byte("data: " + chunk + "\r\n\r\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if !strings.Contains(builder.String(), `"text":"hi"`) {
+		t.Fatalf("CRLF frame must translate before the stream ends: %q", builder.String())
+	}
+	// A frame without its closing empty line is translated at the end.
+	if _, err := writer.Write([]byte("data: " + strings.Replace(chunk, `"hi"`, `"there"`, 1) + "\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := writer.Finish(); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	if !strings.Contains(builder.String(), `"text":"there"`) {
+		t.Fatalf("trailing frame must translate on finish: %q", builder.String())
+	}
+}
+
 func TestGoogleStreamWriter_MidStreamError(t *testing.T) {
 	var builder strings.Builder
 	writer := newGoogleStreamWriter(&builder, nil, "google/gemini-2.5-flash", true, false)

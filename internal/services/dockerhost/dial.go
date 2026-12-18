@@ -92,6 +92,57 @@ func (service *Service) dialContainer(ctx context.Context, current *session, pol
 	return session.Conn(), nil
 }
 
+// containerTransport sends every request over the cached transport of its
+// key and creates that transport on first use. OpenHTTP caches nothing
+// itself, and a failed dial forgets the transport, so a target or port
+// that never resolves holds no cache entry. A client opened before a drop
+// reaches the new transport on its next request.
+type containerTransport struct {
+	service *Service
+	key     transportKey
+	dial    func(ctx context.Context) (net.Conn, error)
+}
+
+func (transport containerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport.service.cachedTransport(transport.key, transport.dial).RoundTrip(request)
+}
+
+// cachedTransport returns the transport of key, creating it when missing.
+func (service *Service) cachedTransport(key transportKey, dial func(ctx context.Context) (net.Conn, error)) *http.Transport {
+	service.transportsMu.Lock()
+	defer service.transportsMu.Unlock()
+	if transport, ok := service.transports[key]; ok {
+		return transport
+	}
+	transport := &http.Transport{
+		Proxy:               nil,
+		MaxIdleConns:        containerIdleConnections,
+		MaxIdleConnsPerHost: containerIdleConnections,
+		IdleConnTimeout:     containerIdleTimeout,
+		ForceAttemptHTTP2:   false,
+	}
+	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		conn, err := dial(ctx)
+		if err != nil {
+			service.forgetTransport(key, transport)
+		}
+		return conn, err
+	}
+	service.transports[key] = transport
+	return transport
+}
+
+// forgetTransport drops the cached transport of key when it is still
+// transport. Requests in flight on it finish normally.
+func (service *Service) forgetTransport(key transportKey, transport *http.Transport) {
+	service.transportsMu.Lock()
+	defer service.transportsMu.Unlock()
+	if service.transports[key] == transport {
+		transport.CloseIdleConnections()
+		delete(service.transports, key)
+	}
+}
+
 // ContainerHTTP is an HTTP client bound to one container port. BaseURL
 // names the container; the client's dialer ignores the host.
 type ContainerHTTP struct {
@@ -123,35 +174,25 @@ func (service *Service) OpenHTTP(policy Policy, text string, port int, timeout t
 	if err != nil {
 		return ContainerHTTP{}, err
 	}
-	key := transportKey{pluginID: policy.PluginID, target: parsed.String(), port: port}
-	service.transportsMu.Lock()
-	transport, ok := service.transports[key]
-	if !ok {
-		transport = &http.Transport{
-			Proxy: nil,
-			DialContext: func(dialContext context.Context, _, _ string) (net.Conn, error) {
-				live, err := service.session(dialContext)
-				if err != nil {
-					return nil, err
-				}
-				_, details, err := service.runningContainer(dialContext, live, policy, text)
-				if err != nil {
-					return nil, err
-				}
-				declared := strings.Split(details.Config.Labels[labelPorts], ",")
-				if !slices.Contains(declared, strconv.Itoa(port)) {
-					return nil, newFault(ReasonNotFound, nil, "port %d is not in the ports of %s", port, parsed)
-				}
-				return service.dialContainer(dialContext, live, policy, parsed, details, port)
-			},
-			MaxIdleConns:        containerIdleConnections,
-			MaxIdleConnsPerHost: containerIdleConnections,
-			IdleConnTimeout:     containerIdleTimeout,
-			ForceAttemptHTTP2:   false,
-		}
-		service.transports[key] = transport
+	transport := containerTransport{
+		service: service,
+		key:     transportKey{pluginID: policy.PluginID, target: parsed.String(), port: port},
+		dial: func(dialContext context.Context) (net.Conn, error) {
+			live, err := service.session(dialContext)
+			if err != nil {
+				return nil, err
+			}
+			_, details, err := service.runningContainer(dialContext, live, policy, text)
+			if err != nil {
+				return nil, err
+			}
+			declared := strings.Split(details.Config.Labels[labelPorts], ",")
+			if !slices.Contains(declared, strconv.Itoa(port)) {
+				return nil, newFault(ReasonNotFound, nil, "port %d is not in the ports of %s", port, parsed)
+			}
+			return service.dialContainer(dialContext, live, policy, parsed, details, port)
+		},
 	}
-	service.transportsMu.Unlock()
 	host := parsed.key
 	if parsed.service != "" {
 		host = parsed.service

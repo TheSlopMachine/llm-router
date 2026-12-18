@@ -10,6 +10,7 @@ import (
 	"time"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -103,10 +104,8 @@ func NewStreamMetricsTap(next io.Writer, flusher interface{ Flush() }) *StreamMe
 	return &StreamMetricsTap{next: next, flusher: flusher}
 }
 
-// maxPendingFrame bounds the buffered partial line: a frame longer than
-// this is passed through without inspection.
-const maxPendingFrame = 1 << 20
-
+// Write forwards p and inspects every complete line. A line longer than
+// httpkit.MaxSSEFrame passes through without inspection.
 func (t *StreamMetricsTap) Write(p []byte) (int, error) {
 	t.pending = append(t.pending, p...)
 	for {
@@ -117,7 +116,7 @@ func (t *StreamMetricsTap) Write(p []byte) (int, error) {
 		t.inspect(t.pending[:newline])
 		t.pending = t.pending[newline+1:]
 	}
-	if len(t.pending) > maxPendingFrame {
+	if len(t.pending) > httpkit.MaxSSEFrame {
 		t.pending = t.pending[:0]
 	}
 	return t.next.Write(p)

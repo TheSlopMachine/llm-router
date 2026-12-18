@@ -7,10 +7,18 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
-const maxAccumulatorLine = 4 << 20
+const (
+	// maxAccumulatedOutput bounds the content, tool names and tool arguments
+	// one stream accumulates.
+	maxAccumulatedOutput = 8 << 20
+	// maxAccumulatedCalls bounds the tool calls one stream accumulates; the
+	// upstream picks the call indices.
+	maxAccumulatedCalls = 128
+)
 
 type accumulatedCall struct {
 	id        string
@@ -22,11 +30,16 @@ type accumulatedCall struct {
 // StreamAccumulator wraps an SSE writer, forwarding bytes unchanged while
 // reconstructing the assistant message from complete data frames.
 type StreamAccumulator struct {
-	next      io.Writer
-	pending   []byte
-	content   strings.Builder
-	calls     map[int]*accumulatedCall
-	hasOutput bool
+	next        io.Writer
+	pending     []byte
+	content     strings.Builder
+	calls       map[int]*accumulatedCall
+	outputBytes int
+	hasOutput   bool
+	// overflowed marks a stream the accumulator could not record in full.
+	// Message then reports no message: a truncated dialogue must never be
+	// committed, because its hash would not match the client's next request.
+	overflowed bool
 }
 
 // NewStreamAccumulator returns a passive accumulator forwarding writes to next.
@@ -62,9 +75,9 @@ func (a *StreamAccumulator) Flush() {
 }
 
 // Message returns the reconstructed assistant message and whether any assistant
-// output (content or tool call) was recorded.
+// output (content or tool call) was recorded in full.
 func (a *StreamAccumulator) Message() (models.ChatMessage, bool) {
-	if !a.hasOutput {
+	if !a.hasOutput || a.overflowed {
 		return models.ChatMessage{}, false
 	}
 	message := models.ChatMessage{
@@ -100,13 +113,18 @@ func (a *StreamAccumulator) Message() (models.ChatMessage, bool) {
 }
 
 func (a *StreamAccumulator) consume(data []byte) {
+	if a.overflowed {
+		return
+	}
 	if len(a.pending) == 0 {
-		for len(data) > 0 {
+		for len(data) > 0 && !a.overflowed {
 			newline := bytes.IndexByte(data, '\n')
 			if newline < 0 {
-				if len(data) <= maxAccumulatorLine {
-					a.pending = append(a.pending, data...)
+				if len(data) > httpkit.MaxSSEFrame {
+					a.overflow()
+					return
 				}
+				a.pending = append(a.pending, data...)
 				return
 			}
 			a.parseLine(data[:newline])
@@ -115,17 +133,37 @@ func (a *StreamAccumulator) consume(data []byte) {
 		return
 	}
 	a.pending = append(a.pending, data...)
-	for {
+	for !a.overflowed {
 		newline := bytes.IndexByte(a.pending, '\n')
 		if newline < 0 {
 			break
 		}
-		a.parseLine(a.pending[:newline])
+		line := a.pending[:newline]
 		a.pending = a.pending[newline+1:]
+		a.parseLine(line)
 	}
-	if len(a.pending) > maxAccumulatorLine {
-		a.pending = a.pending[:0]
+	if len(a.pending) > httpkit.MaxSSEFrame {
+		a.overflow()
 	}
+}
+
+// overflow marks the stream as not recorded in full and releases what it
+// holds.
+func (a *StreamAccumulator) overflow() {
+	a.overflowed = true
+	a.pending = nil
+	a.content = strings.Builder{}
+	a.calls = map[int]*accumulatedCall{}
+}
+
+// reserve accounts size more output bytes and reports whether they fit.
+func (a *StreamAccumulator) reserve(size int) bool {
+	a.outputBytes += size
+	if a.outputBytes > maxAccumulatedOutput {
+		a.overflow()
+		return false
+	}
+	return true
 }
 
 func (a *StreamAccumulator) parseLine(line []byte) {
@@ -148,6 +186,9 @@ func (a *StreamAccumulator) parseLine(line []byte) {
 	for _, choice := range chunk.Choices {
 		delta := choice.Delta
 		if delta.Content != "" {
+			if !a.reserve(len(delta.Content)) {
+				return
+			}
 			a.content.WriteString(delta.Content)
 			a.hasOutput = true
 		}
@@ -156,8 +197,15 @@ func (a *StreamAccumulator) parseLine(line []byte) {
 			if toolCall.Index != nil {
 				index = *toolCall.Index
 			}
+			if !a.reserve(len(toolCall.Function.Name) + len(toolCall.Function.Arguments)) {
+				return
+			}
 			entry, exists := a.calls[index]
 			if !exists {
+				if len(a.calls) >= maxAccumulatedCalls {
+					a.overflow()
+					return
+				}
 				entry = &accumulatedCall{}
 				a.calls[index] = entry
 			}

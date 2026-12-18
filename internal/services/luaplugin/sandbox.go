@@ -122,9 +122,33 @@ type executionContext struct {
 	// docker serves llm_router.docker for plugins declaring
 	// @require_api docker (nil = table absent).
 	docker *dockerBridge
+	// httpClients are the clients llm_router.http_client built in this
+	// execution. Each owns its transports, so their idle connections close
+	// when the execution ends: no later call can reuse them.
+	httpClientsMu sync.Mutex
+	httpClients   []*pluginHTTPClient
 
 	registrations map[string]*lua.LTable
 	proxySources  map[string]*lua.LTable
+}
+
+func (ctx *executionContext) trackHTTPClient(client *pluginHTTPClient) {
+	ctx.httpClientsMu.Lock()
+	ctx.httpClients = append(ctx.httpClients, client)
+	ctx.httpClientsMu.Unlock()
+}
+
+// closeHTTPClients closes the idle connections of every client this
+// execution built. Response bodies close inside the Lua calls that read
+// them, so nothing is in use once the execution returns.
+func (ctx *executionContext) closeHTTPClients() {
+	ctx.httpClientsMu.Lock()
+	clients := ctx.httpClients
+	ctx.httpClients = nil
+	ctx.httpClientsMu.Unlock()
+	for _, client := range clients {
+		client.closeIdleConnections()
+	}
 }
 
 // openLib opens a single gopher-lua library by name.

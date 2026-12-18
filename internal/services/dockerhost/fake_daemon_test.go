@@ -92,7 +92,7 @@ func newFakeSession(t *testing.T) (*Service, *session, *fakeDaemon) {
 	current := &session{client: client, endpoint: endpoint, namespace: "test", gatewayImage: "gateway:test", dialMode: DialModeRelay}
 	service := &Service{images: map[string]*imageTask{}, transports: map[transportKey]*http.Transport{}}
 	service.uplink = newUplinkManager(service)
-	t.Cleanup(func() { service.uplink.stopAll() })
+	t.Cleanup(func() { service.uplink.stopAll(nil) })
 	service.current = current
 	return service, current, daemon
 }

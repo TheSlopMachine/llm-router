@@ -274,7 +274,15 @@ func (rt *runtime) try(ctx context.Context, chosen candidate, attempt AttemptFun
 		return next, nil
 	}
 	if next.Mute > 0 {
-		rt.mutes[key] = time.Now().Add(next.Mute)
+		// Offers come and go with peer shares: drop the mutes that ended so
+		// keys of past offers do not stay.
+		now := time.Now()
+		for mutedKey, until := range rt.mutes {
+			if !now.Before(until) {
+				delete(rt.mutes, mutedKey)
+			}
+		}
+		rt.mutes[key] = now.Add(next.Mute)
 	}
 	if next.Stale {
 		rt.stale[chosen.nodeID] = chosen.version

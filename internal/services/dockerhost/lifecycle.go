@@ -81,7 +81,7 @@ func firstName(summary dockerengine.ContainerSummary) string {
 // StopAll stops every running container of this router. The shutdown path
 // calls it after plugin deinitialize hooks.
 func (service *Service) StopAll(ctx context.Context) error {
-	service.uplink.stopAll()
+	service.uplink.stopAll(nil)
 	current, err := service.session(ctx)
 	if err != nil {
 		if fault, ok := AsFault(err); ok && fault.Reason == ReasonUnconfigured {

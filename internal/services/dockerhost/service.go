@@ -44,9 +44,9 @@ type Service struct {
 	current   *session
 
 	// pluginLocks orders target operations against plugin-wide teardown.
-	pluginLocks sync.Map
-	// locks serializes operations per plugin and target.
-	locks sync.Map
+	pluginLocks lockTable[sync.RWMutex]
+	// targetLocks serializes operations per plugin and target.
+	targetLocks lockTable[sync.Mutex]
 
 	imagesMu sync.Mutex
 	images   map[string]*imageTask
@@ -216,13 +216,13 @@ func resolveDialMode(configured string, endpoint dockerengine.Endpoint, info doc
 
 // resetSession closes the live session and drops every cache bound to it.
 func (service *Service) resetSession() {
-	if service.uplink != nil {
-		service.uplink.stopAll()
-	}
-	service.sessionMu.Lock()
-	current := service.current
-	service.current = nil
-	service.sessionMu.Unlock()
+	var current *session
+	service.uplink.stopAll(func() {
+		service.sessionMu.Lock()
+		current = service.current
+		service.current = nil
+		service.sessionMu.Unlock()
+	})
 	service.dropTransports(func(transportKey) bool { return true })
 	if current != nil {
 		current.client.Close()
@@ -355,33 +355,77 @@ func (service *Service) probeNFTables(ctx context.Context, current *session, ima
 // lock serializes operations on one plugin target. It holds the plugin
 // lock shared, so a plugin-wide teardown never overlaps a target operation.
 func (service *Service) lock(pluginID, key string) func() {
-	plugin := service.pluginLock(pluginID)
+	plugin := service.pluginLocks.acquire(pluginID)
 	plugin.RLock()
-	target := service.targetLock(pluginID, key)
-	target.Lock()
+	unlockTarget := service.lockTarget(pluginID, key)
 	return func() {
-		target.Unlock()
+		unlockTarget()
 		plugin.RUnlock()
+		service.pluginLocks.release(pluginID)
 	}
 }
 
 // lockPlugin holds the plugin lock exclusively for a plugin-wide teardown:
 // it waits for running target operations and blocks new ones.
 func (service *Service) lockPlugin(pluginID string) func() {
-	plugin := service.pluginLock(pluginID)
+	plugin := service.pluginLocks.acquire(pluginID)
 	plugin.Lock()
-	return plugin.Unlock
+	return func() {
+		plugin.Unlock()
+		service.pluginLocks.release(pluginID)
+	}
 }
 
-func (service *Service) pluginLock(pluginID string) *sync.RWMutex {
-	value, _ := service.pluginLocks.LoadOrStore(pluginID, &sync.RWMutex{})
-	return value.(*sync.RWMutex)
-}
-
-// targetLock returns the mutex of one plugin target. Callers that already
+// lockTarget holds the mutex of one plugin target. Callers that already
 // hold the plugin lock shared take it directly: a second shared hold
 // deadlocks behind a waiting teardown.
-func (service *Service) targetLock(pluginID, key string) *sync.Mutex {
-	value, _ := service.locks.LoadOrStore(pluginID+"\x00"+key, &sync.Mutex{})
-	return value.(*sync.Mutex)
+func (service *Service) lockTarget(pluginID, key string) func() {
+	name := pluginID + "\x00" + key
+	target := service.targetLocks.acquire(name)
+	target.Lock()
+	return func() {
+		target.Unlock()
+		service.targetLocks.release(name)
+	}
+}
+
+// lockTable hands out one lock per name and forgets it when the last
+// holder releases it. A caller takes its reference before it waits on the
+// lock and drops it after it unlocks, so an entry with a waiter is never
+// deleted and every caller of one name shares one lock.
+type lockTable[Lock any] struct {
+	mu      sync.Mutex
+	entries map[string]*lockEntry[Lock]
+}
+
+type lockEntry[Lock any] struct {
+	lock       Lock
+	references int
+}
+
+func (table *lockTable[Lock]) acquire(name string) *Lock {
+	table.mu.Lock()
+	defer table.mu.Unlock()
+	if table.entries == nil {
+		table.entries = map[string]*lockEntry[Lock]{}
+	}
+	entry, ok := table.entries[name]
+	if !ok {
+		entry = &lockEntry[Lock]{}
+		table.entries[name] = entry
+	}
+	entry.references++
+	return &entry.lock
+}
+
+// release drops one reference taken by acquire. The caller has unlocked
+// the lock first.
+func (table *lockTable[Lock]) release(name string) {
+	table.mu.Lock()
+	defer table.mu.Unlock()
+	entry := table.entries[name]
+	entry.references--
+	if entry.references == 0 {
+		delete(table.entries, name)
+	}
 }

@@ -180,7 +180,8 @@ type Service struct {
 	// docker serves llm_router.docker (nil = Docker calls fail with
 	// unconfigured).
 	docker *dockerhost.Service
-	// manifestCache memoizes manifest facts per source revision.
+	// manifestCache memoizes manifest facts per plugin id for the last
+	// source revision read.
 	manifestCache sync.Map
 	// lifecycle orders detached lifecycle steps per plugin.
 	lifecycle lifecycleOrder
@@ -726,6 +727,7 @@ func evaluateRegistrations(ctx *executionContext, source []byte, manifest *Manif
 	}
 	L := newSandboxState(ctx)
 	defer L.Close()
+	defer ctx.closeHTTPClients()
 	deadline, cancel := context.WithTimeout(context.Background(), dryRunTimeout)
 	defer cancel()
 	L.SetContext(deadline)

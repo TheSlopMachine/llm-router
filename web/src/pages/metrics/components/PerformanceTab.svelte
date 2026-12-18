@@ -17,14 +17,16 @@
   let loadError = $state('')
   let pending = false
   let retryTimer: number | undefined
+  // A read in flight when the tab closes must not schedule a retry: nothing would clear it.
+  let destroyed = false
 
   async function load(): Promise<void> {
-    if (pending) return
+    if (pending || destroyed) return
     pending = true
     try {
       snapshot = await api.metrics.performance()
       loadError = ''
-      if (snapshot.stale) retryTimer = window.setTimeout(() => void load(), STALE_RETRY)
+      if (snapshot.stale && !destroyed) retryTimer = window.setTimeout(() => void load(), STALE_RETRY)
     } catch (failure) {
       loadError = `${t('metrics.performance.load.error')}: ${getErrorMessage(failure)}`
     } finally {
@@ -38,6 +40,7 @@
       if (!document.hidden) void load()
     }, LIVE_INTERVAL)
     return () => {
+      destroyed = true
       clearInterval(timer)
       clearTimeout(retryTimer)
     }

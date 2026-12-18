@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/dialogue"
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -24,6 +25,20 @@ type Adapter struct {
 
 	stickyMutex       sync.RWMutex
 	stickyCredentials map[string]string
+
+	directTransportOnce sync.Once
+	directTransport     *http.Transport
+}
+
+// sharedDirectTransport returns the one direct IPv4 transport of the adapter.
+// Every client and every proxy route's direct leg share it: a transport per
+// request would leave its idle connection open until the idle timeout, and
+// no later request would reuse it.
+func (a *Adapter) sharedDirectTransport() *http.Transport {
+	a.directTransportOnce.Do(func() {
+		a.directTransport = newIPv4Transport()
+	})
+	return a.directTransport
 }
 
 func (a *Adapter) orderCredentials(ctx context.Context, providerID string, credentials []*models.Credential) ([]*models.Credential, string) {
@@ -196,7 +211,7 @@ func (a *Adapter) clientFor(baseURL string, providerConfig map[string]any) *Clie
 }
 
 func (a *Adapter) clientForSession(ctx context.Context, providerID string, baseURL string, providerConfig map[string]any) *Client {
-	var transport http.RoundTripper
+	var transport http.RoundTripper = a.sharedDirectTransport()
 	if a.proxyService != nil {
 		if cfg, err := models.ParseProviderProxyConfig(providerConfig); err == nil && cfg.Pool != "" {
 			var stickyKey string
@@ -208,7 +223,7 @@ func (a *Adapter) clientForSession(ctx context.Context, providerID string, baseU
 			transport = a.proxyService.NewHTTPTransport(proxypool.HTTPTransportOptions{
 				ProviderID:      providerID,
 				TypeKey:         provider.TypeCustom,
-				DirectTransport: newIPv4Transport(),
+				DirectTransport: a.sharedDirectTransport(),
 				Overrides: proxypool.ProxyRouteOverrides{
 					ExplicitConfig: &cfg,
 					StickyKey:      stickyKey,
@@ -218,7 +233,7 @@ func (a *Adapter) clientForSession(ctx context.Context, providerID string, baseU
 			})
 		}
 	}
-	client := newClientWithTransport(baseURL, transport)
+	client := newClient(baseURL, transport)
 	client.SetLogger(a.currentLogger())
 	return client
 }
@@ -230,6 +245,7 @@ func withStickyCredentialFailover[Response any](
 	model string,
 	endpoint string,
 	credentials []*models.Credential,
+	committed func() bool,
 	attempt func(apiKey string) (Response, error),
 ) (Response, error) {
 	logger := adapter.currentLogger()
@@ -253,6 +269,12 @@ func withStickyCredentialFailover[Response any](
 			adapter.clearStickyCredentialIf(providerID, credentialID)
 		}
 		lastErr = err
+		// Output already reached the client: a next key would append a
+		// second answer to the first one.
+		if committed != nil && committed() {
+			logger.Warn("Stopping failover after first byte", "model", model, "endpoint", endpoint, "attempt", attemptIndex, "error", err)
+			return empty, err
+		}
 		if attemptIndex < len(ordered)-1 {
 			logger.Warn("Credential attempt fails, trying next", "model", model, "endpoint", endpoint, "attempt", attemptIndex, "error", err)
 		}
@@ -292,7 +314,7 @@ func (a *Adapter) Complete(
 	}
 	providerID, _, _ := request.Model.Parse()
 	client := a.clientForSession(ctx, providerID, baseURL, providerConfig)
-	return withStickyCredentialFailover(ctx, a, providerID, request.Model.String(), "/chat/completions", credentials, func(apiKey string) (*models.ChatCompletionResponse, error) {
+	return withStickyCredentialFailover(ctx, a, providerID, request.Model.String(), "/chat/completions", credentials, nil, func(apiKey string) (*models.ChatCompletionResponse, error) {
 		return client.ChatCompletion(ctx, apiKey, modelName, request)
 	})
 }
@@ -326,8 +348,9 @@ func (a *Adapter) CompleteStream(
 	}
 	providerID, _, _ := request.Model.Parse()
 	client := a.clientForSession(ctx, providerID, baseURL, providerConfig)
-	_, err = withStickyCredentialFailover(ctx, a, providerID, request.Model.String(), "/chat/completions", credentials, func(apiKey string) (struct{}, error) {
-		return struct{}{}, client.ChatCompletionStream(ctx, apiKey, modelName, request, writer)
+	gate := httpkit.NewFirstByteGate(writer)
+	_, err = withStickyCredentialFailover(ctx, a, providerID, request.Model.String(), "/chat/completions", credentials, gate.Written, func(apiKey string) (struct{}, error) {
+		return struct{}{}, client.ChatCompletionStream(ctx, apiKey, modelName, request, gate)
 	})
 	return err
 }

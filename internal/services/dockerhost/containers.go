@@ -492,8 +492,9 @@ func (service *Service) Compose(ctx context.Context, policy Policy, key string, 
 		if _, listed := project.Services[summary.Labels[labelService]]; listed {
 			continue
 		}
-		if err := current.client.ContainerRemove(ctx, summary.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
-			return ProjectStatus{}, service.faultFromError(err, "remove service %s", summary.Labels[labelService])
+		dropped := target{key: key, service: summary.Labels[labelService]}
+		if err := service.removeWorkload(ctx, current, policy.PluginID, dropped, summary.ID); err != nil {
+			return ProjectStatus{}, err
 		}
 	}
 	network := current.networkName(policy.PluginID, key)
@@ -845,15 +846,8 @@ func (service *Service) removeTarget(ctx context.Context, current *session, poli
 		if details == nil {
 			continue
 		}
-		if err := current.client.ContainerRemove(ctx, details.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
-			return service.faultFromError(err, "remove %s", targets[index])
-		}
-		removed := targets[index].String()
-		service.dropTransports(func(key transportKey) bool { return key.pluginID == policy.PluginID && key.target == removed })
-		service.logInfo("Docker container removed", "plugin_id", policy.PluginID, "container_key", targets[index].String())
-		netnsName := current.netnsName(policy.PluginID, targets[index])
-		if err := current.client.ContainerRemove(ctx, netnsName); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
-			return service.faultFromError(err, "remove netns %s", targets[index])
+		if err := service.removeWorkload(ctx, current, policy.PluginID, targets[index], details.ID); err != nil {
+			return err
 		}
 	}
 	projectRemoved := parsed.service == "" && len(targets) > 0 && targets[0].service != ""
@@ -870,6 +864,21 @@ func (service *Service) removeTarget(ctx context.Context, current *session, poli
 		if err := service.removeVolumes(ctx, current, policy.PluginID, volumeKey, containers); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// removeWorkload removes one workload container with its netns sidecar and
+// its cached transports. The caller holds the target lock.
+func (service *Service) removeWorkload(ctx context.Context, current *session, pluginID string, removed target, id string) error {
+	if err := current.client.ContainerRemove(ctx, id); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+		return service.faultFromError(err, "remove %s", removed)
+	}
+	name := removed.String()
+	service.dropTransports(func(key transportKey) bool { return key.pluginID == pluginID && key.target == name })
+	service.logInfo("Docker container removed", "plugin_id", pluginID, "container_key", name)
+	if err := current.client.ContainerRemove(ctx, current.netnsName(pluginID, removed)); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+		return service.faultFromError(err, "remove netns %s", removed)
 	}
 	return nil
 }

@@ -286,6 +286,7 @@ func (rt *runtime) applyRecords(records []SignedRecord) bool {
 			forgotten = append(forgotten, nodeID)
 		}
 	}
+	rt.dropUnusedCatalogsLocked()
 	rt.mutex.Unlock()
 	if err := rt.service.store.putRecords(rt.ctx, rt.id, changed); err != nil {
 		rt.service.logger.Warn("Roster record store fails", "network_id", rt.id, "error", err)
@@ -311,6 +312,22 @@ func (rt *runtime) applyRecords(records []SignedRecord) bool {
 	rt.notifyDial()
 	rt.notifyChanged()
 	return true
+}
+
+// dropUnusedCatalogsLocked keeps only the catalogs a held node state names.
+// A node publishes a new digest whenever its shares or models change, so
+// past catalogs would otherwise stay for the life of the process. The caller
+// holds mutex for writing.
+func (rt *runtime) dropUnusedCatalogsLocked() {
+	named := make(map[string]bool, len(rt.states))
+	for _, entry := range rt.states {
+		named[entry.state.CatalogDigest] = true
+	}
+	for digest := range rt.catalogs {
+		if !named[digest] {
+			delete(rt.catalogs, digest)
+		}
+	}
 }
 
 // applyState verifies and stores a node state. from names the neighbor that
@@ -347,6 +364,7 @@ func (rt *runtime) applyState(signed SignedState, from string) bool {
 		delete(rt.nextDial, state.NodeID)
 	}
 	rt.states[state.NodeID] = entry
+	rt.dropUnusedCatalogsLocked()
 	delete(rt.stale, state.NodeID)
 	persist := from != "" && (entry.persisted != state.Address || time.Since(entry.persistedAt) > time.Minute)
 	if persist {

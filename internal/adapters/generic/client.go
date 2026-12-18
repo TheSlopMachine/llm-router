@@ -13,14 +13,23 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/dialogue"
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
+const upstreamTimeout = 60 * time.Second
+
 // Client wraps HTTP requests to an OpenAI-compatible endpoint.
 type Client struct {
-	baseURL    string
+	baseURL string
+	// httpClient bounds a unary call with its body by Timeout.
 	httpClient *http.Client
-	logger     *slog.Logger
+	// streamClient has no Timeout: http.Client.Timeout also bounds reading
+	// the body and would cut streams that run longer. Streams bound only the
+	// wait for response headers, by responseHeaderTimeout.
+	streamClient          *http.Client
+	responseHeaderTimeout time.Duration
+	logger                *slog.Logger
 }
 
 func newIPv4Transport() *http.Transport {
@@ -39,22 +48,42 @@ func newIPv4Transport() *http.Transport {
 	return transport
 }
 
-func newClientWithTransport(baseURL string, transport http.RoundTripper) *Client {
-	if transport == nil {
-		transport = newIPv4Transport()
-	}
+// newClient builds a client over a transport the caller owns and shares, so
+// idle upstream connections are reused across requests.
+func newClient(baseURL string, transport http.RoundTripper) *Client {
 	return &Client{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		httpClient: &http.Client{
-			Timeout:   60 * time.Second,
+			Timeout:   upstreamTimeout,
 			Transport: transport,
 		},
-		logger: slog.Default(),
+		streamClient:          &http.Client{Transport: transport},
+		responseHeaderTimeout: upstreamTimeout,
+		logger:                slog.Default(),
 	}
 }
 
-func newClient(baseURL string) *Client {
-	return newClientWithTransport(baseURL, nil)
+// doStream sends httpRequest and bounds only the wait for its response
+// headers. The returned function cancels the request context; call it after
+// the body is read.
+func (c *Client) doStream(httpRequest *http.Request) (*http.Response, context.CancelFunc, error) {
+	ctx, cancel := context.WithCancelCause(httpRequest.Context())
+	timer := time.AfterFunc(c.responseHeaderTimeout, func() { cancel(apierrors.ErrTimeout) })
+	response, err := c.streamClient.Do(httpRequest.WithContext(ctx))
+	// A timer that already fired has cancelled or is cancelling the request,
+	// so the body is unusable even when headers arrived.
+	if !timer.Stop() {
+		if err == nil {
+			response.Body.Close()
+		}
+		cancel(nil)
+		return nil, nil, fmt.Errorf("await response headers: %w", apierrors.ErrTimeout)
+	}
+	if err != nil {
+		cancel(nil)
+		return nil, nil, err
+	}
+	return response, func() { cancel(nil) }, nil
 }
 
 // SetLogger installs structured client logging.
@@ -161,11 +190,12 @@ func (c *Client) ChatCompletionStream(
 		httpRequest.Header.Set("X-Session-ID", session.ID())
 	}
 
-	response, err := c.httpClient.Do(httpRequest)
+	response, release, err := c.doStream(httpRequest)
 	if err != nil {
 		c.currentLogger().Warn("Upstream request fails", "endpoint", "/chat/completions", "model", modelName, "error", err)
 		return fmt.Errorf("http request: %w", err)
 	}
+	defer release()
 	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusOK {

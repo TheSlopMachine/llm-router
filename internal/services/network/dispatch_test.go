@@ -119,6 +119,22 @@ func TestRunErrorsAndBackoff(t *testing.T) {
 	if resetDelay != 0 || stillMuted {
 		t.Fatalf("path backoff not cleared on success: delay=%v muted=%v", resetDelay, stillMuted)
 	}
+
+	// A new mute drops the mutes that already ended.
+	endedKey := offerKey(remoteID, "gone-share")
+	networkRuntime.mutex.Lock()
+	networkRuntime.mutes[endedKey] = time.Now().Add(-time.Second)
+	networkRuntime.mutex.Unlock()
+	_, _ = networkRuntime.try(ctx, chosen, func(context.Context, Target) (Next, error) {
+		return Next{Continue: true, Mute: time.Minute}, errors.New("busy")
+	})
+	networkRuntime.mutex.RLock()
+	_, endedKept := networkRuntime.mutes[endedKey]
+	_, newMuted := networkRuntime.mutes[offerKey(remoteID, "rs")]
+	networkRuntime.mutex.RUnlock()
+	if endedKept || !newMuted {
+		t.Fatalf("mutes: ended kept=%v new held=%v", endedKept, newMuted)
+	}
 }
 
 func TestCandidatesRankAndUpstreams(t *testing.T) {

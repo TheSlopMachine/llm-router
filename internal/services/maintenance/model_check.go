@@ -12,6 +12,18 @@ import (
 // covers a check in flight, which the probe timeout keeps far shorter.
 const modelCheckCooldown = 5 * time.Minute
 
+// pruneModelChecks drops check times past the cooldown. Failed client
+// requests name any model id, so without it every id stays.
+func (s *GormService) pruneModelChecks(now time.Time) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	for modelID, checkedAt := range s.modelChecks {
+		if now.Sub(checkedAt) >= modelCheckCooldown {
+			delete(s.modelChecks, modelID)
+		}
+	}
+}
+
 // disableFailedModels reports the provider disable_failed_models switch.
 // The provider service composes its default; a value that is not a boolean
 // reads off.

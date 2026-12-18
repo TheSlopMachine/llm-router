@@ -14,6 +14,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -33,7 +34,7 @@ type anthropicStreamWriter struct {
 	inputTokens   int
 	outputTokens  int
 
-	buffer []byte
+	frames httpkit.SSEFrameSplitter
 }
 
 func newAnthropicStreamWriter(w io.Writer, flusher interface{ Flush() }, model string) *anthropicStreamWriter {
@@ -63,17 +64,8 @@ func (s *anthropicStreamWriter) emit(event string, payload any) error {
 // Write consumes OpenAI SSE bytes. Complete data frames are translated
 // incrementally; a trailing partial frame stays buffered.
 func (s *anthropicStreamWriter) Write(p []byte) (int, error) {
-	s.buffer = append(s.buffer, p...)
-	for {
-		index := bytes.Index(s.buffer, []byte("\n\n"))
-		if index < 0 {
-			break
-		}
-		frame := s.buffer[:index]
-		s.buffer = s.buffer[index+2:]
-		if err := s.handleFrame(frame); err != nil {
-			return 0, err
-		}
+	if err := s.frames.Feed(p, s.handleFrame); err != nil {
+		return 0, err
 	}
 	return len(p), nil
 }

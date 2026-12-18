@@ -7,7 +7,7 @@ import { api } from './api'
 import { hasModalities } from './capabilities'
 import { getErrorMessage } from './errors'
 import { t, tb, tx } from './i18n.svelte'
-import { Persisted } from './persisted.svelte'
+import { Persisted, persistedKeys, removePersisted } from './persisted.svelte'
 import type { TestResult } from './types'
 
 export type CheckRecord = { result: TestResult; at: string }
@@ -51,6 +51,8 @@ export interface BatchPlan {
 }
 
 export const MODEL_RETEST_COOLDOWN_MS = 15 * 60 * 1000
+
+const STORE_PREFIX = 'llm-router:model-checks:'
 
 /** Batch re-tests skip non-local, disabled, and billed media models. */
 export function isBatchCheckEligible(target: CheckTarget): boolean {
@@ -121,7 +123,7 @@ export class ModelChecks {
   #store(providerId: string): Persisted<Record<string, CheckRecord>> {
     let store = this.#stores.get(providerId)
     if (store === undefined) {
-      store = new Persisted<Record<string, CheckRecord>>(`llm-router:model-checks:${providerId}`, {}, {
+      store = new Persisted<Record<string, CheckRecord>>(`${STORE_PREFIX}${providerId}`, {}, {
         parse: (stored) => JSON.parse(stored) as Record<string, CheckRecord>,
         serialize: (value) => JSON.stringify(value),
       })
@@ -176,6 +178,34 @@ export class ModelChecks {
   #remember(providerId: string, name: string, result: TestResult): void {
     const store = this.#store(providerId)
     store.value = { ...store.value, [name]: { result, at: new Date().toISOString() } }
+  }
+
+  /**
+   * Drops the records of models the provider no longer lists. Records are kept across visits, so
+   * without this every model a provider ever listed would stay. An empty list keeps them: a failed
+   * discovery is no proof the models are gone.
+   */
+  retainModels(providerId: string, names: string[]): void {
+    if (names.length === 0) return
+    const listed = new Set(names)
+    const store = this.#store(providerId)
+    const kept = Object.fromEntries(Object.entries(store.value).filter(([name]) => listed.has(name)))
+    if (Object.keys(kept).length !== Object.keys(store.value).length) store.value = kept
+  }
+
+  /** Drops the records of providers that no longer exist. */
+  retainProviders(providerIds: Set<string>): void {
+    for (const key of persistedKeys(STORE_PREFIX)) {
+      const providerId = key.slice(STORE_PREFIX.length)
+      if (providerIds.has(providerId)) continue
+      this.#stores.delete(providerId)
+      removePersisted(key)
+    }
+  }
+
+  /** Stops a run whose page closed: no one is left to see its results or cancel it. */
+  cancel(): void {
+    if (this.testing) this.#cancelled = true
   }
 
   /** keeps the checks of models a provider import tested */

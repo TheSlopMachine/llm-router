@@ -202,6 +202,7 @@ func (s *GormService) runCycle(ctx context.Context) {
 	now := time.Now()
 	s.cleanupCache(ctx, now)
 	s.cleanupSessions(ctx, now)
+	s.pruneModelChecks(now)
 }
 
 // cleanupCache runs the cache cleanup once per interval. The loop goroutine

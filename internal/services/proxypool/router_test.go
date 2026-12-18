@@ -130,6 +130,88 @@ func TestRouterCustomPoolFailoverAndAvoid(t *testing.T) {
 	}
 }
 
+func TestCustomPoolChangesDropRoutersAndCooldowns(t *testing.T) {
+	ctx := context.Background()
+	svc := setupRouterTestService(t)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "via-proxy")
+	}))
+	defer proxy.Close()
+	pool := &models.CustomProxyPool{ID: "team", Name: "Team", Entries: []models.ProxyEntry{{URL: proxy.URL}}}
+	if _, err := svc.SaveCustomPool(ctx, pool); err != nil {
+		t.Fatalf("SaveCustomPool: %v", err)
+	}
+	byID := svc.routerForPool("team")
+	svc.routerForPool("Team")
+	(&customPoolBackend{service: svc, poolRef: "team"}).ReportFailure("http://192.0.2.1:8080", proxypoollib.FailTimeout, false)
+	st := svc.ensureRouterState()
+
+	if _, err := svc.SaveCustomPool(ctx, pool); err != nil {
+		t.Fatalf("SaveCustomPool again: %v", err)
+	}
+	st.routersMu.Lock()
+	routers := len(st.customRouters)
+	st.routersMu.Unlock()
+	st.cooldownMu.Lock()
+	cooldowns := len(st.cooldowns)
+	st.cooldownMu.Unlock()
+	if routers != 0 || cooldowns != 0 {
+		t.Fatalf("save kept %d routers and %d cooldowns, want none", routers, cooldowns)
+	}
+	if svc.routerForPool("team") == byID {
+		t.Fatal("save must replace the router of the pool")
+	}
+
+	// A request that still holds the dropped router must keep working.
+	rt := byID.Transport(func(*http.Request) (proxypoollib.RoutePolicy, error) {
+		return proxypoollib.RoutePolicy{MaxAttempts: 1, DialTimeout: 2 * time.Second}, nil
+	}, nil)
+	request, _ := http.NewRequest(http.MethodGet, "http://example.com/", nil)
+	response, err := rt.RoundTrip(request)
+	if err != nil {
+		t.Fatalf("dropped router RoundTrip: %v", err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if string(body) != "via-proxy" {
+		t.Fatalf("got %q, want via-proxy", string(body))
+	}
+
+	if err := svc.DeleteCustomPool(ctx, "team"); err != nil {
+		t.Fatalf("DeleteCustomPool: %v", err)
+	}
+	st.routersMu.Lock()
+	routers = len(st.customRouters)
+	st.routersMu.Unlock()
+	if routers != 0 {
+		t.Fatalf("delete kept %d routers, want none", routers)
+	}
+}
+
+func TestCustomPoolCooldownsForgetEndedBackoffs(t *testing.T) {
+	svc := setupRouterTestService(t)
+	st := svc.ensureRouterState()
+	now := time.Now()
+	st.cooldownMu.Lock()
+	st.cooldowns["http://192.0.2.1:8080"] = customCooldown{failures: 3, until: now.Add(-customCooldownMax - time.Minute)}
+	st.cooldowns["http://192.0.2.2:8080"] = customCooldown{failures: 3, until: now.Add(-time.Second)}
+	st.cooldownMu.Unlock()
+
+	(&customPoolBackend{service: svc, poolRef: "team"}).ReportFailure("http://192.0.2.3:8080", proxypoollib.FailTimeout, false)
+
+	st.cooldownMu.Lock()
+	defer st.cooldownMu.Unlock()
+	if _, ok := st.cooldowns["http://192.0.2.1:8080"]; ok {
+		t.Fatal("entry whose backoff ended long ago must be forgotten")
+	}
+	if cd, ok := st.cooldowns["http://192.0.2.2:8080"]; !ok || cd.failures != 3 {
+		t.Fatalf("entry whose backoff just ended must keep its failure count: %+v/%v", cd, ok)
+	}
+	if _, ok := st.cooldowns["http://192.0.2.3:8080"]; !ok {
+		t.Fatal("reported failure must start a cooldown")
+	}
+}
+
 func TestDialRouteBlocksDisallowedHost(t *testing.T) {
 	ctx := context.Background()
 	svc := setupRouterTestService(t)

@@ -126,6 +126,8 @@ func (rt *runtime) fetchCatalog(from, owner, digest string) {
 		}
 		rt.mutex.Lock()
 		rt.catalogs[digest] = catalog
+		// The node may have moved to a newer digest during the fetch.
+		rt.dropUnusedCatalogsLocked()
 		rt.mutex.Unlock()
 		rt.service.offersMoved()
 		return

@@ -246,10 +246,23 @@ func (service *Service) imageTask(current *session, request imageRequest) *image
 	if request.build != "" {
 		phase = PhaseDownloadContext
 	}
+	service.pruneImageTasks(time.Now())
 	task := &imageTask{done: make(chan struct{}), progress: ImageProgress{Phase: phase, StartedAt: time.Now().UTC()}}
 	service.images[request.reference] = task
 	go service.runImageTask(current, request, task)
 	return task
+}
+
+// pruneImageTasks forgets finished tasks so the map holds no entry per
+// reference forever: a success, which reads the same as no task, and a
+// failure past its hold, which the next ensure retries anyway. A task in
+// flight or a failure in its hold stays. The caller holds imagesMu.
+func (service *Service) pruneImageTasks(now time.Time) {
+	for reference, task := range service.images {
+		if taskFinished(task) && (task.err == nil || now.Sub(task.finished) >= imageFailureHold) {
+			delete(service.images, reference)
+		}
+	}
 }
 
 func taskFinished(task *imageTask) bool {

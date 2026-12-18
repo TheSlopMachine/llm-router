@@ -137,13 +137,28 @@ func (s *Service) InvalidateProviderPolicy(providerID string) {
 	s.router.policyMu.Unlock()
 }
 
+// invalidateCustomPools drops everything derived from custom pool rows: the
+// pool cache, the routers keyed by pool references and the entry cooldowns.
+// Routers live per reference string, so without the drop every renamed or
+// deleted pool would keep its sticky map and transports forever.
 func (s *Service) invalidateCustomPools() {
 	if s == nil || s.router == nil {
 		return
 	}
-	s.router.customPoolsMu.Lock()
-	s.router.customPools = make(map[string]*models.CustomProxyPool)
-	s.router.customPoolsMu.Unlock()
+	st := s.router
+	st.customPoolsMu.Lock()
+	st.customPools = make(map[string]*models.CustomProxyPool)
+	st.customPoolsMu.Unlock()
+	// Dropped routers are not closed: Close makes a request that already
+	// holds the router fail with "router is closed" on its next proxy
+	// attempt. Their idle keep-alive connections expire through the
+	// transport idle timeout, and then the router is garbage.
+	st.routersMu.Lock()
+	st.customRouters = make(map[string]*proxypoollib.ProxyRouter)
+	st.routersMu.Unlock()
+	st.cooldownMu.Lock()
+	st.cooldowns = make(map[string]customCooldown)
+	st.cooldownMu.Unlock()
 }
 
 // CloseRouter closes idle HTTP transports held by the proxy router.
@@ -345,7 +360,9 @@ func (b *customPoolBackend) ReportFailure(proxyURL string, _ proxypoollib.FailRe
 		return
 	}
 	st := b.service.ensureRouterState()
+	now := time.Now()
 	st.cooldownMu.Lock()
+	pruneCooldownsLocked(st.cooldowns, now)
 	cd := st.cooldowns[proxyURL]
 	cd.failures++
 	var wait time.Duration
@@ -355,11 +372,27 @@ func (b *customPoolBackend) ReportFailure(proxyURL string, _ proxypoollib.FailRe
 	case cd.failures == 2:
 		wait = 60 * time.Second
 	default:
-		wait = 5 * time.Minute
+		wait = customCooldownMax
 	}
-	cd.until = time.Now().Add(wait)
+	cd.until = now.Add(wait)
 	st.cooldowns[proxyURL] = cd
 	st.cooldownMu.Unlock()
+}
+
+// customCooldownMax is the longest backoff of a failing custom pool entry.
+const customCooldownMax = 5 * time.Minute
+
+// pruneCooldownsLocked forgets entries whose backoff ended more than
+// customCooldownMax ago. Only a success deletes an entry otherwise, so a
+// proxy that never succeeds again, or leaves its pool, would stay forever. The
+// grace period keeps the failure count for a retry right after the backoff
+// ends, so a failing entry still escalates.
+func pruneCooldownsLocked(cooldowns map[string]customCooldown, now time.Time) {
+	for proxyURL, cd := range cooldowns {
+		if now.Sub(cd.until) > customCooldownMax {
+			delete(cooldowns, proxyURL)
+		}
+	}
 }
 
 func (b *customPoolBackend) ReportSuccess(proxyURL string, _ time.Duration) {

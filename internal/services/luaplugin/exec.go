@@ -191,6 +191,7 @@ func (s *Service) handlerCallEx(
 			ctx.healthTrigger.SuspectFailed(ctx.pluginID, ctx.typeKey, credentialID)
 		}
 	}()
+	defer ctx.closeHTTPClients()
 	// Pooled states may carry globals from a prior call. Rebinding clears
 	// the stack and installs the current per-call globals; source loads
 	// again below on every call. The state returns exactly once through
@@ -208,6 +209,8 @@ func (s *Service) handlerCallEx(
 			if !pooled.IsClosed() {
 				pooled.Close()
 			}
+			// Returning the closed state makes the pool forget it.
+			statepool.Return(bucketKey, pooled)
 			panic(recovered)
 		}
 		statepool.Return(bucketKey, pooled)

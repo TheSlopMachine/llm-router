@@ -38,7 +38,7 @@ internal/services/
   datamanagement/        backups (zip export, import preview, import; "Backups" below), section counts and clears, provider purge
   proxypool/             free-pool hosting, Lua feed bridge, SQLite cache, custom pools (built-in auto row seeded), lane scheduler adapter, in-process proxy router
   dockerhost/            plugin containers on the configured Docker host: connection settings, registry logins, directives and spec rules, compose YAML subset, naming and ownership labels, egress gateway, image pulls and builds, reconcile, container dials, cleanup
-internal/httpkit/        shared transport helpers (SSE headers, StreamWriter: 200 + headers on the first byte, flush per write)
+internal/httpkit/        shared transport helpers (SSE headers, StreamWriter: 200 + headers on the first byte, flush per write; SSEFrameSplitter: frames on lines, CR-tolerant, capped at MaxSSEFrame)
 internal/netguard/       outbound-address policy: public-only destinations, pinned-IP dial, guarded HTTP client, @allow_host matcher
 internal/dockerengine/   minimal Docker Engine API client: unix, tcp (TLS outside loopback) and ssh transports, exec hijack, stream demultiplexing; no Docker CLI
 internal/dockergateway/  gateway program of plugin containers (yamux uplink, nftables + Fake-IP DNS netns sidecar, allow-list proxy, port relay, Docker host counters); `make init` cross-compiles it into dockerhost/payload

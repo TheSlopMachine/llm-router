@@ -2,6 +2,17 @@
 
 ## Done (2026-12-18, v3.3.0)
 
+- **Memory leak fixes.** The router no longer grows in memory or open connections over a long run:
+  - Every Lua `http_client` call and every custom provider request left an idle upstream connection behind. Lua clients now close their connections when the call ends, and custom providers reuse one connection pool.
+  - Proxy sticky sessions of finished conversations, past network catalogs, routers and cooldowns of changed custom proxy pools, old model check times and finished Docker image tasks are now dropped.
+  - Docker: a gateway uplink no longer keeps running on a replaced Docker host session. Removing a compose service also removes its network sidecar. Plugin and target locks are freed after use.
+  - Stream conversion for Anthropic, Google and completions clients now handles CRLF upstreams. Before, such a stream was held in memory and the client got no events. Frames are capped at 4 MiB.
+  - Custom provider streams are no longer cut after 60 seconds. The 60-second limit now applies to the wait for response headers.
+  - A custom provider stream that fails after output started no longer moves on to the next key, so the client never gets two answers joined.
+  - Docker gateways always end on the newest route policy when several changes arrive at once.
+  - The Performance tab no longer keeps polling after you leave it. A model or key test run stops when you leave its page.
+  - Saved model test results in the browser drop models and providers that no longer exist.
+
 - **No gap beside short tables (FUI 4.6.3).** A table with few rows no longer leaves an empty strip at its right edge where the scrollbar would be. The strip appears only while the table scrolls.
 - **Faster Performance tab.** Opening the tab after a minute without reads shows the last sample at once, marked stale, and replaces it within about 2 seconds. A sample that reported a Docker fault is never shown again, and a failed new run shows its error instead of the old sample. The first sample after idle skips the slow disk read and takes it on the next tick.
 - **Sticky virtual models.** A virtual model now tries the member model that last succeeded first, reducing KV-cache misses across turns. When that member fails before output starts, fall-through resumes from the top of the list so higher-priority members recover once available again. Editing or reordering a virtual model clears its sticky member immediately.

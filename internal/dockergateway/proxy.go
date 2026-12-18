@@ -220,11 +220,14 @@ func (proxy *Proxy) serveTunnel(ctx context.Context, address string) error {
 
 func (proxy *Proxy) handleTunnelConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	// A peer that never sends its header would hold the goroutine forever.
+	_ = conn.SetReadDeadline(time.Now().Add(readHeaderTimeout))
 	reader := bufio.NewReader(conn)
 	var hdr StreamHeader
 	if err := ReadFrame(reader, &hdr); err != nil {
 		return
 	}
+	_ = conn.SetReadDeadline(time.Time{})
 	if subtle.ConstantTimeCompare([]byte(hdr.Token), []byte(proxy.token)) != 1 {
 		_ = WriteFrame(conn, DialReply{OK: false, Error: "unauthorized"})
 		return
