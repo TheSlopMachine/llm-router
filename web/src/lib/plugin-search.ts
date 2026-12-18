@@ -24,7 +24,7 @@ export interface PluginRow {
   installedCompatibility: APICompatibility | null
   /** compatibility of the catalog file or upstream update with the current router */
   upstreamCompatibility: APICompatibility | null
-  /** true when either the installed plugin or its upstream update is incompatible */
+  /** true when the installed plugin, or the catalog file of a plugin that is not installed, is incompatible */
   incompatible: boolean
   /** the failing compatibility record for tooltip and detail banners */
   incompatibleDetail: APICompatibility | null
@@ -46,13 +46,8 @@ function hasStoreOrigin(p: Plugin): boolean {
   return !!p.origin && !p.origin.manual && !!p.origin.repo_id && !!p.origin.path
 }
 
-function failingCompatibility(
-  installedCompatibility: APICompatibility | null,
-  upstreamCompatibility: APICompatibility | null,
-): APICompatibility | null {
-  if (installedCompatibility && !installedCompatibility.compatible) return installedCompatibility
-  if (upstreamCompatibility && !upstreamCompatibility.compatible) return upstreamCompatibility
-  return null
+function failingCompatibility(compatibility: APICompatibility | null): APICompatibility | null {
+  return compatibility && !compatibility.compatible ? compatibility : null
 }
 
 export function describeCompatibility(compat: APICompatibility): string {
@@ -82,7 +77,8 @@ function installedRow(
     updateEntry && updateEntry.update_available && updateEntry.new_permissions && (updateEntry.compatibility?.compatible ?? true)
       ? updateEntry
       : null
-  const incompatibleDetail = failingCompatibility(installedCompatibility, upstreamCompatibility)
+  // A newer upstream version that does not fit the router leaves the installed copy working.
+  const incompatibleDetail = failingCompatibility(installedCompatibility)
   return {
     key: file ? storeKey(file.repo_id, file.path) : `plugin::${plugin.id}`,
     name: plugin.display_name,
@@ -106,7 +102,7 @@ function installedRow(
 
 function catalogRow(file: StoreFile, repo: PluginRepo | null): PluginRow {
   const upstreamCompatibility = file.compatibility ?? null
-  const incompatibleDetail = failingCompatibility(null, upstreamCompatibility)
+  const incompatibleDetail = failingCompatibility(upstreamCompatibility)
   return {
     key: storeKey(file.repo_id, file.path),
     name: file.display_name || file.path,

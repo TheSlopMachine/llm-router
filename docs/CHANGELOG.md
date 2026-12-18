@@ -9,6 +9,7 @@
 - **Sticky network peer routing.** Pooled router network requests now pin continuing sessions to the node that served their previous turn before falling back to weighted ranking, keep weighted balancing for new sessions, and forward `X-Session-ID` to peers.
 - **TTL storage lock optimization and periodic pruning.** `GetStorageSQLite` now reads the cache database without opening a write transaction on hits or misses, and `SetStorageSQLite`/`DeleteStorageSQLite` skip write transactions on absent keys. Maintenance now prunes expired plugin storage entries and lapsed credential parks at startup and every 5 minutes.
 - **Network tabs.** The Network page shows one network at a time. Each network has a tab with its node count, and the open tab is part of the link (`#/network/<id>`). Invite node and Leave network sit on the tab row. A network you create or join opens in its own tab.
+- **No Incompatible chip on installed plugins.** A plugin that works no longer gets an Incompatible chip when a newer store version needs a different plugin API. The version menu now lists incompatible versions as disabled rows with an Incompatible tooltip instead of hiding them.
 - **Plugin row buttons.** On an installed plugin the delete button and the version button are separate buttons instead of one split button. A plugin installed from a file shows the upload button where the version button would be. Plugins in the catalog keep the split install button.
 
 ## Done (2026-12-13, v3.2.0)

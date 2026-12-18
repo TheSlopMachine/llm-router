@@ -4,7 +4,7 @@
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
   import { api } from '$lib/api'
-  import { describeCompatibility, type PluginRow } from '$lib/plugin-search'
+  import type { PluginRow } from '$lib/plugin-search'
   import { subsystemIcon } from '$lib/subsystems'
   import type { PluginVersion } from '$lib/types'
   import { viewport } from '$lib/viewport.svelte'
@@ -40,7 +40,7 @@
     return null
   }
 
-  async function loadCompatibleVersions(row: PluginRow): Promise<void> {
+  async function loadVersions(row: PluginRow): Promise<void> {
     const loc = repoLocation(row)
     if (!loc) return
     const cacheKey = `${loc.repoId}:${loc.path}`
@@ -48,10 +48,8 @@
     loadingVersions = { ...loadingVersions, [cacheKey]: true }
     try {
       const res = await api.repos.versions(loc.repoId, loc.path)
-      const compatible = (res.versions ?? []).filter(
-        (ver) => ver.compatibility?.compatible !== false && ver.permissions !== null,
-      )
-      versionCache = { ...versionCache, [cacheKey]: compatible }
+      const loaded = (res.versions ?? []).filter((ver) => ver.permissions !== null)
+      versionCache = { ...versionCache, [cacheKey]: loaded }
     } catch {
       versionCache = { ...versionCache, [cacheKey]: [] }
     } finally {
@@ -64,15 +62,19 @@
     if (!loc) return []
     const cacheKey = `${loc.repoId}:${loc.path}`
     const versions = versionCache[cacheKey] ?? []
-    return versions.map((ver) => ({
-      id: ver.commit,
-      label: `v${ver.version || '?'}`,
-      detail: ver.commit.slice(0, 7),
-      badge: ver.installed ? t('plugins.version_current') : undefined,
-      selected: ver.installed,
-      disabled: ver.installed,
-      onclick: () => pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, row.plugin),
-    }))
+    return versions.map((ver) => {
+      const incompatible = ver.compatibility?.compatible === false
+      return {
+        id: ver.commit,
+        label: `v${ver.version || '?'}`,
+        detail: ver.commit.slice(0, 7),
+        badge: ver.installed ? t('plugins.version_current') : undefined,
+        title: incompatible ? t('plugins.incompatible.status') : undefined,
+        selected: ver.installed,
+        disabled: ver.installed || incompatible,
+        onclick: () => pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, row.plugin),
+      }
+    })
   }
 
   function isLoadingVersions(row: PluginRow): boolean {
@@ -85,7 +87,7 @@
 
   function openVersions(row: PluginRow, anchor: HTMLElement): void {
     versionsMenu = { row, anchor }
-    void loadCompatibleVersions(row)
+    void loadVersions(row)
   }
 </script>
 
@@ -108,9 +110,6 @@
 
 {#snippet chips(row: PluginRow)}
   <HStack spacing="tight" valign="center">
-    {#if row.incompatible && row.incompatibleDetail}
-      <Chip text={t('plugins.incompatible.status')} tint="warning" size="sm" title={describeCompatibility(row.incompatibleDetail)} />
-    {/if}
     {#if row.permissions?.docker}<Chip text={t('plugins.docker.label')} tint="warning" size="sm" />{/if}
     {#if row.permissions?.unsafe}<Chip text={t('plugins.network.unrestricted')} tint="danger" size="sm" />{/if}
     {#if row.version}
@@ -151,7 +150,7 @@
         menuDisabled={!repoLocation(row)}
         items={versionItems(row)}
         menuLoading={isLoadingVersions(row)}
-        onMenuOpen={() => loadCompatibleVersions(row)}
+        onMenuOpen={() => loadVersions(row)}
         onclick={() => pluginState.reviewOrApply(row)}
       />
     {/if}
@@ -231,7 +230,7 @@
         <VStack spacing="tight">
           {#each items as item (item.id)}
             <Button buttonStyle="text" text={item.badge ? `${item.label} ${item.detail} (${item.badge})` : `${item.label} ${item.detail}`}
-              disabled={item.disabled} onclick={() => { close(); item.onclick() }} />
+              title={item.title} disabled={item.disabled} onclick={() => { close(); item.onclick() }} />
           {/each}
         </VStack>
       {/if}
