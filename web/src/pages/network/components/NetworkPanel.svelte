@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { Banner, Button, ContentUnavailable, DeleteButton, HStack, Label, RelativeTime, Section, SectionHeader, Spacer, StatusDot, Table, Text, VStack, confirmAt, toast, type TableColumn } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, DeleteButton, HStack, Label, RelativeTime, SectionHeader, Spacer, StatusDot, Table, Text, VStack, confirmAt, toast, type TableColumn } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { openFormModal } from '$lib/modal-helpers'
   import { n, t, tx } from '$lib/i18n.svelte'
   import type { Network, NetworkInvite, NetworkMember, NetworkShare } from '$lib/types'
-  import { networkErrorMessage, problemText } from '../network'
-  import InviteModal from './InviteModal.svelte'
-  import NodeSettingsModal from './NodeSettingsModal.svelte'
+  import { networkErrorMessage, openNodeSettings, problemText } from '../network'
   import ShareModal from './ShareModal.svelte'
 
   let { network, onchanged }: { network: Network; onchanged: () => void | Promise<void> } = $props()
@@ -33,7 +31,6 @@
   const NODE_ROW_HEIGHT = 'calc(var(--fui-ctl-xl) + var(--fui-ctl-xs))'
 
   let removed = $derived(Boolean(network.removed_by))
-  let subtitle = $derived(`${n(network.members.length, 'units.node.one', 'units.node.many')} · ${n(network.model_count, 'units.model.one', 'units.model.many')}`)
   let nodeRows = $derived<NodeRow[]>([
     ...network.members.map((member) => ({ kind: 'member' as const, member })),
     ...network.invites.map((invite) => ({ kind: 'invite' as const, invite })),
@@ -43,14 +40,6 @@
     return row.kind === 'member' ? row.member.node_id : row.invite.id
   }
 
-  function openInvite(): void {
-    openFormModal(InviteModal, { title: t('network.invite.title'), props: { network }, onReload: () => void onchanged() })
-  }
-
-  function openSettings(): void {
-    openFormModal(NodeSettingsModal, { title: t('network.settings.title'), props: { network }, onReload: () => void onchanged() })
-  }
-
   function openShare(share?: NetworkShare): void {
     openFormModal(ShareModal, {
       title: share ? t('network.share.edit_title') : t('network.share.title'),
@@ -58,21 +47,6 @@
       props: { network, editingShare: share ?? null },
       onReload: () => void onchanged(),
     })
-  }
-
-  async function leave(anchor: HTMLElement): Promise<void> {
-    try {
-      const left = await confirmAt(anchor, {
-        title: t('network.actions.leave'),
-        body: tx('network.leave.confirm', { name: network.name }),
-        confirmLabel: t('network.actions.leave'),
-        busyLabel: t('network.actions.leaving'),
-        run: () => api.networks.leave(network.id),
-      })
-      if (left) await onchanged()
-    } catch (e) {
-      toast.error(networkErrorMessage(e))
-    }
   }
 
   async function removeMember(member: NetworkMember, anchor: HTMLElement): Promise<void> {
@@ -121,16 +95,6 @@
   }
 </script>
 
-{#snippet sectionActions()}
-  <HStack halign="end">
-    {#if !removed}
-      <Button buttonStyle="text" icon={{ name: 'group_add' }} text={t('network.actions.invite')} onclick={openInvite} />
-    {/if}
-    <Button buttonStyle="text" icon={{ name: 'logout' }} text={t('network.actions.leave')}
-      onclick={(e) => void leave(e.currentTarget as HTMLElement)} />
-  </HStack>
-{/snippet}
-
 {#snippet status(member: NetworkMember)}
   {#if member.local}
     <Label text={t('network.members.this_node')} tint="accent" />
@@ -170,7 +134,7 @@
     {#if row.kind === 'invite'}
       <DeleteButton label={t('network.actions.revoke_invite')} onclick={() => void revokeInvite(row.invite.id)} />
     {:else if row.member.local}
-      <Button buttonStyle="text" icon={{ name: 'edit' }} ariaLabel={t('common.actions.edit')} title={t('common.actions.edit')} onclick={openSettings} />
+      <Button buttonStyle="text" icon={{ name: 'edit' }} ariaLabel={t('common.actions.edit')} title={t('common.actions.edit')} onclick={() => openNodeSettings(network, onchanged)} />
     {:else}
       <DeleteButton label={t('network.actions.remove_member')} onclick={(e) => void removeMember(row.member, e.currentTarget as HTMLElement)} />
     {/if}
@@ -200,81 +164,79 @@
   {/if}
 {/snippet}
 
-<!-- the section takes the height left in the page: the nodes table hugs its rows, the shares take the rest -->
-<Section title={network.name} {subtitle} actions={sectionActions} grow minHeight="var(--app-section-min-h)">
-  <VStack spacing="section" grow>
-    {#if removed}
-      <Banner tint="warning" text={tx('network.removed.banner', { name: network.removed_by ?? '' })} />
-    {/if}
+<!-- the panel takes the height left in the page: the nodes table hugs its rows, the shares take the rest -->
+<VStack spacing="section" grow>
+  {#if removed}
+    <Banner tint="warning" text={tx('network.removed.banner', { name: network.removed_by ?? '' })} />
+  {/if}
 
-    <Table columns={nodeColumns} rows={nodeRows} rowKey={(row) => rowKey(row as NodeRow)} lazy grow rowHeight={NODE_ROW_HEIGHT}>
+  <Table columns={nodeColumns} rows={nodeRows} rowKey={(row) => rowKey(row as NodeRow)} lazy grow rowHeight={NODE_ROW_HEIGHT}>
+    {#snippet card({ row })}
+      {@const item = row as NodeRow}
+      <HStack valign="center">
+        {#if item.kind === 'member'}
+          <VStack spacing="tight">{@render node(item.member)}</VStack>
+          <Spacer />
+          {@render status(item.member)}
+        {:else}
+          {@render inviteNode()}
+          <Spacer />
+          {@render inviteStatus(item.invite)}
+        {/if}
+        {@render nodeActions(item)}
+      </HStack>
+    {/snippet}
+    {#snippet cell({ column, row })}
+      {@const item = row as NodeRow}
+      {#if column.key === 'actions'}
+        {@render nodeActions(item)}
+      {:else if item.kind === 'invite'}
+        {#if column.key === 'node'}
+          {@render inviteNode()}
+        {:else if column.key === 'status'}
+          {@render inviteStatus(item.invite)}
+        {/if}
+      {:else if column.key === 'node'}
+        {@render node(item.member)}
+      {:else if column.key === 'status'}
+        {@render status(item.member)}
+      {:else if column.key === 'sharing'}
+        <Text size="sm">{n(item.member.providers, 'units.provider.one', 'units.provider.many')}</Text>
+      {/if}
+    {/snippet}
+  </Table>
+
+  <VStack grow minHeight="var(--app-section-min-h-compact)">
+    <SectionHeader title={t('network.shares.title')} count={network.shares.length} actions={shareActions} />
+    <Table columns={shareColumns} rows={network.shares} rowKey={(row) => (row as NetworkShare).id} lazy grow>
       {#snippet card({ row })}
-        {@const item = row as NodeRow}
+        {@const share = row as NetworkShare}
         <HStack valign="center">
-          {#if item.kind === 'member'}
-            <VStack spacing="tight">{@render node(item.member)}</VStack>
-            <Spacer />
-            {@render status(item.member)}
-          {:else}
-            {@render inviteNode()}
-            <Spacer />
-            {@render inviteStatus(item.invite)}
-          {/if}
-          {@render nodeActions(item)}
+          <VStack spacing="tight">
+            <Text variant="value">{share.provider_name}</Text>
+            <Text variant="caption">{scopeText(share)}</Text>
+          </VStack>
+          <Spacer />
+          {@render shareRowActions(share)}
         </HStack>
       {/snippet}
       {#snippet cell({ column, row })}
-        {@const item = row as NodeRow}
-        {#if column.key === 'actions'}
-          {@render nodeActions(item)}
-        {:else if item.kind === 'invite'}
-          {#if column.key === 'node'}
-            {@render inviteNode()}
-          {:else if column.key === 'status'}
-            {@render inviteStatus(item.invite)}
-          {/if}
-        {:else if column.key === 'node'}
-          {@render node(item.member)}
-        {:else if column.key === 'status'}
-          {@render status(item.member)}
-        {:else if column.key === 'sharing'}
-          <Text size="sm">{n(item.member.providers, 'units.provider.one', 'units.provider.many')}</Text>
+        {@const share = row as NetworkShare}
+        {#if column.key === 'provider'}
+          <Text size="md" weight="medium">{share.provider_name}</Text>
+        {:else if column.key === 'scope'}
+          <Text size="sm">{scopeText(share)}</Text>
+        {:else if column.key === 'limit'}
+          <Text size="sm">{share.max_concurrent > 0 ? share.max_concurrent : t('network.shares.no_limit')}</Text>
+        {:else if column.key === 'served'}
+          <Text size="sm">{share.served}</Text>
+        {:else if column.key === 'actions'}
+          {@render shareRowActions(share)}
         {/if}
       {/snippet}
+      {#snippet empty()}
+        <ContentUnavailable icon="share" title={t('network.shares.empty')} caption={t('network.shares.empty_desc')} />
+      {/snippet}
     </Table>
-
-    <VStack grow minHeight="var(--app-section-min-h-compact)">
-      <SectionHeader title={t('network.shares.title')} count={network.shares.length} actions={shareActions} />
-      <Table columns={shareColumns} rows={network.shares} rowKey={(row) => (row as NetworkShare).id} lazy grow>
-        {#snippet card({ row })}
-          {@const share = row as NetworkShare}
-          <HStack valign="center">
-            <VStack spacing="tight">
-              <Text variant="value">{share.provider_name}</Text>
-              <Text variant="caption">{scopeText(share)}</Text>
-            </VStack>
-            <Spacer />
-            {@render shareRowActions(share)}
-          </HStack>
-        {/snippet}
-        {#snippet cell({ column, row })}
-          {@const share = row as NetworkShare}
-          {#if column.key === 'provider'}
-            <Text size="md" weight="medium">{share.provider_name}</Text>
-          {:else if column.key === 'scope'}
-            <Text size="sm">{scopeText(share)}</Text>
-          {:else if column.key === 'limit'}
-            <Text size="sm">{share.max_concurrent > 0 ? share.max_concurrent : t('network.shares.no_limit')}</Text>
-          {:else if column.key === 'served'}
-            <Text size="sm">{share.served}</Text>
-          {:else if column.key === 'actions'}
-            {@render shareRowActions(share)}
-          {/if}
-        {/snippet}
-        {#snippet empty()}
-          <ContentUnavailable icon="share" title={t('network.shares.empty')} caption={t('network.shares.empty_desc')} />
-        {/snippet}
-      </Table>
-    </VStack>
   </VStack>
-</Section>
+</VStack>

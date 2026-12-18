@@ -123,6 +123,10 @@
     window.location.hash = '#/proxy/' + next
   }
 
+  function selectNetwork(networkId: string): void {
+    window.location.hash = '#/network/' + networkId
+  }
+
   // Manual toggle wins (remembered); otherwise the sidebar folds into a rail on narrow widths.
   // Phone widths are the Scaffold's drawer.
   // null: never toggled, the width decides
@@ -173,7 +177,7 @@
       {:else if panel === 'tokens'}
         <Tokens />
       {:else if panel === 'network'}
-        <Network />
+        <Network networkId={routeSegments[0]} onselect={selectNetwork} />
       {:else if panel === 'plugins'}
         <Plugins tab={pluginsTab} ontabchange={selectPluginsTab} />
       {:else if panel === 'proxy'}

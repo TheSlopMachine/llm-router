@@ -1,17 +1,29 @@
 <script lang="ts">
-  import { Banner, ContentUnavailable, Header, ProgressView, VStack } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, Header, Picker, ProgressView, Section, TabPanel, Text, Toolbar, ToolbarItem, ToolbarSpacer } from '@fuckyouryan/fui'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { createListResource } from '$lib/list-resource.svelte'
   import { openFormModal } from '$lib/modal-helpers'
-  import { t } from '$lib/i18n.svelte'
+  import { n, t } from '$lib/i18n.svelte'
   import type { Network } from '$lib/types'
-  import NetworkSection from './components/NetworkSection.svelte'
+  import { leaveNetwork, openInvite } from './network'
+  import NetworkPanel from './components/NetworkPanel.svelte'
   import CreateNetworkModal from './components/CreateNetworkModal.svelte'
   import JoinNetworkModal from './components/JoinNetworkModal.svelte'
 
+  let { networkId, onselect }: {
+    /** unset or unknown (a network just left): the first network */
+    networkId?: string
+    onselect: (networkId: string) => void
+  } = $props()
+
+  // Past this many networks the segments no longer fit the toolbar.
+  const MAX_SEGMENTS = 5
+
   const resource = createListResource<Network[]>(() => api.networks.list(), [])
+
+  let selected = $derived(resource.data.find((network) => network.id === networkId) ?? resource.data[0])
 
   // Link state changes on its own; a quiet reload keeps the tables in place.
   async function refresh(): Promise<void> {
@@ -23,17 +35,29 @@
     }
   }
 
+  // A network made or joined here opens in its own tab.
+  async function refreshAndOpenNew(): Promise<void> {
+    const known = new Set(resource.data.map((network) => network.id))
+    await refresh()
+    const added = resource.data.find((network) => !known.has(network.id))
+    if (added) onselect(added.id)
+  }
+
   onMount(() => {
     const timer = setInterval(() => void refresh(), 5000)
     return () => clearInterval(timer)
   })
 
   function openCreate(): void {
-    openFormModal(CreateNetworkModal, { title: t('network.create.title'), onReload: () => void refresh() })
+    openFormModal(CreateNetworkModal, { title: t('network.create.title'), onReload: () => void refreshAndOpenNew() })
   }
 
   function openJoin(): void {
-    openFormModal(JoinNetworkModal, { title: t('network.join.title'), onReload: () => void refresh() })
+    openFormModal(JoinNetworkModal, { title: t('network.join.title'), onReload: () => void refreshAndOpenNew() })
+  }
+
+  function summary(network: Network): string {
+    return `${n(network.members.length, 'units.node.one', 'units.node.many')} · ${n(network.model_count, 'units.model.one', 'units.model.many')}`
   }
 </script>
 
@@ -50,12 +74,36 @@
 
 {#if resource.loading && resource.data.length === 0}
   <ProgressView />
-{:else if resource.data.length === 0}
+{:else if !selected}
   <ContentUnavailable icon="hub" title={t('network.empty.title')} caption={t('network.empty.desc')} />
 {:else}
-  <VStack spacing="section" grow>
+  <Section grow minHeight="var(--app-section-min-h)">
+    <Toolbar overflow="menu" moreLabel={t('providers.detail.more_actions')}>
+      <Picker
+        pickerStyle={resource.data.length > MAX_SEGMENTS ? 'menu' : 'segmented'}
+        value={selected.id}
+        onchange={onselect}
+        options={resource.data.map((network) => ({ value: network.id, label: network.name, badge: network.members.length }))}
+        ariaLabel={t('network.title')}
+      />
+      <Text variant="caption">{summary(selected)}</Text>
+      <ToolbarSpacer />
+      {#if !selected.removed_by}
+        <ToolbarItem priority={1}>
+          <Button buttonStyle="text" icon={{ name: 'group_add' }} text={t('network.actions.invite')} onclick={() => openInvite(selected, refresh)} />
+        </ToolbarItem>
+      {/if}
+      <ToolbarItem priority={2}>
+        <Button buttonStyle="text" icon={{ name: 'logout' }} text={t('network.actions.leave')}
+          onclick={(e) => void leaveNetwork(selected, e.currentTarget as HTMLElement, refresh)} />
+      </ToolbarItem>
+    </Toolbar>
+
+    <!-- every network stays mounted: switching back keeps its scroll position -->
     {#each resource.data as network (network.id)}
-      <NetworkSection {network} onchanged={refresh} />
+      <TabPanel active={network.id === selected.id}>
+        <NetworkPanel {network} onchanged={refresh} />
+      </TabPanel>
     {/each}
-  </VStack>
+  </Section>
 {/if}
