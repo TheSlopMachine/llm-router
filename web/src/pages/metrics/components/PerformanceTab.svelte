@@ -10,10 +10,13 @@
 
   // One read per interval, skipped while hidden. The backend answers with its latest sample.
   const LIVE_INTERVAL = 5000
+  // A stale sample is the last one before the backend stopped sampling: the fresh one follows within seconds.
+  const STALE_RETRY = 1000
 
   let snapshot = $state<PerformanceSnapshot | null>(null)
   let loadError = $state('')
   let pending = false
+  let retryTimer: number | undefined
 
   async function load(): Promise<void> {
     if (pending) return
@@ -21,6 +24,7 @@
     try {
       snapshot = await api.metrics.performance()
       loadError = ''
+      if (snapshot.stale) retryTimer = window.setTimeout(() => void load(), STALE_RETRY)
     } catch (failure) {
       loadError = `${t('metrics.performance.load.error')}: ${getErrorMessage(failure)}`
     } finally {
@@ -33,7 +37,10 @@
     const timer = window.setInterval(() => {
       if (!document.hidden) void load()
     }, LIVE_INTERVAL)
-    return () => clearInterval(timer)
+    return () => {
+      clearInterval(timer)
+      clearTimeout(retryTimer)
+    }
   })
 
   const EMPTY: PerformanceBreakdown = { total: 0, router: 0, docker: 0, other: 0 }

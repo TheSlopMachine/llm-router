@@ -93,12 +93,16 @@ func TestContainerRows(t *testing.T) {
 }
 
 // A read of the running sampler answers at once, even with a canceled
-// context. A read after the sampler stopped never gets the sample from
-// before the stop: it waits for a new one.
-func TestSnapshotNeverServesSampleFromStoppedSampler(t *testing.T) {
+// context. A read that restarts the sampler answers at once with the sample
+// from before the stop, marked stale, and later reads return the new sample.
+func TestSnapshotServesLastSampleAsStaleWhileNewRunSamples(t *testing.T) {
 	service := newTestService(t)
-	if _, err := service.Snapshot(context.Background()); err != nil {
+	first, err := service.Snapshot(context.Background())
+	if err != nil {
 		t.Fatalf("first snapshot: %v", err)
+	}
+	if first.Stale {
+		t.Fatal("the first sample is never stale")
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -109,17 +113,115 @@ func TestSnapshotNeverServesSampleFromStoppedSampler(t *testing.T) {
 	waitUntilStopped(t, service)
 	// Mark the sample from before the stop. Comparing sample times instead
 	// fails on clocks too coarse to tell two quick samples apart.
-	const stale = "sample from before the stop"
+	const marker = "sample from before the stop"
 	service.mu.Lock()
-	service.snapshot.DockerError = stale
+	service.snapshot.Containers = []Container{{PluginID: marker}}
+	service.mu.Unlock()
+
+	stale, err := service.Snapshot(canceled)
+	if err != nil {
+		t.Fatalf("read after stop: %v", err)
+	}
+	if !stale.Stale || len(stale.Containers) != 1 || stale.Containers[0].PluginID != marker {
+		t.Fatalf("read after stop is not the marked sample from before the stop: %+v", stale)
+	}
+	fresh := waitUntilFresh(t, service)
+	if len(fresh.Containers) != 0 {
+		t.Fatalf("fresh sample still holds the sample from before the stop: %+v", fresh)
+	}
+}
+
+// A sample that reports a Docker fault may show a state that has passed,
+// for example Docker not up yet: a restarted sampler never serves it.
+func TestSnapshotNeverServesDockerFaultAsStale(t *testing.T) {
+	service := newTestService(t)
+	if _, err := service.Snapshot(context.Background()); err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+	service.Stop()
+	waitUntilStopped(t, service)
+	const fault = "docker is not up yet"
+	service.mu.Lock()
+	service.snapshot.DockerError = fault
 	service.mu.Unlock()
 
 	again, err := service.Snapshot(context.Background())
 	if err != nil {
 		t.Fatalf("read after stop: %v", err)
 	}
-	if again.DockerError == stale {
-		t.Fatalf("read after stop served the sample from before the stop: %+v", again)
+	if again.Stale || again.DockerError == fault {
+		t.Fatalf("read after stop served the sample with a Docker fault: %+v", again)
+	}
+}
+
+// A new run whose first sample fails answers with that failure. The stale
+// sample is served only until then.
+func TestFailedFirstSampleOfNewRunIsReturned(t *testing.T) {
+	service := newTestService(t)
+	if _, err := service.Snapshot(context.Background()); err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+	service.Stop()
+	waitUntilStopped(t, service)
+	// The first sample of a run reads the database volume, which fails here.
+	service.options.DatabasePaths = []string{filepath.Join(t.TempDir(), "missing", "router.db")}
+
+	stale, err := service.Snapshot(context.Background())
+	if err != nil || !stale.Stale {
+		t.Fatalf("read after stop: stale %v, error %v, want a stale sample", stale.Stale, err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		snapshot, err := service.Snapshot(context.Background())
+		if err != nil {
+			return
+		}
+		if !snapshot.Stale {
+			t.Fatalf("failed run answered with a sample: %+v", snapshot)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stale sample served after the new run failed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// With a disk reading from the previous run, the first sample of a new run
+// skips the slow disk read. The next tick reads it.
+func TestFirstSampleOfNewRunDefersDockerStorage(t *testing.T) {
+	service := newTestService(t)
+	if _, err := service.Snapshot(context.Background()); err != nil {
+		t.Fatalf("first snapshot: %v", err)
+	}
+	service.Stop()
+	waitUntilStopped(t, service)
+	service.dockerStorage = &dockerhost.StorageUsage{}
+	if _, err := service.Snapshot(context.Background()); err != nil {
+		t.Fatalf("read after stop: %v", err)
+	}
+	waitUntilFresh(t, service)
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if !service.storageAt.IsZero() {
+		t.Fatalf("first sample of the new run read the disk at %v", service.storageAt)
+	}
+}
+
+func waitUntilFresh(t *testing.T, service *Service) Snapshot {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		snapshot, err := service.Snapshot(context.Background())
+		if err != nil {
+			t.Fatalf("read while waiting for the fresh sample: %v", err)
+		}
+		if !snapshot.Stale {
+			return snapshot
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sample still stale after 10 s")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

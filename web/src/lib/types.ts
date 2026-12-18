@@ -684,6 +684,7 @@ export interface UpdateStatus {
 }
 
 export interface PerformanceSnapshot {
+  stale: boolean
   sampled_at: string
   hosts: PerformanceHost[]
   containers: PerformanceContainer[]

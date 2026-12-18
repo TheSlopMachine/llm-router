@@ -1,7 +1,7 @@
 // Package performance samples the resource use of the router and of its
 // Docker containers for the dashboard. It samples while the dashboard reads
-// and stops after idleTimeout without reads. A read only returns a sample of
-// the running sampler: a sample from before a stop is never served.
+// and stops after idleTimeout without reads. A sample from before a stop is
+// served only marked Stale, and only until the new run has its first sample.
 package performance
 
 import (
@@ -86,8 +86,10 @@ type Container struct {
 
 // Snapshot is one sample. DockerError is why Docker could not be read;
 // the router host stays valid. DockerHostError is why the counters of a
-// Docker host on another machine could not be read.
+// Docker host on another machine could not be read. Stale marks the last
+// sample of an earlier run, served while the new run takes its first sample.
 type Snapshot struct {
+	Stale            bool        `json:"stale"`
 	SampledAt        time.Time   `json:"sampled_at"`
 	Hosts            []Host      `json:"hosts"`
 	Containers       []Container `json:"containers"`
@@ -122,6 +124,9 @@ type Service struct {
 	stop     context.CancelFunc
 
 	// Sampler state, owned by the sampler goroutine.
+	// deferStorage skips the slow disk read in the first sample of a run: the
+	// last reading of the previous run stands until the next tick.
+	deferStorage  bool
 	storageAt     time.Time
 	routerStorage Breakdown
 	dockerStorage *dockerhost.StorageUsage
@@ -141,8 +146,9 @@ func New(options Options) (*Service, error) {
 }
 
 // Snapshot returns the latest sample of the running sampler. A read that
-// starts the sampler waits for its first sample: a sample from before the
-// sampler stopped may be hours old and show a state that has passed.
+// starts the sampler returns the last sample of the previous run at once,
+// marked Stale, while the new run takes its first sample. Only the first read
+// ever waits. A new run that fails returns its failure, never a stale sample.
 func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	service.mu.Lock()
 	service.lastRead = time.Now()
@@ -150,6 +156,12 @@ func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		service.start()
 	}
 	ready := service.ready
+	if !closed(ready) && !service.snapshot.SampledAt.IsZero() {
+		stale := service.snapshot
+		stale.Stale = true
+		service.mu.Unlock()
+		return stale, nil
+	}
 	service.mu.Unlock()
 	// A sampled run answers even when ctx is done: select picks among ready
 	// cases at random.
@@ -170,6 +182,15 @@ func (service *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 	return service.snapshot, nil
 }
 
+func closed(channel <-chan struct{}) bool {
+	select {
+	case <-channel:
+		return true
+	default:
+		return false
+	}
+}
+
 // Stop ends a running sampler.
 func (service *Service) Stop() {
 	service.mu.Lock()
@@ -185,6 +206,13 @@ func (service *Service) start() {
 	service.running = true
 	service.ready = make(chan struct{})
 	service.stop = cancel
+	service.failure = nil
+	// A sample that reports a Docker fault is a state that may have passed:
+	// it is never served again, the read waits for a new one instead.
+	if service.snapshot.DockerError != "" || service.snapshot.DockerHostError != "" {
+		service.snapshot = Snapshot{}
+	}
+	service.deferStorage = service.dockerStorage != nil
 	service.storageAt = time.Time{}
 	service.previousHost = nil
 	ready := service.ready
@@ -258,7 +286,8 @@ func (service *Service) sampleOnce(ctx context.Context) {
 // sample reads the router host, then Docker. A router host failure fails
 // the sample. A Docker failure is part of the snapshot.
 func (service *Service) sample(ctx context.Context) (Snapshot, error) {
-	withStorage := time.Since(service.storageAt) >= storageInterval
+	withStorage := !service.deferStorage && time.Since(service.storageAt) >= storageInterval
+	service.deferStorage = false
 	router, err := service.readRouterHost(ctx, withStorage)
 	if err != nil {
 		return Snapshot{}, err

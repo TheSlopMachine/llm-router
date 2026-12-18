@@ -7,7 +7,7 @@ import (
 // apiMetricsPerformance returns the resource use of the router and its
 // Docker containers
 // @Summary      Get performance snapshot
-// @Description  Returns CPU, memory and storage use of the router host, of a Docker host on another machine, and of every router container. Returns the latest sample at once. Only the first call ever waits for a sample.
+// @Description  Returns CPU, memory and storage use of the router host, of a Docker host on another machine, and of every router container. Returns the latest sample at once. After the sampler was idle, the last sample comes back with stale set until the new sample is ready. Only the first call ever waits for a sample.
 // @Tags         Metrics
 // @Produce      json
 // @Success      200 {object} performance.Snapshot
