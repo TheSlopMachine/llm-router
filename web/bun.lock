@@ -26,7 +26,7 @@
   "packages": {
     "@fastify/busboy": ["@fastify/busboy@2.1.1", "", {}, "sha512-vBZP4NlzfOlerQTnba4aqZoMhE/a9HY7HRqoOPaETQcSQuWEIyZMHGfVu6w9wGtGK5fED5qRs2DteVCjOH60sA=="],
 
-    "@fuckyouryan/fui": ["@fuckyouryan/fui@git+https://gitlab.com/fuckyouryan/fui.git#7be80270005f345029321c49d65a8d7b8fcf5656", { "peerDependencies": { "svelte": "^5.40.0" } }, "7be80270005f345029321c49d65a8d7b8fcf5656"],
+    "@fuckyouryan/fui": ["@fuckyouryan/fui@git+https://gitlab.com/fuckyouryan/fui.git#1aac0d646f600429a474dacfc5e66a272993b54a", { "peerDependencies": { "svelte": "^5.40.0" } }, "1aac0d646f600429a474dacfc5e66a272993b54a"],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

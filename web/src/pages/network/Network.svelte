@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Button, ContentUnavailable, Header, Picker, ProgressView, Section, TabPanel, Text, Toolbar, ToolbarItem, ToolbarSpacer } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, Header, HStack, Picker, ProgressView, Section, TabPanel, Text, Toolbar, ToolbarItem } from '@fuckyouryan/fui'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
@@ -17,9 +17,6 @@
     networkId?: string
     onselect: (networkId: string) => void
   } = $props()
-
-  // Past this many networks the segments no longer fit the toolbar.
-  const MAX_SEGMENTS = 5
 
   const resource = createListResource<Network[]>(() => api.networks.list(), [])
 
@@ -78,26 +75,31 @@
   <ContentUnavailable icon="hub" title={t('network.empty.title')} caption={t('network.empty.desc')} />
 {:else}
   <Section grow minHeight="var(--app-section-min-h)">
-    <Toolbar overflow="menu" moreLabel={t('providers.detail.more_actions')}>
-      <Picker
-        pickerStyle={resource.data.length > MAX_SEGMENTS ? 'menu' : 'segmented'}
-        value={selected.id}
-        onchange={onselect}
-        options={resource.data.map((network) => ({ value: network.id, label: network.name, badge: network.members.length }))}
-        ariaLabel={t('network.title')}
-      />
-      <Text variant="caption">{summary(selected)}</Text>
-      <ToolbarSpacer />
-      {#if !selected.removed_by}
-        <ToolbarItem priority={1}>
-          <Button buttonStyle="text" icon={{ name: 'group_add' }} text={t('network.actions.invite')} onclick={() => openInvite(selected, refresh)} />
+    <HStack>
+      <!-- Segments while they fit, else a dropdown that hugs its label. The actions on the right keep their place. -->
+      <div class="switcher">
+        <Picker
+          pickerStyle="segmented"
+          autoWidth
+          value={selected.id}
+          onchange={onselect}
+          options={resource.data.map((network) => ({ value: network.id, label: network.name, badge: network.members.length }))}
+          ariaLabel={t('network.title')}
+        />
+      </div>
+      <Toolbar overflow="menu" halign="end" moreLabel={t('providers.detail.more_actions')}>
+        <Text variant="caption">{summary(selected)}</Text>
+        {#if !selected.removed_by}
+          <ToolbarItem priority={1}>
+            <Button buttonStyle="text" icon={{ name: 'group_add' }} text={t('network.actions.invite')} onclick={() => openInvite(selected, refresh)} />
+          </ToolbarItem>
+        {/if}
+        <ToolbarItem priority={2}>
+          <Button buttonStyle="text" icon={{ name: 'logout' }} text={t('network.actions.leave')}
+            onclick={(e) => void leaveNetwork(selected, e.currentTarget as HTMLElement, refresh)} />
         </ToolbarItem>
-      {/if}
-      <ToolbarItem priority={2}>
-        <Button buttonStyle="text" icon={{ name: 'logout' }} text={t('network.actions.leave')}
-          onclick={(e) => void leaveNetwork(selected, e.currentTarget as HTMLElement, refresh)} />
-      </ToolbarItem>
-    </Toolbar>
+      </Toolbar>
+    </HStack>
 
     <!-- every network stays mounted: switching back keeps its scroll position -->
     {#each resource.data as network (network.id)}
@@ -107,3 +109,12 @@
     {/each}
   </Section>
 {/if}
+
+<style>
+  /* Takes the room the actions leave; the Picker inside decides between segments and a dropdown from it. */
+  .switcher {
+    display: flex;
+    flex: 1 1 0;
+    min-width: var(--fui-basis-sm);
+  }
+</style>

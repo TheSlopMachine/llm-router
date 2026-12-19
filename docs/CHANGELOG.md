@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-19, v3.3.1)
+
+- **Network tab row.** The network tabs stay segments while they fit and turn into a dropdown when they do not. The dropdown is as wide as the selected network name, not stretched. Invite node and Leave network keep their place.
+
 ## Done (2026-12-18, v3.3.0)
 
 - **Memory leak fixes.** The router no longer grows in memory or open connections over a long run:
