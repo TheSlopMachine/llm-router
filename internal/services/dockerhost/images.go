@@ -39,7 +39,7 @@ const (
 	// maximumBuildContextBytes caps a downloaded build context archive.
 	maximumBuildContextBytes = 512 << 20
 	// maximumExtractedBuildContextBytes caps total decompressed bytes written by rewriteContext.
-	maximumExtractedBuildContextBytes = 2 << 30
+	maximumExtractedBuildContextBytes int64 = 2 << 30
 	// maximumTrackedLayers caps distinct layer IDs retained in an imageTask.
 	maximumTrackedLayers = 4096
 	// maximumGatewayBinaryBytes caps the decompressed embedded gateway binary.
