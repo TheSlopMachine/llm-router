@@ -36,16 +36,21 @@ const maxStampPending = 4 << 20
 // when a partial line stays buffered for the next call.
 func (w *modelStampWriter) Write(p []byte) (int, error) {
 	w.pending = append(w.pending, p...)
+	consumed := 0
 	for {
-		newline := bytes.IndexByte(w.pending, '\n')
+		newline := bytes.IndexByte(w.pending[consumed:], '\n')
 		if newline < 0 {
 			break
 		}
-		line := w.pending[:newline+1]
+		line := w.pending[consumed : consumed+newline+1]
 		if _, err := w.next.Write(w.stamp(line)); err != nil {
 			return 0, err
 		}
-		w.pending = w.pending[newline+1:]
+		consumed += newline + 1
+	}
+	if consumed > 0 {
+		remaining := copy(w.pending, w.pending[consumed:])
+		w.pending = w.pending[:remaining]
 	}
 	if len(w.pending) > maxStampPending {
 		if _, err := w.next.Write(w.pending); err != nil {

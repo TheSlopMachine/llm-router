@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 
@@ -48,6 +49,9 @@ func (s *sqliteGitStorer) NewEncodedObject() plumbing.EncodedObject {
 	return &plumbing.MemoryObject{}
 }
 
+// maxGitObjectBytes bounds a single git object read or decompressed from SQLite.
+const maxGitObjectBytes = 16 << 20
+
 func (s *sqliteGitStorer) SetEncodedObject(obj plumbing.EncodedObject) (plumbing.Hash, error) {
 	if obj.Type() == plumbing.OFSDeltaObject || obj.Type() == plumbing.REFDeltaObject {
 		return plumbing.ZeroHash, plumbing.ErrInvalidType
@@ -57,9 +61,12 @@ func (s *sqliteGitStorer) SetEncodedObject(obj plumbing.EncodedObject) (plumbing
 		return plumbing.ZeroHash, err
 	}
 	defer reader.Close()
-	raw, err := io.ReadAll(reader)
+	raw, err := io.ReadAll(io.LimitReader(reader, maxGitObjectBytes+1))
 	if err != nil {
 		return plumbing.ZeroHash, err
+	}
+	if len(raw) > maxGitObjectBytes {
+		return plumbing.ZeroHash, fmt.Errorf("git object exceeds %d bytes", maxGitObjectBytes)
 	}
 	hash := obj.Hash()
 	var compressed bytes.Buffer
@@ -104,14 +111,20 @@ func (s *sqliteGitStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) 
 }
 
 func decodeStoredGitObject(objType plumbing.ObjectType, size int64, compressed []byte) (plumbing.EncodedObject, error) {
+	if size < 0 || size > maxGitObjectBytes {
+		return nil, fmt.Errorf("stored git object size %d exceeds limit %d", size, maxGitObjectBytes)
+	}
 	zr, err := zlib.NewReader(bytes.NewReader(compressed))
 	if err != nil {
 		return nil, err
 	}
 	defer zr.Close()
-	raw, err := io.ReadAll(zr)
+	raw, err := io.ReadAll(io.LimitReader(zr, maxGitObjectBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(raw) > maxGitObjectBytes {
+		return nil, fmt.Errorf("decompressed git object exceeds %d bytes", maxGitObjectBytes)
 	}
 	obj := &plumbing.MemoryObject{}
 	obj.SetType(objType)

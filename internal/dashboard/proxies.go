@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -102,8 +101,7 @@ func (h *Handler) apiProxyStatus(w http.ResponseWriter, _ *http.Request) {
 // @Router       /api/llm-router/dashboard/proxy/recheck-banned [post]
 func (h *Handler) apiProxyRecheckBanned(w http.ResponseWriter, r *http.Request) {
 	var body models.RecheckBannedRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	queued, err := h.proxyService.RecheckBanned(body.Reason, body.Source)
@@ -171,8 +169,7 @@ func (h *Handler) apiProxyPoolsList(w http.ResponseWriter, r *http.Request) {
 // @Router       /api/llm-router/dashboard/proxy-pools [post]
 func (h *Handler) apiProxyPoolsSave(w http.ResponseWriter, r *http.Request) {
 	var body models.CustomProxyPool
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	saved, err := h.proxyService.SaveCustomPool(r.Context(), &body)

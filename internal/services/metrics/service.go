@@ -60,11 +60,9 @@ type Service struct {
 	recentBuckets map[time.Time]*MetricBucket
 
 	// Background workers
-	aggregatorTicker *time.Ticker
-	cleanupTicker    *time.Ticker
-	stopChannel      chan struct{}
-	stopOnce         sync.Once
-	waitGroup        sync.WaitGroup
+	stopChannel chan struct{}
+	stopOnce    sync.Once
+	waitGroup   sync.WaitGroup
 
 	// Non-blocking event channel
 	eventChannel chan models.MetricEvent
@@ -161,12 +159,6 @@ func (s *Service) Start() {
 func (s *Service) Stop() {
 	s.stopOnce.Do(func() {
 		close(s.stopChannel)
-		if s.aggregatorTicker != nil {
-			s.aggregatorTicker.Stop()
-		}
-		if s.cleanupTicker != nil {
-			s.cleanupTicker.Stop()
-		}
 		s.waitGroup.Wait()
 		s.drainEvents()
 		if err := s.flushAll(); err != nil {
@@ -364,12 +356,12 @@ func (s *Service) updateProviderMetrics(providerMetrics *ProviderMetrics, event 
 // startAggregator runs periodic aggregation and persistence.
 func (s *Service) startAggregator() {
 	defer s.waitGroup.Done()
-	s.aggregatorTicker = time.NewTicker(aggregateInterval)
-	defer s.aggregatorTicker.Stop()
+	ticker := time.NewTicker(aggregateInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
-		case <-s.aggregatorTicker.C:
+		case <-ticker.C:
 			if err := s.compressAndPersist(); err != nil {
 				s.logger.Error("Metrics aggregation fails", "operation", "aggregate", "error", err)
 			}
@@ -382,12 +374,12 @@ func (s *Service) startAggregator() {
 // startCleanup runs periodic cleanup of old data.
 func (s *Service) startCleanup() {
 	defer s.waitGroup.Done()
-	s.cleanupTicker = time.NewTicker(cleanupInterval)
-	defer s.cleanupTicker.Stop()
+	ticker := time.NewTicker(cleanupInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
-		case <-s.cleanupTicker.C:
+		case <-ticker.C:
 			if err := s.cleanup(); err != nil {
 				s.logger.Error("Metrics cleanup fails", "operation", "cleanup", "error", err)
 			}

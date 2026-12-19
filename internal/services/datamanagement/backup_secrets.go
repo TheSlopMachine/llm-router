@@ -24,8 +24,9 @@ const (
 	keyDerivationThreads   = 4
 	keyDerivationSaltBytes = 16
 	// maxKeyDerivationMemoryKiB caps what an imported manifest may ask for.
-	maxKeyDerivationMemoryKiB = 1024 * 1024
-	maxKeyDerivationTime      = 16
+	maxKeyDerivationMemoryKiB = 256 * 1024
+	maxKeyDerivationTime      = 10
+	maxKeyDerivationThreads   = 16
 )
 
 // secretCodec writes and reads the secrets of one backup. A nil cipher
@@ -155,7 +156,8 @@ func importSecrets(manifest SecretsManifest, password string) (secretCodec, erro
 func passwordCipher(password string, derivation *KeyDerivation) (*credentialcipher.Cipher, error) {
 	if derivation == nil || derivation.Algorithm != keyDerivationAlgorithm || len(derivation.Salt) == 0 ||
 		derivation.Time == 0 || derivation.Time > maxKeyDerivationTime ||
-		derivation.MemoryKiB == 0 || derivation.MemoryKiB > maxKeyDerivationMemoryKiB || derivation.Threads == 0 {
+		derivation.MemoryKiB == 0 || derivation.MemoryKiB > maxKeyDerivationMemoryKiB ||
+		derivation.Threads == 0 || derivation.Threads > maxKeyDerivationThreads {
 		return nil, fmt.Errorf("%w: unsupported key derivation", ErrBackupInvalid)
 	}
 	key := argon2.IDKey([]byte(password), derivation.Salt, derivation.Time, derivation.MemoryKiB, derivation.Threads, credentialcipher.KeySize)

@@ -368,7 +368,7 @@ func recordsToCustomPool(pool record.ProxyPool, entries []record.ProxyPoolEntry)
 }
 
 func cloneMetadata(metadata map[string]string) map[string]string {
-	if metadata == nil {
+	if len(metadata) == 0 {
 		return nil
 	}
 	cloned := make(map[string]string, len(metadata))

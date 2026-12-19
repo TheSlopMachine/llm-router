@@ -415,6 +415,7 @@ func (service *Service) reconcile(ctx context.Context, current *session, policy 
 	if len(spec.Files) > 0 {
 		archive, err := filesArchive(spec.Files)
 		if err != nil {
+			_ = current.client.ContainerRemove(ctx, id)
 			return Status{}, newFault(ReasonDaemonError, err, "pack files of %s: %v", place.target, err)
 		}
 		if err := current.client.ContainerPutArchive(ctx, id, "/", bytes.NewReader(archive)); err != nil {

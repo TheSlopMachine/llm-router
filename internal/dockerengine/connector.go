@@ -357,9 +357,17 @@ func dialSSHClient(ctx context.Context, address string, config *ssh.ClientConfig
 func (connector *Connector) keepalive(client *ssh.Client) {
 	ticker := time.NewTicker(sshKeepaliveInterval)
 	defer ticker.Stop()
+	closed := make(chan struct{})
+	go func() {
+		_ = client.Wait()
+		close(closed)
+	}()
 	for {
 		select {
 		case <-connector.stop:
+			return
+		case <-closed:
+			connector.dropSSH(client)
 			return
 		case <-ticker.C:
 			if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {

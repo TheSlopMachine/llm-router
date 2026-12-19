@@ -86,8 +86,8 @@ func parseEventsQuery(r *http.Request) (events.Query, error) {
 	}
 	if raw := strings.TrimSpace(values.Get("limit")); raw != "" {
 		number, err := strconv.Atoi(raw)
-		if err != nil || number < 1 {
-			return events.Query{}, fmt.Errorf("invalid limit %q", raw)
+		if err != nil || number < 1 || number > events.MaxLimit {
+			return events.Query{}, fmt.Errorf("invalid limit %q: want 1-%d", raw, events.MaxLimit)
 		}
 		query.Limit = number
 	}

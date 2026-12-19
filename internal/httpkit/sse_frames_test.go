@@ -59,3 +59,15 @@ func TestSSEFrameSplitterFailsOverCap(t *testing.T) {
 		t.Fatal("a frame of many lines over the cap must fail")
 	}
 }
+
+func TestSSEFrameSplitterRejectsOversizedSingleChunkBeforeBuffering(t *testing.T) {
+	var frames []string
+	var splitter SSEFrameSplitter
+	oversized := bytes.Repeat([]byte("x"), MaxSSEFrame+1024)
+	if err := splitter.Feed(oversized, collectFrames(&frames)); err == nil {
+		t.Fatal("oversized single chunk must fail")
+	}
+	if cap(splitter.partial) != 0 || cap(splitter.frame) != 0 {
+		t.Fatalf("expected buffers cleared, got partial cap=%d frame cap=%d", cap(splitter.partial), cap(splitter.frame))
+	}
+}

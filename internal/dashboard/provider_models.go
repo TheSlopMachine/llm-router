@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -75,8 +74,7 @@ func (h *Handler) apiProviderModelSetOverride(w http.ResponseWriter, r *http.Req
 		InputModalities  []string `json:"input_modalities"`
 		OutputModalities []string `json:"output_modalities"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	modelName := r.PathValue("model")
@@ -312,7 +310,10 @@ func (h *Handler) apiProviderVirtualSettingsUpdate(w http.ResponseWriter, r *htt
 	var body struct {
 		Enabled *bool `json:"enabled"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "enabled (true or false) is required") {
+		return
+	}
+	if body.Enabled == nil {
 		h.jsonErr(w, http.StatusBadRequest, "enabled (true or false) is required")
 		return
 	}
@@ -345,8 +346,7 @@ func (h *Handler) apiModelTest(w http.ResponseWriter, r *http.Request) {
 		ModelID  string `json:"model_id"`
 		Endpoint string `json:"endpoint"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if body.ModelID == "" {

@@ -497,6 +497,7 @@ func newFakeStore(test *testing.T) *fakeStore {
 // configured default provider. It returns the repository ID.
 func installFromStore(test *testing.T, handler *Handler, store *fakeStore) string {
 	test.Helper()
+	handler.repositoryService.SetHTTPClient(store.server.Client())
 	ctx := context.Background()
 	repository, err := handler.repositoryService.AddRepo(ctx, store.server.URL+"/index.json")
 	if err != nil {

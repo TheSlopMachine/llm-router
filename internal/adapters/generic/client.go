@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,7 +18,10 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
-const upstreamTimeout = 60 * time.Second
+const (
+	upstreamTimeout      = 60 * time.Second
+	maxJSONResponseBytes = 32 << 20
+)
 
 // Client wraps HTTP requests to an OpenAI-compatible endpoint.
 type Client struct {
@@ -101,6 +105,19 @@ func (c *Client) currentLogger() *slog.Logger {
 	return c.logger
 }
 
+// decodeJSONResponse decodes a JSON response body with an upper size limit so
+// misbehaving upstreams cannot exhaust process memory.
+func decodeJSONResponse(body io.Reader, target any) error {
+	data, err := io.ReadAll(io.LimitReader(body, maxJSONResponseBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxJSONResponseBytes {
+		return fmt.Errorf("response body exceeds %d bytes", maxJSONResponseBytes)
+	}
+	return json.Unmarshal(data, target)
+}
+
 func truncateBody(body string) string {
 	if len(body) > 1000 {
 		return body[:1000] + "...[truncated]"
@@ -150,7 +167,7 @@ func (c *Client) ChatCompletion(
 	}
 
 	var result models.ChatCompletionResponse
-	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+	if err := decodeJSONResponse(response.Body, &result); err != nil {
 		c.currentLogger().Warn("Upstream response decoding fails", "endpoint", "/chat/completions", "model", modelName, "error", err)
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
@@ -251,7 +268,7 @@ func (c *Client) ListModels(ctx context.Context, apiKey string) ([]models.ModelI
 		} `json:"data"`
 	}
 
-	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+	if err := decodeJSONResponse(response.Body, &result); err != nil {
 		c.currentLogger().Warn("Upstream response decoding fails", "endpoint", "/models", "error", err)
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
@@ -325,7 +342,7 @@ func (c *Client) postVideoJSON(ctx context.Context, apiKey, path string, payload
 		c.currentLogger().Warn("Upstream response reports error", "endpoint", path, "status", response.StatusCode, "body", truncateBody(string(bodyBytes)))
 		return classified
 	}
-	if err := json.NewDecoder(response.Body).Decode(output); err != nil {
+	if err := decodeJSONResponse(response.Body, output); err != nil {
 		c.currentLogger().Warn("Upstream response decoding fails", "endpoint", path, "error", err)
 		return fmt.Errorf("decode response: %w", err)
 	}
@@ -353,9 +370,21 @@ func (c *Client) SubmitVideo(ctx context.Context, apiKey, modelName string, requ
 	return &output, nil
 }
 
+// validateVideoJobID rejects empty or dot-segment job identifiers that
+// url.PathEscape does not neutralize.
+func validateVideoJobID(upstreamJobID string) error {
+	if upstreamJobID == "" || upstreamJobID == "." || upstreamJobID == ".." {
+		return fmt.Errorf("invalid upstream job id %q", upstreamJobID)
+	}
+	return nil
+}
+
 // PollVideo fetches one upstream video job status.
 func (c *Client) PollVideo(ctx context.Context, apiKey, upstreamJobID string) (*models.VideoGenerationResponse, error) {
-	httpRequest, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+"/videos/"+upstreamJobID, nil)
+	if err := validateVideoJobID(upstreamJobID); err != nil {
+		return nil, err
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+"/videos/"+url.PathEscape(upstreamJobID), nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -373,7 +402,7 @@ func (c *Client) PollVideo(ctx context.Context, apiKey, upstreamJobID string) (*
 		return nil, classified
 	}
 	var output models.VideoGenerationResponse
-	if err := json.NewDecoder(response.Body).Decode(&output); err != nil {
+	if err := decodeJSONResponse(response.Body, &output); err != nil {
 		c.currentLogger().Warn("Upstream response decoding fails", "endpoint", "/videos", "error", err)
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
@@ -386,7 +415,10 @@ func (c *Client) PollVideo(ctx context.Context, apiKey, upstreamJobID string) (*
 
 // VideoContent downloads one upstream video asset.
 func (c *Client) VideoContent(ctx context.Context, apiKey, upstreamJobID string, index int) (*models.VideoContentResponse, error) {
-	httpRequest, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/videos/%s/content?index=%d", c.baseURL, upstreamJobID, index), nil)
+	if err := validateVideoJobID(upstreamJobID); err != nil {
+		return nil, err
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/videos/%s/content?index=%d", c.baseURL, url.PathEscape(upstreamJobID), index), nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -440,7 +472,7 @@ func (c *Client) ListVideoModels(ctx context.Context, apiKey string) ([]models.V
 		return nil, classified
 	}
 	var result models.VideoModelsListResponse
-	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+	if err := decodeJSONResponse(response.Body, &result); err != nil {
 		c.currentLogger().Warn("Upstream response decoding fails", "endpoint", "/videos/models", "error", err)
 		return nil, fmt.Errorf("decode response: %w", err)
 	}

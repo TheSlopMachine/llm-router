@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -49,8 +48,7 @@ func (h *Handler) apiVirtualModelsList(w http.ResponseWriter, r *http.Request) {
 // @Router       /api/llm-router/dashboard/virtual-models [post]
 func (h *Handler) apiVirtualModelsCreate(w http.ResponseWriter, r *http.Request) {
 	var virtualModel models.VirtualModel
-	if err := json.NewDecoder(r.Body).Decode(&virtualModel); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &virtualModel, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 
@@ -143,8 +141,7 @@ func (h *Handler) apiVirtualModelsUpdate(w http.ResponseWriter, r *http.Request)
 	}
 
 	var virtualModel models.VirtualModel
-	if err := json.NewDecoder(r.Body).Decode(&virtualModel); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &virtualModel, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 
@@ -155,7 +152,9 @@ func (h *Handler) apiVirtualModelsUpdate(w http.ResponseWriter, r *http.Request)
 			h.jsonErr(w, http.StatusBadRequest, "managed virtual model is read-only except for the disabled toggle")
 			return
 		}
-		virtualModel.ManagedBy = existing.ManagedBy
+		preserved := *existing
+		preserved.Disabled = virtualModel.Disabled
+		virtualModel = preserved
 	}
 
 	if err := h.gormVirtualService.Update(r.Context(), id, &virtualModel); err != nil {

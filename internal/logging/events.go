@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
@@ -36,18 +37,20 @@ type EventsHandler struct {
 	attributes []slog.Attr
 	groups     []string
 
-	service *events.Service
+	service *atomic.Pointer[events.Service]
 	queue   chan pendingEvent
 }
 
 // NewEventsHandler builds an EventsHandler writing display lines to writer
 // at level and persisting through service. It starts the writer goroutine.
 func NewEventsHandler(writer io.Writer, level slog.Level, service *events.Service) *EventsHandler {
+	servicePointer := &atomic.Pointer[events.Service]{}
+	servicePointer.Store(service)
 	handler := &EventsHandler{
 		level:    level,
 		writer:   writer,
 		writerMu: &sync.Mutex{},
-		service:  service,
+		service:  servicePointer,
 		queue:    make(chan pendingEvent, EventsQueueSize),
 	}
 	go handler.run()
@@ -58,7 +61,10 @@ func NewEventsHandler(writer io.Writer, level slog.Level, service *events.Servic
 // creates the handler before the events database opens; the server sets
 // the service once it exists. Display never waits for this.
 func (h *EventsHandler) SetService(service *events.Service) {
-	h.service = service
+	if h == nil || h.service == nil {
+		return
+	}
+	h.service.Store(service)
 }
 
 // Drain waits until the pending queue empties or timeout elapses,
@@ -142,7 +148,7 @@ func (h *EventsHandler) Handle(_ context.Context, record slog.Record) error {
 	if err := h.render(record, timestamp); err != nil {
 		return err
 	}
-	if h.service == nil || h.queue == nil {
+	if h.service == nil || h.service.Load() == nil || h.queue == nil {
 		return nil
 	}
 	if cap(h.queue) > 0 && len(h.queue) >= cap(h.queue) {
@@ -171,18 +177,19 @@ func (h *EventsHandler) Fatal(message string, attributes ...any) {
 		}
 	}
 	_ = h.render(record, timestamp)
-	if h.service != nil {
-		_ = h.service.Append(context.Background(), timestamp, events.SeverityFatal, redactLogText(message), keys)
+	if service := h.service.Load(); service != nil {
+		_ = service.Append(context.Background(), timestamp, events.SeverityFatal, redactLogText(message), keys)
 	}
 	os.Exit(1)
 }
 
 func (h *EventsHandler) run() {
 	for event := range h.queue {
-		if h.service == nil {
+		service := h.service.Load()
+		if service == nil {
 			continue
 		}
-		_ = h.service.Append(context.Background(), event.timestamp, event.severity, event.message, event.keys)
+		_ = service.Append(context.Background(), event.timestamp, event.severity, event.message, event.keys)
 	}
 }
 

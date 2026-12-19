@@ -73,9 +73,9 @@ func (l *loginLimiter) recordFailure(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	l.pruneLocked(now)
 	entry, ok := l.entries[key]
 	if !ok {
+		l.pruneLocked(now)
 		entry = &loginAttempts{}
 		l.entries[key] = entry
 	}
@@ -119,6 +119,24 @@ func (l *loginLimiter) pruneLocked(now time.Time) {
 		if !entry.lockedUntil.After(now) {
 			delete(l.entries, key)
 		}
+	}
+	if len(l.entries) < loginMaxEntries {
+		return
+	}
+	// Every entry is actively locked: evict the soonest-to-expire lockout so
+	// memory stays strictly bounded without losing longer lockouts.
+	var earliestKey string
+	var earliestUnlock time.Time
+	first := true
+	for key, entry := range l.entries {
+		if first || entry.lockedUntil.Before(earliestUnlock) {
+			earliestKey = key
+			earliestUnlock = entry.lockedUntil
+			first = false
+		}
+	}
+	if !first {
+		delete(l.entries, earliestKey)
 	}
 }
 

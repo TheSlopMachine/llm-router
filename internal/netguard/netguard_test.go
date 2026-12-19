@@ -29,7 +29,14 @@ func TestIsPublicAddress(t *testing.T) {
 		"fc00::1":          false,
 		"::ffff:127.0.0.1": false,
 		"64:ff9b::7f00:1":  false,
+		"64:ff9b:1::1":     false,
+		"100::1":           false,
+		"192.0.0.1":        false,
+		"0.1.2.3":          false,
+		"2001::1":          false,
+		"2001:2::1":        false,
 		"2002:7f00:1::":    false,
+		"fec0::1":          false,
 	}
 	for literal, want := range cases {
 		if got := IsPublicAddress(netip.MustParseAddr(literal)); got != want {

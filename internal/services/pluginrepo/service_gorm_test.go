@@ -79,6 +79,7 @@ func TestGormAddRepoDirectIndex(t *testing.T) {
 	server := newIndexTestServer()
 	defer server.Close()
 	service := setupGormService(t)
+	service.index.client = server.Client()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

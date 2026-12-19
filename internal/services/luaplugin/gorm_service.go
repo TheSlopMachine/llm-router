@@ -349,9 +349,20 @@ func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error
 	if err := service.rebuild(ctx); err != nil {
 		return err
 	}
+	service.evictPluginCaches(existing.ID)
 	service.invalidatePoolBuckets(existing.ID, existing.TypeKeys, existing.ProxySourceKeys)
 	service.notify(existing.TypeKeys...)
 	return nil
+}
+
+func (service *Service) evictPluginCaches(pluginID string) {
+	if pluginID == "" {
+		return
+	}
+	service.manifestCache.Delete(pluginID)
+	service.logMu.Lock()
+	delete(service.crashes, pluginID)
+	service.logMu.Unlock()
 }
 
 // SetDisabled flips the operator-owned disabled flag for one plugin row.

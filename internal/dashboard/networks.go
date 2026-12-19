@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -91,11 +90,7 @@ func (h *Handler) networkFailure(w http.ResponseWriter, operation string, err er
 }
 
 func decodeNetworkBody(w http.ResponseWriter, r *http.Request, h *Handler, target any) bool {
-	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
-		return false
-	}
-	return true
+	return h.decodeJSONBody(w, r, target, maxDashboardJSONBytes, "invalid request body")
 }
 
 // apiNetworksList lists the networks of this router

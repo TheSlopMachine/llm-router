@@ -22,13 +22,21 @@ var ErrBlockedAddress = errors.New("destination address is not public")
 // predicate for it.
 var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
 
-// reservedPrefixes never host a public endpoint: benchmarking, IPv4 reserved,
-// NAT64 and 6to4 (both embed arbitrary IPv4 targets).
+// reservedPrefixes never host a public endpoint: this-network, IETF protocol
+// assignments, benchmarking, IPv4 reserved, NAT64 (well-known and local-use),
+// Teredo, BMWG, discard-only, deprecated site-local, and 6to4.
 var reservedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2001:2::/48"),
 	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("fec0::/10"),
 }
 
 // IsPublicAddress reports whether address is a globally routable unicast

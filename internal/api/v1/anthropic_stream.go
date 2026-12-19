@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -142,7 +141,7 @@ func (s *anthropicStreamWriter) handleChunk(chunk *models.StreamChunk) error {
 
 func (s *anthropicStreamWriter) handleDelta(choice models.StreamChunkChoice) error {
 	delta := choice.Delta
-	if strings.TrimSpace(delta.ReasoningContent) != "" {
+	if delta.ReasoningContent != "" {
 		if err := s.openBlock("thinking", 0, "", ""); err != nil {
 			return err
 		}
@@ -154,7 +153,7 @@ func (s *anthropicStreamWriter) handleDelta(choice models.StreamChunkChoice) err
 			return err
 		}
 	}
-	if strings.TrimSpace(delta.Content) != "" {
+	if delta.Content != "" {
 		if err := s.openBlock("text", 0, "", ""); err != nil {
 			return err
 		}

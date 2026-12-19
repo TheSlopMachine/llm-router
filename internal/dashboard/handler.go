@@ -74,6 +74,8 @@ var embeddedWebArchive []byte
 const (
 	sessionCookie          = "llmr_session"
 	maximumWebArchiveBytes = 64 << 20
+	maxDashboardJSONBytes  = 4 << 20
+	maxDashboardChatBytes  = 32 << 20
 )
 
 // Handler serves the admin dashboard.
@@ -414,6 +416,24 @@ func (h *Handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+func (h *Handler) decodeJSONBody(w http.ResponseWriter, r *http.Request, target any, maxBytes int64, errorMessage string) bool {
+	if r.Body == nil {
+		h.jsonErr(w, http.StatusBadRequest, errorMessage)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			h.jsonErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
+		h.jsonErr(w, http.StatusBadRequest, errorMessage)
+		return false
+	}
+	return true
 }
 
 func (h *Handler) json(w http.ResponseWriter, status int, data any) {

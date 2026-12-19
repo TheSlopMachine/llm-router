@@ -1,6 +1,7 @@
 package dockerhost
 
 import (
+	"math"
 	"path"
 	"regexp"
 	"sort"
@@ -189,7 +190,7 @@ func validateContainer(spec *ContainerSpec, policy Policy, field string) error {
 	if spec.CPULimit == 0 {
 		spec.CPULimit = directives.CPULimit
 	}
-	if spec.CPULimit < minimumCPULimit || spec.CPULimit > directives.CPULimit {
+	if spec.CPULimit < minimumCPULimit || spec.CPULimit > directives.CPULimit || math.IsNaN(spec.CPULimit) || math.IsInf(spec.CPULimit, 0) {
 		return specError("%s: cpu_limit %g must be from %.1f to the @docker.cpu_limit ceiling %g", field, spec.CPULimit, minimumCPULimit, directives.CPULimit)
 	}
 	if spec.GPUs < 0 || spec.GPUs > directives.GPULimit {
@@ -209,7 +210,7 @@ func validateHealth(health *HealthSpec, field string) error {
 		return specError("%s: health.command is required", field)
 	}
 	for _, value := range []float64{health.IntervalSeconds, health.TimeoutSeconds, health.StartPeriodSeconds} {
-		if value < 0 || value > maximumHealthSeconds {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > maximumHealthSeconds {
 			return specError("%s: health durations must be from 0 to %d seconds", field, maximumHealthSeconds)
 		}
 	}

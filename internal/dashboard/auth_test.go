@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -51,5 +52,52 @@ func TestSetSessionCookieLifetime(t *testing.T) {
 	cookies = recorder.Result().Cookies()
 	if len(cookies) != 1 || !cookies[0].Expires.IsZero() || cookies[0].MaxAge != 0 {
 		t.Fatalf("session without remember me: want a browser-session cookie, got %+v", cookies)
+	}
+}
+
+func TestDashboardJSONEndpointsRejectOversizedBodies(t *testing.T) {
+	handler := &Handler{loginLimiter: newLoginLimiter()}
+	oversized := append([]byte(`{"password":"`), bytes.Repeat([]byte("a"), maxDashboardJSONBytes+1024)...)
+	oversized = append(oversized, []byte(`"}`)...)
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/login", bytes.NewReader(oversized))
+	loginRec := httptest.NewRecorder()
+	handler.apiLogin(loginRec, loginReq)
+	if loginRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("login oversized status = %d, want 413", loginRec.Code)
+	}
+
+	pwReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/admin/password", bytes.NewReader(oversized))
+	pwRec := httptest.NewRecorder()
+	handler.apiAdminChangePassword(pwRec, pwReq)
+	if pwRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("change password oversized status = %d, want 413", pwRec.Code)
+	}
+}
+
+func TestChangePasswordThrottlesWrongCurrentPassword(t *testing.T) {
+	parameters := buildWiredParams(t)
+	if err := parameters.AdminSvc.SetPassword(t.Context(), "correct-password-123"); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	handler, err := New(parameters)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for i := 0; i < loginFreeFailures; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/admin/password", bytes.NewBufferString(`{"current_password":"wrong","new_password":"new-password-456"}`))
+		req.RemoteAddr = "198.51.100.42:12345"
+		rec := httptest.NewRecorder()
+		handler.apiAdminChangePassword(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/admin/password", bytes.NewBufferString(`{"current_password":"wrong","new_password":"new-password-456"}`))
+	req.RemoteAddr = "198.51.100.42:12345"
+	rec := httptest.NewRecorder()
+	handler.apiAdminChangePassword(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("throttled attempt status = %d, want 429", rec.Code)
 	}
 }

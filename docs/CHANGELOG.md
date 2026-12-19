@@ -2,6 +2,17 @@
 
 ## Done (2026-12-19, v3.3.1)
 
+- **Security hardening.**
+  - Restricted compat list, delete, update, thread, message, run, batch, and video follow-up endpoints with the caller's token grant, and filtered `/v1/videos/models` by grant. Multi-model batches check every entry and fail closed on corrupt parameters. Moderation requests now check the moderations endpoint gate.
+  - Hardened Lua plugins against metatable hijacking, cyclic and deeply nested table crashes, cross-provider credential access, invalid park/storage TTLs, and global/builtin leaks across pooled executions.
+  - Added `netguard` SSRF checks to default plugin repository fetches, blocked additional reserved IPv4/IPv6 ranges, escaped single-segment Docker API IDs and video job IDs, and bounded chunked proxy lines, git objects (16 MiB), backup archives (128 MiB total), Argon2id parameters, dashboard JSON bodies (413), `/api/events` limits, and Google streaming tool call indices.
+  - Throttled wrong `current_password` attempts on password change, preserved `AutoSort` on managed virtual model updates, and escaped backup `Content-Disposition` headers with `mime.FormatMediaType`.
+- **Memory leak and concurrency fixes.**
+  - Reused shared proxy HTTP transports per pool, capped avoided exits and login limiter entries (including when all entries are locked), evicted expired exit parks, and closed oversized Lua VMs instead of pooling them.
+  - Removed leaked multipart temp files, Docker `gzip.Reader` handles, idle download connections, and stale plugin caches; capped Docker rewrite extraction and tracked layers; bounded concurrent store and model fetches; compacted SSE pending buffers; rejected oversized SSE chunks before buffering; and dropped raw ranking CSV retention in favor of a SHA-256 hash.
+  - Fixed races and deadlocks in metrics tickers/buckets, logging event handler wiring, maintenance cancellation cleanup, model info waiters, and credential key file creation. Made metrics rollup compression atomic and bounded overflow retention.
+  - Preserved proxy ingest on plugin changes, cleaned up startup resources on `server.New` failure, cancelled `WarmMissing` on shutdown, preserved whitespace-only Anthropic stream deltas, and fixed CLI `TailLines` and `parseAge` edge cases.
+- **Updated `lifecycle` (`v1.0.1`) and `proxypool` (`v2.1.2`).** Picks up symlink/redirect/TOCTOU hardening, lock/process/daemon fixes, shared direct proxy transport cleanup, deduplicated scheduling heaps, DNS-rebinding dial checks, proxy credential redaction, and reduced pool snapshot churn.
 - **Network tab row.** The network tabs stay segments while they fit and turn into a dropdown when they do not. The dropdown is as wide as the selected network name, not stretched. Invite node and Leave network keep their place.
 
 ## Done (2026-12-18, v3.3.0)

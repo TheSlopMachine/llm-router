@@ -107,17 +107,32 @@ func NewStreamMetricsTap(next io.Writer, flusher interface{ Flush() }) *StreamMe
 // Write forwards p and inspects every complete line. A line longer than
 // httpkit.MaxSSEFrame passes through without inspection.
 func (t *StreamMetricsTap) Write(p []byte) (int, error) {
+	if len(t.pending)+len(p) > httpkit.MaxSSEFrame {
+		// Find the last newline in p so we can resume inspecting the next
+		// complete line without buffering an oversized frame in memory.
+		lastNewline := bytes.LastIndexByte(p, '\n')
+		t.pending = nil
+		if lastNewline >= 0 && lastNewline+1 < len(p) {
+			tail := p[lastNewline+1:]
+			if len(tail) <= httpkit.MaxSSEFrame {
+				t.pending = append([]byte(nil), tail...)
+			}
+		}
+		return t.next.Write(p)
+	}
 	t.pending = append(t.pending, p...)
+	consumed := 0
 	for {
-		newline := bytes.IndexByte(t.pending, '\n')
+		newline := bytes.IndexByte(t.pending[consumed:], '\n')
 		if newline < 0 {
 			break
 		}
-		t.inspect(t.pending[:newline])
-		t.pending = t.pending[newline+1:]
+		t.inspect(t.pending[consumed : consumed+newline])
+		consumed += newline + 1
 	}
-	if len(t.pending) > httpkit.MaxSSEFrame {
-		t.pending = t.pending[:0]
+	if consumed > 0 {
+		remaining := copy(t.pending, t.pending[consumed:])
+		t.pending = t.pending[:remaining]
 	}
 	return t.next.Write(p)
 }

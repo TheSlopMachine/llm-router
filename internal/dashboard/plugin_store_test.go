@@ -3,9 +3,11 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,6 +83,7 @@ func TestStoreUpdatesExposeNewPermissions(t *testing.T) {
 
 	database := testutil.SetupTestSQLite(t)
 	repositoryService := pluginrepo.New(database)
+	repositoryService.SetHTTPClient(server.Client())
 	luaService, err := luaplugin.New(database, nil)
 	if err != nil {
 		t.Fatalf("lua service: %v", err)
@@ -140,6 +143,7 @@ func TestStoreSearchReturnsIndexTitle(t *testing.T) {
 
 	database := testutil.SetupTestSQLite(t)
 	repositoryService := pluginrepo.New(database)
+	repositoryService.SetHTTPClient(server.Client())
 	luaService, err := luaplugin.New(database, nil)
 	if err != nil {
 		t.Fatalf("lua service: %v", err)
@@ -190,6 +194,7 @@ func TestStoreSearchAndUpdatesRejectIncompatiblePluginAPI(t *testing.T) {
 
 	database := testutil.SetupTestSQLite(t)
 	repositoryService := pluginrepo.New(database)
+	repositoryService.SetHTTPClient(server.Client())
 	luaService, err := luaplugin.New(database, nil)
 	if err != nil {
 		t.Fatalf("lua service: %v", err)
@@ -260,6 +265,7 @@ func TestInstallFromRepoPermissionsChangedReturnsErrorCode(t *testing.T) {
 
 	database := testutil.SetupTestSQLite(t)
 	repositoryService := pluginrepo.New(database)
+	repositoryService.SetHTTPClient(server.Client())
 	luaService, err := luaplugin.New(database, nil)
 	if err != nil {
 		t.Fatalf("lua service: %v", err)
@@ -278,5 +284,56 @@ func TestInstallFromRepoPermissionsChangedReturnsErrorCode(t *testing.T) {
 	}
 	if code := responseErrorCode(t, recorder); code != errorCodePermissionsChanged {
 		t.Fatalf("error code: got %q, want %q", code, errorCodePermissionsChanged)
+	}
+}
+
+func TestDescribeFilesBoundsConcurrency(t *testing.T) {
+	var inFlight atomic.Int32
+	var peak atomic.Int32
+	const fileCount = 24
+	mux := http.NewServeMux()
+	files := make([]pluginrepo.RepoFile, 0, fileCount)
+	pluginNames := make([]string, 0, fileCount)
+	for i := 0; i < fileCount; i++ {
+		name := fmt.Sprintf("p%02d.lua", i)
+		pluginNames = append(pluginNames, fmt.Sprintf(`"%s"`, name))
+		files = append(files, pluginrepo.RepoFile{Path: "llm-router-plugins/" + name})
+		mux.HandleFunc("/files/"+name, func(w http.ResponseWriter, r *http.Request) {
+			current := inFlight.Add(1)
+			for {
+				previous := peak.Load()
+				if current <= previous || peak.CompareAndSwap(previous, current) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			time.Sleep(25 * time.Millisecond)
+			_, _ = w.Write([]byte("--- @plugin P\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n\nllm_router.register(\"t\", { complete = function() end })\n"))
+		})
+	}
+	mux.HandleFunc("/files/index.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"title":"Many","description":"Many","plugins":[%s]}`, strings.Join(pluginNames, ","))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	repositoryService := pluginrepo.New(database)
+	repositoryService.SetHTTPClient(server.Client())
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("lua service: %v", err)
+	}
+	seedPluginRepo(t, database, "index/many", "index", server.URL+"/files/index.json")
+
+	handler := &Handler{repositoryService: repositoryService, luaService: luaService}
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/search", nil)
+	got := handler.describeFiles(request, "index/many", files)
+	if len(got) != fileCount {
+		t.Fatalf("describeFiles returned %d entries, want %d", len(got), fileCount)
+	}
+	if peak.Load() > maxConcurrentStoreFetches {
+		t.Fatalf("peak concurrent fetches = %d, want <= %d", peak.Load(), maxConcurrentStoreFetches)
 	}
 }

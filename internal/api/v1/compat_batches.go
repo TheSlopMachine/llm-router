@@ -116,8 +116,7 @@ func (h *Handler) createBatch(w http.ResponseWriter, r *http.Request, grant *mod
 // @Router       /v1/messages/batches [get]
 // @Security     BearerAuth
 func (h *Handler) listBatches(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
-	_ = grant
-	items, err := h.router.ListBatches(r.Context())
+	items, err := h.router.ListBatches(r.Context(), grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleCompatRouterError(w, r, err)
@@ -236,8 +235,7 @@ func (h *Handler) deleteBatch(w http.ResponseWriter, r *http.Request, grant *mod
 	if !ok {
 		return
 	}
-	_ = grant
-	if err := h.router.DeleteBatch(r.Context(), id); err != nil {
+	if err := h.router.DeleteBatch(r.Context(), id, grant); err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleCompatRouterError(w, r, err)
 		return

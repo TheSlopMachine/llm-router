@@ -74,6 +74,8 @@ type routerState struct {
 	directRouter  *proxypoollib.ProxyRouter
 	disabledRtr   *proxypoollib.ProxyRouter
 	customRouters map[string]*proxypoollib.ProxyRouter
+	roundTrippers map[*proxypoollib.ProxyRouter]http.RoundTripper
+	defaultDirect *http.Transport
 
 	cooldownMu sync.Mutex
 	cooldowns  map[string]customCooldown
@@ -91,6 +93,7 @@ func (s *Service) initRouterState() {
 		hintsCache:    make(map[string]models.ProviderProxyHints),
 		customPools:   make(map[string]*models.CustomProxyPool),
 		customRouters: make(map[string]*proxypoollib.ProxyRouter),
+		roundTrippers: make(map[*proxypoollib.ProxyRouter]http.RoundTripper),
 		cooldowns:     make(map[string]customCooldown),
 		parks:         newExitParks(),
 	}
@@ -154,6 +157,9 @@ func (s *Service) invalidateCustomPools() {
 	// attempt. Their idle keep-alive connections expire through the
 	// transport idle timeout, and then the router is garbage.
 	st.routersMu.Lock()
+	for _, router := range st.customRouters {
+		delete(st.roundTrippers, router)
+	}
 	st.customRouters = make(map[string]*proxypoollib.ProxyRouter)
 	st.routersMu.Unlock()
 	st.cooldownMu.Lock()
@@ -180,7 +186,12 @@ func (s *Service) CloseRouter() {
 	for _, r := range st.customRouters {
 		r.Close()
 	}
+	if st.defaultDirect != nil {
+		st.defaultDirect.CloseIdleConnections()
+		st.defaultDirect = nil
+	}
 	st.customRouters = make(map[string]*proxypoollib.ProxyRouter)
+	st.roundTrippers = make(map[*proxypoollib.ProxyRouter]http.RoundTripper)
 	st.routersMu.Unlock()
 }
 
@@ -568,6 +579,59 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 	}, cfg.Pool, nil
 }
 
+const maxLocalAvoid = 256
+
+type routeContextKey struct{}
+
+type routeCall struct {
+	policy    proxypoollib.RoutePolicy
+	onSuccess func(proxyURL string, direct bool, latency time.Duration)
+	onFailure func(proxyURL string, direct bool, reason proxypoollib.FailReason, fatal bool, err error)
+}
+
+func routeCallFromContext(ctx context.Context) *routeCall {
+	call, _ := ctx.Value(routeContextKey{}).(*routeCall)
+	return call
+}
+
+func (s *Service) sharedDirectTransport() *http.Transport {
+	st := s.ensureRouterState()
+	st.routersMu.Lock()
+	defer st.routersMu.Unlock()
+	if st.defaultDirect == nil {
+		st.defaultDirect = &http.Transport{
+			MaxIdleConns:        100,
+			MaxIdleConnsPerHost: 16,
+			IdleConnTimeout:     60 * time.Second,
+		}
+	}
+	return st.defaultDirect
+}
+
+func (s *Service) sharedRoundTripper(rtr *proxypoollib.ProxyRouter) http.RoundTripper {
+	directTransport := s.sharedDirectTransport()
+	st := s.ensureRouterState()
+	st.routersMu.Lock()
+	defer st.routersMu.Unlock()
+	if st.roundTrippers == nil {
+		st.roundTrippers = make(map[*proxypoollib.ProxyRouter]http.RoundTripper)
+	}
+	if cached, ok := st.roundTrippers[rtr]; ok {
+		return cached
+	}
+	rt := rtr.Transport(func(req *http.Request) (proxypoollib.RoutePolicy, error) {
+		call := routeCallFromContext(req.Context())
+		if call == nil {
+			return proxypoollib.RoutePolicy{}, errors.New("missing proxy route policy")
+		}
+		return call.policy, nil
+	}, &proxypoollib.TransportOptions{
+		DirectTransport: directTransport,
+	})
+	st.roundTrippers[rtr] = rt
+	return rt
+}
+
 // RouterHTTPTransport is an http.RoundTripper bound to the proxy router with
 // per-client avoid list support.
 type RouterHTTPTransport struct {
@@ -576,6 +640,11 @@ type RouterHTTPTransport struct {
 
 	avoidMu    sync.Mutex
 	localAvoid []string
+
+	cachedMu   sync.Mutex
+	cachedRtr  *proxypoollib.ProxyRouter
+	cachedRT   http.RoundTripper
+	activeCall atomic.Pointer[routeCall]
 }
 
 // AddAvoid adds proxyURL to this transport's local avoid list and, with a
@@ -593,6 +662,10 @@ func (t *RouterHTTPTransport) AddAvoid(proxyURL string, cooldown time.Duration) 
 		}
 	}
 	if !found {
+		if len(t.localAvoid) >= maxLocalAvoid {
+			copy(t.localAvoid, t.localAvoid[1:])
+			t.localAvoid = t.localAvoid[:maxLocalAvoid-1]
+		}
 		t.localAvoid = append(t.localAvoid, proxyURL)
 	}
 	t.avoidMu.Unlock()
@@ -631,40 +704,92 @@ func (t *RouterHTTPTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	// not get the exit it just left back.
 	ctx, fallback := t.service.prepareLastResort(ctx, t.opts.ProviderID, poolName, &policy, overrides.Avoid)
 	carried := ""
-	observer := &proxypoollib.RouteObserver{
-		OnSuccess: func(proxyURL string, _ bool, _ time.Duration) {
-			carried = proxyURL
-			if t.opts.OnResolved != nil {
-				t.opts.OnResolved(proxyURL)
-			}
-		},
-		OnFailure: func(proxyURL string, _ bool, reason proxypoollib.FailReason, _ bool, err error) {
-			if t.opts.OnResolved != nil && proxyURL != "" {
-				t.opts.OnResolved(proxyURL)
-			}
-			if proxyURL != "" && t.service != nil {
-				t.service.currentLogger().Debug("Proxy route attempt fails",
-					"plugin_id", t.opts.PluginID,
-					"type", t.opts.TypeKey,
-					"proxy_url", redactProxyURL(proxyURL),
-					"reason", string(reason),
-					"error", err.Error(),
-				)
-			}
-		},
+	var carriedMu sync.Mutex
+	onSuccess := func(proxyURL string, _ bool, _ time.Duration) {
+		carriedMu.Lock()
+		carried = proxyURL
+		carriedMu.Unlock()
+		if t.opts.OnResolved != nil {
+			t.opts.OnResolved(proxyURL)
+		}
 	}
-	rt := rtr.Transport(func(*http.Request) (proxypoollib.RoutePolicy, error) {
-		return policy, nil
-	}, &proxypoollib.TransportOptions{
-		Observer:        observer,
-		DirectTransport: t.opts.DirectTransport,
-	})
+	onFailure := func(proxyURL string, _ bool, reason proxypoollib.FailReason, _ bool, err error) {
+		if t.opts.OnResolved != nil && proxyURL != "" {
+			t.opts.OnResolved(proxyURL)
+		}
+		if proxyURL != "" && t.service != nil {
+			t.service.currentLogger().Debug("Proxy route attempt fails",
+				"plugin_id", t.opts.PluginID,
+				"type", t.opts.TypeKey,
+				"proxy_url", redactProxyURL(proxyURL),
+				"reason", string(reason),
+				"error", err.Error(),
+			)
+		}
+	}
+	call := &routeCall{policy: policy, onSuccess: onSuccess, onFailure: onFailure}
+	ctx = context.WithValue(ctx, routeContextKey{}, call)
+	directTransport := t.opts.DirectTransport
+	if directTransport == nil {
+		directTransport = t.service.sharedDirectTransport()
+	}
+	var rt http.RoundTripper
+	if t.opts.DirectTransport == nil && t.opts.OnResolved == nil && fallback == nil {
+		rt = t.service.sharedRoundTripper(rtr)
+	} else if t.activeCall.CompareAndSwap(nil, call) {
+		defer t.activeCall.Store(nil)
+		t.cachedMu.Lock()
+		if t.cachedRtr == rtr && t.cachedRT != nil {
+			rt = t.cachedRT
+			t.cachedMu.Unlock()
+		} else {
+			observer := &proxypoollib.RouteObserver{
+				OnSuccess: func(proxyURL string, direct bool, latency time.Duration) {
+					if active := t.activeCall.Load(); active != nil && active.onSuccess != nil {
+						active.onSuccess(proxyURL, direct, latency)
+					}
+				},
+				OnFailure: func(proxyURL string, direct bool, reason proxypoollib.FailReason, fatal bool, err error) {
+					if active := t.activeCall.Load(); active != nil && active.onFailure != nil {
+						active.onFailure(proxyURL, direct, reason, fatal, err)
+					}
+				},
+			}
+			rt = rtr.Transport(func(r *http.Request) (proxypoollib.RoutePolicy, error) {
+				c := routeCallFromContext(r.Context())
+				if c == nil {
+					return proxypoollib.RoutePolicy{}, errors.New("missing proxy route policy")
+				}
+				return c.policy, nil
+			}, &proxypoollib.TransportOptions{
+				Observer:        observer,
+				DirectTransport: directTransport,
+			})
+			t.cachedRtr = rtr
+			t.cachedRT = rt
+			t.cachedMu.Unlock()
+		}
+	} else {
+		observer := &proxypoollib.RouteObserver{
+			OnSuccess: onSuccess,
+			OnFailure: onFailure,
+		}
+		rt = rtr.Transport(func(*http.Request) (proxypoollib.RoutePolicy, error) {
+			return policy, nil
+		}, &proxypoollib.TransportOptions{
+			Observer:        observer,
+			DirectTransport: directTransport,
+		})
+	}
 	resp, err := rt.RoundTrip(req.WithContext(ctx))
 	if fallback != nil {
+		carriedMu.Lock()
+		used := carried
+		carriedMu.Unlock()
 		if err != nil {
-			carried = ""
+			used = ""
 		}
-		t.service.settleLastResort(t.opts.ProviderID, fallback.triedExits(), carried)
+		t.service.settleLastResort(t.opts.ProviderID, fallback.triedExits(), used)
 	}
 	return resp, err
 }

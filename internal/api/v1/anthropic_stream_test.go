@@ -128,3 +128,26 @@ func TestAnthropicStreamWriter_MessageStartNamesAnsweringModel(t *testing.T) {
 		t.Fatalf("message_start must name the answering model: %q", transcript)
 	}
 }
+
+func TestAnthropicStreamWriter_PreservesWhitespaceOnlyDeltas(t *testing.T) {
+	var builder strings.Builder
+	translatedWriter := newAnthropicStreamWriter(&builder, nil, "mock/m")
+	chunks := []string{
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"reasoning_content":" "}}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"content":"hello"}}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"content":" "}}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"content":"\n"}}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"content":"world"}}]}`,
+	}
+	for _, chunk := range chunks {
+		if _, err := translatedWriter.Write([]byte("data: " + chunk + "\n\n")); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	transcript := builder.String()
+	for _, needle := range []string{`"thinking":" "`, `"text":" "`, `"text":"\n"`} {
+		if !strings.Contains(transcript, needle) {
+			t.Fatalf("transcript dropped whitespace delta %s:\n%s", needle, transcript)
+		}
+	}
+}

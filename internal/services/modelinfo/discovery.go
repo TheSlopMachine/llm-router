@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"sync"
 	"time"
 
 	stdErrors "errors"
@@ -29,8 +28,8 @@ type cacheEntry struct {
 // inflightCall tracks one in-progress upstream fetch so concurrent waiters
 // share the leader's result, including its error, instead of stampeding.
 type inflightCall struct {
-	waitGroup sync.WaitGroup
-	err       error
+	done chan struct{}
+	err  error
 }
 
 // ModelView is a model merged with its admin override state. ProbeEndpoint
@@ -326,7 +325,11 @@ func (s *GormService) GetModelInfos(ctx context.Context, providerID string) ([]m
 		if s.logger != nil {
 			s.logger.Debug("Model discovery coalesced", "provider_id", providerID, "operation", "wait")
 		}
-		call.waitGroup.Wait()
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 
 		s.mu.RLock()
 		defer s.mu.RUnlock()
@@ -348,20 +351,22 @@ func (s *GormService) GetModelInfos(ctx context.Context, providerID string) ([]m
 		return nil, fmt.Errorf("fetch failed for provider %s", providerID)
 	}
 
-	call = &inflightCall{}
-	call.waitGroup.Add(1)
+	call = &inflightCall{done: make(chan struct{})}
 	s.inflight[providerID] = call
 	s.mu.Unlock()
 	if s.logger != nil {
 		s.logger.Debug("Model discovery started", "provider_id", providerID, "operation", "fetch")
 	}
 
+	// Ensure waiters unblock and the inflight slot clears even if fetchAndCache panics.
+	defer func() {
+		s.mu.Lock()
+		delete(s.inflight, providerID)
+		s.mu.Unlock()
+		close(call.done)
+	}()
 	modelInfos, err := s.fetchAndCache(ctx, providerID)
 	call.err = err
-	s.mu.Lock()
-	delete(s.inflight, providerID)
-	s.mu.Unlock()
-	call.waitGroup.Done()
 	return modelInfos, err
 }
 

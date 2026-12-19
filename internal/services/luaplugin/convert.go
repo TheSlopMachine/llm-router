@@ -19,7 +19,13 @@ var (
 	ErrMixedTable = errors.New("luaplugin: mixed array/object table")
 	// ErrSparseArray marks array tables with holes in 1..n.
 	ErrSparseArray = errors.New("luaplugin: sparse array table")
+	// ErrTableCycle marks self-referential Lua tables.
+	ErrTableCycle = errors.New("luaplugin: cyclic table reference")
+	// ErrTableDepth marks Lua tables nested beyond maxLuaTableDepth.
+	ErrTableDepth = errors.New("luaplugin: table nesting depth exceeded")
 )
+
+const maxLuaTableDepth = 64
 
 // jsonNullValue is the Go value behind the json.null userdata. It encodes
 // as JSON null wherever it appears.
@@ -95,6 +101,10 @@ func toLuaValue(L *lua.LState, v any) lua.LValue {
 // json.null becomes nil. Functions, other userdata and threads, sparse
 // arrays, mixed tables and non-string object keys are errors.
 func fromLuaValue(v lua.LValue) (any, error) {
+	return fromLuaValueVisited(v, nil, 0)
+}
+
+func fromLuaValueVisited(v lua.LValue, visited map[*lua.LTable]bool, depth int) (any, error) {
 	switch typed := v.(type) {
 	case *lua.LNilType:
 		return nil, nil
@@ -110,16 +120,31 @@ func fromLuaValue(v lua.LValue) (any, error) {
 	case lua.LNumber:
 		return float64(typed), nil
 	case *lua.LTable:
-		return tableToGo(typed)
+		return tableToGoVisited(typed, visited, depth)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedLuaType, v.Type().String())
 	}
 }
 
 func tableToGo(table *lua.LTable) (any, error) {
+	return tableToGoVisited(table, nil, 0)
+}
+
+func tableToGoVisited(table *lua.LTable, visited map[*lua.LTable]bool, depth int) (any, error) {
 	if table == nil {
 		return nil, nil
 	}
+	if depth >= maxLuaTableDepth {
+		return nil, fmt.Errorf("%w: max depth %d", ErrTableDepth, maxLuaTableDepth)
+	}
+	if visited == nil {
+		visited = map[*lua.LTable]bool{}
+	}
+	if visited[table] {
+		return nil, ErrTableCycle
+	}
+	visited[table] = true
+	defer delete(visited, table)
 	count := table.Len()
 	if count == 0 {
 		empty := true
@@ -135,7 +160,7 @@ func tableToGo(table *lua.LTable) (any, error) {
 				convErr = fmt.Errorf("%w: %s", ErrNonStringKey, k.Type().String())
 				return
 			}
-			child, err := fromLuaValue(v)
+			child, err := fromLuaValueVisited(v, visited, depth+1)
 			if err != nil {
 				convErr = err
 				return
@@ -164,7 +189,7 @@ func tableToGo(table *lua.LTable) (any, error) {
 		if value == lua.LNil {
 			return nil, fmt.Errorf("%w: missing index %d", ErrSparseArray, i)
 		}
-		child, err := fromLuaValue(value)
+		child, err := fromLuaValueVisited(value, visited, depth+1)
 		if err != nil {
 			return nil, err
 		}

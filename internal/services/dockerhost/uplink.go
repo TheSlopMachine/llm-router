@@ -299,7 +299,11 @@ func (service *Service) NotifyPolicyChanged(pluginID string) {
 	}
 	service.uplink.mu.Unlock()
 	for _, entry := range targets {
-		go service.uplink.pushPolicy(context.Background(), entry)
+		go func(target *gatewayUplink) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			service.uplink.pushPolicy(ctx, target)
+		}(entry)
 	}
 }
 

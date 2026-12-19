@@ -133,14 +133,22 @@ func (a *StreamAccumulator) consume(data []byte) {
 		return
 	}
 	a.pending = append(a.pending, data...)
+	consumed := 0
 	for !a.overflowed {
-		newline := bytes.IndexByte(a.pending, '\n')
+		newline := bytes.IndexByte(a.pending[consumed:], '\n')
 		if newline < 0 {
 			break
 		}
-		line := a.pending[:newline]
-		a.pending = a.pending[newline+1:]
+		line := a.pending[consumed : consumed+newline]
+		consumed += newline + 1
 		a.parseLine(line)
+	}
+	if a.overflowed {
+		return
+	}
+	if consumed > 0 {
+		remaining := copy(a.pending, a.pending[consumed:])
+		a.pending = a.pending[:remaining]
 	}
 	if len(a.pending) > httpkit.MaxSSEFrame {
 		a.overflow()

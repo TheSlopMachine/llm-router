@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -48,8 +49,7 @@ func (h *Handler) apiDataStats(w http.ResponseWriter, r *http.Request) {
 // @Router       /api/llm-router/dashboard/data/export [post]
 func (h *Handler) apiBackupExport(w http.ResponseWriter, r *http.Request) {
 	var options datamanagement.ExportOptions
-	if err := json.NewDecoder(r.Body).Decode(&options); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid export options")
+	if !h.decodeJSONBody(w, r, &options, maxDashboardJSONBytes, "invalid export options") {
 		return
 	}
 	archive, fileName, err := h.dataGormService.Export(r.Context(), options)
@@ -58,7 +58,7 @@ func (h *Handler) apiBackupExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+fileName+`"`)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(archive); err != nil {
 		h.logError("Backup archive write fails", "error", err)

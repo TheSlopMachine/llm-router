@@ -62,8 +62,14 @@ func (s *Service) ParkExit(providerID, proxyURL string, ttl time.Duration) {
 	}
 	parks := s.ensureRouterState().parks
 	key := parkKey{providerID: providerID, proxyURL: proxyURL}
+	now := time.Now()
 	parks.mu.Lock()
-	parks.parks[key] = exitPark{until: time.Now().Add(ttl), duration: ttl}
+	for existingKey, park := range parks.parks {
+		if !park.until.After(now) {
+			delete(parks.parks, existingKey)
+		}
+	}
+	parks.parks[key] = exitPark{until: now.Add(ttl), duration: ttl}
 	open := parks.tunnels[key]
 	delete(parks.tunnels, key)
 	parks.mu.Unlock()

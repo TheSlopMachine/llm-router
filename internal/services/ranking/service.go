@@ -3,6 +3,7 @@ package ranking
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"errors"
 	"fmt"
@@ -74,7 +75,8 @@ type Service struct {
 
 	mu           sync.RWMutex
 	table        *Table
-	body         []byte
+	bodyHash     [sha256.Size]byte
+	hasBody      bool
 	source       string
 	downloadedAt time.Time
 	attemptedAt  time.Time
@@ -142,7 +144,7 @@ func (s *Service) Load(ctx context.Context) error {
 	case err == nil:
 		table, parseError := Parse(bytes.NewReader([]byte(row.Body)))
 		if parseError == nil {
-			s.use(table, []byte(row.Body), SourceDownload, row.DownloadedAt.UTC())
+			s.use(table, sha256.Sum256([]byte(row.Body)), SourceDownload, row.DownloadedAt.UTC())
 			s.log().Debug("Model ranking load succeeds", "subsystem", "ranking", "source", SourceDownload, "count", table.Models())
 			return nil
 		}
@@ -171,7 +173,7 @@ func (s *Service) Load(ctx context.Context) error {
 		s.fail(fmt.Errorf("read ranking snapshot: %w", err))
 		return err
 	}
-	s.use(table, body, SourceSnapshot, time.Time{})
+	s.use(table, sha256.Sum256(body), SourceSnapshot, time.Time{})
 	s.log().Debug("Model ranking load succeeds", "subsystem", "ranking", "source", SourceSnapshot, "count", table.Models())
 	return nil
 }
@@ -233,11 +235,12 @@ func (s *Service) Refresh(ctx context.Context) error {
 		s.fail(translated)
 		return translated
 	}
+	bodyHash := sha256.Sum256(body)
 	s.mu.RLock()
-	changed := !bytes.Equal(s.body, body)
+	changed := !s.hasBody || s.bodyHash != bodyHash
 	listeners := append([]func(context.Context){}, s.listeners...)
 	s.mu.RUnlock()
-	s.use(table, body, SourceDownload, now)
+	s.use(table, bodyHash, SourceDownload, now)
 	s.log().Info("Model ranking download succeeds", "subsystem", "ranking", "count", table.Models())
 	if changed {
 		for _, listener := range listeners {
@@ -270,11 +273,12 @@ func (s *Service) download(ctx context.Context) ([]byte, error) {
 	return body, nil
 }
 
-func (s *Service) use(table *Table, body []byte, source string, downloadedAt time.Time) {
+func (s *Service) use(table *Table, bodyHash [sha256.Size]byte, source string, downloadedAt time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.table = table
-	s.body = body
+	s.bodyHash = bodyHash
+	s.hasBody = true
 	s.source = source
 	s.downloadedAt = downloadedAt
 	s.lastError = ""

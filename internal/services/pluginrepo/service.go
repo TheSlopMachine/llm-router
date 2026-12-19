@@ -24,6 +24,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
+	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"gorm.io/gorm"
@@ -127,7 +128,7 @@ type Service struct {
 
 // New constructs a pluginrepo Service on the SQLite handles.
 func New(sqliteDatabase *db.Database) *Service {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := httpclient.New(30 * time.Second)
 	service := &Service{
 		index:     &indexProvider{client: client},
 		syncLocks: map[string]*sync.Mutex{},
@@ -158,6 +159,15 @@ func (s *Service) SetDescriber(describer DescribeFunc) {
 		return
 	}
 	s.describer = describer
+}
+
+// SetHTTPClient overrides the HTTP client used for index repositories.
+// Passing nil is ignored so the default netguard-backed client remains active.
+func (s *Service) SetHTTPClient(client *http.Client) {
+	if s == nil || s.index == nil || client == nil {
+		return
+	}
+	s.index.client = client
 }
 
 func (s *Service) repoLock(id string) *sync.Mutex {
@@ -434,6 +444,9 @@ func (s *Service) Remove(id string) error {
 		return err
 	}
 	s.purgeRepoCache(context.Background(), id)
+	s.syncMu.Lock()
+	delete(s.syncLocks, id)
+	s.syncMu.Unlock()
 	if s.logger != nil {
 		s.logger.Info("Repository deleted", "repo_id", id)
 	}

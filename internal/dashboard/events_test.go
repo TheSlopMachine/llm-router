@@ -89,6 +89,7 @@ func TestEventsEndpointRejectsInvalidParams(t *testing.T) {
 		"/api/events?start=bogus",
 		"/api/events?end=bogus",
 		"/api/events?limit=bogus",
+		"/api/events?limit=1000000",
 		"/api/events?filter.",
 		"/api/events?exclude.",
 	} {

@@ -185,6 +185,8 @@ func (proxy *Proxy) ServeWithUplink(ctx context.Context, proxyListen, tunnelList
 		}
 		return proxy.dialRoute(dialCtx, "", host, port)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	errCh := make(chan error, 3)
 	go func() { errCh <- proxy.uplink.Serve(ctx, uplinkSocket) }()
 	go func() { errCh <- proxy.serveTunnel(ctx, tunnelListen) }()
@@ -193,6 +195,7 @@ func (proxy *Proxy) ServeWithUplink(ctx context.Context, proxyListen, tunnelList
 	case <-ctx.Done():
 		return nil
 	case err := <-errCh:
+		cancel()
 		return err
 	}
 }
@@ -789,13 +792,24 @@ func parseContentLength(headers []headerField) (int64, bool, error) {
 	return parsedLength, seen, nil
 }
 
+func readChunkLine(source *bufio.Reader, remaining *int) (string, error) {
+	line, err := readHeaderLine(source, remaining)
+	if err != nil {
+		if errors.Is(err, errHeaderTooLarge) {
+			return "", err
+		}
+		return "", errMalformedChunked
+	}
+	return line, nil
+}
+
 func copyChunked(destination io.Writer, source *bufio.Reader) error {
 	for {
-		rawLine, err := source.ReadString('\n')
+		lineBudget := maxHeaderBytes
+		trimmed, err := readChunkLine(source, &lineBudget)
 		if err != nil {
-			return errMalformedChunked
+			return err
 		}
-		trimmed := trimLineEnding(rawLine)
 		sizePart, _, _ := strings.Cut(trimmed, ";")
 		chunkSize, err := strconv.ParseInt(strings.TrimSpace(sizePart), 16, 64)
 		if err != nil || chunkSize < 0 {
@@ -805,12 +819,12 @@ func copyChunked(destination io.Writer, source *bufio.Reader) error {
 			return err
 		}
 		if chunkSize == 0 {
+			trailerBudget := maxHeaderBytes
 			for {
-				trailerLine, err := source.ReadString('\n')
+				trimmedTrailer, err := readChunkLine(source, &trailerBudget)
 				if err != nil {
-					return errMalformedChunked
+					return err
 				}
-				trimmedTrailer := trimLineEnding(trailerLine)
 				if _, err := io.WriteString(destination, trimmedTrailer+"\r\n"); err != nil {
 					return err
 				}
@@ -822,8 +836,9 @@ func copyChunked(destination io.Writer, source *bufio.Reader) error {
 		if _, err := io.CopyN(destination, source, chunkSize); err != nil {
 			return err
 		}
-		crlf, err := source.ReadString('\n')
-		if err != nil || trimLineEnding(crlf) != "" {
+		crlfBudget := 2
+		crlf, err := readChunkLine(source, &crlfBudget)
+		if err != nil || crlf != "" {
 			return errMalformedChunked
 		}
 		if _, err := io.WriteString(destination, "\r\n"); err != nil {

@@ -394,6 +394,7 @@ func TestImportRejectsTamperedStorePluginPermissions(t *testing.T) {
 	}))
 	t.Cleanup(storeServer.Close)
 
+	source.repositories.SetHTTPClient(storeServer.Client())
 	repo, err := source.repositories.AddRepo(ctx, storeServer.URL+"/index.json")
 	if err != nil {
 		t.Fatalf("add repo: %v", err)
@@ -408,7 +409,7 @@ func TestImportRejectsTamperedStorePluginPermissions(t *testing.T) {
 
 	// Serve a modified plugin with an extra @allow_host on target: permission digest must reject.
 	target := newDataStack(t)
-	target.repositories = pluginrepo.New(target.database)
+	target.repositories.SetHTTPClient(storeServer.Client())
 	if err := target.repositories.Restore(&pluginrepo.RepoRecord{
 		ID: repo.ID, Kind: repo.Kind, IndexURL: storeServer.URL + "/index.json", SourceURL: repo.SourceURL, AddedAt: repo.AddedAt,
 	}); err != nil {
@@ -442,6 +443,7 @@ func TestImportStorePluginPermissionMismatchFailsStep(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	source := newDataStack(t)
+	source.repositories.SetHTTPClient(server.Client())
 	repo, err := source.repositories.AddRepo(ctx, server.URL+"/index.json")
 	if err != nil {
 		t.Fatalf("add repo: %v", err)
@@ -456,6 +458,7 @@ func TestImportStorePluginPermissionMismatchFailsStep(t *testing.T) {
 
 	serveTampered = true
 	target := newDataStack(t)
+	target.repositories.SetHTTPClient(server.Client())
 	result, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge})
 	if err != nil {
 		t.Fatalf("import error: %v", err)

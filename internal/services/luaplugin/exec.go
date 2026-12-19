@@ -213,6 +213,9 @@ func (s *Service) handlerCallEx(
 			statepool.Return(bucketKey, pooled)
 			panic(recovered)
 		}
+		if ctx.largeExecution.Load() && !pooled.IsClosed() {
+			pooled.Close()
+		}
 		statepool.Return(bucketKey, pooled)
 	}()
 	L := pooled
@@ -286,7 +289,9 @@ func poolBucketKey(record *PluginRecord, lookupKey string) string {
 // follows the caller context.
 func rebindPooledState(state *lua.LState, ctx *executionContext) {
 	state.SetTop(0)
+	resetSandboxState(state)
 	installPrint(state, ctx)
+	installJSON(state)
 	installRouterTable(state, ctx)
 	if ctx != nil && ctx.goCtx != nil {
 		state.SetContext(ctx.goCtx)

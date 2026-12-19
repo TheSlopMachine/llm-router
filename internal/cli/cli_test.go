@@ -130,4 +130,17 @@ func TestTailLines(t *testing.T) {
 	if _, err := TailLines(filepath.Join(t.TempDir(), "absent"), 2); err == nil {
 		t.Error("missing file succeeded")
 	}
+	if got, err := TailLines(path, 0); err != nil || got != "" {
+		t.Errorf("TailLines(0) = %q, %v, want empty string", got, err)
+	}
+	if got, err := TailLines(path, -1); err != nil || got != "" {
+		t.Errorf("TailLines(-1) = %q, %v, want empty string", got, err)
+	}
+}
+
+func TestParseTimeBoundRejectsOverflowDays(t *testing.T) {
+	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+	if _, err := ParseTimeBound("999999999d", now); err == nil {
+		t.Fatal("overflowing day count must fail")
+	}
 }

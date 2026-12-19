@@ -6,6 +6,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -28,7 +29,12 @@ const (
 )
 
 // DefaultLimit bounds parameterless queries.
-const DefaultLimit = 50
+// MaxLimit caps explicit query limits so callers cannot load unbounded rows or
+// exceed SQLite variable limits when assembling metadata keys.
+const (
+	DefaultLimit = 50
+	MaxLimit     = 1000
+)
 
 // idChunkSize bounds IN lists so statements stay under variable limits.
 // excludePageSize bounds exclusion scan batches.
@@ -147,7 +153,9 @@ func (s *Service) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = s.Prune(context.Background())
+				if err := s.Prune(ctx); err != nil && ctx.Err() == nil && s.logger != nil {
+					s.logger.Error("Event prune fails", "error", err)
+				}
 			}
 		}
 	}()
@@ -165,11 +173,13 @@ func (s *Service) Query(ctx context.Context, query Query) ([]Entry, error) {
 	limit := query.Limit
 	if limit <= 0 {
 		limit = DefaultLimit
+	} else if limit > MaxLimit {
+		limit = MaxLimit
 	}
 	if query.ID != nil {
 		row, err := dbquery.First[record.EventRecord](ctx, s.database.Events, clause.Eq{Column: "id", Value: *query.ID})
 		if err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, nil
 			}
 			return nil, fmt.Errorf("get event: %w", err)

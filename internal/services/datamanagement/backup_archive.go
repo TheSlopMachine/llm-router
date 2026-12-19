@@ -28,6 +28,8 @@ const (
 	MaxBackupBytes = 128 << 20
 	// maxArchiveEntryBytes caps one decompressed archive entry.
 	maxArchiveEntryBytes = 64 << 20
+	// maxArchiveTotalBytes caps the sum of all decompressed entries read from one archive.
+	maxArchiveTotalBytes = 128 << 20
 )
 
 // PluginSourceFileName is the archive entry and download file name of a
@@ -229,8 +231,9 @@ func readBackupArchive(archiveBytes []byte, password string) (*backupContent, er
 	for _, file := range archive.File {
 		entries[file.Name] = file
 	}
+	var remainingBytes int64 = maxArchiveTotalBytes
 	var manifest Manifest
-	if err := readJSONEntry(entries, manifestFileName, &manifest); err != nil {
+	if err := readJSONEntry(entries, manifestFileName, &manifest, &remainingBytes); err != nil {
 		return nil, err
 	}
 	if manifest.Format != backupFormat || manifest.Version < 1 || manifest.Version > backupFormatVersion {
@@ -246,7 +249,7 @@ func readBackupArchive(archiveBytes []byte, password string) (*backupContent, er
 		return nil, err
 	}
 	var data archiveData
-	if err := readJSONEntry(entries, dataFileName, &data); err != nil {
+	if err := readJSONEntry(entries, dataFileName, &data, &remainingBytes); err != nil {
 		return nil, err
 	}
 	content := &backupContent{
@@ -278,7 +281,7 @@ func readBackupArchive(archiveBytes []byte, password string) (*backupContent, er
 			content.plugins = append(content.plugins, backupPlugin{entry: plugin})
 			continue
 		}
-		source, err := readArchiveEntry(file)
+		source, err := readArchiveEntryBudget(file, &remainingBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -359,12 +362,12 @@ func stringValue(value *string) string {
 	return *value
 }
 
-func readJSONEntry(entries map[string]*zip.File, name string, target any) error {
+func readJSONEntry(entries map[string]*zip.File, name string, target any, remainingBytes *int64) error {
 	file, ok := entries[name]
 	if !ok {
 		return fmt.Errorf("%w: %s is missing", ErrBackupInvalid, name)
 	}
-	content, err := readArchiveEntry(file)
+	content, err := readArchiveEntryBudget(file, remainingBytes)
 	if err != nil {
 		return err
 	}
@@ -377,17 +380,37 @@ func readJSONEntry(entries map[string]*zip.File, name string, target any) error 
 // readArchiveEntry reads one entry, refusing one that decompresses beyond
 // maxArchiveEntryBytes.
 func readArchiveEntry(file *zip.File) ([]byte, error) {
+	remaining := int64(maxArchiveTotalBytes)
+	return readArchiveEntryBudget(file, &remaining)
+}
+
+// readArchiveEntryBudget reads one entry while enforcing both the per-entry
+// and total archive decompression limits.
+func readArchiveEntryBudget(file *zip.File, remainingBytes *int64) ([]byte, error) {
+	limit := int64(maxArchiveEntryBytes)
+	if remainingBytes != nil && *remainingBytes < limit {
+		limit = *remainingBytes
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("%w: archive exceeds %d bytes", ErrBackupInvalid, maxArchiveTotalBytes)
+	}
 	reader, err := file.Open()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrBackupInvalid, file.Name, err)
 	}
 	defer reader.Close()
-	content, err := io.ReadAll(io.LimitReader(reader, maxArchiveEntryBytes+1))
+	content, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrBackupInvalid, file.Name, err)
 	}
-	if len(content) > maxArchiveEntryBytes {
+	if int64(len(content)) > limit {
+		if remainingBytes != nil && limit < maxArchiveEntryBytes {
+			return nil, fmt.Errorf("%w: archive exceeds %d bytes", ErrBackupInvalid, maxArchiveTotalBytes)
+		}
 		return nil, fmt.Errorf("%w: %s exceeds %d bytes", ErrBackupInvalid, file.Name, maxArchiveEntryBytes)
+	}
+	if remainingBytes != nil {
+		*remainingBytes -= int64(len(content))
 	}
 	return content, nil
 }

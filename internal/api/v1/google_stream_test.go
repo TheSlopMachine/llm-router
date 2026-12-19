@@ -108,3 +108,23 @@ func TestGoogleStreamWriter_MidStreamError(t *testing.T) {
 		t.Fatalf("unexpected stream error frame: %s", builder.String())
 	}
 }
+
+func TestGoogleStreamWriter_IgnoresOutOfBoundsToolIndex(t *testing.T) {
+	var builder strings.Builder
+	writer := newGoogleStreamWriter(&builder, nil, "google/gemini-2.5-flash", true, false)
+	for _, chunk := range []string{
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"google/gemini-2.5-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":-1,"id":"call_neg","type":"function","function":{"name":"bad","arguments":"{}"}}]}}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"google/gemini-2.5-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":1000000,"id":"call_big","type":"function","function":{"name":"bad","arguments":"{}"}}]}}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"google/gemini-2.5-flash","choices":[{"index":0,"delta":{"content":"ok"}}]}`,
+	} {
+		if _, err := writer.Write([]byte("data: " + chunk + "\n\n")); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	if len(writer.pendingTools) > maxGooglePendingTools {
+		t.Fatalf("pendingTools grew to %d, want <= %d", len(writer.pendingTools), maxGooglePendingTools)
+	}
+	if !strings.Contains(builder.String(), `"text":"ok"`) {
+		t.Fatalf("valid text chunk missing: %s", builder.String())
+	}
+}

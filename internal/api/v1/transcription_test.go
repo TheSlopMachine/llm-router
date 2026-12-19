@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"mime/multipart"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -156,5 +157,63 @@ func TestTranscriptionResponse_SRTVTT(t *testing.T) {
 	vtt := response.VTT()
 	if !strings.HasPrefix(vtt, "WEBVTT\n\n") || !strings.Contains(vtt, "00:00:00.000 --> 00:00:01.500") {
 		t.Fatalf("vtt: %q", vtt)
+	}
+}
+
+func TestMultipartUploadsRemoveTempFiles(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	t.Setenv("TMP", tempDir)
+	t.Setenv("TEMP", tempDir)
+
+	largePayload := bytes.Repeat([]byte("A"), 9<<20) // > 8 MiB forces disk spill
+
+	build := func(fieldName, fileName string, fields map[string]string) (string, *bytes.Buffer) {
+		var buffer bytes.Buffer
+		writer := multipart.NewWriter(&buffer)
+		for key, value := range fields {
+			if err := writer.WriteField(key, value); err != nil {
+				t.Fatalf("write field: %v", err)
+			}
+		}
+		part, err := writer.CreateFormFile(fieldName, fileName)
+		if err != nil {
+			t.Fatalf("create form file: %v", err)
+		}
+		if _, err := part.Write(largePayload); err != nil {
+			t.Fatalf("write payload: %v", err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatalf("close writer: %v", err)
+		}
+		return writer.FormDataContentType(), &buffer
+	}
+
+	audioType, audioBody := build("file", "big.wav", map[string]string{"model": "groq/whisper-large-v3"})
+	audioRequest := httptest.NewRequest("POST", "/v1/audio/transcriptions", audioBody)
+	audioRequest.Header.Set("Content-Type", audioType)
+	if _, err := parseMultipartTranscriptionRequest(audioRequest); err != nil {
+		t.Fatalf("parse audio: %v", err)
+	}
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatalf("read temp dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("transcription upload leaked %d temp file(s)", len(entries))
+	}
+
+	imageType, imageBody := build("image", "big.png", map[string]string{"model": "mock/img", "prompt": "edit"})
+	imageRequest := httptest.NewRequest("POST", "/v1/images/edits", imageBody)
+	imageRequest.Header.Set("Content-Type", imageType)
+	if _, err := parseImageEditRequest(imageRequest, true); err != nil {
+		t.Fatalf("parse image: %v", err)
+	}
+	entries, err = os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatalf("read temp dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("image edit upload leaked %d temp file(s)", len(entries))
 	}
 }

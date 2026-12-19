@@ -298,11 +298,13 @@ func (s *GormService) runDueJobs(ctx context.Context, startup bool) {
 	var waitGroup sync.WaitGroup
 	semaphore := make(chan struct{}, maxJobWorkers)
 loop:
-	for _, task := range queue {
+	for index, task := range queue {
 		select {
 		case <-ctx.Done():
 			s.logDebug("Maintenance context cancelled, stopping launch", "provider_id", task.instance.ID, "type", task.instance.TypeKey, "job", task.jobName, "error", ctx.Err())
-			s.release(task.instance.ID, task.jobName)
+			for _, unstarted := range queue[index:] {
+				s.release(unstarted.instance.ID, unstarted.jobName)
+			}
 			break loop
 		case semaphore <- struct{}{}:
 		}

@@ -91,12 +91,7 @@ func newStorageTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 				return 0
 			}
 			if tv := optionsTable.RawGetString("ttl"); tv != lua.LNil {
-				n, ok := tv.(lua.LNumber)
-				if !ok {
-					L.RaiseError("llm_router.storage.set: ttl must be a number of seconds")
-					return 0
-				}
-				ttl = time.Duration(float64(n) * float64(time.Second))
+				ttl = parseBoundedDurationSeconds("llm_router.storage.set", L, tv, true, maxStorageTTL)
 			}
 		}
 		if ctx == nil || ctx.storage == nil {

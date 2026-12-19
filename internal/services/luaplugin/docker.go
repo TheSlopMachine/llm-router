@@ -41,7 +41,9 @@ func (s *Service) SetDocker(service *dockerhost.Service) {
 	s.wiringMu.Lock()
 	s.docker = service
 	s.wiringMu.Unlock()
-	service.SetConnectionRemovedHook(s.disableDockerPlugins)
+	if service != nil {
+		service.SetConnectionRemovedHook(s.disableDockerPlugins)
+	}
 }
 
 func (s *Service) dockerHost() *dockerhost.Service {

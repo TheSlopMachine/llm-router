@@ -127,6 +127,9 @@ type executionContext struct {
 	// when the execution ends: no later call can reuse them.
 	httpClientsMu sync.Mutex
 	httpClients   []*pluginHTTPClient
+	// largeExecution marks executions that read large HTTP payloads so the
+	// pooled Lua state is closed on return instead of retaining peak heap.
+	largeExecution atomic.Bool
 
 	registrations map[string]*lua.LTable
 	proxySources  map[string]*lua.LTable
@@ -170,11 +173,93 @@ func newSandboxState(ctx *executionContext) *lua.LState {
 
 	curatesBase(L)
 	curatesOs(L)
+	captureSandboxSnapshot(L)
 	installPrint(L, ctx)
 	installJSON(L)
 	installRouterTable(L, ctx)
 
 	return L
+}
+
+const sandboxSnapshotKey = "\x00llmr_sandbox_snapshot"
+
+type sandboxSnapshot struct {
+	globals map[string]lua.LValue
+	tables  map[string]map[string]lua.LValue
+}
+
+func captureTableFields(table *lua.LTable) map[string]lua.LValue {
+	fields := map[string]lua.LValue{}
+	table.ForEach(func(k, v lua.LValue) {
+		if ks, ok := k.(lua.LString); ok {
+			fields[string(ks)] = v
+		}
+	})
+	return fields
+}
+
+func captureSandboxSnapshot(L *lua.LState) {
+	snapshot := &sandboxSnapshot{
+		globals: map[string]lua.LValue{},
+		tables:  map[string]map[string]lua.LValue{},
+	}
+	L.G.Global.ForEach(func(k, v lua.LValue) {
+		if ks, ok := k.(lua.LString); ok {
+			snapshot.globals[string(ks)] = v
+		}
+	})
+	for _, name := range []string{"table", "string", "math", "os"} {
+		if tbl, ok := L.G.Global.RawGetString(name).(*lua.LTable); ok {
+			snapshot.tables[name] = captureTableFields(tbl)
+		}
+	}
+	userData := L.NewUserData()
+	userData.Value = snapshot
+	L.SetField(L.G.Registry, sandboxSnapshotKey, userData)
+}
+
+func restoreTable(table *lua.LTable, clean map[string]lua.LValue) {
+	table.Metatable = lua.LNil
+	var drop []lua.LValue
+	table.ForEach(func(k, _ lua.LValue) {
+		ks, ok := k.(lua.LString)
+		if !ok {
+			drop = append(drop, k)
+			return
+		}
+		if _, keep := clean[string(ks)]; !keep {
+			drop = append(drop, k)
+		}
+	})
+	for _, k := range drop {
+		table.RawSet(k, lua.LNil)
+	}
+	for k, v := range clean {
+		table.RawSetString(k, v)
+	}
+}
+
+func resetSandboxState(L *lua.LState) {
+	raw := L.GetField(L.G.Registry, sandboxSnapshotKey)
+	userData, ok := raw.(*lua.LUserData)
+	if !ok {
+		return
+	}
+	snapshot, ok := userData.Value.(*sandboxSnapshot)
+	if !ok || snapshot == nil {
+		return
+	}
+	restoreTable(L.G.Global, snapshot.globals)
+	for name, fields := range snapshot.tables {
+		if tbl, ok := snapshot.globals[name].(*lua.LTable); ok {
+			restoreTable(tbl, fields)
+		}
+	}
+	meta := L.NewTable()
+	if stringTable, ok := snapshot.globals["string"].(*lua.LTable); ok {
+		meta.RawSetString("__index", stringTable)
+	}
+	L.SetMetatable(lua.LString(""), meta)
 }
 
 func curatesBase(L *lua.LState) {
@@ -317,15 +402,23 @@ func parseLogKeys(caller string, L *lua.LState, value lua.LValue) map[string]str
 		return nil
 	}
 	keys := map[string]string{}
+	var parseErr string
 	table.ForEach(func(k, v lua.LValue) {
+		if parseErr != "" {
+			return
+		}
+		if len(keys) >= maxLogKeys {
+			parseErr = fmt.Sprintf("%s: at most %d keys", caller, maxLogKeys)
+			return
+		}
 		name, ok := k.(lua.LString)
 		if !ok {
-			L.RaiseError("%s: keys must have string keys", caller)
+			parseErr = fmt.Sprintf("%s: keys must have string keys", caller)
 			return
 		}
 		key := string(name)
 		if key == "plugin" || key == "type" {
-			L.RaiseError("%s: key %q is reserved", caller, key)
+			parseErr = fmt.Sprintf("%s: key %q is reserved", caller, key)
 			return
 		}
 		var text string
@@ -351,8 +444,8 @@ func parseLogKeys(caller string, L *lua.LState, value lua.LValue) map[string]str
 		}
 		keys[key] = text
 	})
-	if len(keys) > maxLogKeys {
-		L.RaiseError("%s: at most %d keys", caller, maxLogKeys)
+	if parseErr != "" {
+		L.RaiseError("%s", parseErr)
 		return nil
 	}
 	return keys

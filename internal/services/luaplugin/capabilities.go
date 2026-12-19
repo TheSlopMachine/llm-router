@@ -4,11 +4,61 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	lua "github.com/yuin/gopher-lua"
 )
+
+const maxParkTTL = 365 * 24 * time.Hour
+
+func parseBoundedDurationSeconds(caller string, L *lua.LState, value lua.LValue, allowZero bool, maxDuration time.Duration) time.Duration {
+	number, ok := value.(lua.LNumber)
+	if !ok {
+		L.RaiseError("%s: ttl must be a number of seconds", caller)
+		return 0
+	}
+	seconds := float64(number)
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		L.RaiseError("%s: ttl must be a finite number of seconds", caller)
+		return 0
+	}
+	if allowZero {
+		if seconds < 0 {
+			L.RaiseError("%s: ttl must not be negative", caller)
+			return 0
+		}
+	} else if seconds <= 0 {
+		L.RaiseError("%s: ttl must be positive", caller)
+		return 0
+	}
+	if seconds > maxDuration.Seconds() {
+		L.RaiseError("%s: ttl exceeds maximum of %s", caller, maxDuration)
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
+
+func (ctx *executionContext) requireCredentialOwned(caller, id string) error {
+	if !credentialAllowed(ctx, id) {
+		return fmt.Errorf("%s: credential %q is not allowed", caller, id)
+	}
+	if ctx.providerID == "" || ctx.credentialGet == nil {
+		return nil
+	}
+	credential, err := ctx.credentialGet(ctx.callContext(), id)
+	if err != nil {
+		return fmt.Errorf("%s: verify credential %q: %w", caller, id, err)
+	}
+	if credential == nil {
+		return fmt.Errorf("%s: credential %q not found", caller, id)
+	}
+	if credential.ProviderID != "" && credential.ProviderID != ctx.providerID {
+		return fmt.Errorf("%s: credential %q belongs to another provider", caller, id)
+	}
+	return nil
+}
 
 // checkAutomation enforces the provider automation switch on shared
 // disable/enable writes. Off (or unreadable) denies loudly so plugins fall
@@ -99,6 +149,11 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.Push(lua.LNil)
 			return 1
 		}
+		if ctx.providerID != "" && credential.ProviderID != "" && credential.ProviderID != ctx.providerID {
+			ctx.logCredentialMissed(id, "wrong_provider")
+			L.Push(lua.LNil)
+			return 1
+		}
 		if !credentialAllowed(ctx, credential.ID) {
 			ctx.logCredentialMissed(id, "denied")
 			L.Push(lua.LNil)
@@ -117,6 +172,10 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		}
 		if !ctx.allowCredentialWrite {
 			L.RaiseError("llm_router.credentials.update: allowed in job contexts only")
+			return 0
+		}
+		if err := ctx.requireCredentialOwned("llm_router.credentials.update", id); err != nil {
+			L.RaiseError("%s", err.Error())
 			return 0
 		}
 		if ctx.credentialUpdate == nil {
@@ -160,6 +219,10 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.RaiseError("llm_router.credentials.disable: %s", err.Error())
 			return 0
 		}
+		if err := ctx.requireCredentialOwned("llm_router.credentials.disable", id); err != nil {
+			L.RaiseError("%s", err.Error())
+			return 0
+		}
 		if ctx.credentialDisable == nil {
 			L.RaiseError("llm_router.credentials.disable: credential store is not wired")
 			return 0
@@ -185,6 +248,10 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.RaiseError("llm_router.credentials.enable: %s", err.Error())
 			return 0
 		}
+		if err := ctx.requireCredentialOwned("llm_router.credentials.enable", id); err != nil {
+			L.RaiseError("%s", err.Error())
+			return 0
+		}
 		if ctx.credentialEnable == nil {
 			L.RaiseError("llm_router.credentials.enable: credential store is not wired")
 			return 0
@@ -199,11 +266,7 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 	}))
 	table.RawSetString("park", L.NewFunction(func(L *lua.LState) int {
 		id := L.CheckString(1)
-		secs, ok := L.Get(2).(lua.LNumber)
-		if !ok {
-			L.RaiseError("llm_router.credentials.park: ttl must be a number of seconds")
-			return 0
-		}
+		ttl := parseBoundedDurationSeconds("llm_router.credentials.park", L, L.Get(2), false, maxParkTTL)
 		reason := ""
 		if v := L.Get(3); v != lua.LNil {
 			s, ok := v.(lua.LString)
@@ -217,18 +280,22 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.RaiseError("llm_router.credentials: no execution context")
 			return 0
 		}
+		if err := ctx.requireCredentialOwned("llm_router.credentials.park", id); err != nil {
+			L.RaiseError("%s", err.Error())
+			return 0
+		}
 		if ctx.credentialPark == nil {
 			L.RaiseError("llm_router.credentials.park: credential store is not wired")
 			return 0
 		}
-		if uerr := ctx.credentialPark(ctx.callContext(), id, time.Duration(float64(secs))*time.Second, reason); uerr != nil {
+		if uerr := ctx.credentialPark(ctx.callContext(), id, ttl, reason); uerr != nil {
 			L.RaiseError("llm_router.credentials.park: %s", uerr.Error())
 			return 0
 		}
 		if ctx.stickyCredentialClear != nil {
 			ctx.stickyCredentialClear(ctx.providerID, id)
 		}
-		ctx.logCredentialParked(id, reason, time.Duration(float64(secs))*time.Second)
+		ctx.logCredentialParked(id, reason, ttl)
 		L.Push(lua.LTrue)
 		return 1
 	}))
@@ -236,6 +303,10 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		id := L.CheckString(1)
 		if ctx == nil {
 			L.RaiseError("llm_router.credentials: no execution context")
+			return 0
+		}
+		if err := ctx.requireCredentialOwned("llm_router.credentials.unpark", id); err != nil {
+			L.RaiseError("%s", err.Error())
 			return 0
 		}
 		if ctx.credentialUnpark == nil {
@@ -254,6 +325,10 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 		id := L.CheckString(1)
 		if ctx == nil {
 			L.RaiseError("llm_router.credentials: no execution context")
+			return 0
+		}
+		if err := ctx.requireCredentialOwned("llm_router.credentials.parked", id); err != nil {
+			L.RaiseError("%s", err.Error())
 			return 0
 		}
 		if ctx.credentialParked == nil {
@@ -285,8 +360,8 @@ func newCredentialsTable(L *lua.LState, ctx *executionContext) *lua.LTable {
 			L.RaiseError("llm_router.credentials.stick: credential id is required")
 			return 0
 		}
-		if !credentialAllowed(ctx, id) {
-			L.RaiseError("llm_router.credentials.stick: credential %q is not allowed", id)
+		if err := ctx.requireCredentialOwned("llm_router.credentials.stick", id); err != nil {
+			L.RaiseError("%s", err.Error())
 			return 0
 		}
 		if ctx.stickyCredentialSet != nil {

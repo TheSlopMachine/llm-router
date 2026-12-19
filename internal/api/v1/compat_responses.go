@@ -344,7 +344,7 @@ func (h *Handler) deleteConversation(w http.ResponseWriter, r *http.Request, gra
 	if !ok {
 		return
 	}
-	if err := h.router.DeleteConversation(r.Context(), id); err != nil {
+	if err := h.router.DeleteConversation(r.Context(), id, grant); err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
 		return

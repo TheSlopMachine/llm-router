@@ -501,10 +501,13 @@ func (rt *runtime) reachableLocked(nodeID string) bool {
 }
 
 func (rt *runtime) recentDialersLocked() int {
+	now := time.Now()
 	count := 0
-	for _, at := range rt.inboundDialers {
-		if time.Since(at) < dialerMemory {
+	for nodeID, at := range rt.inboundDialers {
+		if now.Sub(at) < dialerMemory {
 			count++
+		} else {
+			delete(rt.inboundDialers, nodeID)
 		}
 	}
 	return count

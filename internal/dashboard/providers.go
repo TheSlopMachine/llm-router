@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -174,8 +173,7 @@ func (h *Handler) apiProvidersStats(w http.ResponseWriter, r *http.Request) {
 // @Router       /api/llm-router/dashboard/providers [post]
 func (h *Handler) apiProvidersCreate(w http.ResponseWriter, r *http.Request) {
 	var body models.ProviderInstanceCreateRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 
@@ -225,8 +223,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body models.ProviderInstanceUpdateRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 

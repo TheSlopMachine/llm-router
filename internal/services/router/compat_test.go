@@ -111,10 +111,10 @@ func TestRouter_AssistantThreadRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
-	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "user", Content: json.RawMessage(`"hello"`)}); err != nil {
+	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "user", Content: json.RawMessage(`"hello"`)}, nil); err != nil {
 		t.Fatalf("create message: %v", err)
 	}
-	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "system", Content: json.RawMessage(`"x"`)}); err == nil {
+	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "system", Content: json.RawMessage(`"x"`)}, nil); err == nil {
 		t.Fatal("system role must fail")
 	}
 	run, err := service.CreateRun(ctx, thread.ID, &models.RunRequest{AssistantID: assistant.ID}, nil)
@@ -124,11 +124,11 @@ func TestRouter_AssistantThreadRun(t *testing.T) {
 	if run.Status != "completed" {
 		t.Fatalf("run: %+v", run)
 	}
-	messages, err := service.ListThreadMessages(ctx, thread.ID)
+	messages, err := service.ListThreadMessages(ctx, thread.ID, nil)
 	if err != nil || len(messages) != 2 {
 		t.Fatalf("messages: %+v %v", messages, err)
 	}
-	if _, err := service.GetThreadMessage(ctx, thread.ID, messages[0].ID); err != nil {
+	if _, err := service.GetThreadMessage(ctx, thread.ID, messages[0].ID, nil); err != nil {
 		t.Fatalf("get message: %v", err)
 	}
 	if _, err := service.SubmitToolOutputs(ctx, thread.ID, run.ID, nil, []models.ToolOutput{{ToolCallID: "x", Output: "y"}}); err == nil {
@@ -137,7 +137,7 @@ func TestRouter_AssistantThreadRun(t *testing.T) {
 	if _, err := service.CancelRun(ctx, thread.ID, run.ID, nil); err == nil {
 		t.Fatal("cancel of completed run must fail")
 	}
-	runs, err := service.ListRuns(ctx, thread.ID)
+	runs, err := service.ListRuns(ctx, thread.ID, nil)
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("runs: %+v %v", runs, err)
 	}
@@ -182,7 +182,7 @@ func TestRouter_RunRequiresAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "user", Content: json.RawMessage(`"weather?"`)}); err != nil {
+	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "user", Content: json.RawMessage(`"weather?"`)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	run, err := service.CreateRun(ctx, thread.ID, &models.RunRequest{AssistantID: assistant.ID}, nil)
@@ -199,7 +199,7 @@ func TestRouter_RunRequiresAction(t *testing.T) {
 	if done.Status != "completed" {
 		t.Fatalf("run: %+v", done)
 	}
-	messages, _ := service.ListThreadMessages(ctx, thread.ID)
+	messages, _ := service.ListThreadMessages(ctx, thread.ID, nil)
 	if len(messages) != 2 {
 		t.Fatalf("messages: %+v", messages)
 	}
@@ -276,11 +276,11 @@ func TestRouter_Batch(t *testing.T) {
 	if _, err := service.CancelBatch(ctx, batchInfo.ID, nil); err == nil {
 		t.Fatal("cancel of ended batch must fail")
 	}
-	list, err := service.ListBatches(ctx)
+	list, err := service.ListBatches(ctx, nil)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("list: %+v %v", list, err)
 	}
-	if err := service.DeleteBatch(ctx, batchInfo.ID); err != nil {
+	if err := service.DeleteBatch(ctx, batchInfo.ID, nil); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := service.GetBatch(ctx, batchInfo.ID, nil); apierrors.ToAPIError(err).Status != 404 {
@@ -306,7 +306,7 @@ func TestRouter_Conversations(t *testing.T) {
 	if err != nil || got.ID != conversation.ID {
 		t.Fatalf("get: %+v %v", got, err)
 	}
-	if err := service.DeleteConversation(ctx, conversation.ID); err != nil {
+	if err := service.DeleteConversation(ctx, conversation.ID, nil); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := service.GetConversation(ctx, conversation.ID, nil); apierrors.ToAPIError(err).Status != 404 {
@@ -358,7 +358,7 @@ func TestRouter_ResponsesAndVideoGrantDenies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
-	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "user", Content: json.RawMessage(`"hi"`)}); err != nil {
+	if _, err := service.CreateThreadMessage(ctx, thread.ID, &models.ThreadMessageRequest{Role: "user", Content: json.RawMessage(`"hi"`)}, nil); err != nil {
 		t.Fatalf("create message: %v", err)
 	}
 	run, err := service.CreateRun(ctx, thread.ID, &models.RunRequest{AssistantID: assistant.ID, Model: "mock/m"}, nil)

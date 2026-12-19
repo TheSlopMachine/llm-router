@@ -87,7 +87,8 @@ func (s *Service) CreateResponse(
 		return nil, invalidRequest("input is required: provide a string or input items")
 	}
 	if request.PreviousResponseID != "" {
-		if _, err := s.responseService.Get(ctx, request.PreviousResponseID, models.ResponseRecordResponse); err != nil {
+		previous, err := s.responseService.Get(ctx, request.PreviousResponseID, models.ResponseRecordResponse)
+		if err != nil {
 			if errors.Is(err, apierrors.ErrNotFound) {
 				s.debug("Loading stored response misses",
 					"operation", "create_response", "detail", request.PreviousResponseID,
@@ -98,6 +99,9 @@ func (s *Service) CreateResponse(
 				"operation", "create_response", "detail", request.PreviousResponseID,
 				"model", request.Model.String(), grant.LogAttribute(), "error", err)
 			return nil, err
+		}
+		if deny := s.grantDenies(grant, previous.Model, ""); deny != nil {
+			return nil, deny
 		}
 	}
 	response, err := s.complete(ctx, chatRequest, grant, false)
@@ -350,23 +354,27 @@ func (s *Service) GetConversation(
 
 // DeleteConversation removes a conversation container. Items stored as
 // responses with the conversation id stay addressable by response id.
-func (s *Service) DeleteConversation(ctx context.Context, id string) error {
+func (s *Service) DeleteConversation(ctx context.Context, id string, grant *models.Grant) error {
 	if err := s.mustResponseStore(); err != nil {
 		return err
 	}
-	if _, err := s.responseService.Get(ctx, id, models.ResponseRecordConversation); err != nil {
+	record, err := s.responseService.Get(ctx, id, models.ResponseRecordConversation)
+	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored conversation misses",
-				"operation", "delete_conversation", "detail", id, "error", err)
+				"operation", "delete_conversation", "detail", id, grant.LogAttribute(), "error", err)
 			return compatNotFound("conversation", id)
 		}
 		s.debugFailure("Loading stored conversation fails",
-			"operation", "delete_conversation", "detail", id, "error", err)
+			"operation", "delete_conversation", "detail", id, grant.LogAttribute(), "error", err)
 		return err
+	}
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+		return deny
 	}
 	if err := s.responseService.Delete(ctx, id); err != nil {
 		s.debugFailure("Deleting stored conversation fails",
-			"operation", "delete_conversation", "detail", id, "error", err)
+			"operation", "delete_conversation", "detail", id, grant.LogAttribute(), "error", err)
 		return err
 	}
 	return nil
@@ -590,41 +598,48 @@ func (s *Service) UpdateAssistant(
 
 // DeleteAssistant removes an assistant preset. Runs referencing it stay
 // addressable by run id.
-func (s *Service) DeleteAssistant(ctx context.Context, id string) error {
+func (s *Service) DeleteAssistant(ctx context.Context, id string, grant *models.Grant) error {
 	if err := s.mustResponseStore(); err != nil {
 		return err
 	}
-	if _, err := s.responseService.Get(ctx, id, models.ResponseRecordAssistant); err != nil {
+	record, err := s.responseService.Get(ctx, id, models.ResponseRecordAssistant)
+	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored assistant misses",
-				"operation", "delete_assistant", "detail", id, "error", err)
+				"operation", "delete_assistant", "detail", id, grant.LogAttribute(), "error", err)
 			return compatNotFound("assistant", id)
 		}
 		s.debugFailure("Loading stored assistant fails",
-			"operation", "delete_assistant", "detail", id, "error", err)
+			"operation", "delete_assistant", "detail", id, grant.LogAttribute(), "error", err)
 		return err
+	}
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+		return deny
 	}
 	if err := s.responseService.Delete(ctx, id); err != nil {
 		s.debugFailure("Deleting stored assistant fails",
-			"operation", "delete_assistant", "detail", id, "error", err)
+			"operation", "delete_assistant", "detail", id, grant.LogAttribute(), "error", err)
 		return err
 	}
 	return nil
 }
 
-// ListAssistants returns all stored assistants, oldest first.
-func (s *Service) ListAssistants(ctx context.Context) ([]*models.Assistant, error) {
+// ListAssistants returns stored assistants visible to grant, oldest first.
+func (s *Service) ListAssistants(ctx context.Context, grant *models.Grant) ([]*models.Assistant, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
 	}
 	records, err := s.responseService.List(ctx, []models.ResponseRecordKind{models.ResponseRecordAssistant}, "")
 	if err != nil {
 		s.debugFailure("Listing stored assistants fails",
-			"operation", "list_assistants", "error", err)
+			"operation", "list_assistants", grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	output := make([]*models.Assistant, 0, len(records))
 	for _, record := range records {
+		if s.grantDenies(grant, record.Model, "") != nil {
+			continue
+		}
 		var assistant models.Assistant
 		if err := decodePayload(record, &assistant); err != nil {
 			s.debugFailure("Decoding stored assistant fails",
@@ -707,6 +722,7 @@ func (s *Service) UpdateThread(
 	ctx context.Context,
 	id string,
 	metadata map[string]string,
+	grant *models.Grant,
 ) (*models.Thread, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -715,17 +731,20 @@ func (s *Service) UpdateThread(
 	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread misses",
-				"operation", "update_thread", "detail", id, "error", err)
+				"operation", "update_thread", "detail", id, grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("thread", id)
 		}
 		s.debugFailure("Loading stored thread fails",
-			"operation", "update_thread", "detail", id, "error", err)
+			"operation", "update_thread", "detail", id, grant.LogAttribute(), "error", err)
 		return nil, err
+	}
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+		return nil, deny
 	}
 	var output models.Thread
 	if err := decodePayload(record, &output); err != nil {
 		s.debugFailure("Decoding stored thread fails",
-			"operation", "update_thread", "detail", id, "error", err)
+			"operation", "update_thread", "detail", id, grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if metadata != nil {
@@ -734,7 +753,7 @@ func (s *Service) UpdateThread(
 	record.Payload = mustPayload(&output)
 	if err := s.responseService.Update(ctx, record); err != nil {
 		s.debugFailure("Updating stored thread fails",
-			"operation", "update_thread", "detail", id, "error", err)
+			"operation", "update_thread", "detail", id, grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	return &output, nil
@@ -742,46 +761,55 @@ func (s *Service) UpdateThread(
 
 // DeleteThread removes a thread handle. Messages and runs referencing it
 // stay addressable by id.
-func (s *Service) DeleteThread(ctx context.Context, id string) error {
+func (s *Service) DeleteThread(ctx context.Context, id string, grant *models.Grant) error {
 	if err := s.mustResponseStore(); err != nil {
 		return err
 	}
-	if _, err := s.responseService.Get(ctx, id, models.ResponseRecordThread); err != nil {
+	record, err := s.responseService.Get(ctx, id, models.ResponseRecordThread)
+	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread misses",
-				"operation", "delete_thread", "detail", id, "error", err)
+				"operation", "delete_thread", "detail", id, grant.LogAttribute(), "error", err)
 			return compatNotFound("thread", id)
 		}
 		s.debugFailure("Loading stored thread fails",
-			"operation", "delete_thread", "detail", id, "error", err)
+			"operation", "delete_thread", "detail", id, grant.LogAttribute(), "error", err)
 		return err
+	}
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+		return deny
 	}
 	if err := s.responseService.Delete(ctx, id); err != nil {
 		s.debugFailure("Deleting stored thread fails",
-			"operation", "delete_thread", "detail", id, "error", err)
+			"operation", "delete_thread", "detail", id, grant.LogAttribute(), "error", err)
 		return err
 	}
 	return nil
 }
 
-// CreateThreadMessage appends a user or assistant message to a thread.
-func (s *Service) CreateThreadMessage(
+func (s *Service) appendThreadMessage(
 	ctx context.Context,
 	threadID string,
+	model models.ModelId,
 	request *models.ThreadMessageRequest,
+	grant *models.Grant,
 ) (*models.ThreadMessage, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
 	}
-	if _, err := s.responseService.Get(ctx, threadID, models.ResponseRecordThread); err != nil {
+	threadRecord, err := s.responseService.Get(ctx, threadID, models.ResponseRecordThread)
+	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread misses",
-				"operation", "create_thread_message", "detail", threadID, "error", err)
+				"operation", "create_thread_message", "detail", threadID, grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
 		s.debugFailure("Loading stored thread fails",
-			"operation", "create_thread_message", "detail", threadID, "error", err)
+			"operation", "create_thread_message", "detail", threadID, grant.LogAttribute(), "error", err)
 		return nil, err
+	}
+	if deny := s.grantDenies(grant, threadRecord.Model, ""); deny != nil {
+		return nil, deny
 	}
 	if request.Role != "user" && request.Role != "assistant" {
 		return nil, invalidRequest(`role must be "user" or "assistant"`)
@@ -804,6 +832,7 @@ func (s *Service) CreateThreadMessage(
 	if err := s.responseService.Create(ctx, &models.ResponseRecord{
 		ID:       output.ID,
 		Kind:     models.ResponseRecordThreadMessage,
+		Model:    model,
 		Status:   "completed",
 		ParentID: threadID,
 		Payload:  mustPayload(output),
@@ -815,10 +844,21 @@ func (s *Service) CreateThreadMessage(
 	return output, nil
 }
 
+// CreateThreadMessage appends a user or assistant message to a thread.
+func (s *Service) CreateThreadMessage(
+	ctx context.Context,
+	threadID string,
+	request *models.ThreadMessageRequest,
+	grant *models.Grant,
+) (*models.ThreadMessage, error) {
+	return s.appendThreadMessage(ctx, threadID, "", request, grant)
+}
+
 // GetThreadMessage returns one thread message, asserting thread membership.
 func (s *Service) GetThreadMessage(
 	ctx context.Context,
 	threadID, messageID string,
+	grant *models.Grant,
 ) (*models.ThreadMessage, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
@@ -827,11 +867,11 @@ func (s *Service) GetThreadMessage(
 	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread message misses",
-				"operation", "get_thread_message", "detail", messageID, "error", err)
+				"operation", "get_thread_message", "detail", messageID, grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("message", messageID)
 		}
 		s.debugFailure("Loading stored thread message fails",
-			"operation", "get_thread_message", "detail", messageID, "error", err)
+			"operation", "get_thread_message", "detail", messageID, grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	if record.ParentID != threadID {
@@ -840,10 +880,23 @@ func (s *Service) GetThreadMessage(
 			"reason", "thread_mismatch")
 		return nil, compatNotFound("message", messageID)
 	}
+	threadRecord, err := s.responseService.Get(ctx, threadID, models.ResponseRecordThread)
+	if err != nil {
+		if errors.Is(err, apierrors.ErrNotFound) {
+			return nil, compatNotFound("thread", threadID)
+		}
+		return nil, err
+	}
+	if deny := s.grantDenies(grant, threadRecord.Model, ""); deny != nil {
+		return nil, deny
+	}
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+		return nil, deny
+	}
 	var output models.ThreadMessage
 	if err := decodePayload(record, &output); err != nil {
 		s.debugFailure("Decoding stored thread message fails",
-			"operation", "get_thread_message", "detail", messageID, "error", err)
+			"operation", "get_thread_message", "detail", messageID, grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	return &output, nil
@@ -853,32 +906,40 @@ func (s *Service) GetThreadMessage(
 func (s *Service) ListThreadMessages(
 	ctx context.Context,
 	threadID string,
+	grant *models.Grant,
 ) ([]*models.ThreadMessage, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
 	}
-	if _, err := s.responseService.Get(ctx, threadID, models.ResponseRecordThread); err != nil {
+	threadRecord, err := s.responseService.Get(ctx, threadID, models.ResponseRecordThread)
+	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread misses",
-				"operation", "list_thread_messages", "detail", threadID, "error", err)
+				"operation", "list_thread_messages", "detail", threadID, grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
 		s.debugFailure("Loading stored thread fails",
-			"operation", "list_thread_messages", "detail", threadID, "error", err)
+			"operation", "list_thread_messages", "detail", threadID, grant.LogAttribute(), "error", err)
 		return nil, err
+	}
+	if deny := s.grantDenies(grant, threadRecord.Model, ""); deny != nil {
+		return nil, deny
 	}
 	records, err := s.responseService.List(ctx, []models.ResponseRecordKind{models.ResponseRecordThreadMessage}, threadID)
 	if err != nil {
 		s.debugFailure("Listing stored thread messages fails",
-			"operation", "list_thread_messages", "detail", threadID, "error", err)
+			"operation", "list_thread_messages", "detail", threadID, grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	output := make([]*models.ThreadMessage, 0, len(records))
 	for _, record := range records {
+		if s.grantDenies(grant, record.Model, "") != nil {
+			continue
+		}
 		var message models.ThreadMessage
 		if err := decodePayload(record, &message); err != nil {
 			s.debugFailure("Decoding stored thread message fails",
-				"operation", "list_thread_messages", "detail", record.ID, "error", err)
+				"operation", "list_thread_messages", "detail", record.ID, grant.LogAttribute(), "error", err)
 			return nil, err
 		}
 		output = append(output, &message)
@@ -988,6 +1049,9 @@ func (s *Service) CreateRun(
 			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
+	if deny := s.grantDenies(grant, assistantRecord.Model, ""); deny != nil {
+		return nil, deny
+	}
 	var assistant models.Assistant
 	if err := decodePayload(assistantRecord, &assistant); err != nil {
 		s.debugFailure("Decoding stored assistant fails",
@@ -1002,11 +1066,14 @@ func (s *Service) CreateRun(
 	if model == "" {
 		return nil, invalidRequest("model is required: set it on the run or the assistant")
 	}
+	if deny := s.grantDenies(grant, model, ""); deny != nil {
+		return nil, deny
+	}
 	instructions := request.Instructions
 	if instructions == "" {
 		instructions = assistant.Instructions
 	}
-	messages, err := s.ListThreadMessages(ctx, threadID)
+	messages, err := s.ListThreadMessages(ctx, threadID, grant)
 	if err != nil {
 		return nil, err
 	}
@@ -1091,10 +1158,10 @@ func (s *Service) CreateRun(
 		return nil, err
 	}
 	if !waiting && len(response.Choices) > 0 && response.Choices[0].Message.Content != "" {
-		_, _ = s.CreateThreadMessage(ctx, threadID, &models.ThreadMessageRequest{
+		_, _ = s.appendThreadMessage(ctx, threadID, model, &models.ThreadMessageRequest{
 			Role:    "assistant",
 			Content: json.RawMessage(quoteJSONString(response.Choices[0].Message.Content)),
-		})
+		}, grant)
 	}
 	return run, nil
 }
@@ -1139,37 +1206,45 @@ func (s *Service) GetRun(
 	return &output, nil
 }
 
-// ListRuns returns all runs of a thread, oldest first.
+// ListRuns returns runs of a thread visible to grant, oldest first.
 func (s *Service) ListRuns(
 	ctx context.Context,
 	threadID string,
+	grant *models.Grant,
 ) ([]*models.Run, error) {
 	if err := s.mustResponseStore(); err != nil {
 		return nil, err
 	}
-	if _, err := s.responseService.Get(ctx, threadID, models.ResponseRecordThread); err != nil {
+	threadRecord, err := s.responseService.Get(ctx, threadID, models.ResponseRecordThread)
+	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored thread misses",
-				"operation", "list_runs", "detail", threadID, "error", err)
+				"operation", "list_runs", "detail", threadID, grant.LogAttribute(), "error", err)
 			return nil, compatNotFound("thread", threadID)
 		}
 		s.debugFailure("Loading stored thread fails",
-			"operation", "list_runs", "detail", threadID, "error", err)
+			"operation", "list_runs", "detail", threadID, grant.LogAttribute(), "error", err)
 		return nil, err
+	}
+	if deny := s.grantDenies(grant, threadRecord.Model, ""); deny != nil {
+		return nil, deny
 	}
 	records, err := s.responseService.List(ctx, []models.ResponseRecordKind{models.ResponseRecordRun}, threadID)
 	if err != nil {
 		s.debugFailure("Listing stored runs fails",
-			"operation", "list_runs", "detail", threadID, "error", err)
+			"operation", "list_runs", "detail", threadID, grant.LogAttribute(), "error", err)
 		return nil, err
 	}
 	output := make([]*models.Run, 0, len(records))
 	for _, record := range records {
+		if s.grantDenies(grant, record.Model, "") != nil {
+			continue
+		}
 		var run models.Run
 		if err := decodePayload(record, &run); err != nil {
 			s.debugFailure("Decoding stored run fails",
 				"operation", "list_runs", "detail", record.ID,
-				"model", record.Model.String(), "error", err)
+				"model", record.Model.String(), grant.LogAttribute(), "error", err)
 			return nil, err
 		}
 		output = append(output, &run)
@@ -1317,10 +1392,10 @@ func (s *Service) SubmitToolOutputs(
 		return nil, err
 	}
 	if !waiting && len(response.Choices) > 0 && response.Choices[0].Message.Content != "" {
-		_, _ = s.CreateThreadMessage(ctx, threadID, &models.ThreadMessageRequest{
+		_, _ = s.appendThreadMessage(ctx, threadID, record.Model, &models.ThreadMessageRequest{
 			Role:    "assistant",
 			Content: json.RawMessage(quoteJSONString(response.Choices[0].Message.Content)),
-		})
+		}, grant)
 	}
 	return &output, nil
 }

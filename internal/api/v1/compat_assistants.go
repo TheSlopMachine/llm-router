@@ -93,8 +93,7 @@ func (h *Handler) createAssistant(w http.ResponseWriter, r *http.Request, grant 
 // @Router       /v1/assistants [get]
 // @Security     BearerAuth
 func (h *Handler) listAssistants(w http.ResponseWriter, r *http.Request, grant *models.Grant) {
-	_ = grant
-	items, err := h.router.ListAssistants(r.Context())
+	items, err := h.router.ListAssistants(r.Context(), grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -185,8 +184,7 @@ func (h *Handler) deleteAssistant(w http.ResponseWriter, r *http.Request, grant 
 	if !ok {
 		return
 	}
-	_ = grant
-	if err := h.router.DeleteAssistant(r.Context(), id); err != nil {
+	if err := h.router.DeleteAssistant(r.Context(), id, grant); err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
 		return
@@ -278,8 +276,7 @@ func (h *Handler) updateThread(w http.ResponseWriter, r *http.Request, grant *mo
 		h.writeDecodeError(w, r, err)
 		return
 	}
-	_ = grant
-	output, err := h.router.UpdateThread(r.Context(), id, body.Metadata)
+	output, err := h.router.UpdateThread(r.Context(), id, body.Metadata, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -306,8 +303,7 @@ func (h *Handler) deleteThread(w http.ResponseWriter, r *http.Request, grant *mo
 	if !ok {
 		return
 	}
-	_ = grant
-	if err := h.router.DeleteThread(r.Context(), id); err != nil {
+	if err := h.router.DeleteThread(r.Context(), id, grant); err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
 		return
@@ -340,8 +336,7 @@ func (h *Handler) createThreadMessage(w http.ResponseWriter, r *http.Request, gr
 		h.writeDecodeError(w, r, err)
 		return
 	}
-	_ = grant
-	output, err := h.router.CreateThreadMessage(r.Context(), id, &request)
+	output, err := h.router.CreateThreadMessage(r.Context(), id, &request, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -367,8 +362,7 @@ func (h *Handler) listThreadMessages(w http.ResponseWriter, r *http.Request, gra
 	if !ok {
 		return
 	}
-	_ = grant
-	items, err := h.router.ListThreadMessages(r.Context(), id)
+	items, err := h.router.ListThreadMessages(r.Context(), id, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -395,8 +389,7 @@ func (h *Handler) getThreadMessage(w http.ResponseWriter, r *http.Request, grant
 	if !ok {
 		return
 	}
-	_ = grant
-	output, err := h.router.GetThreadMessage(r.Context(), threadID, messageID)
+	output, err := h.router.GetThreadMessage(r.Context(), threadID, messageID, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)
@@ -515,8 +508,7 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request, grant *models
 	if !ok {
 		return
 	}
-	_ = grant
-	items, err := h.router.ListRuns(r.Context(), threadID)
+	items, err := h.router.ListRuns(r.Context(), threadID, grant)
 	if err != nil {
 		h.logRouterFailure(r, "", err)
 		h.handleRouterError(w, err)

@@ -1,15 +1,19 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 )
+
+// maxConcurrentStoreFetches bounds parallel repository and file fetches so
+// large plugin catalogs cannot spawn unbounded goroutines or connections.
+const maxConcurrentStoreFetches = 8
 
 type repositoryView struct {
 	ID          string     `json:"id"`
@@ -76,8 +80,7 @@ func (h *Handler) apiReposAdd(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	ctx := r.Context()
@@ -158,27 +161,25 @@ func (h *Handler) apiStoreSearch(w http.ResponseWriter, r *http.Request) {
 		files []storeFileView
 		err   string
 	}
-	channel := make(chan repositoryResult, len(repositories))
-	for _, record := range repositories {
-		go func(record *pluginrepo.RepoRecord) {
-			indexDocument, err := h.repositoryService.GetIndex(r.Context(), record.ID)
-			view := toRepositoryView(record)
-			if err != nil {
-				channel <- repositoryResult{view: view, err: err.Error()}
-				return
-			}
-			if indexDocument.Title != "" {
-				view.Title = indexDocument.Title
-			}
-			if indexDocument.Description != "" {
-				view.Description = indexDocument.Description
-			}
-			channel <- repositoryResult{view: view, files: h.describeFiles(r, record.ID, indexDocument.Files)}
-		}(record)
-	}
+	results := make([]repositoryResult, len(repositories))
+	runBounded(len(repositories), maxConcurrentStoreFetches, func(index int) {
+		record := repositories[index]
+		indexDocument, err := h.repositoryService.GetIndex(r.Context(), record.ID)
+		view := toRepositoryView(record)
+		if err != nil {
+			results[index] = repositoryResult{view: view, err: err.Error()}
+			return
+		}
+		if indexDocument.Title != "" {
+			view.Title = indexDocument.Title
+		}
+		if indexDocument.Description != "" {
+			view.Description = indexDocument.Description
+		}
+		results[index] = repositoryResult{view: view, files: h.describeFiles(r, record.ID, indexDocument.Files)}
+	})
 	out := make([]map[string]any, 0, len(repositories))
-	for range repositories {
-		result := <-channel
+	for _, result := range results {
 		if result.files == nil {
 			result.files = []storeFileView{}
 		}
@@ -214,89 +215,110 @@ type storeFileView struct {
 	Error            string                      `json:"error,omitempty"`
 }
 
-func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginrepo.RepoFile) []storeFileView {
-	type fileResult struct {
-		view storeFileView
+func runBounded(count, limit int, work func(index int)) {
+	if count <= 0 {
+		return
 	}
-	channel := make(chan fileResult, len(files))
-	for _, file := range files {
-		go func(file pluginrepo.RepoFile) {
-			view := storeFileView{RepoID: repoID, Path: file.Path, Subsystems: []string{}}
-			if cached, ok := h.repositoryService.HeadVersion(r.Context(), repoID, file.Path); ok {
-				if cached.Error != "" {
-					view.Error = cached.Error
-					channel <- fileResult{view: view}
-					return
-				}
-				view.DisplayName = cached.DisplayName
-				view.Author = cached.Author
-				view.Version = cached.Version
-				view.Description = cached.Description
-				view.Compatibility = cached.Compatibility
-				view.Permissions = cached.Permissions
-				view.Subsystems = cached.Subsystems
-				view.IconURL = cached.IconURL
-				if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, &luaplugin.Manifest{Author: cached.Author, Plugin: cached.DisplayName}); err == nil {
-					if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
-						view.Installed = true
-						view.InstalledVersion = existing.Version
-						if cached.Compatibility != nil && cached.Compatibility.Compatible {
-							if comparison, comparisonError := luaplugin.CompareVersions(cached.Version, existing.Version); comparisonError == nil && comparison > 0 {
-								view.UpdateAvailable = true
-							}
-						}
-					}
-				}
-				channel <- fileResult{view: view}
+	workers := min(count, limit)
+	if workers <= 1 {
+		for index := range count {
+			work(index)
+		}
+		return
+	}
+	jobs := make(chan int, count)
+	for index := range count {
+		jobs <- index
+	}
+	close(jobs)
+	var waitGroup sync.WaitGroup
+	waitGroup.Add(workers)
+	for range workers {
+		go func() {
+			defer waitGroup.Done()
+			for index := range jobs {
+				work(index)
+			}
+		}()
+	}
+	waitGroup.Wait()
+}
+
+func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginrepo.RepoFile) []storeFileView {
+	out := make([]storeFileView, len(files))
+	runBounded(len(files), maxConcurrentStoreFetches, func(index int) {
+		file := files[index]
+		view := storeFileView{RepoID: repoID, Path: file.Path, Subsystems: []string{}}
+		if cached, ok := h.repositoryService.HeadVersion(r.Context(), repoID, file.Path); ok {
+			if cached.Error != "" {
+				view.Error = cached.Error
+				out[index] = view
 				return
 			}
-			source, err := h.repositoryService.FetchFile(r.Context(), repoID, file.Path)
-			if err != nil {
-				view.Error = err.Error()
-				channel <- fileResult{view: view}
-				return
-			}
-			manifest, err := luaplugin.ParseManifest(source)
-			if err != nil {
-				view.Error = "manifest: " + err.Error()
-				channel <- fileResult{view: view}
-				return
-			}
-			view.DisplayName = manifest.Plugin
-			view.Author = manifest.Author
-			view.Version = manifest.Version
-			view.Description = manifest.Description
-			view.Subsystems = []string{}
-			compatibility := luaplugin.CheckManifestCompatibility(manifest)
-			view.Compatibility = &compatibility
-			permissions := manifest.Permissions()
-			view.Permissions = &permissions
-			if compatibility.Compatible {
-				if description, err := h.luaService.Describe(source, manifest); err == nil {
-					view.Subsystems = description.Subsystems
-					view.IconURL = description.Icon
-				} else {
-					h.logDebug("Plugin description fails", "repository_id", repoID, "path", file.Path, "error", err)
-				}
-			}
-			if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, manifest); err == nil {
+			view.DisplayName = cached.DisplayName
+			view.Author = cached.Author
+			view.Version = cached.Version
+			view.Description = cached.Description
+			view.Compatibility = cached.Compatibility
+			view.Permissions = cached.Permissions
+			view.Subsystems = cached.Subsystems
+			view.IconURL = cached.IconURL
+			if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, &luaplugin.Manifest{Author: cached.Author, Plugin: cached.DisplayName}); err == nil {
 				if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
 					view.Installed = true
 					view.InstalledVersion = existing.Version
-					if compatibility.Compatible {
-						if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, existing.Version); comparisonError == nil && comparison > 0 {
+					if cached.Compatibility != nil && cached.Compatibility.Compatible {
+						if comparison, comparisonError := luaplugin.CompareVersions(cached.Version, existing.Version); comparisonError == nil && comparison > 0 {
 							view.UpdateAvailable = true
 						}
 					}
 				}
 			}
-			channel <- fileResult{view: view}
-		}(file)
-	}
-	out := make([]storeFileView, 0, len(files))
-	for range files {
-		out = append(out, (<-channel).view)
-	}
+			out[index] = view
+			return
+		}
+		source, err := h.repositoryService.FetchFile(r.Context(), repoID, file.Path)
+		if err != nil {
+			view.Error = err.Error()
+			out[index] = view
+			return
+		}
+		manifest, err := luaplugin.ParseManifest(source)
+		if err != nil {
+			view.Error = "manifest: " + err.Error()
+			out[index] = view
+			return
+		}
+		view.DisplayName = manifest.Plugin
+		view.Author = manifest.Author
+		view.Version = manifest.Version
+		view.Description = manifest.Description
+		view.Subsystems = []string{}
+		compatibility := luaplugin.CheckManifestCompatibility(manifest)
+		view.Compatibility = &compatibility
+		permissions := manifest.Permissions()
+		view.Permissions = &permissions
+		if compatibility.Compatible {
+			if description, err := h.luaService.Describe(source, manifest); err == nil {
+				view.Subsystems = description.Subsystems
+				view.IconURL = description.Icon
+			} else {
+				h.logDebug("Plugin description fails", "repository_id", repoID, "path", file.Path, "error", err)
+			}
+		}
+		if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, manifest); err == nil {
+			if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
+				view.Installed = true
+				view.InstalledVersion = existing.Version
+				if compatibility.Compatible {
+					if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, existing.Version); comparisonError == nil && comparison > 0 {
+						view.UpdateAvailable = true
+					}
+				}
+			}
+		}
+		out[index] = view
+	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
@@ -321,8 +343,7 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 		Commit            string `json:"commit"`
 		PermissionsDigest string `json:"permissions_digest"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if body.RepoID == "" || body.Path == "" {
@@ -375,61 +396,58 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 		UpdateAvailable bool                        `json:"update_available"`
 		Error           string                      `json:"error,omitempty"`
 	}
-	channel := make(chan updateView, len(installed))
-	count := 0
+	var candidates []*luaplugin.PluginRecord
 	for _, record := range installed {
 		if record.Origin.Manual || record.Origin.RepoID == "" {
 			continue
 		}
-		count++
-		go func(record *luaplugin.PluginRecord) {
-			view := updateView{PluginID: record.ID, Current: record.Version, RepoID: record.Origin.RepoID, Path: record.Origin.Path}
-			if cached, ok := h.repositoryService.HeadVersion(r.Context(), record.Origin.RepoID, record.Origin.Path); ok {
-				if cached.Error != "" {
-					view.Error = cached.Error
-					channel <- view
-					return
-				}
-				view.Latest = cached.Version
-				view.Compatibility = cached.Compatibility
-				view.NewPermissions = cached.Permissions
-				if cached.Compatibility != nil && cached.Compatibility.Compatible {
-					if comparison, comparisonError := luaplugin.CompareVersions(cached.Version, record.Version); comparisonError == nil && comparison > 0 {
-						view.UpdateAvailable = true
-					}
-				}
-				channel <- view
+		candidates = append(candidates, record)
+	}
+	out := make([]updateView, len(candidates))
+	runBounded(len(candidates), maxConcurrentStoreFetches, func(index int) {
+		record := candidates[index]
+		view := updateView{PluginID: record.ID, Current: record.Version, RepoID: record.Origin.RepoID, Path: record.Origin.Path}
+		if cached, ok := h.repositoryService.HeadVersion(r.Context(), record.Origin.RepoID, record.Origin.Path); ok {
+			if cached.Error != "" {
+				view.Error = cached.Error
+				out[index] = view
 				return
 			}
-			source, err := h.repositoryService.FetchFile(r.Context(), record.Origin.RepoID, record.Origin.Path)
-			if err != nil {
-				view.Error = err.Error()
-				channel <- view
-				return
-			}
-			manifest, err := luaplugin.ParseManifest(source)
-			if err != nil {
-				view.Error = err.Error()
-				channel <- view
-				return
-			}
-			view.Latest = manifest.Version
-			compatibility := luaplugin.CheckManifestCompatibility(manifest)
-			view.Compatibility = &compatibility
-			permissions := manifest.Permissions()
-			view.NewPermissions = &permissions
-			if compatibility.Compatible {
-				if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, record.Version); comparisonError == nil && comparison > 0 {
+			view.Latest = cached.Version
+			view.Compatibility = cached.Compatibility
+			view.NewPermissions = cached.Permissions
+			if cached.Compatibility != nil && cached.Compatibility.Compatible {
+				if comparison, comparisonError := luaplugin.CompareVersions(cached.Version, record.Version); comparisonError == nil && comparison > 0 {
 					view.UpdateAvailable = true
 				}
 			}
-			channel <- view
-		}(record)
-	}
-	out := make([]updateView, 0, count)
-	for i := 0; i < count; i++ {
-		out = append(out, <-channel)
-	}
+			out[index] = view
+			return
+		}
+		source, err := h.repositoryService.FetchFile(r.Context(), record.Origin.RepoID, record.Origin.Path)
+		if err != nil {
+			view.Error = err.Error()
+			out[index] = view
+			return
+		}
+		manifest, err := luaplugin.ParseManifest(source)
+		if err != nil {
+			view.Error = err.Error()
+			out[index] = view
+			return
+		}
+		view.Latest = manifest.Version
+		compatibility := luaplugin.CheckManifestCompatibility(manifest)
+		view.Compatibility = &compatibility
+		permissions := manifest.Permissions()
+		view.NewPermissions = &permissions
+		if compatibility.Compatible {
+			if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, record.Version); comparisonError == nil && comparison > 0 {
+				view.UpdateAvailable = true
+			}
+		}
+		out[index] = view
+	})
 	sort.Slice(out, func(i, j int) bool { return out[i].PluginID < out[j].PluginID })
 	h.json(w, http.StatusOK, map[string]any{"updates": out})
 }

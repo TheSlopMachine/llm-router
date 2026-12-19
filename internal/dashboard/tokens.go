@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -45,8 +44,7 @@ func (h *Handler) apiTokensCreate(w http.ResponseWriter, r *http.Request) {
 		Name  string             `json:"name"`
 		Rules models.AccessRules `json:"rules"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	tokenRecord, err := h.gormTokenService.Create(r.Context(), token.CreateOptions{
@@ -80,8 +78,7 @@ func (h *Handler) apiTokensUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Rules models.AccessRules `json:"rules"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if err := h.gormTokenService.UpdateRules(r.Context(), r.PathValue("id"), body.Rules); err != nil {

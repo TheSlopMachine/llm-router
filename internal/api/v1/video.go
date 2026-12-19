@@ -258,6 +258,15 @@ func (h *Handler) listVideoModels(w http.ResponseWriter, r *http.Request, grant 
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
+	if grant != nil {
+		kept := entries[:0]
+		for _, entry := range entries {
+			if grant.Rules.Allows(models.ModelId(entry.ID)) {
+				kept = append(kept, entry)
+			}
+		}
+		entries = kept
+	}
 	if entries == nil {
 		entries = []models.VideoModel{}
 	}

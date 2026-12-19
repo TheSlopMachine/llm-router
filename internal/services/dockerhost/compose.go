@@ -619,8 +619,8 @@ func (parser composeParser) deploy(node *yaml.Node, field string, spec *Containe
 						text, err = scalar(limitNode, limitField)
 						if err == nil {
 							spec.CPULimit, err = strconv.ParseFloat(text, 64)
-							if err != nil {
-								err = specError("%s: must be a number", limitField)
+							if err != nil || math.IsNaN(spec.CPULimit) || math.IsInf(spec.CPULimit, 0) {
+								err = specError("%s: must be a finite number", limitField)
 							}
 						}
 					default:
@@ -716,10 +716,14 @@ func megabytesValue(node *yaml.Node, field string) (int, error) {
 		multiplier = 1.0 / (1024 * 1024)
 	}
 	number, err := strconv.ParseFloat(lower, 64)
-	if err != nil || number <= 0 {
+	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
 		return 0, specError("%s: %q is not a size such as 512m or 2g", field, text)
 	}
-	return int(math.Ceil(number * multiplier)), nil
+	scaled := math.Ceil(number * multiplier)
+	if math.IsInf(scaled, 0) || scaled > float64(maximumMemoryLimitMB) {
+		return 0, specError("%s: %q exceeds maximum memory limit %dm", field, text, maximumMemoryLimitMB)
+	}
+	return int(scaled), nil
 }
 
 func restartValue(node *yaml.Node, field string) (string, error) {

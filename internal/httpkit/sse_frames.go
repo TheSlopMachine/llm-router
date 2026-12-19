@@ -30,11 +30,17 @@ func (s *SSEFrameSplitter) Feed(p []byte, handle func(frame []byte) error) error
 	for len(p) > 0 {
 		newline := bytes.IndexByte(p, '\n')
 		if newline < 0 {
+			if len(s.frame)+len(s.partial)+len(p) > MaxSSEFrame {
+				return s.failOversized()
+			}
 			s.partial = append(s.partial, p...)
 			break
 		}
 		line := p[:newline]
 		p = p[newline+1:]
+		if len(s.frame)+len(s.partial)+len(line) > MaxSSEFrame {
+			return s.failOversized()
+		}
 		if len(s.partial) > 0 {
 			s.partial = append(s.partial, line...)
 			line = s.partial
@@ -86,6 +92,10 @@ func (s *SSEFrameSplitter) checkSize() error {
 	if len(s.frame)+len(s.partial) <= MaxSSEFrame {
 		return nil
 	}
+	return s.failOversized()
+}
+
+func (s *SSEFrameSplitter) failOversized() error {
 	s.partial = nil
 	s.frame = nil
 	s.err = fmt.Errorf("sse frame exceeds %d bytes", MaxSSEFrame)

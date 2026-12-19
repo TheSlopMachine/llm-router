@@ -38,6 +38,10 @@ const (
 	imageFailureHold = time.Minute
 	// maximumBuildContextBytes caps a downloaded build context archive.
 	maximumBuildContextBytes = 512 << 20
+	// maximumExtractedBuildContextBytes caps total decompressed bytes written by rewriteContext.
+	maximumExtractedBuildContextBytes = 2 << 30
+	// maximumTrackedLayers caps distinct layer IDs retained in an imageTask.
+	maximumTrackedLayers = 4096
 	// maximumGatewayBinaryBytes caps the decompressed embedded gateway binary.
 	maximumGatewayBinaryBytes = 64 << 20
 	// buildDownloadTimeout bounds the build context download.
@@ -101,11 +105,15 @@ func (service *Service) recordProgress(task *imageTask, event dockerengine.Progr
 	if task.layers == nil {
 		task.layers = map[string][2]int64{}
 	}
+	_, known := task.layers[event.LayerID]
+	if !known && len(task.layers) >= maximumTrackedLayers {
+		return
+	}
 	switch {
 	case event.ProgressDetail.Total > 0:
 		task.layers[event.LayerID] = [2]int64{event.ProgressDetail.Current, event.ProgressDetail.Total}
 	case event.Status == "Pull complete" || event.Status == "Already exists" || event.Status == "Download complete":
-		if layer, known := task.layers[event.LayerID]; known {
+		if layer, exists := task.layers[event.LayerID]; exists {
 			task.layers[event.LayerID] = [2]int64{layer[1], layer[1]}
 		}
 	}
@@ -488,6 +496,7 @@ func (service *Service) policyLimits(pluginID string) Directives {
 // (-1 when unknown) for progress counting.
 func downloadContext(ctx context.Context, rawURL string, track func(total int64, body io.Reader) io.Reader) (string, error) {
 	client := httpclient.New(buildDownloadTimeout)
+	defer client.CloseIdleConnections()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
@@ -519,21 +528,21 @@ func downloadContext(ctx context.Context, rawURL string, track func(total int64,
 	return file.Name(), nil
 }
 
-// openArchive opens a tar or tar.gz file.
-func openArchive(file *os.File) (*tar.Reader, error) {
+// openArchive opens a tar or tar.gz file. The caller must invoke the returned closer.
+func openArchive(file *os.File) (*tar.Reader, func() error, error) {
 	buffered := bufio.NewReader(file)
 	magic, err := buffered.Peek(2)
 	if err != nil {
-		return nil, fmt.Errorf("archive is empty or unreadable: %w", err)
+		return nil, nil, fmt.Errorf("archive is empty or unreadable: %w", err)
 	}
 	if magic[0] == 0x1f && magic[1] == 0x8b {
 		decompressed, err := gzip.NewReader(buffered)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return tar.NewReader(decompressed), nil
+		return tar.NewReader(decompressed), decompressed.Close, nil
 	}
-	return tar.NewReader(buffered), nil
+	return tar.NewReader(buffered), func() error { return nil }, nil
 }
 
 // contextPrefix returns the single top-level directory every entry shares,
@@ -544,10 +553,11 @@ func contextPrefix(archivePath string) (string, error) {
 		return "", err
 	}
 	defer file.Close()
-	reader, err := openArchive(file)
+	reader, closeArchive, err := openArchive(file)
 	if err != nil {
 		return "", err
 	}
+	defer closeArchive()
 	prefix := ""
 	entries := 0
 	for {
@@ -587,11 +597,13 @@ func rewriteContext(archivePath, prefix string, output io.Writer) error {
 		return err
 	}
 	defer file.Close()
-	reader, err := openArchive(file)
+	reader, closeArchive, err := openArchive(file)
 	if err != nil {
 		return err
 	}
+	defer closeArchive()
 	writer := tar.NewWriter(output)
+	var totalWritten int64
 	for {
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {
@@ -615,8 +627,17 @@ func rewriteContext(archivePath, prefix string, output io.Writer) error {
 		if err := writer.WriteHeader(header); err != nil {
 			return err
 		}
-		if _, err := io.Copy(writer, reader); err != nil {
+		remaining := maximumExtractedBuildContextBytes - totalWritten
+		if remaining < 0 {
+			return fmt.Errorf("extracted archive exceeds %d bytes", maximumExtractedBuildContextBytes)
+		}
+		written, err := io.Copy(writer, io.LimitReader(reader, remaining+1))
+		if err != nil {
 			return err
+		}
+		totalWritten += written
+		if totalWritten > maximumExtractedBuildContextBytes {
+			return fmt.Errorf("extracted archive exceeds %d bytes", maximumExtractedBuildContextBytes)
 		}
 	}
 	return writer.Close()

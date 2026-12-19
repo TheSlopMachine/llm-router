@@ -143,11 +143,19 @@ llm_router.register("jobs-writer", {
 		t.Fatalf("install: %v", err)
 	}
 	updated := map[string]map[string]any{}
+	creds := []*models.Credential{{ID: "c1", ProviderID: "p1", Data: map[string]any{"refresh_token": "r"}}, {ID: "c2", ProviderID: "p1", Disabled: true}}
 	service.SetCredentialAccess(
 		func(ctx context.Context, providerID string) ([]*models.Credential, error) {
-			return []*models.Credential{{ID: "c1", ProviderID: "p1", Data: map[string]any{"refresh_token": "r"}}, {ID: "c2", ProviderID: "p1", Disabled: true}}, nil
+			return creds, nil
 		},
-		func(ctx context.Context, id string) (*models.Credential, error) { return nil, nil },
+		func(ctx context.Context, id string) (*models.Credential, error) {
+			for _, c := range creds {
+				if c.ID == id {
+					return c, nil
+				}
+			}
+			return nil, nil
+		},
 		func(ctx context.Context, id string, data map[string]any) error { updated[id] = data; return nil },
 	)
 	if err := service.RunJob(context.Background(), "jobs-writer", "refresh", "tick", "p1", nil); err != nil {

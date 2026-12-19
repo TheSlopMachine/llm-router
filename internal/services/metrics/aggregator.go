@@ -4,7 +4,47 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+// maxRecentBuckets bounds in-memory retention when SQLite writes fail
+// persistently (24 hours of 1-minute buckets).
+const maxRecentBuckets = 24 * 60
+
+// evictOverflowBuckets drops the oldest in-memory buckets when persistent
+// flush failures push recentBuckets past maxRecentBuckets.
+func (s *Service) evictOverflowBuckets() {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	excess := len(s.recentBuckets) - maxRecentBuckets
+	if excess <= 0 {
+		return
+	}
+	dropped := 0
+	for dropped < excess {
+		var oldest time.Time
+		first := true
+		for timestamp := range s.recentBuckets {
+			if first || timestamp.Before(oldest) {
+				oldest = timestamp
+				first = false
+			}
+		}
+		if first {
+			break
+		}
+		delete(s.recentBuckets, oldest)
+		dropped++
+	}
+	if dropped > 0 {
+		s.logger.Warn("Metrics oldest buckets evicted after persist failures", "operation", "evict", "count", dropped)
+	}
+}
 
 // compressAndPersist compresses old in-memory buckets and persists them to SQLite.
 func (s *Service) compressAndPersist() error {
@@ -34,6 +74,7 @@ func (s *Service) compressAndPersist() error {
 		compressed := s.compressBuckets(buckets, 30*time.Minute)
 		if err := s.persistBucket(compressed, "30m"); err != nil {
 			s.logger.Error("Metrics bucket persist fails", "operation", "compress", "granularity", "30m", "timestamp", windowStart, "count", len(buckets), "error", err)
+			s.evictOverflowBuckets()
 			return fmt.Errorf("persist 30m bucket: %w", err)
 		}
 	}
@@ -186,20 +227,41 @@ func (s *Service) compressOldBuckets(cutoff time.Time, fromGranularity, toGranul
 
 	// Group and compress
 	grouped := s.groupBuckets(buckets, targetInterval)
-	for windowStart, group := range grouped {
-		compressed := s.compressBuckets(group, targetInterval)
-		if err := s.persistBucket(compressed, toGranularity); err != nil {
-			s.logger.Error("Metrics bucket persist fails", "operation", "compress", "granularity", toGranularity, "timestamp", windowStart, "count", len(group), "error", err)
-			return fmt.Errorf("persist %s bucket: %w", toGranularity, err)
-		}
+	ctx := context.Background()
+	if s.sqliteDatabase == nil {
+		s.logger.Warn("Metrics compression skipped", "operation", "compress", "granularity", toGranularity, "cutoff", cutoff)
+		return nil
 	}
-
-	// Delete old buckets; dimension children cascade from the base deletes.
-	for _, bucket := range buckets {
-		if err := s.deleteBucketSQLite(context.Background(), bucket.Timestamp, fromGranularity); err != nil {
-			s.logger.Error("Metrics bucket delete fails", "operation", "compress", "granularity", fromGranularity, "timestamp", bucket.Timestamp, "error", err)
-			return fmt.Errorf("delete old bucket: %w", err)
+	// Roll up and remove source buckets in one transaction so a partial
+	// failure cannot overwrite a target window with only surviving rows.
+	if err := s.sqliteDatabase.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		for windowStart, group := range grouped {
+			compressed := s.compressBuckets(group, targetInterval)
+			rows := []record.MetricBucket{toMetricBucketRecord(compressed, toGranularity)}
+			if err := query.CreateInBatches(ctx, transaction, &rows, metricBucketBatchSize(), clause.OnConflict{
+				Columns:   []clause.Column{{Name: "granularity"}, {Name: "timestamp"}},
+				UpdateAll: true,
+			}); err != nil {
+				s.logger.Error("Metrics bucket persist fails", "operation", "compress", "granularity", toGranularity, "timestamp", windowStart, "count", len(group), "error", err)
+				return fmt.Errorf("persist %s bucket: %w", toGranularity, db.Translate(err))
+			}
+			if err := s.persistMetricBucketDimensions(ctx, transaction, compressed, toGranularity); err != nil {
+				s.logger.Error("Metrics bucket persist fails", "operation", "compress", "granularity", toGranularity, "timestamp", windowStart, "count", len(group), "error", err)
+				return fmt.Errorf("persist %s bucket: %w", toGranularity, err)
+			}
 		}
+		for _, bucket := range buckets {
+			if _, err := query.Delete[record.MetricBucket](ctx, transaction,
+				clause.Eq{Column: "granularity", Value: fromGranularity},
+				clause.Eq{Column: "timestamp", Value: bucket.Timestamp.UTC()},
+			); err != nil {
+				s.logger.Error("Metrics bucket delete fails", "operation", "compress", "granularity", fromGranularity, "timestamp", bucket.Timestamp, "error", err)
+				return fmt.Errorf("delete old bucket: %w", db.Translate(err))
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	s.logger.Debug("Metrics old buckets compressed", "operation", "compress", "granularity", toGranularity, "count", len(buckets), "cutoff", cutoff)

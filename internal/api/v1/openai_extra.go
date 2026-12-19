@@ -463,6 +463,9 @@ func parseImageEditRequest(r *http.Request, needPrompt bool) (*models.ImageGener
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		return nil, fmt.Errorf("malformed multipart body: %s", err)
 	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
 	model := strings.TrimSpace(r.FormValue("model"))
 	if model == "" {
 		return nil, fmt.Errorf("missing required field 'model'")

@@ -12,6 +12,10 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
+// maxGooglePendingTools bounds tool call slots allocated from upstream chunk
+// indices so a malformed or hostile stream cannot panic or exhaust memory.
+const maxGooglePendingTools = 128
+
 type googlePendingTool struct {
 	id               string
 	name             string
@@ -126,6 +130,9 @@ func (s *googleStreamWriter) handleDelta(choice models.StreamChunkChoice) error 
 		toolIndex := i
 		if toolCall.Index != nil {
 			toolIndex = *toolCall.Index
+		}
+		if toolIndex < 0 || toolIndex >= maxGooglePendingTools {
+			continue
 		}
 		if toolCall.ID != "" {
 			if toolIndex < len(s.pendingTools) && s.pendingTools[toolIndex].id != "" && s.pendingTools[toolIndex].id != toolCall.ID {

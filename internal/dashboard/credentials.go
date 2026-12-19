@@ -3,6 +3,8 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -103,8 +105,7 @@ func (h *Handler) apiCredentialsCreate(w http.ResponseWriter, r *http.Request) {
 		Label      string         `json:"label"`
 		Data       map[string]any `json:"data"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if body.ProviderID == "" {
@@ -154,8 +155,7 @@ func (h *Handler) apiCredentialsUpdate(w http.ResponseWriter, r *http.Request) {
 		Disabled *bool          `json:"disabled"`
 		Data     map[string]any `json:"data"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if body.Label == nil && body.Disabled == nil && body.Data == nil {
@@ -208,7 +208,14 @@ func (h *Handler) apiCredentialsTest(w http.ResponseWriter, r *http.Request) {
 		Model string `json:"model"`
 	}
 	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		r.Body = http.MaxBytesReader(w, r.Body, maxDashboardJSONBytes)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				h.jsonErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+				return
+			}
+		}
 	}
 	result := h.routerService.TestCredential(r.Context(), credential.ProviderID, id, body.Model)
 	if !result.OK {
@@ -299,45 +306,38 @@ func (h *Handler) apiModels(w http.ResponseWriter, r *http.Request) {
 		Error        string             `json:"error,omitempty"`
 	}
 
-	type result struct{ providerModels ProviderModels }
-	channel := make(chan result, len(providerIDs))
+	results := make([]ProviderModels, len(providerIDs))
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
-	for _, providerID := range providerIDs {
-		go func(currentProviderID string) {
-			provider, err := h.gormProviderService.Get(ctx, currentProviderID)
-			if err != nil {
-				channel <- result{providerModels: ProviderModels{ProviderID: currentProviderID, Error: "provider not found"}}
-				return
+	runBounded(len(providerIDs), maxConcurrentStoreFetches, func(index int) {
+		currentProviderID := providerIDs[index]
+		provider, err := h.gormProviderService.Get(ctx, currentProviderID)
+		if err != nil {
+			results[index] = ProviderModels{ProviderID: currentProviderID, Error: "provider not found"}
+			return
+		}
+
+		providerModels := ProviderModels{
+			ProviderID:   provider.ID,
+			ProviderName: provider.Name,
+			ProviderType: provider.TypeKey,
+		}
+
+		modelInfos, err := h.gormModelInfoService.GetModelInfos(ctx, currentProviderID)
+		if err != nil {
+			h.logWarn("Model discovery fails", "provider_id", currentProviderID, "error", err)
+			providerModels.Error = err.Error()
+		} else {
+			providerModels.ModelInfo = modelInfos
+
+			providerModels.Models = make([]string, len(modelInfos))
+			for i, model := range modelInfos {
+				providerModels.Models[i] = model.Name
 			}
+		}
 
-			providerModels := ProviderModels{
-				ProviderID:   provider.ID,
-				ProviderName: provider.Name,
-				ProviderType: provider.TypeKey,
-			}
-
-			modelInfos, err := h.gormModelInfoService.GetModelInfos(ctx, currentProviderID)
-			if err != nil {
-				h.logWarn("Model discovery fails", "provider_id", currentProviderID, "error", err)
-				providerModels.Error = err.Error()
-			} else {
-				providerModels.ModelInfo = modelInfos
-
-				providerModels.Models = make([]string, len(modelInfos))
-				for i, model := range modelInfos {
-					providerModels.Models[i] = model.Name
-				}
-			}
-
-			channel <- result{providerModels: providerModels}
-		}(providerID)
-	}
-
-	results := make([]ProviderModels, 0, len(providerIDs))
-	for range providerIDs {
-		results = append(results, (<-channel).providerModels)
-	}
+		results[index] = providerModels
+	})
 	h.json(w, http.StatusOK, map[string]any{"providers": results})
 }

@@ -148,9 +148,11 @@ func InstallConfigured(encodedKey, keyFile string) (created bool, err error) {
 		_, writeErr := file.WriteString(base64.StdEncoding.EncodeToString(key) + "\n")
 		closeErr := file.Close()
 		if writeErr != nil {
+			_ = os.Remove(keyFile)
 			return false, fmt.Errorf("write credential key file: %w", writeErr)
 		}
 		if closeErr != nil {
+			_ = os.Remove(keyFile)
 			return false, fmt.Errorf("close credential key file: %w", closeErr)
 		}
 		return true, Install(key)

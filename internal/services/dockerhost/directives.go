@@ -6,6 +6,7 @@ package dockerhost
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"sort"
@@ -100,7 +101,7 @@ func (directives *Directives) Apply(name, value string) error {
 		return parseIntDirective(name, value, minimumMemoryLimitMB, maximumMemoryLimitMB, &directives.MemoryLimitMB)
 	case "cpu_limit":
 		number, err := strconv.ParseFloat(value, 64)
-		if err != nil || number < minimumCPULimit || number > maximumCPULimit {
+		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number < minimumCPULimit || number > maximumCPULimit {
 			return fmt.Errorf("@docker.cpu_limit %q must be a number from %.1f to %d", value, minimumCPULimit, maximumCPULimit)
 		}
 		directives.CPULimit = number

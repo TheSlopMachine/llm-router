@@ -56,8 +56,8 @@ func (client *Client) Ping(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	response.Body.Close()
-	return nil
+	_, _ = io.Copy(io.Discard, response.Body)
+	return response.Body.Close()
 }
 
 // Version reads the daemon version.
@@ -275,21 +275,40 @@ func (client *Client) ContainerCreate(ctx context.Context, name string, config C
 	return created.ID, err
 }
 
+func escapePathSegment(name, value string) (string, error) {
+	if value == "" || value == "." || value == ".." {
+		return "", fmt.Errorf("invalid docker %s %q", name, value)
+	}
+	return url.PathEscape(value), nil
+}
+
 // ContainerStart starts a container. Already running is not an error.
 func (client *Client) ContainerStart(ctx context.Context, id string) error {
-	_, err := client.doJSON(ctx, http.MethodPost, "/containers/"+id+"/start", nil, nil, nil)
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return err
+	}
+	_, err = client.doJSON(ctx, http.MethodPost, "/containers/"+escaped+"/start", nil, nil, nil)
 	return err
 }
 
 // ContainerStop stops a container. Already stopped is not an error.
 func (client *Client) ContainerStop(ctx context.Context, id string, timeoutSeconds int) error {
-	_, err := client.doJSON(ctx, http.MethodPost, "/containers/"+id+"/stop", url.Values{"t": {strconv.Itoa(timeoutSeconds)}}, nil, nil)
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return err
+	}
+	_, err = client.doJSON(ctx, http.MethodPost, "/containers/"+escaped+"/stop", url.Values{"t": {strconv.Itoa(timeoutSeconds)}}, nil, nil)
 	return err
 }
 
 // ContainerRemove removes a container, running or not.
 func (client *Client) ContainerRemove(ctx context.Context, id string) error {
-	_, err := client.doJSON(ctx, http.MethodDelete, "/containers/"+id, url.Values{"force": {"1"}, "v": {"0"}}, nil, nil)
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return err
+	}
+	_, err = client.doJSON(ctx, http.MethodDelete, "/containers/"+escaped, url.Values{"force": {"1"}, "v": {"0"}}, nil, nil)
 	return err
 }
 
@@ -340,8 +359,12 @@ type ContainerMount struct {
 
 // ContainerInspect reads one container by ID or name.
 func (client *Client) ContainerInspect(ctx context.Context, id string) (ContainerDetails, error) {
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return ContainerDetails{}, err
+	}
 	var details ContainerDetails
-	_, err := client.doJSON(ctx, http.MethodGet, "/containers/"+id+"/json", nil, nil, &details)
+	_, err = client.doJSON(ctx, http.MethodGet, "/containers/"+escaped+"/json", nil, nil, &details)
 	return details, err
 }
 
@@ -389,7 +412,11 @@ func (client *Client) ContainerLogs(ctx context.Context, id string, tail int, si
 	if timestamps {
 		query.Set("timestamps", "1")
 	}
-	response, err := client.do(ctx, request{method: http.MethodGet, path: "/containers/" + id + "/logs", query: query})
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return "", "", err
+	}
+	response, err := client.do(ctx, request{method: http.MethodGet, path: "/containers/" + escaped + "/logs", query: query})
 	if err != nil {
 		return "", "", err
 	}
@@ -400,7 +427,11 @@ func (client *Client) ContainerLogs(ctx context.Context, id string, tail int, si
 
 // ContainerPutArchive extracts a tar archive into path inside a container.
 func (client *Client) ContainerPutArchive(ctx context.Context, id, path string, archive io.Reader) error {
-	response, err := client.do(ctx, request{method: http.MethodPut, path: "/containers/" + id + "/archive", query: url.Values{"path": {path}}, body: archive, contentType: "application/x-tar"})
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return err
+	}
+	response, err := client.do(ctx, request{method: http.MethodPut, path: "/containers/" + escaped + "/archive", query: url.Values{"path": {path}}, body: archive, contentType: "application/x-tar"})
 	if err != nil {
 		return err
 	}
@@ -425,7 +456,11 @@ func (client *Client) ExecCreate(ctx context.Context, containerID string, config
 	var created struct {
 		ID string `json:"Id"`
 	}
-	_, err := client.doJSON(ctx, http.MethodPost, "/containers/"+containerID+"/exec", nil, config, &created)
+	escaped, err := escapePathSegment("container id", containerID)
+	if err != nil {
+		return "", err
+	}
+	_, err = client.doJSON(ctx, http.MethodPost, "/containers/"+escaped+"/exec", nil, config, &created)
 	return created.ID, err
 }
 
@@ -437,8 +472,12 @@ type ExecDetails struct {
 
 // ExecInspect reads one exec instance.
 func (client *Client) ExecInspect(ctx context.Context, execID string) (ExecDetails, error) {
+	escaped, err := escapePathSegment("exec id", execID)
+	if err != nil {
+		return ExecDetails{}, err
+	}
 	var details ExecDetails
-	_, err := client.doJSON(ctx, http.MethodGet, "/exec/"+execID+"/json", nil, nil, &details)
+	_, err = client.doJSON(ctx, http.MethodGet, "/exec/"+escaped+"/json", nil, nil, &details)
 	return details, err
 }
 
@@ -462,23 +501,35 @@ func (client *Client) NetworkCreate(ctx context.Context, name string, internal b
 
 // NetworkInspect reads one network by ID or name.
 func (client *Client) NetworkInspect(ctx context.Context, id string) (NetworkDetails, error) {
+	escaped, err := escapePathSegment("network id", id)
+	if err != nil {
+		return NetworkDetails{}, err
+	}
 	var details NetworkDetails
-	_, err := client.doJSON(ctx, http.MethodGet, "/networks/"+id, nil, nil, &details)
+	_, err = client.doJSON(ctx, http.MethodGet, "/networks/"+escaped, nil, nil, &details)
 	return details, err
 }
 
 // NetworkConnect attaches a container to a network. Callers check the
 // container's attachments first: the daemon refuses a second attachment.
 func (client *Client) NetworkConnect(ctx context.Context, networkID, containerID string, aliases []string) error {
+	escaped, err := escapePathSegment("network id", networkID)
+	if err != nil {
+		return err
+	}
 	body := map[string]any{"Container": containerID, "EndpointConfig": EndpointSettings{Aliases: aliases}}
-	_, err := client.doJSON(ctx, http.MethodPost, "/networks/"+networkID+"/connect", nil, body, nil)
+	_, err = client.doJSON(ctx, http.MethodPost, "/networks/"+escaped+"/connect", nil, body, nil)
 	return err
 }
 
 // NetworkDisconnect detaches a container from a network.
 func (client *Client) NetworkDisconnect(ctx context.Context, networkID, containerID string) error {
+	escaped, err := escapePathSegment("network id", networkID)
+	if err != nil {
+		return err
+	}
 	body := map[string]any{"Container": containerID, "Force": true}
-	_, err := client.doJSON(ctx, http.MethodPost, "/networks/"+networkID+"/disconnect", nil, body, nil)
+	_, err = client.doJSON(ctx, http.MethodPost, "/networks/"+escaped+"/disconnect", nil, body, nil)
 	return err
 }
 
@@ -495,7 +546,11 @@ func (client *Client) NetworkList(ctx context.Context, labels map[string]string)
 
 // NetworkRemove removes one network.
 func (client *Client) NetworkRemove(ctx context.Context, id string) error {
-	_, err := client.doJSON(ctx, http.MethodDelete, "/networks/"+id, nil, nil, nil)
+	escaped, err := escapePathSegment("network id", id)
+	if err != nil {
+		return err
+	}
+	_, err = client.doJSON(ctx, http.MethodDelete, "/networks/"+escaped, nil, nil, nil)
 	return err
 }
 
@@ -530,7 +585,11 @@ func (client *Client) VolumeList(ctx context.Context, labels map[string]string) 
 
 // VolumeRemove removes one named volume.
 func (client *Client) VolumeRemove(ctx context.Context, name string) error {
-	_, err := client.doJSON(ctx, http.MethodDelete, "/volumes/"+name, url.Values{"force": {"1"}}, nil, nil)
+	escaped, err := escapePathSegment("volume name", name)
+	if err != nil {
+		return err
+	}
+	_, err = client.doJSON(ctx, http.MethodDelete, "/volumes/"+escaped, url.Values{"force": {"1"}}, nil, nil)
 	return err
 }
 

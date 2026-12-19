@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -32,8 +31,7 @@ func (h *Handler) authInitiate(w http.ResponseWriter, r *http.Request) {
 		ProviderID string `json:"provider_id"`
 		Locale     string `json:"locale"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 
@@ -92,8 +90,7 @@ func (h *Handler) authStep(w http.ResponseWriter, r *http.Request) {
 		Values     map[string]any `json:"values"`
 		Locale     string         `json:"locale"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if body.FlowID == "" {

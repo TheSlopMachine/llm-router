@@ -44,6 +44,9 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 
 	width := usageBinWidth(start, end)
 	first := start.Truncate(width)
+	if end.Before(first) {
+		return nil, fmt.Errorf("invalid usage range %s to %s", start, end)
+	}
 	count := int(end.Sub(first)/width) + 1
 	binModels := make([]map[models.ModelId]*models.MetricsModelUsage, count)
 	for _, bucket := range buckets {
@@ -179,11 +182,12 @@ func (s *Service) GetDistinctModels() ([]string, error) {
 func (s *Service) fetchBuckets(start, end time.Time) ([]*MetricBucket, error) {
 	var buckets []*MetricBucket
 
-	// Fetch from in-memory (recent data)
+	// Clone in-memory buckets under the read lock so callers never race with
+	// recordEvent mutating the live bucket fields and maps.
 	s.mutex.RLock()
 	for timestamp, bucket := range s.recentBuckets {
 		if (timestamp.Equal(start) || timestamp.After(start)) && (timestamp.Equal(end) || timestamp.Before(end)) {
-			buckets = append(buckets, bucket)
+			buckets = append(buckets, cloneMetricBucket(bucket))
 		}
 	}
 	s.mutex.RUnlock()
@@ -199,6 +203,51 @@ func (s *Service) fetchBuckets(start, end time.Time) ([]*MetricBucket, error) {
 		return buckets[i].Timestamp.Before(buckets[j].Timestamp)
 	})
 	return buckets, nil
+}
+
+// cloneMetricBucket deep-copies an in-memory bucket for lock-free reading.
+func cloneMetricBucket(source *MetricBucket) *MetricBucket {
+	copied := &MetricBucket{
+		Timestamp:        source.Timestamp,
+		TotalRequests:    source.TotalRequests,
+		TotalErrors:      source.TotalErrors,
+		TokensInput:      source.TokensInput,
+		TokensOutput:     source.TokensOutput,
+		PeakRequests:     source.PeakRequests,
+		PeakInputTokens:  source.PeakInputTokens,
+		PeakOutputTokens: source.PeakOutputTokens,
+		DurationSum:      source.DurationSum,
+		DurationCount:    source.DurationCount,
+		ByProviderID:     make(map[string]*ProviderMetrics, len(source.ByProviderID)),
+		ByProviderType:   make(map[string]*ProviderMetrics, len(source.ByProviderType)),
+		ByModel:          make(map[string]*ModelMetrics, len(source.ByModel)),
+		ByTokenID:        make(map[string]*TokenMetrics, len(source.ByTokenID)),
+		ErrorsByType:     make(map[string]int64, len(source.ErrorsByType)),
+	}
+	for key, value := range source.ByProviderID {
+		entry := *value
+		copied.ByProviderID[key] = &entry
+	}
+	for key, value := range source.ByProviderType {
+		entry := *value
+		copied.ByProviderType[key] = &entry
+	}
+	for key, value := range source.ByModel {
+		entry := *value
+		copied.ByModel[key] = &entry
+	}
+	for key, value := range source.ByTokenID {
+		entry := *value
+		if value.LastUsed != nil {
+			lastUsed := *value.LastUsed
+			entry.LastUsed = &lastUsed
+		}
+		copied.ByTokenID[key] = &entry
+	}
+	for key, value := range source.ErrorsByType {
+		copied.ErrorsByType[key] = value
+	}
+	return copied
 }
 
 // applyFilters filters buckets based on provider and model.
@@ -295,7 +344,8 @@ func (s *Service) GetTokenUsage() (map[string]*TokenUsageInfo, error) {
 			// Keep most recent LastUsed
 			if tokenMetrics.LastUsed != nil {
 				if usage[tokenID].LastUsed == nil || tokenMetrics.LastUsed.After(*usage[tokenID].LastUsed) {
-					usage[tokenID].LastUsed = tokenMetrics.LastUsed
+					copied := *tokenMetrics.LastUsed
+					usage[tokenID].LastUsed = &copied
 				}
 			}
 		}

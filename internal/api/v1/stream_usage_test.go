@@ -63,3 +63,27 @@ func TestStreamErrorFrameUsesWireMessage(t *testing.T) {
 		t.Fatalf("stream error must render the plugin message only: %s", payload)
 	}
 }
+
+func TestStreamMetricsTapCompactsPendingBuffer(t *testing.T) {
+	var output bytes.Buffer
+	tap := NewStreamMetricsTap(&output, nil)
+	frame := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"}}]}\n\n"
+	for i := 0; i < 200; i++ {
+		if _, err := tap.Write([]byte(frame + "data: part")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tap.Write([]byte("ial\n\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cap(tap.pending) > 4096 {
+		t.Fatalf("pending capacity grew to %d, want compact buffer", cap(tap.pending))
+	}
+	// Oversized partial frame must drop inspection buffer instead of retaining it.
+	if _, err := tap.Write(bytes.Repeat([]byte("a"), 5<<20)); err != nil {
+		t.Fatal(err)
+	}
+	if len(tap.pending) != 0 || cap(tap.pending) > 4096 {
+		t.Fatalf("oversized partial frame retained len=%d cap=%d", len(tap.pending), cap(tap.pending))
+	}
+}

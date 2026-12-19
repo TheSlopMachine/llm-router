@@ -67,6 +67,7 @@ type Server struct {
 	performanceService *performance.Service
 	proxyService       *proxypool.Service
 	luaService         *luaplugin.Service
+	modelInfoService   *modelinfo.GormService
 	eventsService      *events.Service
 	dockerService      *dockerhost.Service
 	rankingService     *ranking.Service
@@ -95,17 +96,30 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
+	cleanupOnError := true
+	var metricsService *metrics.Service
+	var performanceService *performance.Service
+	defer func() {
+		if !cleanupOnError {
+			return
+		}
+		if performanceService != nil {
+			performanceService.Stop()
+		}
+		if metricsService != nil {
+			metricsService.Stop()
+		}
+		_ = sqliteDatabase.Close()
+	}()
 	adminService := admin.NewGorm(sqliteDatabase)
 	adminService.SetLogger(logger)
 	// The dashboard password comes from the CLI only, so an instance without
 	// one never serves: nobody on the network can claim it first.
 	passwordSet, err := adminService.HasPassword(context.Background())
 	if err != nil {
-		_ = sqliteDatabase.Close()
 		return nil, fmt.Errorf("check dashboard password: %w", err)
 	}
 	if !passwordSet {
-		_ = sqliteDatabase.Close()
 		return nil, admin.ErrPasswordNotSet
 	}
 
@@ -236,19 +250,15 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		proxyService:    proxyService,
 	})
 	luaService.SetDocker(dockerService)
-	performanceService, err := performance.New(performance.Options{
+	performanceService, err = performance.New(performance.Options{
 		Docker:        dockerService,
 		DatabasePaths: []string{sqlitePath, cachePath, eventsPath},
 		PluginNames:   luaService.PluginNames,
 		Logger:        logger,
 	})
 	if err != nil {
-		_ = sqliteDatabase.Close()
 		return nil, err
 	}
-	luaService.SetOnChanged(func(_ string) {
-		_ = proxyService.RequestIngest()
-	})
 
 	maintenanceService := maintenance.NewGormService(luaService, providerService, logger)
 	maintenanceService.SetModelInfoService(modelInfoService)
@@ -271,12 +281,11 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		}
 		return errors.Join(storageError, parkError)
 	})
-	metricsService := metrics.New(sqliteDatabase, logger)
+	metricsService = metrics.New(sqliteDatabase, logger)
 	metricsService.Start()
 
 	eventsService, err := events.New(sqliteDatabase, applicationConfig.EventsRetentionDays)
 	if err != nil {
-		_ = sqliteDatabase.Close()
 		return nil, fmt.Errorf("init events service: %w", err)
 	}
 	eventsService.SetLogger(logger)
@@ -306,11 +315,6 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	})
 
 	startupCleanup(logger, credentialService, providerService)
-
-	// Model caches persist in SQLite; warm the missing ones in the background
-	// so first clicks never wait on upstream discovery.
-	logger.Debug("Model cache warmup starts")
-	go modelInfoService.WarmMissing(context.Background())
 
 	wireInvalidation(logger, providerService, modelInfoService, luaService, proxyService, dockerService)
 
@@ -346,7 +350,6 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	// request context selects authenticated vs bypass behavior.
 	publicMux := httpapi.BuildPublicMux(apiV1, dashboardHandler, http.HandlerFunc(networkService.HandleLink))
 	if err := verifySPAMux(publicMux, applicationConfig.DevUIRedirect); err != nil {
-		_ = sqliteDatabase.Close()
 		return nil, err
 	}
 	privateMux := httpapi.BuildPrivateMux(apiV1, dashboardHandler)
@@ -374,6 +377,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		}
 	}
 
+	cleanupOnError = false
 	return &Server{
 		applicationConfig:  applicationConfig,
 		sqliteDatabase:     sqliteDatabase,
@@ -386,6 +390,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		performanceService: performanceService,
 		proxyService:       proxyService,
 		luaService:         luaService,
+		modelInfoService:   modelInfoService,
 		eventsService:      eventsService,
 		dockerService:      dockerService,
 		rankingService:     rankingService,
@@ -554,6 +559,17 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 		s.eventsService.Start(servicesCtx)
 		s.logger.Debug("Events service starts")
 	}
+	// Model caches persist in SQLite; warm the missing ones in the background
+	// so first clicks never wait on upstream discovery.
+	warmDone := make(chan struct{})
+	go func() {
+		defer close(warmDone)
+		if s.modelInfoService == nil {
+			return
+		}
+		s.logger.Debug("Model cache warmup starts")
+		s.modelInfoService.WarmMissing(servicesCtx)
+	}()
 	startupDone := make(chan struct{})
 	go func() {
 		defer close(startupDone)
@@ -609,6 +625,7 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 	graceful := func() {
 		cancelServices()
 		<-startupDone
+		<-warmDone
 		s.networkService.Stop()
 		s.runShutdownHooks()
 		s.performanceService.Stop()

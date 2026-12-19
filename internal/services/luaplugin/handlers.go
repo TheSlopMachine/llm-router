@@ -226,7 +226,10 @@ func (s *Service) CompleteStream(
 			FinishReason: &finish,
 		}}
 	}
-	raw, _ := marshalLuaChunk(chunk)
+	raw, merr := marshalLuaChunk(chunk)
+	if merr != nil {
+		return fmt.Errorf("encode fallback stream chunk: %w", merr)
+	}
 	if _, werr := fmt.Fprintf(w, "data: %s\n\n", string(raw)); werr != nil {
 		return werr
 	}

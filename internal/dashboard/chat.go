@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
@@ -26,8 +25,7 @@ import (
 // @Router       /api/llm-router/dashboard/chat/completions [post]
 func (h *Handler) apiChatCompletions(w http.ResponseWriter, r *http.Request) {
 	var request models.ChatCompletionRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, fmt.Sprintf("malformed request body: %s", err))
+	if !h.decodeJSONBody(w, r, &request, maxDashboardChatBytes, "malformed request body") {
 		return
 	}
 	// Basic validation — mirror OpenAI requirements

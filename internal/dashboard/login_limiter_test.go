@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -53,5 +54,22 @@ func TestLoginLimiterIgnoresForwardedFor(t *testing.T) {
 	request.Header.Set("X-Forwarded-For", "203.0.113.99")
 	if key := loginLimiterKey(request); key != "198.51.100.7" {
 		t.Fatalf("key must use the socket peer, got %q", key)
+	}
+}
+
+func TestLoginLimiterStaysBoundedWhenAllLocked(t *testing.T) {
+	limiter := newLoginLimiter()
+	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	limiter.now = func() time.Time { return now }
+
+	for i := 0; i < loginMaxEntries+200; i++ {
+		key := fmt.Sprintf("198.51.100.%d-%d", i/256, i%256)
+		for attempt := 0; attempt < loginFreeFailures; attempt++ {
+			limiter.recordFailure(key)
+		}
+		now = now.Add(time.Millisecond)
+	}
+	if got := len(limiter.entries); got > loginMaxEntries {
+		t.Fatalf("entries grew to %d, want <= %d", got, loginMaxEntries)
 	}
 }

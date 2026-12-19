@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,6 +132,49 @@ func TestEventsHandlerDrainEmptiesQueue(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("entries hold %d rows, want 5 after drain", len(entries))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestEventsHandlerSetServiceIsRaceFreeAndVisibleToDerivedLoggers(t *testing.T) {
+	service := openEventsService(t)
+	var buffer bytes.Buffer
+	handler := NewEventsHandler(&buffer, slog.LevelError, nil)
+	childLogger := slog.New(handler).With("component", "child")
+
+	var waitGroup sync.WaitGroup
+	waitGroup.Add(2)
+	go func() {
+		defer waitGroup.Done()
+		for i := 0; i < 50; i++ {
+			childLogger.Error("race test line")
+		}
+	}()
+	go func() {
+		defer waitGroup.Done()
+		time.Sleep(time.Millisecond)
+		handler.SetService(service)
+	}()
+	waitGroup.Wait()
+
+	childLogger.Error("after wire line")
+	if !handler.Drain(5 * time.Second) {
+		t.Fatal("queue did not drain within 5s")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		entries, err := service.Query(context.Background(), events.Query{Limit: 100})
+		if err != nil {
+			t.Fatalf("query: %v", err)
+		}
+		for _, entry := range entries {
+			if entry.Message == "after wire line" {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("derived logger created before SetService dropped event: got %d entries", len(entries))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

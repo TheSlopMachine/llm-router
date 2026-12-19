@@ -47,7 +47,7 @@ func (s *Service) moderate(
 	grant *models.Grant,
 	allowDisabled bool,
 ) (*models.ModerationResponse, error) {
-	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointChatCompletions)
+	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointModerations)
 	if err != nil {
 		return nil, err
 	}

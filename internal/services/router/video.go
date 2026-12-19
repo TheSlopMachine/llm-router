@@ -148,6 +148,9 @@ func (s *Service) submitVideo(
 				"job", request.PreviousJobID)
 			return nil, deny
 		}
+		if deny := s.grantDenies(grant, prev.Model, prev.ID); deny != nil {
+			return nil, deny
+		}
 		continued := *request
 		continued.PreviousJobID = prev.UpstreamJobID
 		request = &continued
@@ -156,6 +159,13 @@ func (s *Service) submitVideo(
 	ctx, resolvedRequest, err := s.resolveRequest(ctx, request.Model, grant, allowDisabled, models.EndpointVideos)
 	if err != nil {
 		return nil, err
+	}
+	if previous != nil && previous.ProviderID != resolvedRequest.providerID {
+		return nil, &models.ProviderError{
+			StatusCode: 400,
+			Code:       "invalid_request_error",
+			Message:    "previous_job_id belongs to a different provider",
+		}
 	}
 	resolved := resolvedRequest.resolved
 	if resolved.Instance.TypeKey == provider.TypeVirtual {

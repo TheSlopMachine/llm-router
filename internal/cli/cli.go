@@ -51,7 +51,7 @@ func ParseTimeBound(raw string, now time.Time) (time.Time, error) {
 func parseAge(raw string) (time.Duration, error) {
 	if days, found := strings.CutSuffix(raw, "d"); found {
 		count, err := strconv.Atoi(days)
-		if err != nil || count < 0 {
+		if err != nil || count < 0 || int64(count) > int64(1<<63-1)/int64(24*time.Hour) {
 			return 0, errors.New("invalid day count")
 		}
 		return time.Duration(count) * 24 * time.Hour, nil
@@ -147,6 +147,9 @@ func TailLines(path string, count int) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
+	}
+	if count <= 0 {
+		return "", nil
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 	if len(lines) > count {

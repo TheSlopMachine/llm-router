@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -100,8 +99,7 @@ func (h *Handler) apiDockerConnectionPut(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var body dockerhost.ConnectionUpdate
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	objects := dockerhost.RemoveHostObjects
@@ -166,8 +164,7 @@ func (h *Handler) apiDockerHostKeyScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body dockerHostKeyRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	scan, err := h.dockerService.ScanHostKey(r.Context(), body.Endpoint)
@@ -221,8 +218,7 @@ func (h *Handler) apiDockerRegistryPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body dockerhost.RegistryCredentialUpdate
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	stored, err := h.dockerService.PutRegistryCredential(r.Context(), r.PathValue("host"), body)

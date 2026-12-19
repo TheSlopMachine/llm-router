@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
@@ -125,6 +126,33 @@ func (s *Service) CreateBatch(
 	return record.ToBatchInfo("/v1/messages/batches/" + record.ID + "/results"), nil
 }
 
+// batchDenies verifies grant against the batch header model and every entry
+// model so a restricted token cannot read or delete a multi-model batch via
+// its first entry alone.
+func (s *Service) batchDenies(grant *models.Grant, record *models.BatchRecord) error {
+	if grant == nil || record == nil {
+		return nil
+	}
+	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+		return deny
+	}
+	for _, entry := range record.Entries {
+		var message struct {
+			Model string `json:"model"`
+		}
+		if err := json.Unmarshal(entry.Params, &message); err != nil {
+			return fmt.Errorf("batch entry %q params are corrupt: %w", entry.CustomID, err)
+		}
+		if message.Model == "" {
+			continue
+		}
+		if deny := s.grantDenies(grant, models.ModelId(message.Model), ""); deny != nil {
+			return deny
+		}
+	}
+	return nil
+}
+
 // GetBatch returns one stored batch.
 func (s *Service) GetBatch(
 	ctx context.Context,
@@ -147,14 +175,14 @@ func (s *Service) GetBatch(
 			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+	if deny := s.batchDenies(grant, record); deny != nil {
 		return nil, deny
 	}
 	return record.ToBatchInfo("/v1/messages/batches/" + record.ID + "/results"), nil
 }
 
-// ListBatches returns all stored batches, oldest first.
-func (s *Service) ListBatches(ctx context.Context) ([]*models.BatchInfo, error) {
+// ListBatches returns stored batches visible to grant, oldest first.
+func (s *Service) ListBatches(ctx context.Context, grant *models.Grant) ([]*models.BatchInfo, error) {
 	if err := s.mustBatchStore("list_batches"); err != nil {
 		return nil, err
 	}
@@ -166,6 +194,12 @@ func (s *Service) ListBatches(ctx context.Context) ([]*models.BatchInfo, error) 
 	}
 	output := make([]*models.BatchInfo, 0, len(records))
 	for _, record := range records {
+		if err := s.batchDenies(grant, record); err != nil {
+			if errors.Is(err, apierrors.ErrProviderNotAllowed) || errors.Is(err, apierrors.ErrModelNotAllowed) {
+				continue
+			}
+			return nil, err
+		}
 		output = append(output, record.ToBatchInfo("/v1/messages/batches/"+record.ID+"/results"))
 	}
 	return output, nil
@@ -194,7 +228,7 @@ func (s *Service) CancelBatch(
 			grant.LogAttribute(), "error", err)
 		return nil, err
 	}
-	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+	if deny := s.batchDenies(grant, record); deny != nil {
 		return nil, deny
 	}
 	if record.Status == batches.StatusEnded || record.Status == batches.StatusCanceled {
@@ -212,13 +246,14 @@ func (s *Service) CancelBatch(
 	return record.ToBatchInfo("/v1/messages/batches/" + record.ID + "/results"), nil
 }
 
-// DeleteBatch removes a batch row. Missing rows are not errors only when
-// the row never existed? No: missing rows are 404, matching the catalog.
-func (s *Service) DeleteBatch(ctx context.Context, id string) error {
+// DeleteBatch removes a batch row after verifying grant allows every model in
+// the batch. Missing rows return 404.
+func (s *Service) DeleteBatch(ctx context.Context, id string, grant *models.Grant) error {
 	if err := s.mustBatchStore("delete_batch"); err != nil {
 		return err
 	}
-	if _, err := s.batchService.Get(ctx, id); err != nil {
+	record, err := s.batchService.Get(ctx, id)
+	if err != nil {
 		if errors.Is(err, apierrors.ErrNotFound) {
 			s.debug("Loading stored message batch misses",
 				"operation", "delete_batch", "detail", id, "error", err)
@@ -227,6 +262,9 @@ func (s *Service) DeleteBatch(ctx context.Context, id string) error {
 		s.debugFailure("Loading stored message batch fails",
 			"operation", "delete_batch", "detail", id, "error", err)
 		return err
+	}
+	if deny := s.batchDenies(grant, record); deny != nil {
+		return deny
 	}
 	if err := s.batchService.Delete(ctx, id); err != nil {
 		s.debugFailure("Deleting stored message batch fails",
@@ -258,7 +296,7 @@ func (s *Service) GetBatchResults(
 			grant.LogAttribute(), "error", err)
 		return "", err
 	}
-	if deny := s.grantDenies(grant, record.Model, ""); deny != nil {
+	if deny := s.batchDenies(grant, record); deny != nil {
 		return "", deny
 	}
 	return record.BatchResults(), nil

@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
@@ -166,8 +165,7 @@ func (h *Handler) apiPluginsUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Disabled *bool `json:"disabled"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if body.Disabled == nil {

@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -42,8 +41,7 @@ func (h *Handler) apiConfigGet(w http.ResponseWriter, r *http.Request) {
 // @Router       /api/llm-router/dashboard/config [put]
 func (h *Handler) apiConfigPut(w http.ResponseWriter, r *http.Request) {
 	var body models.RouterConfiguration
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	if err := body.Validate(); err != nil {

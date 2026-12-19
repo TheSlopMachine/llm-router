@@ -117,6 +117,7 @@ func TestGetIndex(t *testing.T) {
 	server := newIndexTestServer()
 	defer server.Close()
 	service := New(testutil.SetupTestSQLite(t))
+	service.index.client = server.Client()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -140,6 +141,7 @@ func TestAddRepoDirectIndex(t *testing.T) {
 	server := newIndexTestServer()
 	defer server.Close()
 	service := New(testutil.SetupTestSQLite(t))
+	service.index.client = server.Client()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

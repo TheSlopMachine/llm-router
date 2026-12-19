@@ -958,11 +958,15 @@ func droppedKeys(previous, current []string) []string {
 
 // recordCrash records a PluginInternalError in the bounded per-plugin buffer.
 func (s *Service) recordCrash(pluginID, typeKey, cause string) {
+	const maxCrashEntries = 50
 	s.logMu.Lock()
-	entries := append(s.crashes[pluginID], CrashEntry{At: time.Now(), TypeKey: typeKey, Cause: cause})
-	if len(entries) > 50 {
-		entries = entries[len(entries)-50:]
+	entries := s.crashes[pluginID]
+	if len(entries) >= maxCrashEntries {
+		keep := maxCrashEntries - 1
+		copy(entries, entries[len(entries)-keep:])
+		entries = entries[:keep]
 	}
+	entries = append(entries, CrashEntry{At: time.Now(), TypeKey: typeKey, Cause: cause})
 	s.crashes[pluginID] = entries
 	s.logMu.Unlock()
 	if logger := s.getLogger(); logger != nil {

@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -69,8 +68,7 @@ func (h *Handler) apiLogin(w http.ResponseWriter, r *http.Request) {
 		Password   string `json:"password"`
 		RememberMe bool   `json:"remember_me"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	limiterKey := loginLimiterKey(r)
@@ -146,18 +144,26 @@ func (h *Handler) apiAdminChangePassword(w http.ResponseWriter, r *http.Request)
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
+		return
+	}
+	limiterKey := loginLimiterKey(r)
+	if wait := h.loginLimiter.retryAfter(limiterKey); wait > 0 {
+		h.logWarn("Password change throttled", "reason", "login_throttled", "wait", wait.String())
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		h.jsonErr(w, http.StatusTooManyRequests, "too many failed attempts")
 		return
 	}
 	if err := h.gormAdminService.ChangePassword(r.Context(), body.CurrentPassword, body.NewPassword); err != nil {
 		if errors.Is(err, admin.ErrInvalidCredentials) {
+			h.loginLimiter.recordFailure(limiterKey)
 			h.jsonErr(w, http.StatusUnauthorized, "current password is incorrect")
 			return
 		}
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	h.loginLimiter.recordSuccess(limiterKey)
 	h.logInfo("Dashboard password changed")
 	h.json(w, http.StatusOK, map[string]any{"ok": true})
 }

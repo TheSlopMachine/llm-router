@@ -3,7 +3,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"net/http"
 )
 
@@ -57,8 +56,7 @@ func (h *Handler) apiDockerLocalProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body dockerLocalProbeRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, "invalid request body")
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
 	socket, err := h.dockerService.ProbeLocalSocket(r.Context(), body.Path)

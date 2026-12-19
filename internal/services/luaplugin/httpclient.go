@@ -493,18 +493,53 @@ func (c *pluginHTTPClient) checkRedirect(request *http.Request, via []*http.Requ
 	return nil
 }
 
+const (
+	httpClientTypeName     = "llm_router_http_client"
+	largeResponseThreshold = 1 << 20
+)
+
 func (c *pluginHTTPClient) toLua(L *lua.LState) lua.LValue {
 	userData := L.NewUserData()
 	userData.Value = c
-	metatable := L.NewTypeMetatable("llm_router_http_client")
-	L.SetField(metatable, "__index", L.SetFuncs(L.NewTable(),
-		map[string]lua.LGFunction{
-			"request":      c.luaRequest,
-			"stream":       c.luaStream,
-			"rotate_proxy": c.luaRotateProxy,
-		}))
+	metatable := L.NewTypeMetatable(httpClientTypeName)
+	if metatable.RawGetString("__index") == lua.LNil {
+		// Methods are stateless and resolve the receiver from the Lua stack so
+		// the shared type metatable never captures an executionContext or
+		// redirects calls between clients.
+		L.SetField(metatable, "__index", L.SetFuncs(L.NewTable(),
+			map[string]lua.LGFunction{
+				"request":      luaHTTPClientRequest,
+				"stream":       luaHTTPClientStream,
+				"rotate_proxy": luaHTTPClientRotateProxy,
+			}))
+		L.SetField(metatable, "__metatable", lua.LFalse)
+	}
 	L.SetMetatable(userData, metatable)
 	return userData
+}
+
+func luaHTTPClientRequest(L *lua.LState) int {
+	client := clientFromStack(L)
+	if client == nil {
+		return 0
+	}
+	return client.luaRequest(L)
+}
+
+func luaHTTPClientStream(L *lua.LState) int {
+	client := clientFromStack(L)
+	if client == nil {
+		return 0
+	}
+	return client.luaStream(L)
+}
+
+func luaHTTPClientRotateProxy(L *lua.LState) int {
+	client := clientFromStack(L)
+	if client == nil {
+		return 0
+	}
+	return client.luaRotateProxy(L)
 }
 
 // Park length bounds of rotate_proxy and llm_router.docker.park_exit, in
@@ -703,6 +738,9 @@ func (c *pluginHTTPClient) luaRequest(L *lua.LState) int {
 		L.Push(lua.LNil)
 		c.pushFault(L, err, direct)
 		return 2
+	}
+	if len(body) >= largeResponseThreshold && c.ctx != nil {
+		c.ctx.largeExecution.Store(true)
 	}
 	out := L.NewTable()
 	out.RawSetString("status", lua.LNumber(response.StatusCode))
