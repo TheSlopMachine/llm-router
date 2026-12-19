@@ -119,9 +119,11 @@ func isVirtualModel(model string) bool {
 	return err == nil && providerID == provider.TypeVirtual
 }
 
-// QueryLastActivity returns the start of the newest bucket with requests
-// matching the provider and model filters, or nil when the retention period
-// holds none. The time range filter is ignored.
+// QueryLastActivity returns the start of the newest bucket with requests that
+// QueryUsage would show for the provider and model filters, or nil when the
+// retention period holds none. The time range filter is ignored. It counts
+// requests by the same rule as QueryUsage, so the range it leads the
+// dashboard to never comes up empty.
 func (s *Service) QueryLastActivity(filters models.MetricsFilters) (*time.Time, error) {
 	end := time.Now()
 	buckets, err := s.fetchBuckets(end.Add(-RetentionPeriod), end)
@@ -130,13 +132,16 @@ func (s *Service) QueryLastActivity(filters models.MetricsFilters) (*time.Time, 
 		return nil, fmt.Errorf("fetch buckets: %w", err)
 	}
 	var latest *time.Time
-	for _, bucket := range s.applyFilters(buckets, filters) {
-		if bucket.TotalRequests == 0 {
+	for _, bucket := range buckets {
+		if latest != nil && !bucket.Timestamp.After(*latest) {
 			continue
 		}
-		if latest == nil || bucket.Timestamp.After(*latest) {
-			timestamp := bucket.Timestamp
-			latest = &timestamp
+		for name, metrics := range bucket.ByModel {
+			if metrics.Requests > 0 && usageMatches(models.ModelId(name), filters) {
+				timestamp := bucket.Timestamp
+				latest = &timestamp
+				break
+			}
 		}
 	}
 	return latest, nil
@@ -248,78 +253,6 @@ func cloneMetricBucket(source *MetricBucket) *MetricBucket {
 		copied.ErrorsByType[key] = value
 	}
 	return copied
-}
-
-// applyFilters filters buckets based on provider and model.
-func (s *Service) applyFilters(buckets []*MetricBucket, filters models.MetricsFilters) []*MetricBucket {
-	if filters.ProviderID == "" && filters.Model == "" {
-		return buckets
-	}
-
-	var filtered []*MetricBucket
-	for _, bucket := range buckets {
-		filteredBucket := s.filterBucket(bucket, filters)
-		if filteredBucket != nil {
-			filtered = append(filtered, filteredBucket)
-		}
-	}
-
-	return filtered
-}
-
-// filterBucket creates a filtered copy of a bucket based on filters.
-func (s *Service) filterBucket(bucket *MetricBucket, filters models.MetricsFilters) *MetricBucket {
-	filtered := &MetricBucket{
-		Timestamp:      bucket.Timestamp,
-		ByProviderID:   make(map[string]*ProviderMetrics),
-		ByProviderType: make(map[string]*ProviderMetrics),
-		ByModel:        make(map[string]*ModelMetrics),
-		ErrorsByType:   make(map[string]int64),
-	}
-
-	// Filter by provider ID
-	if filters.ProviderID != "" {
-		if providerMetrics, exists := bucket.ByProviderID[filters.ProviderID]; exists {
-			filtered.TotalRequests = providerMetrics.Requests
-			filtered.TotalErrors = providerMetrics.Errors
-			filtered.TokensInput = providerMetrics.TokensInput
-			filtered.TokensOutput = providerMetrics.TokensOutput
-			filtered.PeakRequests = providerMetrics.PeakRequests
-			filtered.PeakInputTokens = providerMetrics.PeakInputTokens
-			filtered.PeakOutputTokens = providerMetrics.PeakOutputTokens
-			filtered.DurationSum = providerMetrics.DurationSum
-			filtered.DurationCount = providerMetrics.DurationCount
-		} else {
-			return nil
-		}
-	} else {
-		filtered.TotalRequests = bucket.TotalRequests
-		filtered.TotalErrors = bucket.TotalErrors
-		filtered.TokensInput = bucket.TokensInput
-		filtered.TokensOutput = bucket.TokensOutput
-		filtered.PeakRequests = bucket.PeakRequests
-		filtered.PeakInputTokens = bucket.PeakInputTokens
-		filtered.PeakOutputTokens = bucket.PeakOutputTokens
-		filtered.DurationSum = bucket.DurationSum
-		filtered.DurationCount = bucket.DurationCount
-	}
-
-	// Filter by model
-	if filters.Model != "" {
-		if modelMetrics, exists := bucket.ByModel[string(filters.Model)]; exists {
-			filtered.TotalRequests = modelMetrics.Requests
-			filtered.TotalErrors = modelMetrics.Errors
-			filtered.TokensInput = modelMetrics.TokensInput
-			filtered.TokensOutput = modelMetrics.TokensOutput
-			filtered.PeakRequests = modelMetrics.PeakRequests
-			filtered.PeakInputTokens = modelMetrics.PeakInputTokens
-			filtered.PeakOutputTokens = modelMetrics.PeakOutputTokens
-		} else {
-			return nil
-		}
-	}
-
-	return filtered
 }
 
 // TokenUsageInfo contains usage statistics for a token.

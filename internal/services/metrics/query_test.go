@@ -148,6 +148,16 @@ func TestQueryLastActivity(t *testing.T) {
 	if err := service.persistBucket(idle, "1m"); err != nil {
 		t.Fatalf("persist idle: %v", err)
 	}
+	// Requests the usage chart leaves out never count as activity.
+	hidden := &MetricBucket{
+		Timestamp:     now.Add(-30 * time.Minute),
+		TotalRequests: 2,
+		ByProviderID:  map[string]*ProviderMetrics{"demo": {Requests: 2}},
+		ByModel:       map[string]*ModelMetrics{"virtual/auto": {Requests: 2}},
+	}
+	if err := service.persistBucket(hidden, "1m"); err != nil {
+		t.Fatalf("persist hidden: %v", err)
+	}
 
 	tests := []struct {
 		name    string

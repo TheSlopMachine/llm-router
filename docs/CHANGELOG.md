@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-19, v3.3.2)
+
+- **Metrics time range.** The Overview tab opens on the shortest range that shows requests. Before, requests the chart leaves out, such as virtual model requests no member answered, could make it open on an empty range.
+
 ## Done (2026-12-19, v3.3.1)
 
 - **Security hardening.**
