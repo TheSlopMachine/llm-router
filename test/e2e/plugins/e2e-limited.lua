@@ -1,37 +1,41 @@
---- @plugin E2E Limited
---- @author llm-router
---- @version 2.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
---- @description Deterministic quota/unavailable mock plugin for E2E failover tests. No network use.
+-- Deterministic quota and unavailable mock plugin for E2E failover tests.
+-- No network use.
+local plugin = require("plugin")
+local ui = require("ui")
+local errors = require("errors")
 
-llm_router.register("e2e-limited", {
-  validate_credentials = function(data)
-    return true
-  end,
+plugin.manifest {
+  id = "llm-router/e2e-limited",
+  name = "E2E Limited",
+  version = "3.0.0",
+  api = "3.0",
+  description = "Deterministic quota and unavailable mock plugin for E2E failover tests. No network use.",
+  hosts = { "example.com" },
+}
 
-  check_health = function(ctx, credential)
-    return { status = "healthy" }
-  end,
+plugin.provider("e2e-limited", {
+  credentials = { ui.raw_json_form },
 
-  check_model = function(ctx, model_ref)
-    if model_ref.model_name == "limited-unavailable" then
-      return { status = "unhealthy", code = "model_unavailable", error = "model unavailable" }
+  models = {
+    { name = "limited-quota", display_name = "E2E Limited Quota" },
+    { name = "limited-unavailable", display_name = "E2E Limited Unavailable" },
+  },
+
+  chat = function(ctx, request, reply)
+    if request.model == "limited-unavailable" then
+      error(errors.unavailable("model unavailable"))
     end
-    return { status = "quota_exceeded", code = "quota_exceeded", error = "quota exceeded" }
+    error(errors.quota("quota exceeded"))
   end,
 
-  complete = function(ctx, request)
-    if request.model_name == "limited-unavailable" then
-      return nil, { message = "model unavailable", code = "model_unavailable", status = 503 }
+  test_credential = function(ctx, credential)
+    return "healthy"
+  end,
+
+  test_model = function(ctx, model)
+    if model.name == "limited-unavailable" then
+      return "unhealthy", "model unavailable"
     end
-    return nil, { message = "quota exceeded", code = "quota_exceeded", status = 429 }
-  end,
-
-  get_model_infos = function(ctx)
-    return {
-      { name = "limited-quota", display_name = "E2E Limited Quota", endpoints = { "chat/completions" } },
-      { name = "limited-unavailable", display_name = "E2E Limited Unavailable", endpoints = { "chat/completions" } },
-    }
+    return "limited", "quota exceeded"
   end,
 })

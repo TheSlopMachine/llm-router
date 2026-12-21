@@ -176,10 +176,8 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/llm-router/dashboard/providers/{id}", h.requireAuth(h.apiProvidersUpdate))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/providers/{id}", h.requireAuth(h.apiProvidersDelete))
 	mux.HandleFunc("GET /api/llm-router/dashboard/providers/stats", h.requireAuth(h.apiProvidersStats))
-	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/config-schema", h.requireAuth(h.apiProviderConfigSchema))
-	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/credential-schema", h.requireAuth(h.apiProviderCredentialSchema))
-	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/settings-schema", h.requireAuth(h.apiProviderSettingsSchema))
-	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/proxy-schema", h.requireAuth(h.apiProviderProxySchema))
+	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/surface", h.requireAuth(h.apiProviderSurface))
+	mux.HandleFunc("POST /api/llm-router/dashboard/providers/{id}/migration/retry", h.requireAuth(h.apiProviderMigrationRetry))
 
 	mux.HandleFunc("GET /api/llm-router/dashboard/tokens", h.requireAuth(h.apiTokensList))
 	mux.HandleFunc("POST /api/llm-router/dashboard/tokens", h.requireAuth(h.apiTokensCreate))
@@ -238,9 +236,12 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	// Router network endpoints
 	h.registerNetworkRoutes(mux)
 
-	// Auth flow endpoints (lua UI-tree wizards)
-	mux.HandleFunc("POST /api/llm-router/dashboard/auth/initiate", h.requireAuth(h.authInitiate))
-	mux.HandleFunc("POST /api/llm-router/dashboard/auth/step", h.requireAuth(h.authStep))
+	// Plugin views
+	mux.HandleFunc("POST /api/llm-router/dashboard/views", h.requireAuth(h.apiViewOpen))
+	mux.HandleFunc("GET /api/llm-router/dashboard/views/{session}/stream", h.requireAuth(h.apiViewStream))
+	mux.HandleFunc("POST /api/llm-router/dashboard/views/{session}/events", h.requireAuth(h.apiViewEvent))
+	mux.HandleFunc("POST /api/llm-router/dashboard/views/{session}/data", h.requireAuth(h.apiViewData))
+	mux.HandleFunc("DELETE /api/llm-router/dashboard/views/{session}", h.requireAuth(h.apiViewClose))
 
 	// Plugin endpoints
 	mux.HandleFunc("GET /api/llm-router/dashboard/plugins", h.requireAuth(h.apiPluginsList))
@@ -451,9 +452,14 @@ const (
 	errorCodeUnauthenticated       = "unauthenticated"
 	errorCodeAlreadyExists         = "already_exists"
 	errorCodeConcurrentUpdate      = "concurrent_update"
-	errorCodeAuthFlowUnsupported   = "auth_flow_unsupported"
 	errorCodeAutoProxyPoolRejected = "auto_proxy_pool_rejected"
 	errorCodePermissionsChanged    = "permissions_changed"
+	errorCodeViewSessionMissing    = "view_session_missing"
+	errorCodeViewStale             = "view_stale"
+	errorCodeViewBusy              = "view_busy"
+	errorCodeViewRejected          = "view_rejected"
+	errorCodeViewSlot              = "view_slot"
+	errorCodeViewSessionLimit      = "view_session_limit"
 )
 
 func (h *Handler) jsonErrCode(w http.ResponseWriter, status int, code string, message string) {

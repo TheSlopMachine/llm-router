@@ -34,7 +34,7 @@ const maxJobWorkers = 4
 // registry and RunJob signatures are storage-agnostic, so no luaplugin
 // statement runs here.
 type PluginJobs interface {
-	Jobs(typeKey string) map[string]luaplugin.JobSpec
+	Jobs(typeKey string) map[string]luaplugin.JobDescriptor
 	RunJob(ctx context.Context, typeKey, jobName, reason, providerID string, providerConfig map[string]any) error
 }
 
@@ -276,11 +276,11 @@ func (s *GormService) runDueJobs(ctx context.Context, startup bool) {
 		for _, name := range names {
 			jobSpecification := jobs[name]
 			if startup {
-				if !jobSpecification.RunOnStartup {
+				if !jobSpecification.OnStart {
 					s.logDebug("Maintenance job not flagged for startup, skipping", "provider_id", providerInstance.ID, "type", providerInstance.TypeKey, "job", name)
 					continue
 				}
-			} else if !s.due(providerInstance.ID, name, jobSpecification.IntervalSeconds) {
+			} else if !s.due(providerInstance.ID, name, jobSpecification.Every) {
 				s.logDebug("Maintenance job not due, skipping", "provider_id", providerInstance.ID, "type", providerInstance.TypeKey, "job", name)
 				continue
 			}
@@ -313,7 +313,7 @@ loop:
 			defer waitGroup.Done()
 			defer func() { <-semaphore }()
 			defer s.release(task.instance.ID, task.jobName)
-			s.runOne(ctx, task.instance, task.jobName, map[bool]string{true: "startup", false: "tick"}[startup])
+			s.runOne(ctx, task.instance, task.jobName, map[bool]string{true: "start", false: "tick"}[startup])
 		}(task)
 	}
 	waitGroup.Wait()
@@ -321,8 +321,8 @@ loop:
 
 // due reports whether a job's interval elapsed since its last run.
 // Startup runs bypass the interval.
-func (s *GormService) due(providerID, jobName string, intervalSeconds int64) bool {
-	if intervalSeconds <= 0 {
+func (s *GormService) due(providerID, jobName string, every time.Duration) bool {
+	if every <= 0 {
 		return true
 	}
 	s.mutex.Lock()
@@ -331,7 +331,28 @@ func (s *GormService) due(providerID, jobName string, intervalSeconds int64) boo
 	if !ok {
 		return true
 	}
-	return last.Add(intervalSecondsToDuration(intervalSeconds)).Before(nowUTC())
+	return last.Add(every).Before(nowUTC())
+}
+
+// TriggerJob runs one job of one provider in the background, for
+// ctx.jobs:trigger. A job that is running already is not started twice.
+func (s *GormService) TriggerJob(providerID, jobName string) error {
+	ctx := context.Background()
+	instance, err := s.providerSource.Get(ctx, providerID)
+	if err != nil {
+		return err
+	}
+	if _, ok := s.jobBackend.Jobs(instance.TypeKey)[jobName]; !ok {
+		return fmt.Errorf("job %q not found for provider %q", jobName, providerID)
+	}
+	if !s.claim(instance.ID, jobName) {
+		return nil
+	}
+	go func() {
+		defer s.release(instance.ID, jobName)
+		s.runOne(ctx, instance, jobName, "manual")
+	}()
+	return nil
 }
 
 // claim marks a job running. False means another worker owns it.

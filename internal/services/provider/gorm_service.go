@@ -59,8 +59,14 @@ func NewGorm(database *db.Database) *GormService {
 // SetLogger wires structured logging for CRUD.
 func (s *GormService) SetLogger(l *slog.Logger) { s.logger = l }
 
-// SetLuaService wires the Lua plugin service for plugin-backed types.
-func (s *GormService) SetLuaService(service *luaplugin.Service) { s.luaService = service }
+// SetLuaService wires the Lua plugin service for plugin-backed types and
+// gives the runtime this service as its provider directory.
+func (s *GormService) SetLuaService(service *luaplugin.Service) {
+	s.luaService = service
+	if service != nil {
+		service.SetProviderDirectory(s.Directory())
+	}
+}
 
 // LuaService returns the wired Lua plugin service, if any.
 func (s *GormService) LuaService() *luaplugin.Service { return s.luaService }
@@ -526,6 +532,9 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 	if options.Disabled != nil && *options.Disabled && wasEnabled {
 		s.notifyProviderDisabled(result)
 	}
+	if options.Disabled != nil && !*options.Disabled && !wasEnabled && s.luaService != nil {
+		s.luaService.NotifyProviderEnabled(result)
+	}
 	return result, nil
 }
 
@@ -572,7 +581,7 @@ func (s *GormService) DeleteWithoutBackend(ctx context.Context) ([]string, error
 	}
 	pluginTypes := map[string]bool{}
 	for _, plugin := range plugins {
-		for _, typeKey := range plugin.TypeKeys {
+		for _, typeKey := range plugin.TypeKeys() {
 			pluginTypes[typeKey] = true
 		}
 	}
@@ -611,6 +620,13 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	}
 	trimmed := strings.TrimSpace(identifier)
 	offered := s.offeredByNetwork(trimmed)
+	// on_delete hooks see every credential while it still exists: the
+	// plugin removes the accounts it made for them.
+	if s.luaService != nil {
+		if instance, err := s.Get(ctx, trimmed); err == nil {
+			s.luaService.RunDeleteHooks(ctx, instance)
+		}
+	}
 	released := false
 	var deletedSnapshot *models.ProviderInstance
 	var credentialIDs []string

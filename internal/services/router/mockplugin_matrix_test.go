@@ -186,7 +186,7 @@ func TestMockPluginImage_URL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate image failed: %v", err)
 	}
-	if len(response.Data) != 1 || response.Data[0].URL != "http://example.com/mockplugin.png" {
+	if len(response.Data) != 1 || response.Data[0].URL != "data:image/png;base64,aGk=" {
 		t.Fatalf("data: %+v", response.Data)
 	}
 }

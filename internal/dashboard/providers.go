@@ -8,26 +8,26 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
 type providerView struct {
-	ID               string         `json:"id"`
-	Name             string         `json:"name"`
-	TypeKey          string         `json:"type_key"`
-	Type             string         `json:"type"`
-	Qualifier        string         `json:"qualifier"`
-	Config           map[string]any `json:"config"`
-	BaseURL          string         `json:"base_url"`
-	IconURL          string         `json:"icon_url"`
-	SupportsAuthFlow bool           `json:"supports_auth_flow"`
-	IsUIReadonly     bool           `json:"is_ui_readonly"`
-	IsUIHidden       bool           `json:"is_ui_hidden"`
-	Disabled         bool           `json:"disabled"`
-	DisabledBy       string         `json:"disabled_by,omitempty"`
-	DisabledReason   string         `json:"disabled_reason,omitempty"`
-	DisabledAt       *time.Time     `json:"disabled_at,omitempty"`
+	ID             string         `json:"id"`
+	Name           string         `json:"name"`
+	TypeKey        string         `json:"type_key"`
+	Type           string         `json:"type"`
+	Qualifier      string         `json:"qualifier"`
+	Config         map[string]any `json:"config"`
+	BaseURL        string         `json:"base_url"`
+	IconURL        string         `json:"icon_url"`
+	IsUIReadonly   bool           `json:"is_ui_readonly"`
+	IsUIHidden     bool           `json:"is_ui_hidden"`
+	Disabled       bool           `json:"disabled"`
+	DisabledBy     string         `json:"disabled_by,omitempty"`
+	DisabledReason string         `json:"disabled_reason,omitempty"`
+	DisabledAt     *time.Time     `json:"disabled_at,omitempty"`
 	// NetworkNodes counts the network peers that offer this provider id.
 	NetworkNodes int `json:"network_nodes"`
 }
@@ -50,8 +50,7 @@ func toProviderView(provider *models.ProviderInstance, providerService *provider
 	return providerView{
 		ID: provider.ID, Name: provider.Name, TypeKey: provider.TypeKey, Type: provider.TypeKey,
 		Qualifier: provider.Qualifier, Config: config, BaseURL: baseURL, IconURL: providerService.Icon(provider),
-		SupportsAuthFlow: providerService.SupportsAuthFlow(provider.TypeKey),
-		IsUIReadonly:     provider.IsUIReadonly, IsUIHidden: provider.IsUIHidden,
+		IsUIReadonly: provider.IsUIReadonly, IsUIHidden: provider.IsUIHidden,
 		Disabled: provider.Disabled, DisabledBy: provider.DisabledBy, DisabledReason: provider.DisabledReason,
 		DisabledAt: provider.DisabledAt,
 	}
@@ -86,7 +85,7 @@ func (h *Handler) loadVisibleProvider(ctx context.Context, id string) (*models.P
 // @Description  Returns all configured provider instances.
 // @Tags         Providers
 // @Produce      json
-// @Success      200 {array} object{id=string,name=string,type_key=string,type=string,qualifier=string,config=object,base_url=string,icon_url=string,supports_auth_flow=bool}
+// @Success      200 {array} object{id=string,name=string,type_key=string,type=string,qualifier=string,config=object,base_url=string,icon_url=string}
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      500 {object} models.ErrorResponse
 // @Security     SessionAuth
@@ -347,109 +346,136 @@ func requestLocale(r *http.Request) string {
 	return luaplugin.NegotiateLocale(r.URL.Query().Get("locale"), r.Header.Get("Accept-Language"))
 }
 
-// apiProviderConfigSchema returns the config UI tree for a provider.
-// A null body means the dashboard falls back to raw JSON input.
-// @Summary      Get provider config schema
-// @Description  Returns the config UI tree for a provider instance.
-// @Tags         Providers
-// @Produce      json
-// @Param        id path string true "Provider ID"
-// @Success      200 {object} object{nodes=[]models.UINode,fallback=string}
-// @Failure      401 {object} models.ErrorResponse
-// @Failure      404 {object} models.ErrorResponse
-// @Security     SessionAuth
-// @Router       /api/llm-router/dashboard/providers/{id}/config-schema [get]
-func (h *Handler) apiProviderConfigSchema(w http.ResponseWriter, r *http.Request) {
-	provider, ok := h.loadVisibleProvider(r.Context(), r.PathValue("id"))
-	if !ok {
-		h.jsonErr(w, http.StatusNotFound, "provider not found")
-		return
-	}
-	nodes, err := h.gormProviderService.ConfigSchema(provider.TypeKey, requestLocale(r))
-	if err != nil {
-		h.logError("Provider configuration schema read fails", "provider_id", provider.ID, "error", err)
-		h.jsonErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if nodes == nil {
-		h.json(w, http.StatusOK, map[string]any{"nodes": nil, "fallback": "raw_json"})
-		return
-	}
-	h.json(w, http.StatusOK, map[string]any{"nodes": nodes})
+// surfaceMethod is one way to add a credential.
+type surfaceMethod struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	View   string `json:"view"`
+	Reauth bool   `json:"reauth"`
 }
 
-// apiProviderCredentialSchema returns the credential UI tree for a provider.
-// @Summary      Get provider credential schema
-// @Description  Returns the credential UI tree for a provider instance.
+// surfacePage is one provider page tab.
+type surfacePage struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Icon  string `json:"icon"`
+	View  string `json:"view"`
+}
+
+// surfaceMeter is one declared meter.
+type surfaceMeter struct {
+	Key         string `json:"key"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Unit        string `json:"unit"`
+	UnitTitle   string `json:"unit_title"`
+	Scope       string `json:"scope"`
+	Window      string `json:"window"`
+	Hidden      bool   `json:"hidden"`
+}
+
+// surfaceStatus is the status line a plugin set.
+type surfaceStatus struct {
+	Text   string `json:"text"`
+	Tint   string `json:"tint"`
+	Detail string `json:"detail"`
+}
+
+// providerSurface is what the provider page renders: the views a plugin
+// declares for each slot and the state the router keeps for the provider.
+type providerSurface struct {
+	CredentialsEnabled bool            `json:"credentials_enabled"`
+	CredentialMethods  []surfaceMethod `json:"credential_methods"`
+	SettingsView       string          `json:"settings_view"`
+	ProxiesEnabled     bool            `json:"proxies_enabled"`
+	AllowAutoPool      bool            `json:"allow_auto_pool"`
+	ProxyView          string          `json:"proxy_view"`
+	Pages              []surfacePage   `json:"pages"`
+	Meters             []surfaceMeter  `json:"meters"`
+	Status             *surfaceStatus  `json:"status"`
+	Migrating          bool            `json:"migrating"`
+	MigrationFailure   string          `json:"migration_failure"`
+	PendingDeleteHooks int64           `json:"pending_delete_hooks"`
+}
+
+// apiProviderSurface returns the view slots, meters and status of a provider.
+// Providers without a plugin return an empty surface.
+// @Summary      Get provider surface
+// @Description  Returns the views, meters and status of a provider instance.
 // @Tags         Providers
 // @Produce      json
 // @Param        id path string true "Provider ID"
-// @Success      200 {object} object{nodes=[]models.UINode,fallback=string}
+// @Param        locale query string false "Locale"
+// @Success      200 {object} providerSurface
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      404 {object} models.ErrorResponse
+// @Failure      500 {object} models.ErrorResponse
 // @Security     SessionAuth
-// @Router       /api/llm-router/dashboard/providers/{id}/credential-schema [get]
-func (h *Handler) apiProviderCredentialSchema(w http.ResponseWriter, r *http.Request) {
-	provider, ok := h.loadVisibleProvider(r.Context(), r.PathValue("id"))
+// @Router       /api/llm-router/dashboard/providers/{id}/surface [get]
+func (h *Handler) apiProviderSurface(w http.ResponseWriter, r *http.Request) {
+	instance, ok := h.loadVisibleProvider(r.Context(), r.PathValue("id"))
 	if !ok {
 		h.jsonErr(w, http.StatusNotFound, "provider not found")
 		return
 	}
-	nodes, err := h.gormProviderService.CredentialSchema(provider.TypeKey, requestLocale(r))
+	surface := providerSurface{
+		CredentialMethods: []surfaceMethod{}, Pages: []surfacePage{}, Meters: []surfaceMeter{},
+		CredentialsEnabled: h.gormProviderService.CredentialsEnabled(instance.TypeKey),
+		ProxiesEnabled:     h.gormProviderService.ProxiesEnabled(instance.TypeKey),
+		AllowAutoPool:      h.gormProviderService.ProxyHints(instance.TypeKey).AutoPoolAllowed(),
+		Migrating:          instance.Migrating, MigrationFailure: instance.MigrationFailure,
+	}
+	status, err := credential.DecodeStatus(instance.StatusJSON)
 	if err != nil {
-		h.logError("Provider credential schema read fails", "provider_id", provider.ID, "error", err)
+		h.logError("Provider surface read fails", "provider_id", instance.ID, "operation", "status", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if nodes == nil {
-		h.json(w, http.StatusOK, map[string]any{
-			"nodes":   nil,
-			"enabled": h.gormProviderService.CredentialsEnabled(provider.TypeKey),
+	if _, goBacked := h.gormProviderService.GoAdapterFor(instance.TypeKey); goBacked {
+		h.json(w, http.StatusOK, surface)
+		return
+	}
+	pluginRecord, descriptor, err := h.luaService.ProviderDescriptor(instance.TypeKey)
+	if err != nil {
+		h.logError("Provider surface read fails", "provider_id", instance.ID, "operation", "descriptor", "error", err)
+		h.jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	locale := requestLocale(r)
+	translate := func(text luaplugin.Text) string { return pluginRecord.Descriptor.Translate(text, locale) }
+	if status != nil {
+		surface.Status = &surfaceStatus{Text: translate(status.Text), Tint: status.Tint, Detail: status.Detail}
+	}
+	if descriptor.Credentials != nil {
+		for _, method := range descriptor.Credentials.Methods {
+			surface.CredentialMethods = append(surface.CredentialMethods, surfaceMethod{
+				ID: method.ID, Label: translate(method.Label), View: method.View, Reauth: method.Reauth,
+			})
+		}
+	}
+	if descriptor.Settings != nil {
+		surface.SettingsView = descriptor.Settings.View
+	}
+	if descriptor.Proxy != nil {
+		surface.ProxyView = descriptor.Proxy.View
+	}
+	for _, page := range descriptor.Pages {
+		surface.Pages = append(surface.Pages, surfacePage{ID: page.ID, Title: translate(page.Title), Icon: page.Icon, View: page.View})
+	}
+	for _, meter := range descriptor.Meters {
+		surface.Meters = append(surface.Meters, surfaceMeter{
+			Key: meter.Key, Title: translate(meter.Title), Description: translate(meter.Description),
+			Unit: meter.Unit, UnitTitle: translate(meter.UnitTitle), Scope: meter.Scope, Window: meter.Window, Hidden: meter.Hidden,
 		})
-		return
 	}
-	h.json(w, http.StatusOK, map[string]any{"nodes": nodes, "enabled": true})
-}
-
-// apiProviderSettingsSchema returns the plugin settings UI tree.
-func (h *Handler) apiProviderSettingsSchema(w http.ResponseWriter, r *http.Request) {
-	provider, ok := h.loadVisibleProvider(r.Context(), r.PathValue("id"))
-	if !ok {
-		h.jsonErr(w, http.StatusNotFound, "provider not found")
-		return
-	}
-	nodes, err := h.gormProviderService.SettingsSchema(provider.TypeKey, requestLocale(r))
+	pending, err := h.luaService.PendingDeleteHooks(r.Context(), instance.ID)
 	if err != nil {
-		h.logError("Provider settings schema read fails", "provider_id", provider.ID, "error", err)
+		h.logError("Provider surface read fails", "provider_id", instance.ID, "operation", "delete_hooks", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if nodes == nil {
-		h.json(w, http.StatusOK, map[string]any{"nodes": nil})
-		return
-	}
-	h.json(w, http.StatusOK, map[string]any{"nodes": nodes})
-}
-
-// apiProviderProxySchema returns the extra proxy settings UI tree plus the
-// capability flag driving the proxy tab.
-func (h *Handler) apiProviderProxySchema(w http.ResponseWriter, r *http.Request) {
-	provider, ok := h.loadVisibleProvider(r.Context(), r.PathValue("id"))
-	if !ok {
-		h.jsonErr(w, http.StatusNotFound, "provider not found")
-		return
-	}
-	nodes, err := h.gormProviderService.ProxySchema(provider.TypeKey, requestLocale(r))
-	if err != nil {
-		h.logError("Provider proxy schema read fails", "provider_id", provider.ID, "error", err)
-		h.jsonErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	h.json(w, http.StatusOK, map[string]any{
-		"nodes":           nodes,
-		"enabled":         h.gormProviderService.ProxiesEnabled(provider.TypeKey),
-		"allow_auto_pool": h.gormProviderService.ProxyHints(provider.TypeKey).AutoPoolAllowed(),
-	})
+	surface.PendingDeleteHooks = pending
+	h.json(w, http.StatusOK, surface)
 }
 
 // apiProviderJobRun triggers one plugin job for a provider on demand.

@@ -85,6 +85,7 @@ type RepoVersion struct {
 	RepoID           string                      `json:"repo_id"`
 	Path             string                      `json:"path"`
 	CommitHash       string                      `json:"commit"`
+	PluginID         string                      `json:"plugin_id"`
 	Version          string                      `json:"version"`
 	PluginAPIVersion string                      `json:"plugin_api_version"`
 	DisplayName      string                      `json:"display_name"`
@@ -561,6 +562,19 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 		return err
 	}
 	now := time.Now().UTC()
+	libraries := []luaplugin.Library{}
+	for _, name := range idx.Libraries {
+		name = strings.TrimSpace(name)
+		if name == "" || strings.Contains(name, "/") || !strings.HasSuffix(name, ".lua") {
+			continue
+		}
+		path := libraryDirectory + name
+		source, err := s.index.FetchFile(ctx, ref, path)
+		if err != nil {
+			return fmt.Errorf("library %s: %w", name, err)
+		}
+		libraries = append(libraries, luaplugin.Library{Source: source, Origin: idx.Title + ": " + path})
+	}
 	for _, file := range files {
 		source, err := s.index.download(ctx, file.URL, maxGitBlobBytes)
 		if err != nil {
@@ -575,7 +589,7 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 		if err := query.Create(ctx, cache, &blobRow, clause.OnConflict{UpdateAll: true}); err != nil {
 			return err
 		}
-		verRow := buildIndexVersionRow(rec.ID, file.Path, source, now, s.describer, s.logger)
+		verRow := buildIndexVersionRow(ctx, rec.ID, file.Path, source, now, libraries, s.describer, s.logger)
 		if err := query.Create(ctx, cache, &verRow, clause.OnConflict{UpdateAll: true}); err != nil {
 			return err
 		}
@@ -599,7 +613,7 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 	return nil
 }
 
-func buildIndexVersionRow(repoID, path string, source []byte, now time.Time, describer DescribeFunc, logger *slog.Logger) record.PluginRepoVersion {
+func buildIndexVersionRow(ctx context.Context, repoID, path string, source []byte, now time.Time, libraries []luaplugin.Library, describer DescribeFunc, logger *slog.Logger) record.PluginRepoVersion {
 	row := record.PluginRepoVersion{
 		RepoID:      repoID,
 		Path:        path,
@@ -611,18 +625,19 @@ func buildIndexVersionRow(repoID, path string, source []byte, now time.Time, des
 		row.ParseError = "manifest: " + err.Error()
 		return row
 	}
+	row.PluginID = manifest.ID
 	row.Version = manifest.Version
-	row.PluginAPIVersion = manifest.PluginAPI
-	row.DisplayName = manifest.Plugin
-	row.Author = manifest.Author
+	row.PluginAPIVersion = manifest.API
+	row.DisplayName = manifest.Name
+	row.Author = manifest.Author()
 	row.Description = manifest.Description
-	if rawPerms, err := json.Marshal(manifest.Permissions()); err == nil {
+	if rawPerms, err := json.Marshal(manifest.Permissions(nil)); err == nil {
 		row.PermissionsJSON = rawPerms
 	}
-	compatibility := luaplugin.CheckManifestCompatibility(manifest)
+	compatibility := luaplugin.Compatibility(manifest.API)
 	subsystems := []string{}
 	if compatibility.Compatible && describer != nil {
-		if desc, err := describer(source, manifest); err == nil {
+		if desc, err := describer(ctx, source, libraries); err == nil {
 			if desc.Subsystems != nil {
 				subsystems = desc.Subsystems
 			}
@@ -713,6 +728,78 @@ func buildRepoFilesFromIndex(idx *repositoryIndex, rec *RepoRecord) []RepoFile {
 	return output
 }
 
+// Libraries returns every library file a repository publishes.
+func (s *Service) Libraries(ctx context.Context, id string) ([]luaplugin.Library, error) {
+	rec, err := s.getRecord(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureSynced(ctx, rec); err != nil {
+		return nil, err
+	}
+	cache, err := s.requireCache()
+	if err != nil {
+		return nil, err
+	}
+	state, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: id})
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	var index repositoryIndex
+	if err := json.Unmarshal(state.IndexJSON, &index); err != nil {
+		return nil, fmt.Errorf("decode cached index: %w", err)
+	}
+	libraries := []luaplugin.Library{}
+	for _, name := range index.Libraries {
+		name = strings.TrimSpace(name)
+		if name == "" || strings.Contains(name, "/") || !strings.HasSuffix(name, ".lua") {
+			continue
+		}
+		path := libraryDirectory + name
+		source, err := s.FetchFile(ctx, id, path)
+		if err != nil {
+			return nil, fmt.Errorf("library %s: %w", name, err)
+		}
+		libraries = append(libraries, luaplugin.Library{Source: source, Origin: rec.Title + ": " + path})
+	}
+	return libraries, nil
+}
+
+// ResolveLibrary finds the newest library version in the plugin's
+// repository that satisfies a range.
+func (s *Service) ResolveLibrary(ctx context.Context, origin luaplugin.PluginOrigin, id string, versionRange luaplugin.VersionRange) (luaplugin.Library, error) {
+	if origin.RepoID == "" {
+		return luaplugin.Library{}, fmt.Errorf("a manual install brings its libraries with it")
+	}
+	libraries, err := s.Libraries(ctx, origin.RepoID)
+	if err != nil {
+		return luaplugin.Library{}, err
+	}
+	var best *luaplugin.Library
+	var bestVersion luaplugin.SemVer
+	found := []string{}
+	for index := range libraries {
+		manifest, err := luaplugin.ParseLibraryManifest(id, libraries[index].Source)
+		if err != nil || manifest.ID != id {
+			continue
+		}
+		version, err := luaplugin.ParseSemVer(manifest.Version)
+		if err != nil {
+			continue
+		}
+		found = append(found, version.String())
+		if versionRange.Contains(version) && (best == nil || version.Compare(bestVersion) > 0) {
+			library := libraries[index]
+			library.ID, library.Version = id, version.String()
+			best, bestVersion = &library, version
+		}
+	}
+	if best == nil {
+		return luaplugin.Library{}, fmt.Errorf("no version satisfies the range, found %v", found)
+	}
+	return *best, nil
+}
+
 // ListPluginFiles lists plugin files for one repository from cache.db.
 func (s *Service) ListPluginFiles(ctx context.Context, id string) ([]RepoFile, error) {
 	doc, err := s.GetIndex(ctx, id)
@@ -793,6 +880,7 @@ func toRepoVersion(row record.PluginRepoVersion) RepoVersion {
 		RepoID:           row.RepoID,
 		Path:             row.Path,
 		CommitHash:       row.CommitHash,
+		PluginID:         row.PluginID,
 		Version:          row.Version,
 		PluginAPIVersion: row.PluginAPIVersion,
 		DisplayName:      row.DisplayName,
@@ -817,10 +905,7 @@ func toRepoVersion(row record.PluginRepoVersion) RepoVersion {
 		}
 	}
 	if row.Version != "" && row.PluginAPIVersion != "" {
-		compat := luaplugin.CheckManifestCompatibility(&luaplugin.Manifest{
-			Version:   row.Version,
-			PluginAPI: row.PluginAPIVersion,
-		})
+		compat := luaplugin.Compatibility(row.PluginAPIVersion)
 		ver.Compatibility = &compat
 	}
 	return ver
@@ -949,7 +1034,13 @@ type repositoryIndex struct {
 	Title       string   `json:"title"`
 	Description string   `json:"description"`
 	Plugins     []string `json:"plugins"`
+	// Libraries lists library file names of llm-router-libraries/, one per
+	// version, such as "bridge-client@1.3.0.lua".
+	Libraries []string `json:"libraries"`
 }
+
+// libraryDirectory holds the shared libraries of a repository.
+const libraryDirectory = "llm-router-libraries/"
 
 func (p *indexProvider) download(ctx context.Context, url string, limit int64) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -1021,6 +1112,20 @@ func (p *indexProvider) listWithIndex(ctx context.Context, repositoryRef RepoRef
 }
 
 func (p *indexProvider) FetchFile(ctx context.Context, repositoryRef RepoRef, path string) ([]byte, error) {
+	if strings.HasPrefix(path, libraryDirectory) {
+		name := strings.TrimPrefix(path, libraryDirectory)
+		if name == "" || strings.Contains(name, "/") || !strings.HasSuffix(name, ".lua") {
+			return nil, fmt.Errorf("invalid library path %q", path)
+		}
+		body, err := p.download(ctx, strings.TrimSuffix(indexDirectory(repositoryRef.IndexURL), "llm-router-plugins")+libraryDirectory+name, 1<<20)
+		if err != nil {
+			if errors.Is(err, errRawNotFound) {
+				return nil, fmt.Errorf("library %q not found", path)
+			}
+			return nil, err
+		}
+		return body, nil
+	}
 	if !strings.HasPrefix(path, "llm-router-plugins/") || strings.Contains(strings.TrimPrefix(path, "llm-router-plugins/"), "/") {
 		return nil, fmt.Errorf("invalid plugin path %q", path)
 	}

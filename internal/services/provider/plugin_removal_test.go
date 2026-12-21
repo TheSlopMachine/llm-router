@@ -13,30 +13,29 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 	"github.com/TheSlopMachine/llm-router/internal/util"
+	"gorm.io/gorm/clause"
 )
 
-const removalPluginSource = `--- @plugin Removal Plugin
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+const removalPluginSource = `local plugin = require("plugin")
+local errors = require("errors")
 
-llm_router.register("removal-type", {
-  complete = function(ctx, request)
-    return nil, { message = "unreachable" }
+plugin.manifest { id = "tester/removal", name = "Removal Plugin", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("removal-type", {
+  chat = function(ctx, request, reply)
+    error(errors.unavailable("unreachable"))
   end,
 })
 `
 
-const removalPluginUpdateSource = `--- @plugin Removal Plugin
---- @author tester
---- @version 1.1.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+const removalPluginUpdateSource = `local plugin = require("plugin")
+local errors = require("errors")
 
-llm_router.register("removal-kept-type", {
-  complete = function(ctx, request)
-    return nil, { message = "unreachable" }
+plugin.manifest { id = "tester/removal", name = "Removal Plugin", version = "1.1.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("removal-kept-type", {
+  chat = function(ctx, request, reply)
+    error(errors.unavailable("unreachable"))
   end,
 })
 `
@@ -119,6 +118,80 @@ func TestPluginUpdateDroppingTypeRemovesItsProviders(t *testing.T) {
 		t.Fatalf("update: %v", err)
 	}
 	requireProviderGone(t, ctx, service, owned.ID)
+}
+
+// An installed 2.x plugin serves nothing on a 3.0 router, but it still owns
+// its providers and their credentials until a 3.0 version replaces it.
+func TestDeleteWithoutBackendKeepsTypesOfOldPlugins(t *testing.T) {
+	service, _, database, _, ctx := setupRemoval(t)
+	now := util.Now()
+	legacy := record.Plugin{
+		ID: "tester/legacy", DisplayName: "Legacy", Author: "tester", Version: "6.2.0", PluginAPIVersion: "2.4.0",
+		Declarations: map[string]any{"handlers": map[string]any{"legacy-type": []any{"complete"}}},
+		Source:       []byte("--- @plugin Legacy"), InstalledAt: now, UpdatedAt: now,
+	}
+	if err := query.Create(ctx, database.Handle, &legacy); err != nil {
+		t.Fatalf("insert 2.x plugin row: %v", err)
+	}
+	owned, err := service.Create(ctx, CreateOptions{Name: "Legacy", TypeKey: "legacy-type"})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	deleted, err := service.DeleteWithoutBackend(ctx)
+	if err != nil {
+		t.Fatalf("delete without backend: %v", err)
+	}
+	if len(deleted) != 0 {
+		t.Fatalf("deleted %v, want nothing", deleted)
+	}
+	if _, err := service.Get(ctx, owned.ID); err != nil {
+		t.Fatalf("the provider of a 2.x plugin must stay: %v", err)
+	}
+}
+
+// A 3.0 version installed over a 2.x row of the same id updates it in
+// place: the providers and credentials of the types it still serves stay.
+func TestUpdateFromOldPluginKeepsCredentials(t *testing.T) {
+	service, luaService, database, _, ctx := setupRemoval(t)
+	now := util.Now()
+	legacy := record.Plugin{
+		ID: "tester/legacy", DisplayName: "Legacy", Author: "tester", Version: "6.2.0", PluginAPIVersion: "2.4.0",
+		Declarations: map[string]any{"handlers": map[string]any{"legacy-type": []any{"complete"}, "dropped-type": []any{"complete"}}},
+		Source:       []byte("--- @plugin Legacy"), InstalledAt: now, UpdatedAt: now,
+	}
+	if err := query.Create(ctx, database.Handle, &legacy); err != nil {
+		t.Fatalf("insert 2.x plugin row: %v", err)
+	}
+	kept, err := service.Create(ctx, CreateOptions{Name: "Legacy", TypeKey: "legacy-type"})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	dropped, err := service.Create(ctx, CreateOptions{Name: "Dropped", TypeKey: "dropped-type"})
+	if err != nil {
+		t.Fatalf("create dropped provider: %v", err)
+	}
+	stored := record.Credential{ID: "legacy-key", ProviderID: kept.ID, Label: "key", Data: map[string]any{"api_key": "sk-legacy"}, CreatedAt: now, UpdatedAt: now}
+	if err := query.Create(ctx, database.Handle, &stored); err != nil {
+		t.Fatalf("insert credential: %v", err)
+	}
+	const source = `local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "tester/legacy", name = "Legacy", version = "7.0.0", api = "3.0", hosts = { "example.com" } }
+plugin.provider("legacy-type", {
+  credentials = { ui.raw_json_form },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+	if _, err := luaService.InstallSQLite(ctx, []byte(source), luaplugin.PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("install 3.0 version: %v", err)
+	}
+	if _, err := query.First[record.Credential](ctx, database.Handle, clause.Eq{Column: "id", Value: "legacy-key"}); err != nil {
+		t.Fatalf("the credential must survive the update: %v", err)
+	}
+	if _, err := service.Get(ctx, kept.ID); err != nil {
+		t.Fatalf("the provider must survive the update: %v", err)
+	}
+	requireProviderGone(t, ctx, service, dropped.ID)
 }
 
 func TestDeleteWithoutBackendKeepsServedTypes(t *testing.T) {

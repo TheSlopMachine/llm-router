@@ -208,7 +208,7 @@ func (s *GormService) collectPlugins(ctx context.Context, content *backupContent
 	}
 	repositoryIDs := []string{}
 	for _, plugin := range plugins {
-		if typeKeys != nil && !slices.ContainsFunc(plugin.TypeKeys, func(typeKey string) bool { return slices.Contains(typeKeys, typeKey) }) {
+		if typeKeys != nil && !slices.ContainsFunc(plugin.TypeKeys(), func(typeKey string) bool { return slices.Contains(typeKeys, typeKey) }) {
 			continue
 		}
 		stored := slices.ContainsFunc(repositories, func(repository *pluginrepo.RepoRecord) bool { return repository.ID == plugin.Origin.RepoID })
@@ -236,17 +236,13 @@ func backupPluginFromRecord(plugin *luaplugin.PluginRecord, repositoryStored boo
 	entry := pluginEntry{
 		ID:       plugin.ID,
 		Version:  plugin.Version,
-		TypeKeys: plugin.TypeKeys,
+		TypeKeys: plugin.TypeKeys(),
 		Origin:   plugin.Origin,
 		Disabled: plugin.Disabled,
 	}
 	if !entry.fromStore() || !repositoryStored {
 		return backupPlugin{entry: entry, source: plugin.Source}, nil
 	}
-	manifest, err := luaplugin.ParseManifest(plugin.Source)
-	if err != nil {
-		return backupPlugin{}, fmt.Errorf("plugin %q manifest: %w", plugin.ID, err)
-	}
-	entry.PermissionsDigest = manifest.Permissions().Digest
+	entry.PermissionsDigest = plugin.Permissions().Digest
 	return backupPlugin{entry: entry}, nil
 }

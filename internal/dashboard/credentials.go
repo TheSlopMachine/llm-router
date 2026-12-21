@@ -250,14 +250,15 @@ func (h *Handler) apiCredentialsDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// apiCredentialsUnpark clears a unified cooldown park so the credential
-// serves immediately. Missing parks succeed: unparking is idempotent.
-// Unknown credential IDs fail loudly.
+// apiCredentialsUnpark clears one park so the credential serves at once in
+// its scope. An empty scope is the whole-key park. Missing parks succeed:
+// unparking is idempotent. Unknown credential IDs fail loudly.
 // @Summary      Unpark credential
-// @Description  Clears a unified cooldown park, returning the credential to rotation at once.
+// @Description  Clears one park of a credential: the whole key, or one model or key scope.
 // @Tags         Credentials
 // @Produce      json
 // @Param        id path string true "Credential ID"
+// @Param        scope query string false "Park scope: empty, model:<name> or key:<text>"
 // @Success      200 {object} object{ok=bool}
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
@@ -270,11 +271,12 @@ func (h *Handler) apiCredentialsUnpark(w http.ResponseWriter, r *http.Request) {
 		h.jsonErr(w, http.StatusNotFound, "credential not found")
 		return
 	}
-	if err := h.gormCredentialService.Unpark(r.Context(), id); err != nil {
+	scope := r.URL.Query().Get("scope")
+	if err := h.gormCredentialService.Unpark(r.Context(), id, scope); err != nil {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.logInfo("Credential unparked", "cred_id", id)
+	h.logInfo("Credential unparked", "cred_id", id, "scope", scope)
 	h.json(w, http.StatusOK, map[string]any{"ok": true})
 }
 

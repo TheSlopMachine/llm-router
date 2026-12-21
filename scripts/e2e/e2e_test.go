@@ -13,10 +13,10 @@ import (
 
 func TestLoadConfigLiveAndMockModes(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "alpha.lua"), []byte("llm_router.register(\"alpha-type\", {})\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "alpha-type.lua"), []byte("-- alpha\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "beta.lua"), []byte("-- comment\nllm_router.register('beta-type', {})\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "Beta-Type.lua"), []byte("-- beta\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("E2E_STORE_DIR", dir)

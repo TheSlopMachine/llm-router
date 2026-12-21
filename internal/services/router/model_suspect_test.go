@@ -17,19 +17,18 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
-const suspectModelPluginSource = `--- @plugin Suspect Model
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+const suspectModelPluginSource = `local plugin = require("plugin")
+local errors = require("errors")
 
-llm_router.register("suspect-model-type", {
-  complete = function(ctx, request)
-    local mode = request.model_name
-    if mode == "missing" then return nil, { message = "gone", code = "not_found", status = 404 } end
-    if mode == "unavailable" then return nil, { message = "no access", code = "model_unavailable", status = 403 } end
-    if mode == "limited" then return nil, { message = "slow down", code = "rate_limit", status = 429 } end
-    return nil, { message = "bad", code = "invalid_request_error", status = 400 }
+plugin.manifest { id = "tester/suspect-model", name = "Suspect Model", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("suspect-model-type", {
+  chat = function(ctx, request, reply)
+    local mode = request.model
+    if mode == "missing" then error(errors.model_not_found("gone")) end
+    if mode == "unavailable" then error(errors.unavailable("no access")) end
+    if mode == "limited" then error(errors.rate_limit("slow down")) end
+    error(errors.invalid_request("bad"))
   end,
 })
 `

@@ -25,7 +25,7 @@ func (p *dockerRoutePolicyProvider) RouteModes(ctx context.Context, pluginID str
 	if err != nil {
 		return routes, defaultRoute, err
 	}
-	for _, typeKey := range rec.TypeKeys {
+	for _, typeKey := range rec.TypeKeys() {
 		instances, err := p.providerService.GetByType(ctx, typeKey)
 		if err != nil {
 			continue

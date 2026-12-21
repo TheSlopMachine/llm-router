@@ -57,7 +57,7 @@ func TestPluginFileRoutes(t *testing.T) {
 	mux := http.NewServeMux()
 	(&Handler{luaService: luaService}).Register(mux)
 	serve := func(path string) *httptest.ResponseRecorder {
-		source := "--- @plugin Upload\n--- @author tester\n--- @version 1.0.0\n--- @plugin_api 2.0.0\n--- @allow_host example.com\n\nllm_router.register(\"upload-type\", {\n  complete = function() end,\n})\n"
+		source := testPluginSource("tester/upload", "Upload", "1.0.0", "upload-type", []string{"example.com"}, "")
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(source))
 		request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
 		recorder := httptest.NewRecorder()
@@ -69,7 +69,7 @@ func TestPluginFileRoutes(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &preview); err != nil || recorder.Code != http.StatusOK {
 		t.Fatalf("preview: got %d %s", recorder.Code, recorder.Body.String())
 	}
-	if preview.ID == "" || preview.Permissions.Digest == "" || len(preview.Permissions.AllowHosts) != 1 {
+	if preview.ID == "" || preview.Permissions.Digest == "" || len(preview.Permissions.Hosts) != 1 {
 		t.Fatalf("preview: %+v", preview)
 	}
 	if recorder := serve("/api/llm-router/dashboard/plugins/install-file?permissions_digest=other"); recorder.Code != http.StatusConflict {

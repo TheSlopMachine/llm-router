@@ -38,6 +38,10 @@ const (
 	CodeInternalError       = "internal_error"
 	CodeNetworkReentry      = "network_reentry"
 	CodeNetworkBusy         = "network_busy"
+	CodeAuthenticationError = "authentication_error"
+	CodePermissionDenied    = "permission_denied"
+	CodeInsufficientQuota   = "insufficient_quota"
+	CodeUnavailable         = "unavailable"
 )
 
 // APIError is the transport mapping of a domain error: HTTP status plus the
@@ -52,7 +56,7 @@ type APIError struct {
 // server-side status is a fault: error. Every other client-side status warns.
 func (e APIError) LogLevel() slog.Level {
 	switch e.Code {
-	case CodeRateLimit, CodeQuotaExceeded, CodePaymentRequired, CodeOverloaded, CodeNoCredential, CodeNetworkBusy:
+	case CodeRateLimit, CodeQuotaExceeded, CodeInsufficientQuota, CodePaymentRequired, CodeOverloaded, CodeNoCredential, CodeNetworkBusy:
 		return slog.LevelWarn
 	}
 	if e.Status >= http.StatusInternalServerError {
@@ -100,6 +104,10 @@ var wireMetadata = map[string]wireCodeMetadata{
 	CodeInternalError:       {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
 	CodeNetworkReentry:      {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "INTERNAL"},
 	CodeNetworkBusy:         {anthropicType: "rate_limit_error", openAIType: "rate_limit_error", anthropicHTTP: 429, googleStatus: "RESOURCE_EXHAUSTED", googleHTTP: http.StatusTooManyRequests},
+	CodeAuthenticationError: {anthropicType: "authentication_error", openAIType: CodeInvalidRequest, googleStatus: "UNAUTHENTICATED", googleHTTP: http.StatusUnauthorized},
+	CodePermissionDenied:    {anthropicType: "permission_error", openAIType: CodeInvalidRequest, googleStatus: "PERMISSION_DENIED", googleHTTP: http.StatusForbidden},
+	CodeInsufficientQuota:   {anthropicType: "rate_limit_error", openAIType: "rate_limit_error", anthropicHTTP: 429, googleStatus: "RESOURCE_EXHAUSTED", googleHTTP: http.StatusTooManyRequests},
+	CodeUnavailable:         {anthropicType: "api_error", openAIType: CodeServerError, googleStatus: "UNAVAILABLE", googleHTTP: http.StatusServiceUnavailable},
 }
 
 // ToAPIError maps any domain error to its wire representation. Single source

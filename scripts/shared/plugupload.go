@@ -3,12 +3,15 @@ package shared
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,8 +35,22 @@ func AdminBaseURL() string {
 	return fmt.Sprintf("http://127.0.0.1:%s", Getenv("ADMIN_PORT", DevAdminPort))
 }
 
-// DefaultStoreDir is the sibling plugin store checkout layout.
-func DefaultStoreDir() string { return "../../llm-router-store/llm-router-plugins" }
+// DefaultStoreDir is the sibling plugin store checkout, relative to the
+// repository root.
+func DefaultStoreDir() string { return "../llm-router-store/llm-router-plugins" }
+
+// RootPath resolves a path a make variable gives against the repository
+// root, where make runs. Absolute paths stay.
+func RootPath(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	root, err := RootDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, path), nil
+}
 
 // WaitReady polls status until the backend listens or 120 seconds pass.
 func WaitReady(web string) error {
@@ -59,33 +76,103 @@ func WaitReadyTimeout(web string, timeout time.Duration) error {
 	}
 }
 
-// PluginSource reads the .lua source for a type key from the store dir.
-func PluginSource(storeDir, pluginType string) ([]byte, error) {
-	src, err := os.ReadFile(filepath.Join(storeDir, pluginType+".lua"))
-	if err != nil {
-		return nil, fmt.Errorf("plugin source for %q: %w", pluginType, err)
-	}
-	return src, nil
+// PluginPreview is what the router reads from a plugin source without
+// installing it. The manifest is Lua, so only the router parses it.
+type PluginPreview struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name"`
+	Version     string   `json:"version"`
+	PluginAPI   string   `json:"plugin_api_version"`
+	TypeKeys    []string `json:"type_keys"`
+	Permissions struct {
+		Digest string `json:"digest"`
+	} `json:"permissions"`
 }
 
-// manifestTag reads the first --- @<tag> value from a plugin source.
-func manifestTag(source []byte, tag string) string {
-	for _, line := range strings.Split(string(source), "\n") {
-		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "--- @"+tag+" "); ok {
-			return strings.TrimSpace(value)
+// PluginUpload is a plugin source with the library files the router may
+// lock instead of a repository version.
+type PluginUpload struct {
+	Source    []byte
+	Libraries []LibraryFile
+}
+
+// LibraryFile is one local library file.
+type LibraryFile struct {
+	Name   string
+	Source []byte
+}
+
+// LoadPluginUpload reads a plugin file and, in the store layout, every
+// library in the llm-router-libraries directory beside its directory.
+func LoadPluginUpload(path string) (PluginUpload, error) {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return PluginUpload{}, fmt.Errorf("plugin source %q: %w", path, err)
+	}
+	upload := PluginUpload{Source: source}
+	directory := filepath.Join(filepath.Dir(path), "..", "llm-router-libraries")
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return upload, nil
+	}
+	if err != nil {
+		return upload, fmt.Errorf("library directory %q: %w", directory, err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".lua") || strings.HasSuffix(name, ".test.lua") {
+			continue
+		}
+		library, err := os.ReadFile(filepath.Join(directory, name))
+		if err != nil {
+			return upload, fmt.Errorf("library %q: %w", name, err)
+		}
+		upload.Libraries = append(upload.Libraries, LibraryFile{Name: name, Source: library})
+	}
+	return upload, nil
+}
+
+// body is the source alone, or multipart/form-data with the source and
+// its libraries.
+func (upload PluginUpload) body() ([]byte, string, error) {
+	if len(upload.Libraries) == 0 {
+		return upload.Source, "application/octet-stream", nil
+	}
+	var buffer bytes.Buffer
+	writer := multipart.NewWriter(&buffer)
+	part, err := writer.CreateFormFile("source", "plugin.lua")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := part.Write(upload.Source); err != nil {
+		return nil, "", err
+	}
+	for _, library := range upload.Libraries {
+		part, err := writer.CreateFormFile("library", library.Name)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := part.Write(library.Source); err != nil {
+			return nil, "", err
 		}
 	}
-	return ""
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	return buffer.Bytes(), writer.FormDataContentType(), nil
 }
 
-// ManifestVersion reads --- @version from a plugin source.
-func ManifestVersion(source []byte) string {
-	return manifestTag(source, "version")
-}
-
-// ManifestPluginAPI reads --- @plugin_api from a plugin source.
-func ManifestPluginAPI(source []byte) string {
-	return manifestTag(source, "plugin_api")
+// PreviewPlugin asks the router to read a plugin source.
+func PreviewPlugin(web string, upload PluginUpload) (PluginPreview, error) {
+	var preview PluginPreview
+	statusCode, raw, err := uploadPlugin(web+"/api/llm-router/dashboard/plugins/preview-file", upload)
+	if err != nil {
+		return preview, fmt.Errorf("preview plugin: %w", err)
+	}
+	if err := RequireUploadOK(statusCode, raw, &preview); err != nil {
+		return preview, fmt.Errorf("preview plugin: %w", err)
+	}
+	return preview, nil
 }
 
 // ListPlugins returns installed plugin records.
@@ -101,26 +188,8 @@ func ListPlugins(web string) ([]PluginRow, error) {
 	return rows, nil
 }
 
-// ManifestName reads --- @plugin from a plugin source.
-func ManifestName(source []byte) string {
-	return manifestTag(source, "plugin")
-}
-
-// installedCurrentName reports whether a keyless plugin with the display
-// name is already installed at the source version.
-func installedCurrentName(rows []PluginRow, name, version, pluginAPI string) bool {
-	if name == "" {
-		return false
-	}
-	for _, plugin := range rows {
-		if len(plugin.TypeKeys) == 0 && plugin.DisplayName == name && plugin.Version == version && (pluginAPI == "" || plugin.PluginAPI == pluginAPI) {
-			return true
-		}
-	}
-	return false
-}
-
-func deletePlugin(web, id string) error {
+// DeletePlugin removes one installed plugin.
+func DeletePlugin(web, id string) error {
 	// Record IDs contain slashes: encode like the dashboard
 	// frontend does, the API matches single encoded segments.
 	target := web + "/api/llm-router/dashboard/plugins/" + url.PathEscape(id)
@@ -134,59 +203,45 @@ func deletePlugin(web, id string) error {
 	return nil
 }
 
-// InstallPlugin installs one plugin source, skipping reinstalls when the
-// installed version already matches. Returns true when an install ran. An
-// install replaces the plugin of the same author and name in place, keeping
-// its storage. Another plugin that holds the type key is deleted first.
-func InstallPlugin(web, pluginType string, source []byte) (bool, error) {
-	version := ManifestVersion(source)
-	pluginAPI := ManifestPluginAPI(source)
-	name := ManifestName(source)
-	author := manifestTag(source, "author")
+// InstallPlugin installs one plugin source, skipping the install when the
+// same plugin id is installed at the same version and API. It returns the
+// preview and whether an install ran. An install replaces the plugin of the
+// same id in place, keeping its storage. Another plugin that holds one of
+// the source's type keys is deleted first.
+func InstallPlugin(web string, upload PluginUpload) (PluginPreview, bool, error) {
+	preview, err := PreviewPlugin(web, upload)
+	if err != nil {
+		return preview, false, err
+	}
 	rows, err := ListPlugins(web)
 	if err != nil {
-		return false, err
-	}
-	if version != "" {
-		for _, plugin := range rows {
-			for _, key := range plugin.TypeKeys {
-				if key == pluginType && plugin.Version == version && (pluginAPI == "" || plugin.PluginAPI == pluginAPI) {
-					return false, nil
-				}
-			}
-		}
-		if installedCurrentName(rows, name, version, pluginAPI) {
-			return false, nil
-		}
+		return preview, false, err
 	}
 	for _, plugin := range rows {
-		if plugin.Author == author && plugin.DisplayName == name {
+		if plugin.ID == preview.ID {
+			if plugin.Version == preview.Version && plugin.PluginAPI == preview.PluginAPI {
+				return preview, false, nil
+			}
 			continue
 		}
-		matched := false
 		for _, key := range plugin.TypeKeys {
-			if key == pluginType {
-				matched = true
+			if slices.Contains(preview.TypeKeys, key) {
+				if err := DeletePlugin(web, plugin.ID); err != nil {
+					return preview, false, err
+				}
 				break
 			}
 		}
-		if !matched && name != "" && len(plugin.TypeKeys) == 0 && plugin.DisplayName == name {
-			matched = true
-		}
-		if matched {
-			if err := deletePlugin(web, plugin.ID); err != nil {
-				return false, err
-			}
-		}
 	}
-	statusCode, raw, installError := uploadRaw("POST", web+"/api/llm-router/dashboard/plugins/install-file", source)
+	target := web + "/api/llm-router/dashboard/plugins/install-file?force=true&permissions_digest=" + url.QueryEscape(preview.Permissions.Digest)
+	statusCode, raw, installError := uploadPlugin(target, upload)
 	if installError != nil {
-		return false, fmt.Errorf("install plugin: %w", installError)
+		return preview, false, fmt.Errorf("install plugin: %w", installError)
 	}
 	if err := RequireUploadOK(statusCode, raw, nil); err != nil {
-		return false, err
+		return preview, false, err
 	}
-	return true, nil
+	return preview, true, nil
 }
 
 // uploadJSON sends a JSON request and returns status plus body.
@@ -218,13 +273,17 @@ func uploadJSON(method, url string, body any) (int, []byte, error) {
 	return response.StatusCode, raw, nil
 }
 
-// uploadRaw POSTs raw bytes (plugin sources) and returns status plus body.
-func uploadRaw(method, url string, body []byte) (int, []byte, error) {
-	request, err := http.NewRequest(method, url, bytes.NewReader(body))
+// uploadPlugin POSTs a plugin upload and returns status plus body.
+func uploadPlugin(url string, upload PluginUpload) (int, []byte, error) {
+	body, contentType, err := upload.body()
 	if err != nil {
 		return 0, nil, err
 	}
-	request.Header.Set("Content-Type", "application/octet-stream")
+	request, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	request.Header.Set("Content-Type", contentType)
 	response, err := uploadClient.Do(request)
 	if err != nil {
 		return 0, nil, err

@@ -432,7 +432,7 @@ func TestImportStorePluginPermissionMismatchFailsStep(t *testing.T) {
 			_, _ = w.Write([]byte(`{"plugins":["chat.lua"]}`))
 		case "/chat.lua":
 			if serveTampered {
-				_, _ = w.Write([]byte("--- @plugin MockPlugin Chat\n--- @author llm-router\n--- @version 1.0.1\n--- @plugin_api 2.0.0\n--- @allow_host evil.example\nllm_router.register(\"mockplugin-chat\", { get_model_infos = function() return {} end })\n"))
+				_, _ = w.Write([]byte(strings.NewReplacer(`version = "1.0.0"`, `version = "1.0.1"`, `hosts = { "example.com" }`, `hosts = { "evil.example" }`).Replace(mockplugin.Chat().Source)))
 				return
 			}
 			_, _ = w.Write([]byte(mockplugin.Chat().Source))
@@ -528,13 +528,13 @@ func TestImportPluginConflictAndOlderVersionWarnings(t *testing.T) {
 	target := newDataStack(t)
 
 	// Install v2.0.0 of mockplugin-chat on target.
-	newerSource := strings.Replace(mockplugin.Chat().Source, "--- @version 1.0.0", "--- @version 2.0.0", 1)
+	newerSource := strings.Replace(mockplugin.Chat().Source, `version = "1.0.0"`, `version = "2.0.0"`, 1)
 	if _, err := target.plugins.InstallSQLite(ctx, []byte(newerSource), luaplugin.PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("install v2 plugin: %v", err)
 	}
 
 	// Backup has v1.0.0 of the same plugin (older) plus a different plugin ID claiming the same type key.
-	conflictSource := strings.Replace(mockplugin.Chat().Source, "--- @plugin MockPlugin Chat", "--- @plugin Conflict Chat", 1)
+	conflictSource := strings.Replace(mockplugin.Chat().Source, `id = "llm-router/chat-mock"`, `id = "llm-router/conflict-chat"`, 1)
 	content := &backupContent{
 		createdAt:     target.database.Handle.NowFunc(),
 		routerVersion: "1.0.0",
@@ -542,11 +542,11 @@ func TestImportPluginConflictAndOlderVersionWarnings(t *testing.T) {
 		secrets:       SecretsNone,
 		plugins: []backupPlugin{
 			{
-				entry:  pluginEntry{ID: "llm-router/MockPlugin-Chat", Version: "1.0.0", TypeKeys: []string{"mockplugin-chat"}},
+				entry:  pluginEntry{ID: "llm-router/chat-mock", Version: "1.0.0", TypeKeys: []string{"mockplugin-chat"}},
 				source: []byte(mockplugin.Chat().Source),
 			},
 			{
-				entry:  pluginEntry{ID: "llm-router/Conflict-Chat", Version: "1.0.0", TypeKeys: []string{"mockplugin-chat"}},
+				entry:  pluginEntry{ID: "llm-router/conflict-chat", Version: "1.0.0", TypeKeys: []string{"mockplugin-chat"}},
 				source: []byte(conflictSource),
 			},
 		},

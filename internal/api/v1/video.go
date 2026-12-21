@@ -167,7 +167,7 @@ func (h *Handler) videoContent(w http.ResponseWriter, r *http.Request, grant *mo
 	h.recordRouteMetric(r.Context(), start, "", grant, time.Since(start), nil, nil)
 	w.Header().Set("Content-Type", models.VideoContentType(response.ContentType))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(response.Video)
+	h.writeMedia(w, r, "", response.Body, response.Video)
 }
 
 // listVideoModels handles GET /v1/videos/models - token-authenticated

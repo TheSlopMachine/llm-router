@@ -355,7 +355,7 @@ func (planner *importPlanner) keepPlugins(ctx context.Context) error {
 		return err
 	}
 	for _, plugin := range plugins {
-		planner.servedTypes = append(planner.servedTypes, plugin.TypeKeys...)
+		planner.servedTypes = append(planner.servedTypes, plugin.TypeKeys()...)
 	}
 	return nil
 }
@@ -387,7 +387,7 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 	takenBy := func(plugin backupPlugin) string {
 		for _, current := range stored {
 			staying := !removes || slices.ContainsFunc(planner.content.plugins, func(entry backupPlugin) bool { return entry.entry.ID == current.ID })
-			if current.ID != plugin.entry.ID && staying && slices.ContainsFunc(plugin.entry.TypeKeys, func(typeKey string) bool { return slices.Contains(current.TypeKeys, typeKey) }) {
+			if current.ID != plugin.entry.ID && staying && slices.ContainsFunc(plugin.entry.TypeKeys, func(typeKey string) bool { return slices.Contains(current.TypeKeys(), typeKey) }) {
 				return current.ID
 			}
 		}
@@ -418,7 +418,7 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		// A partial section keeps an installed plugin as it is. A store
 		// plugin updates from the store page, never from a backup.
 		if partial || plugin.source == nil {
-			planner.servedTypes = append(planner.servedTypes, current.TypeKeys...)
+			planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
 			action := actionUnchanged
 			if !partial {
 				action = changeAction(true, current.Disabled == plugin.entry.Disabled)
@@ -430,7 +430,7 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		if !sameSource && !removes {
 			if order, err := luaplugin.CompareVersions(plugin.entry.Version, current.Version); err == nil && order < 0 {
 				planner.warn(SectionPlugins, WarningOlderPlugin, plugin.entry.ID, current.Version)
-				planner.servedTypes = append(planner.servedTypes, current.TypeKeys...)
+				planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
 				installs = append(installs, newStep(SectionPlugins, KindPlugins, actionUnchanged, plugin.entry.ID, nil))
 				continue
 			}
@@ -438,7 +438,7 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
 		if !sameSource {
 			// Installing a source that drops a type deletes its providers.
-			for _, typeKey := range current.TypeKeys {
+			for _, typeKey := range current.TypeKeys() {
 				if !slices.Contains(plugin.entry.TypeKeys, typeKey) {
 					planner.removedTypes = append(planner.removedTypes, typeKey)
 				}
@@ -452,12 +452,12 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		case slices.Contains(handled, current.ID):
 		case removes:
 			// Removing a plugin deletes the providers of its types.
-			planner.removedTypes = append(planner.removedTypes, current.TypeKeys...)
+			planner.removedTypes = append(planner.removedTypes, current.TypeKeys()...)
 			removals = append(removals, newStep(SectionPlugins, KindPlugins, actionRemove, current.ID, func(ctx context.Context) error {
 				return planner.dependencies().Plugins.DeleteSQLite(ctx, current.ID)
 			}))
 		default:
-			planner.servedTypes = append(planner.servedTypes, current.TypeKeys...)
+			planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
 		}
 	}
 	for _, repository := range planner.content.repositories {
@@ -505,7 +505,7 @@ func (planner *importPlanner) installPlugin(plugin backupPlugin, install bool) f
 			if err != nil {
 				return err
 			}
-			installed, err := planner.dependencies().Plugins.InstallSQLite(ctx, source, plugin.entry.Origin)
+			installed, err := planner.dependencies().Plugins.Install(ctx, luaplugin.InstallRequest{Source: source, Origin: plugin.entry.Origin, ApprovedDigest: plugin.entry.PermissionsDigest})
 			if err != nil {
 				return err
 			}
@@ -540,15 +540,8 @@ func (planner *importPlanner) pluginSource(ctx context.Context, plugin backupPlu
 	if err != nil {
 		return nil, fmt.Errorf("plugin %q in the store: manifest: %w", plugin.entry.ID, err)
 	}
-	identifier, err := luaplugin.BuildID(origin, manifest)
-	if err != nil {
-		return nil, fmt.Errorf("plugin %q in the store: %w", plugin.entry.ID, err)
-	}
-	if identifier != plugin.entry.ID {
-		return nil, fmt.Errorf("the store file %s holds plugin %q, not %q: %w", origin.Path, identifier, plugin.entry.ID, apierrors.ErrInvalidInput)
-	}
-	if err := luaplugin.CheckApproval(source, plugin.entry.PermissionsDigest); err != nil {
-		return nil, fmt.Errorf("plugin %q in the store: %w", plugin.entry.ID, err)
+	if manifest.ID != plugin.entry.ID {
+		return nil, fmt.Errorf("the store file %s holds plugin %q, not %q: %w", origin.Path, manifest.ID, plugin.entry.ID, apierrors.ErrInvalidInput)
 	}
 	return source, nil
 }

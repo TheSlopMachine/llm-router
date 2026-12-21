@@ -4,325 +4,300 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"slices"
-	"strconv"
+	"sort"
 	"strings"
 
-	"github.com/TheSlopMachine/llm-router/internal/models"
+	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 )
 
-// SemVer is a semantic version (MAJOR.MINOR.PATCH) for plugin contracts and
-// plugin versions.
-type SemVer struct {
-	Major int
-	Minor int
-	Patch int
+// idPartPattern is one part of an "<owner>/<name>" id.
+var idPartPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// declarationKeyPattern names providers, proxy sources and pages.
+var declarationKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// dockerNamePattern names manifest images and builds.
+var dockerNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+const maxIconBytes = 64 << 10
+
+// ValidID reports whether id is "<owner>/<name>".
+func ValidID(id string) bool {
+	owner, name, ok := strings.Cut(id, "/")
+	return ok && idPartPattern.MatchString(owner) && idPartPattern.MatchString(name)
 }
 
-// String renders MAJOR.MINOR.PATCH.
-func (v SemVer) String() string {
-	return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
+// DockerManifest is the manifest docker table.
+type DockerManifest struct {
+	Images map[string]string                 `json:"images"`
+	Builds map[string]dockerhost.BuildSource `json:"builds"`
+	Limits DockerLimits                      `json:"limits"`
 }
 
-// ParseSemVer parses MAJOR.MINOR[.PATCH] with an optional leading "v".
-// Missing patch normalizes to 0. Leading zeroes and non-digit characters
-// are rejected.
-func ParseSemVer(text string) (SemVer, error) {
-	trimmed := strings.TrimSpace(text)
-	trimmed = strings.TrimPrefix(trimmed, "v")
-	parts := strings.Split(trimmed, ".")
-	if len(parts) < 2 || len(parts) > 3 {
-		return SemVer{}, fmt.Errorf("expected MAJOR.MINOR[.PATCH]")
-	}
-	if len(parts) == 2 {
-		parts = append(parts, "0")
-	}
-	nums := make([]int, 3)
-	for i, part := range parts {
-		if part == "" {
-			return SemVer{}, fmt.Errorf("invalid numeric component %q", part)
-		}
-		if len(part) > 1 && part[0] == '0' {
-			return SemVer{}, fmt.Errorf("invalid numeric component %q: leading zeroes are not allowed", part)
-		}
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return SemVer{}, fmt.Errorf("invalid numeric component %q", part)
-			}
-		}
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
-			return SemVer{}, fmt.Errorf("invalid numeric component %q", part)
-		}
-		nums[i] = n
-	}
-	return SemVer{Major: nums[0], Minor: nums[1], Patch: nums[2]}, nil
+// DockerLimits are the ceilings of the plugin's containers and builds.
+type DockerLimits struct {
+	MemoryBytes int64   `json:"memory_bytes"`
+	CPU         float64 `json:"cpu"`
+	Pids        int     `json:"pids"`
+	Containers  int     `json:"containers"`
+	GPUs        int     `json:"gpus"`
+	ShmBytes    int64   `json:"shm_bytes"`
 }
 
-// PluginAPIVersion is the plugin API contract served by this router.
-// Compatibility follows SemVer:
-//   - Major: cuts off backward compatibility (plugin major must equal served major).
-//   - Minor: allows backward compatibility (plugin minor must not exceed served minor).
-//   - Patch: allows backward and forward compatibility (any patch under matching major.minor passes).
-var PluginAPIVersion = SemVer{Major: 2, Minor: 4, Patch: 0}
-
-// subdomainAllowHostAPI is the first contract that serves "*.domain"
-// @allow_host values. Older routers accept the value but never match it, so
-// a plugin that needs it must declare this contract.
-var subdomainAllowHostAPI = SemVer{Major: 2, Minor: 1, Patch: 0}
-
-// autoPoolPolicyAPI is the first contract that serves proxy.allow_auto_pool.
-// Older routers reject unknown proxy table keys at install, so a plugin that
-// declares it must target 2.2.0 or newer.
-var autoPoolPolicyAPI = SemVer{Major: 2, Minor: 2, Patch: 0}
-
-// chatLimitsAPI is the first contract that serves the streaming and
-// max_messages model card fields. Older routers ignore them in
-// get_model_infos and reject them in model_specs, so a plugin that sets
-// them must target 2.3.0 or newer.
-var chatLimitsAPI = SemVer{Major: 2, Minor: 3, Patch: 0}
-
-// validateChatLimits fails when a card sets a negative message cap, or sets
-// a chat limit while the plugin declares a contract older than
-// chatLimitsAPI.
-func validateChatLimits(pluginAPI string, cards []models.ModelInfo) error {
-	limited := false
-	for _, card := range cards {
-		if card.MaxMessages < 0 {
-			return fmt.Errorf("model %q: max_messages must not be negative", card.Name)
-		}
-		if card.Streaming != nil || card.MaxMessages != 0 {
-			limited = true
-		}
+// Directives converts the table to the dockerhost policy shape.
+func (docker *DockerManifest) Directives() dockerhost.Directives {
+	images := make([]string, 0, len(docker.Images))
+	for _, reference := range docker.Images {
+		images = append(images, reference)
 	}
-	if !limited || pluginAPI == "" {
+	sort.Strings(images)
+	builds := map[string]dockerhost.BuildSource{}
+	for name, build := range docker.Builds {
+		builds[name] = build
+	}
+	return dockerhost.Directives{
+		Images:         images,
+		Builds:         builds,
+		MemoryLimitMB:  int(docker.Limits.MemoryBytes >> 20),
+		CPULimit:       docker.Limits.CPU,
+		PidsLimit:      docker.Limits.Pids,
+		ContainerLimit: docker.Limits.Containers,
+		GPULimit:       docker.Limits.GPUs,
+		ShmLimitMB:     int(docker.Limits.ShmBytes >> 20),
+	}
+}
+
+// Manifest is the plugin.manifest table of a plugin, or the
+// library.manifest table of a library.
+type Manifest struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Version     string            `json:"version"`
+	API         string            `json:"api"`
+	Hosts       []string          `json:"hosts"`
+	Unsafe      bool              `json:"unsafe"`
+	Description string            `json:"description,omitempty"`
+	License     string            `json:"license,omitempty"`
+	Homepage    string            `json:"homepage,omitempty"`
+	Icon        string            `json:"icon,omitempty"`
+	Docker      *DockerManifest   `json:"docker,omitempty"`
+	Libraries   map[string]string `json:"libraries,omitempty"`
+	// Library marks a library.manifest.
+	Library bool `json:"library,omitempty"`
+}
+
+func normalizeVersion(text string) (string, error) {
+	version, err := ParseSemVer(text)
+	if err != nil {
+		return "", err
+	}
+	return version.String(), nil
+}
+
+// validateIcon checks an icon value.
+func validateIcon(value string) error {
+	if len(value) > maxIconBytes {
+		return fmt.Errorf("icon is larger than 64 KiB")
+	}
+	if strings.HasPrefix(value, "data:image/") {
 		return nil
 	}
-	declared, err := ParseSemVer(pluginAPI)
-	if err != nil {
-		return fmt.Errorf("invalid @plugin_api %q: %w", pluginAPI, err)
-	}
-	if declared.Major == chatLimitsAPI.Major && declared.Minor < chatLimitsAPI.Minor {
-		return fmt.Errorf("model card fields streaming and max_messages need @plugin_api %s or newer", chatLimitsAPI)
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return fmt.Errorf("icon must be an https URL or a data:image/ URI")
 	}
 	return nil
 }
 
-// APICompatError reports a plugin API mismatch with a machine-readable
-// Reason for the dashboard toast: "too_new", "too_old", "no_api_version".
-type APICompatError struct {
-	Reason    string
-	RouterAPI SemVer
-	PluginAPI SemVer
-}
-
-func (e *APICompatError) Error() string {
-	switch e.Reason {
-	case "no_api_version":
-		return "missing required manifest tag \"@plugin_api\""
-	case "too_new":
-		return fmt.Sprintf("plugin API %s is newer than router API %s: update the router", e.PluginAPI.String(), e.RouterAPI.String())
-	default:
-		return fmt.Sprintf("plugin API %s is older than router API %s: reissue the plugin", e.PluginAPI.String(), e.RouterAPI.String())
+// readManifest validates a manifest table. Every fault raises a crash
+// that names the field.
+func readManifest(L *lua.LState, value lua.LValue, library bool) *Manifest {
+	caller := "plugin.manifest"
+	allowed := []string{"id", "name", "version", "api", "hosts", "description", "license", "homepage", "icon", "docker", "libraries"}
+	if library {
+		caller = "library.manifest"
+		allowed = []string{"id", "version", "api", "description", "license", "homepage", "libraries"}
 	}
-}
-
-// Manifest is the parsed "--- @tag value" header of a plugin file.
-type Manifest struct {
-	Plugin      string
-	Author      string
-	Version     string
-	PluginAPI   string
-	Description string
-	License     string
-	AllowHosts  []string
-	// Unsafe is true when the plugin requests a wildcard allow_host.
-	Unsafe bool
-	// RequiredAPIs lists the @require_api names: router APIs beyond the
-	// base sandbox the plugin needs.
-	RequiredAPIs []string
-	// Docker holds the @docker.* directives; set only under
-	// @require_api docker.
-	Docker dockerhost.Directives
-}
-
-// RequiresAPI reports whether the manifest declares @require_api name.
-func (manifest *Manifest) RequiresAPI(name string) bool {
-	return slices.Contains(manifest.RequiredAPIs, name)
-}
-
-// knownAPIs are the @require_api values this router serves.
-var knownAPIs = []string{dockerhost.API}
-
-// ParseManifest parses the leading "---" header block. The header is the
-// contiguous run of "---"-prefixed lines at the very start of the file.
-func ParseManifest(source []byte) (*Manifest, error) {
-	manifest := &Manifest{}
-	seen := map[string]int{}
-	allowHosts := []string{}
-	unknownTag := ""
-	var directiveError error
-
-	text := strings.ReplaceAll(string(source), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	headerLen := 0
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "---") {
-			break
+	table, ok := value.(*lua.LTable)
+	if !ok {
+		L.RaiseError("%s: expected a table", caller)
+	}
+	options := luavalue.CheckOptions(L, table, caller, allowed...)
+	manifest := &Manifest{Library: library}
+	manifest.ID = options.String("id", "")
+	if !ValidID(manifest.ID) {
+		options.Fail("id", "must be <owner>/<name>, each part matching %s, got %q", idPartPattern.String(), manifest.ID)
+	}
+	if !library {
+		manifest.Name = options.String("name", "")
+		if manifest.Name == "" || len(manifest.Name) > 80 {
+			options.Fail("name", "must be 1 to 80 bytes")
 		}
-		headerLen++
-		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "---"))
-		if rest == "" {
-			continue
+	}
+	version, err := normalizeVersion(options.String("version", ""))
+	if err != nil {
+		options.Fail("version", "%s", err.Error())
+	}
+	manifest.Version = version
+	api, err := normalizeVersion(options.String("api", ""))
+	if err != nil {
+		options.Fail("api", "%s", err.Error())
+	}
+	manifest.API = api
+	manifest.Description = options.String("description", "")
+	manifest.License = options.String("license", "")
+	manifest.Homepage = options.String("homepage", "")
+	if manifest.Homepage != "" {
+		if parsed, err := url.Parse(manifest.Homepage); err != nil || parsed.Scheme != "https" {
+			options.Fail("homepage", "must be an https URL")
 		}
-		if !strings.HasPrefix(rest, "@") {
-			continue
+	}
+	if !library {
+		hosts := options.StringList("hosts")
+		if len(hosts) == 0 {
+			options.Fail("hosts", "must list at least one host")
 		}
-		space := strings.IndexAny(rest, " \t")
-		var tag, value string
-		if space == -1 {
-			tag = rest
-		} else {
-			tag = rest[:space]
-			value = strings.TrimSpace(rest[space+1:])
-		}
-		seen[tag]++
-		switch tag {
-		case "@plugin":
-			manifest.Plugin = value
-		case "@author":
-			manifest.Author = value
-		case "@version":
-			manifest.Version = value
-		case "@plugin_api":
-			manifest.PluginAPI = value
-		case "@description":
-			manifest.Description = value
-		case "@license":
-			manifest.License = value
-		case "@allow_host":
-			if value != "" {
-				allowHosts = append(allowHosts, value)
-			}
-		case "@require_api":
-			if !slices.Contains(knownAPIs, value) {
-				directiveError = errors.Join(directiveError, fmt.Errorf("unknown @require_api %q: this router serves %s", value, strings.Join(knownAPIs, ", ")))
-			} else if manifest.RequiresAPI(value) {
-				directiveError = errors.Join(directiveError, fmt.Errorf("duplicate @require_api %q", value))
-			} else {
-				manifest.RequiredAPIs = append(manifest.RequiredAPIs, value)
-			}
-		default:
-			if name, isDocker := strings.CutPrefix(tag, "@docker."); isDocker {
-				if err := manifest.Docker.Apply(name, value); err != nil {
-					directiveError = errors.Join(directiveError, err)
+		for _, host := range hosts {
+			if host == "*" {
+				manifest.Unsafe = true
+				if len(hosts) > 1 {
+					options.Fail("hosts", "\"*\" must be the only host")
 				}
 				continue
 			}
-			if unknownTag == "" {
-				unknownTag = tag
+			if err := netguard.ValidateAllowHost(host); err != nil {
+				options.Fail("hosts", "%s", err.Error())
 			}
 		}
-	}
-	if headerLen == 0 {
-		return nil, fmt.Errorf("missing manifest header: file must start with \"--- @\" lines")
-	}
-	if unknownTag != "" {
-		return nil, fmt.Errorf("unknown manifest tag %q", unknownTag)
-	}
-	for _, tag := range []string{"@plugin", "@author", "@version", "@plugin_api"} {
-		if seen[tag] == 0 {
-			return nil, fmt.Errorf("missing required manifest tag %q", tag)
+		manifest.Hosts = hosts
+		manifest.Icon = options.String("icon", "")
+		if manifest.Icon != "" {
+			if err := validateIcon(manifest.Icon); err != nil {
+				options.Fail("icon", "%s", err.Error())
+			}
 		}
-		if seen[tag] > 1 {
-			return nil, fmt.Errorf("duplicate manifest tag %q", tag)
+		if docker := options.TableField("docker"); docker != nil {
+			manifest.Docker = readDockerManifest(L, docker)
 		}
 	}
-	if manifest.Plugin == "" {
-		return nil, fmt.Errorf("manifest tag %q must not be empty", "@plugin")
+	if libraries := options.TableField("libraries"); libraries != nil {
+		manifest.Libraries = map[string]string{}
+		libraries.ForEach(func(key, rangeValue lua.LValue) {
+			id, ok := key.(lua.LString)
+			if !ok || !ValidID(string(id)) {
+				options.Fail("libraries", "keys must be library ids, got %q", key.String())
+			}
+			text, ok := rangeValue.(lua.LString)
+			if !ok {
+				options.Fail("libraries", "range of %q must be a string", string(id))
+			}
+			if _, err := ParseVersionRange(string(text)); err != nil {
+				options.Fail("libraries", "range of %q: %s", string(id), err.Error())
+			}
+			manifest.Libraries[string(id)] = string(text)
+		})
 	}
-	if strings.Contains(manifest.Plugin, "/") {
-		return nil, fmt.Errorf("manifest tag %q must not contain '/'", "@plugin")
-	}
-	if manifest.Author == "" {
-		return nil, fmt.Errorf("manifest tag %q must not be empty", "@author")
-	}
-	if strings.Contains(manifest.Author, "/") {
-		return nil, fmt.Errorf("manifest tag %q must not contain '/'", "@author")
-	}
-	if seen["@description"] > 1 || seen["@license"] > 1 {
-		return nil, fmt.Errorf("duplicate single-value manifest tag")
-	}
-	if len(allowHosts) == 0 {
-		return nil, fmt.Errorf("at least one @allow_host tag is required")
-	}
-	wildcard := false
-	for _, h := range allowHosts {
-		if h == "*" {
-			wildcard = true
-		}
-	}
-	if wildcard && len(allowHosts) > 1 {
-		return nil, fmt.Errorf("@allow_host \"*\" must be the only value when used")
-	}
-	subdomainWildcard := false
-	for _, h := range allowHosts {
-		if err := netguard.ValidateAllowHost(h); err != nil {
-			return nil, err
-		}
-		subdomainWildcard = subdomainWildcard || netguard.IsSubdomainWildcard(h)
-	}
-	manifest.AllowHosts = allowHosts
-	manifest.Unsafe = wildcard
-	if _, err := ParseSemVer(manifest.Version); err != nil {
-		return nil, fmt.Errorf("invalid @version %q: %w", manifest.Version, err)
-	}
-	declared, err := ParseSemVer(manifest.PluginAPI)
-	if err != nil {
-		return nil, fmt.Errorf("invalid @plugin_api %q: %w", manifest.PluginAPI, err)
-	}
-	if subdomainWildcard && declared.Major == subdomainAllowHostAPI.Major && declared.Minor < subdomainAllowHostAPI.Minor {
-		return nil, fmt.Errorf("@allow_host subdomain wildcards need @plugin_api %s or newer", subdomainAllowHostAPI)
-	}
-	if directiveError != nil {
-		return nil, directiveError
-	}
-	if manifest.Docker.Declared() && !manifest.RequiresAPI(dockerhost.API) {
-		return nil, fmt.Errorf("@docker.* tags need @require_api docker")
-	}
-	if manifest.RequiresAPI(dockerhost.API) {
-		if err := manifest.Docker.Finish(); err != nil {
-			return nil, err
-		}
-	}
-	return manifest, nil
+	return manifest
 }
 
-// Permissions are what the operator approves on install: the egress hosts
-// and, under @require_api docker, the Docker directives. Digest identifies
-// them.
+func readDockerManifest(L *lua.LState, table *lua.LTable) *DockerManifest {
+	options := luavalue.CheckOptions(L, table, "plugin.manifest: docker", "images", "builds", "limits")
+	docker := &DockerManifest{Images: map[string]string{}, Builds: map[string]dockerhost.BuildSource{}}
+	for name, reference := range options.StringMap("images") {
+		if !dockerNamePattern.MatchString(name) {
+			options.Fail("images", "name %q must match %s", name, dockerNamePattern.String())
+		}
+		if reference == "" {
+			options.Fail("images", "reference of %q must not be empty", name)
+		}
+		docker.Images[name] = reference
+	}
+	if len(docker.Images) > 32 {
+		options.Fail("images", "may hold at most 32 images")
+	}
+	if builds := options.TableField("builds"); builds != nil {
+		builds.ForEach(func(key, value lua.LValue) {
+			name, ok := key.(lua.LString)
+			if !ok || !dockerNamePattern.MatchString(string(name)) {
+				options.Fail("builds", "name %q must match %s", key.String(), dockerNamePattern.String())
+			}
+			build := luavalue.CheckOptions(L, value, "plugin.manifest: docker.builds."+string(name), "url", "dockerfile")
+			source := dockerhost.BuildSource{URL: build.String("url", ""), Dockerfile: build.String("dockerfile", "Dockerfile")}
+			parsed, err := url.Parse(source.URL)
+			if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+				build.Fail("url", "must be an https URL")
+			}
+			if strings.HasPrefix(source.Dockerfile, "/") || strings.Contains(source.Dockerfile, "..") {
+				build.Fail("dockerfile", "must be a relative path inside the context")
+			}
+			docker.Builds[string(name)] = source
+		})
+	}
+	if len(docker.Images) == 0 && len(docker.Builds) == 0 {
+		options.Fail("images", "or builds must declare at least one image")
+	}
+	limits := luavalue.CheckOptions(L, options.Get("limits"), "plugin.manifest: docker.limits", "memory", "cpu", "pids", "containers", "gpus", "shm")
+	if !limits.Has("memory") {
+		limits.Fail("memory", "is required")
+	}
+	if !limits.Has("cpu") {
+		limits.Fail("cpu", "is required")
+	}
+	docker.Limits = DockerLimits{
+		MemoryBytes: limits.Size("memory", 0, 16<<20, 64<<30),
+		CPU:         limits.Number("cpu", 0, 0.1, 64),
+		Pids:        limits.Integer("pids", 256, 16, 8192),
+		Containers:  limits.Integer("containers", 4, 1, 32),
+		GPUs:        limits.Integer("gpus", 0, 0, 16),
+		ShmBytes:    limits.Size("shm", 64<<20, 1<<20, 64<<30),
+	}
+	return docker
+}
+
+// Permissions are what the operator approves: hosts, the Docker table and
+// the locked libraries. Digest identifies them.
 type Permissions struct {
-	AllowHosts []string               `json:"allow_hosts"`
-	Unsafe     bool                   `json:"unsafe"`
-	Docker     *dockerhost.Directives `json:"docker"`
-	Digest     string                 `json:"digest"`
+	Hosts     []string          `json:"hosts"`
+	Unsafe    bool              `json:"unsafe"`
+	Docker    *DockerManifest   `json:"docker"`
+	Libraries map[string]string `json:"libraries"`
+	Digest    string            `json:"digest"`
 }
 
-// Permissions returns the permissions the manifest requests.
-func (manifest *Manifest) Permissions() Permissions {
-	permissions := Permissions{AllowHosts: slices.Sorted(slices.Values(manifest.AllowHosts)), Unsafe: manifest.Unsafe}
-	if manifest.RequiresAPI(dockerhost.API) {
-		directives := manifest.Docker
-		permissions.Docker = &directives
+// Permissions returns what the manifest asks for. libraries maps each
+// library id to the locked version and source shown at approval.
+func (manifest *Manifest) Permissions(libraries map[string]string) Permissions {
+	permissions := Permissions{
+		Hosts:     slices.Sorted(slices.Values(manifest.Hosts)),
+		Unsafe:    manifest.Unsafe,
+		Docker:    manifest.Docker,
+		Libraries: libraries,
+	}
+	if permissions.Libraries == nil {
+		permissions.Libraries = map[string]string{}
+	}
+	if permissions.Hosts == nil {
+		permissions.Hosts = []string{}
+	}
+	if manifest.Docker != nil {
+		docker := *manifest.Docker
+		if docker.Images == nil {
+			docker.Images = map[string]string{}
+		}
+		if docker.Builds == nil {
+			docker.Builds = map[string]dockerhost.BuildSource{}
+		}
+		permissions.Docker = &docker
 	}
 	encoded, err := json.Marshal(permissions)
 	if err != nil {
-		// Permissions hold only strings, numbers and booleans: encoding cannot fail.
 		panic(fmt.Sprintf("encode plugin permissions: %v", err))
 	}
 	sum := sha256.Sum256(encoded)
@@ -330,122 +305,48 @@ func (manifest *Manifest) Permissions() Permissions {
 	return permissions
 }
 
-// CheckApproval parses source and checks that it requests the permissions
-// with the approved digest. Installs through the API approve nothing and
-// skip the check.
-func CheckApproval(source []byte, approved string) error {
-	if approved == "" {
-		return nil
+// Widens reports whether next asks for more than previous: a new host, a
+// new or larger Docker table, or a new library.
+func (permissions Permissions) Widens(previous Permissions) bool {
+	if previous.Unsafe != permissions.Unsafe && permissions.Unsafe {
+		return true
 	}
-	manifest, err := ParseManifest(source)
-	if err != nil {
-		return fmt.Errorf("manifest: %w", err)
+	for _, host := range permissions.Hosts {
+		if !slices.Contains(previous.Hosts, host) {
+			return true
+		}
 	}
-	if manifest.Permissions().Digest != approved {
-		return ErrPermissionsChanged
+	for id := range permissions.Libraries {
+		if _, ok := previous.Libraries[id]; !ok {
+			return true
+		}
 	}
-	return nil
+	if permissions.Docker == nil {
+		return false
+	}
+	if previous.Docker == nil {
+		return true
+	}
+	for name, reference := range permissions.Docker.Images {
+		if previous.Docker.Images[name] != reference {
+			return true
+		}
+	}
+	for name, build := range permissions.Docker.Builds {
+		if previous.Docker.Builds[name] != build {
+			return true
+		}
+	}
+	current, old := permissions.Docker.Limits, previous.Docker.Limits
+	return current.MemoryBytes > old.MemoryBytes || current.CPU > old.CPU || current.Pids > old.Pids ||
+		current.Containers > old.Containers || current.GPUs > old.GPUs || current.ShmBytes > old.ShmBytes
 }
 
 // DockerPolicy returns the Docker policy of a manifest, or false when it
-// does not require the Docker API.
+// has no docker table.
 func (manifest *Manifest) DockerPolicy(pluginID string) (dockerhost.Policy, bool) {
-	if !manifest.RequiresAPI(dockerhost.API) {
+	if manifest.Docker == nil {
 		return dockerhost.Policy{}, false
 	}
-	return dockerhost.Policy{PluginID: pluginID, Directives: manifest.Docker, AllowHosts: manifest.AllowHosts}, true
-}
-
-// APICompatibility describes whether a plugin's declared @plugin_api
-// matches the contract served by this router.
-type APICompatibility struct {
-	Compatible bool   `json:"compatible"`
-	Reason     string `json:"reason,omitempty"`
-	PluginAPI  string `json:"plugin_api_version,omitempty"`
-	RouterAPI  string `json:"router_api_version"`
-}
-
-// CheckPluginAPI compares the plugin @plugin_api against the served contract
-// using SemVer:
-//   - Major mismatch: > reports too_new, < reports too_old.
-//   - Minor under matching major: > reports too_new, <= is compatible.
-//   - Patch under matching major.minor: any patch is backward-forward compatible.
-//   - Missing tag reports no_api_version.
-func CheckPluginAPI(manifest *Manifest) error {
-	if manifest == nil || manifest.PluginAPI == "" {
-		return &APICompatError{Reason: "no_api_version", RouterAPI: PluginAPIVersion}
-	}
-	pluginAPI, err := ParseSemVer(manifest.PluginAPI)
-	if err != nil {
-		return fmt.Errorf("invalid @plugin_api %q: %w", manifest.PluginAPI, err)
-	}
-	switch {
-	case pluginAPI.Major > PluginAPIVersion.Major,
-		pluginAPI.Major == PluginAPIVersion.Major && pluginAPI.Minor > PluginAPIVersion.Minor:
-		return &APICompatError{Reason: "too_new", RouterAPI: PluginAPIVersion, PluginAPI: pluginAPI}
-	case pluginAPI.Major < PluginAPIVersion.Major:
-		return &APICompatError{Reason: "too_old", RouterAPI: PluginAPIVersion, PluginAPI: pluginAPI}
-	default:
-		return nil
-	}
-}
-
-// CheckManifestCompatibility evaluates CheckPluginAPI into a structured wire
-// summary so dashboard endpoints and UI never match error strings.
-func CheckManifestCompatibility(manifest *Manifest) APICompatibility {
-	compatibility := APICompatibility{
-		Compatible: true,
-		RouterAPI:  PluginAPIVersion.String(),
-	}
-	if manifest != nil {
-		compatibility.PluginAPI = manifest.PluginAPI
-	}
-	err := CheckPluginAPI(manifest)
-	if err == nil {
-		return compatibility
-	}
-	compatibility.Compatible = false
-	var compatError *APICompatError
-	if errors.As(err, &compatError) {
-		compatibility.Reason = compatError.Reason
-		if compatError.PluginAPI != (SemVer{}) {
-			compatibility.PluginAPI = compatError.PluginAPI.String()
-		}
-		compatibility.RouterAPI = compatError.RouterAPI.String()
-		return compatibility
-	}
-	compatibility.Reason = "invalid"
-	return compatibility
-}
-
-// CompareVersions compares two MAJOR.MINOR[.PATCH] versions.
-// Returns -1, 0 or 1 when a is older, equal or newer than b.
-func CompareVersions(a, b string) (int, error) {
-	first, err := ParseSemVer(a)
-	if err != nil {
-		return 0, fmt.Errorf("invalid version %q: %w", a, err)
-	}
-	second, err := ParseSemVer(b)
-	if err != nil {
-		return 0, fmt.Errorf("invalid version %q: %w", b, err)
-	}
-	switch {
-	case first.Major != second.Major:
-		if first.Major < second.Major {
-			return -1, nil
-		}
-		return 1, nil
-	case first.Minor != second.Minor:
-		if first.Minor < second.Minor {
-			return -1, nil
-		}
-		return 1, nil
-	case first.Patch != second.Patch:
-		if first.Patch < second.Patch {
-			return -1, nil
-		}
-		return 1, nil
-	default:
-		return 0, nil
-	}
+	return dockerhost.Policy{PluginID: pluginID, Directives: manifest.Docker.Directives(), AllowHosts: manifest.Hosts}, true
 }

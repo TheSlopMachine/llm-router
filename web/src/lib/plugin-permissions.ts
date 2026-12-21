@@ -1,13 +1,7 @@
 // Diffs the permissions requested by a plugin update against what the operator already approved.
-import type { DockerDirectives, PluginPermissions } from './types'
+import type { DockerDirectives, PluginDockerLimits, PluginDockerManifest, PluginPermissions } from './types'
 
-export type DockerLimitField =
-  | 'memory_limit_mb'
-  | 'cpu_limit'
-  | 'pids_limit'
-  | 'container_limit'
-  | 'gpu_limit'
-  | 'shm_limit_mb'
+export type DockerLimitField = keyof PluginDockerLimits
 
 export interface DockerLimitChange {
   field: DockerLimitField
@@ -30,50 +24,57 @@ export interface PermissionDiff {
   removed: string[]
   unsafeAdded: boolean
   unsafeRemoved: boolean
+  /** library ids that are new or need another version range */
+  librariesChanged: string[]
   dockerStatus: 'unchanged' | 'added' | 'removed' | 'changed'
   dockerDiff: DockerPermissionDiff | null
 }
 
-const DOCKER_LIMIT_FIELDS: DockerLimitField[] = [
-  'memory_limit_mb',
-  'cpu_limit',
-  'pids_limit',
-  'container_limit',
-  'gpu_limit',
-  'shm_limit_mb',
-]
+const DOCKER_LIMIT_FIELDS: DockerLimitField[] = ['memory_bytes', 'cpu', 'pids', 'containers', 'gpus', 'shm_bytes']
 
-function diffDocker(current: DockerDirectives, next: DockerDirectives): DockerPermissionDiff {
-  const currentImages = new Set(current.images ?? [])
-  const nextImages = new Set(next.images ?? [])
-  const addedImages = (next.images ?? []).filter((image) => !currentImages.has(image))
-  const removedImages = (current.images ?? []).filter((image) => !nextImages.has(image))
+/** The Docker host policy keeps the 2.x directive form; the permission list shows the manifest form. */
+export function manifestFromDirectives(directives: DockerDirectives): PluginDockerManifest {
+  return {
+    images: Object.fromEntries(directives.images.map((image) => [image, image])),
+    builds: directives.builds,
+    limits: {
+      memory_bytes: directives.memory_limit_mb * 1024 * 1024,
+      cpu: directives.cpu_limit,
+      pids: directives.pids_limit,
+      containers: directives.container_limit,
+      gpus: directives.gpu_limit,
+      shm_bytes: directives.shm_limit_mb * 1024 * 1024,
+    },
+  }
+}
 
-  const currentBuilds = current.builds ?? {}
-  const nextBuilds = next.builds ?? {}
-  const currentBuildKeys = new Set(Object.keys(currentBuilds))
-  const nextBuildKeys = new Set(Object.keys(nextBuilds))
-  const addedBuilds = Object.keys(nextBuilds).filter((key) => !currentBuildKeys.has(key))
-  const removedBuilds = Object.keys(currentBuilds).filter((key) => !nextBuildKeys.has(key))
-  const changedBuilds = Object.keys(nextBuilds).filter(
-    (key) => currentBuildKeys.has(key) && JSON.stringify(currentBuilds[key]) !== JSON.stringify(nextBuilds[key]),
+/** Image references, so a new pin of the same name counts as a change. */
+function imageReferences(docker: PluginDockerManifest): string[] {
+  return Object.values(docker.images)
+}
+
+function diffDocker(current: PluginDockerManifest, next: PluginDockerManifest): DockerPermissionDiff {
+  const currentImages = new Set(imageReferences(current))
+  const nextImages = new Set(imageReferences(next))
+  const addedImages = imageReferences(next).filter((image) => !currentImages.has(image))
+  const removedImages = imageReferences(current).filter((image) => !nextImages.has(image))
+
+  const currentBuildKeys = new Set(Object.keys(current.builds))
+  const nextBuildKeys = new Set(Object.keys(next.builds))
+  const addedBuilds = Object.keys(next.builds).filter((key) => !currentBuildKeys.has(key))
+  const removedBuilds = Object.keys(current.builds).filter((key) => !nextBuildKeys.has(key))
+  const changedBuilds = Object.keys(next.builds).filter(
+    (key) => currentBuildKeys.has(key) && JSON.stringify(current.builds[key]) !== JSON.stringify(next.builds[key]),
   )
 
   const limitChanges: DockerLimitChange[] = []
   for (const field of DOCKER_LIMIT_FIELDS) {
-    if (current[field] !== next[field]) {
-      limitChanges.push({ field, before: current[field], after: next[field] })
+    if (current.limits[field] !== next.limits[field]) {
+      limitChanges.push({ field, before: current.limits[field], after: next.limits[field] })
     }
   }
 
-  return {
-    addedImages,
-    removedImages,
-    addedBuilds,
-    removedBuilds,
-    changedBuilds,
-    limitChanges,
-  }
+  return { addedImages, removedImages, addedBuilds, removedBuilds, changedBuilds, limitChanges }
 }
 
 export function permissionsChanged(current: PluginPermissions, next: PluginPermissions): boolean {
@@ -81,12 +82,13 @@ export function permissionsChanged(current: PluginPermissions, next: PluginPermi
 }
 
 export function diffPermissions(current: PluginPermissions, next: PluginPermissions): PermissionDiff {
-  const currentHosts = new Set(current.allow_hosts)
-  const nextHosts = new Set(next.allow_hosts)
-  const added = next.allow_hosts.filter((host) => !currentHosts.has(host))
-  const removed = current.allow_hosts.filter((host) => !nextHosts.has(host))
+  const currentHosts = new Set(current.hosts)
+  const nextHosts = new Set(next.hosts)
+  const added = next.hosts.filter((host) => !currentHosts.has(host))
+  const removed = current.hosts.filter((host) => !nextHosts.has(host))
   const unsafeAdded = !current.unsafe && next.unsafe
   const unsafeRemoved = current.unsafe && !next.unsafe
+  const librariesChanged = Object.keys(next.libraries).filter((id) => current.libraries[id] !== next.libraries[id])
 
   let dockerStatus: PermissionDiff['dockerStatus'] = 'unchanged'
   let dockerDiff: DockerPermissionDiff | null = null
@@ -114,15 +116,8 @@ export function diffPermissions(current: PluginPermissions, next: PluginPermissi
     removed.length > 0 ||
     unsafeAdded ||
     unsafeRemoved ||
+    librariesChanged.length > 0 ||
     dockerStatus !== 'unchanged'
 
-  return {
-    hasChanges,
-    added,
-    removed,
-    unsafeAdded,
-    unsafeRemoved,
-    dockerStatus,
-    dockerDiff,
-  }
+  return { hasChanges, added, removed, unsafeAdded, unsafeRemoved, librariesChanged, dockerStatus, dockerDiff }
 }

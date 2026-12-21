@@ -15,16 +15,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
-const slashIDPluginSource = `--- @plugin Slash ID
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
-
-llm_router.register("slash-type", {
-  complete = function() end,
-})
-`
+var slashIDPluginSource = testPluginSource("tester/slash-id", "Slash ID", "1.0.0", "slash-type", []string{"example.com"}, "")
 
 // TestPluginIDRoutesAcceptEncodedSlashes locks the ID contract: record IDs
 // always contain one slash (author/plugin), so clients must send them

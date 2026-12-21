@@ -14,22 +14,23 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
-const disableHookPluginSource = `--- @plugin Disable Hook Plugin
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+const disableHookPluginSource = `local plugin = require("plugin")
+local errors = require("errors")
 
-llm_router.register("disable-hooks-type", {
-  complete = function(ctx, request)
-    return nil, { message = "unreachable" }
+plugin.manifest { id = "tester/disable-hooks", name = "Disable Hook Plugin", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("disable-hooks-type", {
+  chat = function(ctx, request, reply)
+    error(errors.unavailable("unreachable"))
   end,
-  deinitialize = function(ctx)
-    local entry = { reason = ctx.reason }
-    if ctx.provider_id ~= nil then entry.provider = ctx.provider_id end
-    llm_router.storage.set("hooks", "deinit", entry)
-    print("deinit:" .. ctx.reason)
-  end,
+  lifecycle = {
+    stop = function(ctx)
+      local entry = { reason = ctx.event.reason }
+      if ctx.provider ~= nil then entry.provider = ctx.provider.id end
+      ctx.storage("hooks"):set("deinit", entry)
+      print("deinit:" .. ctx.event.reason)
+    end,
+  },
 })
 `
 

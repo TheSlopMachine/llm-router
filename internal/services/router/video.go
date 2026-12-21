@@ -91,9 +91,6 @@ func (s *Service) submitVideoOne(ctx context.Context, resolved *provider.Resolve
 	}
 	if resolved.IsLua() {
 		response, err := s.providerService.LuaService().SubmitVideo(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
-		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
-			return nil, "", fmt.Errorf("%w: provider %q has no generate_video handler", apierrors.ErrEndpointNotSupported, resolved.Instance.Name)
-		}
 		return response, "", err
 	}
 	generator, ok := resolved.Go.(provider.VideoGenerator)
@@ -180,7 +177,7 @@ func (s *Service) submitVideo(
 	}
 	// Capability pre-check: fail loudly before touching the credential gate.
 	_, goSupported := resolved.Go.(provider.VideoGenerator)
-	if err := s.requireCapability(resolved, "generate_video", goSupported, fmt.Sprintf("provider %q does not support video generation", resolved.Instance.Name)); err != nil {
+	if err := s.requireCapability(resolved, luaplugin.HandlerVideos, goSupported, fmt.Sprintf("provider %q does not support video generation", resolved.Instance.Name)); err != nil {
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
@@ -260,9 +257,6 @@ func (s *Service) submitVideo(
 func (s *Service) pollVideoOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, backendModel models.ModelId, upstreamJobID string) (*models.VideoGenerationResponse, string, error) {
 	if resolved.IsLua() {
 		response, err := s.providerService.LuaService().PollVideo(ctx, s.handlerMetadata(resolved, backendModel, allowed), backendModel, upstreamJobID)
-		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
-			return nil, "", fmt.Errorf("%w: provider %q has no poll_video handler", apierrors.ErrEndpointNotSupported, resolved.Instance.Name)
-		}
 		return response, "", err
 	}
 	generator, ok := resolved.Go.(provider.VideoGenerator)
@@ -349,9 +343,6 @@ func (s *Service) PollVideo(
 func (s *Service) videoContentOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, backendModel models.ModelId, upstreamJobID string, index int) (*models.VideoContentResponse, string, error) {
 	if resolved.IsLua() {
 		response, err := s.providerService.LuaService().VideoContent(ctx, s.handlerMetadata(resolved, backendModel, allowed), backendModel, upstreamJobID, index)
-		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
-			return nil, "", fmt.Errorf("%w: provider %q has no video_content handler", apierrors.ErrEndpointNotSupported, resolved.Instance.Name)
-		}
 		return response, "", err
 	}
 	generator, ok := resolved.Go.(provider.VideoGenerator)

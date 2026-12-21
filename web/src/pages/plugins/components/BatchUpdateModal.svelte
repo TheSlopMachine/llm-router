@@ -113,9 +113,10 @@
           />
         {/snippet}
         <PluginPermissionList
-          hosts={item.permissions.allow_hosts}
+          hosts={item.permissions.hosts}
           unsafe={item.permissions.unsafe}
           docker={item.permissions.docker}
+          libraries={item.permissions.libraries}
           diff={item.diff}
         />
       </ListRow>

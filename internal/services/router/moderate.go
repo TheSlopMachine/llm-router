@@ -2,7 +2,6 @@ package router
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
@@ -16,11 +15,7 @@ import (
 // internally; Go adapters receive the gated pool.
 func (s *Service) moderateOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.ModerationRequest) (*models.ModerationResponse, error) {
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().Moderate(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
-		if errors.Is(err, luaplugin.ErrHandlerNotFound) {
-			return nil, fmt.Errorf("%w: provider %q has no moderate handler", apierrors.ErrEndpointNotSupported, resolved.Instance.Name)
-		}
-		return response, err
+		return s.providerService.LuaService().Moderate(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
 	}
 	moderator, ok := resolved.Go.(provider.Moderator)
 	if !ok {
@@ -64,7 +59,7 @@ func (s *Service) moderate(
 	}
 	// Capability pre-check: fail loudly before touching the credential gate.
 	_, goSupported := resolved.Go.(provider.Moderator)
-	if err := s.requireCapability(resolved, "moderate", goSupported, fmt.Sprintf("provider %q does not support moderations", resolved.Instance.Name)); err != nil {
+	if err := s.requireCapability(resolved, luaplugin.HandlerModerations, goSupported, fmt.Sprintf("provider %q does not support moderations", resolved.Instance.Name)); err != nil {
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointModerations,

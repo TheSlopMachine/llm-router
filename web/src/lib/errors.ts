@@ -3,7 +3,6 @@ export type ApiErrorCode =
   | 'unauthenticated'
   | 'already_exists'
   | 'concurrent_update'
-  | 'auth_flow_unsupported'
   | 'backup_invalid'
   | 'backup_password_required'
   | 'backup_password_wrong'
@@ -22,6 +21,12 @@ export type ApiErrorCode =
   | 'provider_offered_by_network'
   | 'auto_proxy_pool_rejected'
   | 'permissions_changed'
+  | 'view_session_missing'
+  | 'view_stale'
+  | 'view_busy'
+  | 'view_rejected'
+  | 'view_slot'
+  | 'view_session_limit'
 
 /** A failed dashboard request: the server's message, its HTTP status and its code when it sent one. */
 export class ApiRequestError extends Error {

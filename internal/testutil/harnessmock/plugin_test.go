@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	lua "github.com/yuin/gopher-lua"
+	lua "github.com/TheSlopMachine/gopher-lua"
 )
 
 // pluginSource is the harness mock plugin under test, relative to this package.

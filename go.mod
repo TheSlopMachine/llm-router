@@ -3,8 +3,10 @@ module github.com/TheSlopMachine/llm-router
 go 1.27.1
 
 require (
-	github.com/TheSlopMachine/lifecycle v1.0.1
+	github.com/TheSlopMachine/gopher-lua v1.2.0
+	github.com/TheSlopMachine/lifecycle v1.0.2
 	github.com/TheSlopMachine/proxypool/v2 v2.1.2
+	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.14
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/glebarez/sqlite v1.11.0
@@ -16,7 +18,6 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/shirou/gopsutil/v4 v4.26.10
 	github.com/spf13/cobra v1.8.0
-	github.com/yuin/gopher-lua v1.1.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0

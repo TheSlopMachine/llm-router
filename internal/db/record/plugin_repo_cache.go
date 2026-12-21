@@ -67,6 +67,7 @@ type PluginRepoVersion struct {
 	RepoID           string    `gorm:"primaryKey"`
 	Path             string    `gorm:"primaryKey"`
 	CommitHash       string    `gorm:"primaryKey"`
+	PluginID         string    `gorm:"not null;default:''"`
 	BlobHash         string    `gorm:"not null;default:''"`
 	Version          string    `gorm:"not null;default:''"`
 	PluginAPIVersion string    `gorm:"not null;default:''"`

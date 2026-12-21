@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -78,26 +77,25 @@ func waitReady(testConfiguration configuration) error {
 }
 
 func provision(client *httpClient, testConfiguration configuration, pluginType string) (providerID string, credentials []credentialCandidate, cleanup func(), err error) {
-	source, err := pluginSource(testConfiguration, pluginType)
+	upload, err := pluginUpload(testConfiguration, pluginType)
 	if err != nil {
 		return "", nil, func() {}, err
 	}
 	if testConfiguration.mode == modeMock {
-		if pluginID := pluginRecordID(source); pluginID != "" {
-			_, _ = client.doJSON(http.MethodDelete, testConfiguration.adminURL+"/api/llm-router/dashboard/plugins/"+url.PathEscape(pluginID), nil, nil)
+		preview, err := shared.PreviewPlugin(testConfiguration.adminURL, upload)
+		if err != nil {
+			return "", nil, func() {}, err
 		}
+		_, _ = client.doJSON(http.MethodDelete, testConfiguration.adminURL+"/api/llm-router/dashboard/plugins/"+url.PathEscape(preview.ID), nil, nil)
 	}
-	installed, err := shared.InstallPlugin(testConfiguration.adminURL, pluginType, source)
+	preview, installed, err := shared.InstallPlugin(testConfiguration.adminURL, upload)
 	if err != nil {
 		return "", nil, func() {}, err
 	}
 	cleanup = func() {}
 	if testConfiguration.mode == modeMock && installed {
-		pluginID := pluginRecordID(source)
 		cleanup = func() {
-			if pluginID != "" {
-				_, _ = client.doJSON(http.MethodDelete, testConfiguration.adminURL+"/api/llm-router/dashboard/plugins/"+url.PathEscape(pluginID), nil, nil)
-			}
+			_, _ = client.doJSON(http.MethodDelete, testConfiguration.adminURL+"/api/llm-router/dashboard/plugins/"+url.PathEscape(preview.ID), nil, nil)
 		}
 	}
 	providerID, err = findProvider(client, testConfiguration, pluginType)
@@ -130,24 +128,6 @@ func provision(client *httpClient, testConfiguration configuration, pluginType s
 	return providerID, credentials, cleanup, nil
 }
 
-func pluginRecordID(source []byte) string {
-	author := ""
-	name := ""
-	for _, line := range strings.Split(string(source), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(trimmed, "--- @author "); ok {
-			author = strings.TrimSpace(v)
-		}
-		if v, ok := strings.CutPrefix(trimmed, "--- @plugin "); ok {
-			name = strings.TrimSpace(v)
-		}
-	}
-	if author == "" || name == "" {
-		return ""
-	}
-	return strings.ReplaceAll(author, " ", "-") + "/" + strings.ReplaceAll(name, " ", "-")
-}
-
 func addMockCredential(client *httpClient, testConfiguration configuration, providerID string) error {
 	var lastErr error
 	for attempt := 0; attempt < 5; attempt++ {
@@ -174,30 +154,26 @@ func addMockCredential(client *httpClient, testConfiguration configuration, prov
 	return lastErr
 }
 
-func pluginSource(testConfiguration configuration, pluginType string) ([]byte, error) {
+func pluginUpload(testConfiguration configuration, pluginType string) (shared.PluginUpload, error) {
 	path, ok := testConfiguration.sources[pluginType]
 	if !ok {
-		return nil, fmt.Errorf("unknown plugin type %q", pluginType)
+		return shared.PluginUpload{}, fmt.Errorf("unknown plugin type %q", pluginType)
 	}
-	source, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("plugin source %q: %w", path, err)
-	}
-	return source, nil
+	return shared.LoadPluginUpload(path)
 }
 
 func credentialsEnabled(client *httpClient, testConfiguration configuration, providerID string) (bool, error) {
-	response, err := client.doJSON(http.MethodGet, testConfiguration.adminURL+"/api/llm-router/dashboard/providers/"+providerID+"/credential-schema", nil, nil)
+	response, err := client.doJSON(http.MethodGet, testConfiguration.adminURL+"/api/llm-router/dashboard/providers/"+providerID+"/surface", nil, nil)
 	if err != nil {
-		return false, fmt.Errorf("credential schema: %w", err)
+		return false, fmt.Errorf("provider surface: %w", err)
 	}
-	var view struct {
-		Enabled bool `json:"enabled"`
+	var surface struct {
+		CredentialsEnabled bool `json:"credentials_enabled"`
 	}
-	if err := requireOK(protocolOpenAI, response, &view); err != nil {
+	if err := requireOK(protocolOpenAI, response, &surface); err != nil {
 		return false, err
 	}
-	return view.Enabled, nil
+	return surface.CredentialsEnabled, nil
 }
 
 func findProvider(client *httpClient, testConfiguration configuration, pluginType string) (string, error) {

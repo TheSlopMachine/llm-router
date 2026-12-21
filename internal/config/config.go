@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/TheSlopMachine/lifecycle/configuration"
 	"github.com/TheSlopMachine/lifecycle/directories"
@@ -78,6 +79,14 @@ var (
 		configuration.Description("key.LOG_LEVEL")))
 	LuaPoolBucketSize = configuration.Add(Schema, configuration.Integer("LUA_POOL_BUCKET_SIZE", 16, 0, 1<<16,
 		configuration.Description("key.LUA_POOL_BUCKET_SIZE")))
+	LuaStateMemoryLimit = configuration.Add(Schema, configuration.New("LUA_STATE_MEMORY_LIMIT", int64(128<<20), parseByteSize(16<<20, 8<<30), formatByteSize,
+		configuration.Description("key.LUA_STATE_MEMORY_LIMIT")))
+	LuaStateRetainedLimit = configuration.Add(Schema, configuration.New("LUA_STATE_RETAINED_LIMIT", int64(16<<20), parseByteSize(1<<20, 8<<30), formatByteSize,
+		configuration.Description("key.LUA_STATE_RETAINED_LIMIT")))
+	LuaPluginIdleMemoryLimit = configuration.Add(Schema, configuration.New("LUA_PLUGIN_IDLE_MEMORY_LIMIT", int64(256<<20), parseByteSize(1<<20, 64<<30), formatByteSize,
+		configuration.Description("key.LUA_PLUGIN_IDLE_MEMORY_LIMIT")))
+	LuaStateIdleTimeout = configuration.Add(Schema, configuration.Duration("LUA_STATE_IDLE_TIMEOUT", 5*time.Minute,
+		configuration.Description("key.LUA_STATE_IDLE_TIMEOUT")))
 	CredentialsKeyFile = configuration.Add(Schema, configuration.Path("CREDENTIALS_KEY_FILE", directories.Configuration, "credentials.key",
 		configuration.Description("key.CREDENTIALS_KEY_FILE")))
 	CredentialsKey = configuration.Add(Schema, configuration.Text("CREDENTIALS_KEY", "",
@@ -157,6 +166,16 @@ type Config struct {
 	// LuaPoolBucketSize caps idle Lua states stored per plugin bucket.
 	// Zero disables pooling.
 	LuaPoolBucketSize int
+	// LuaStateMemoryLimit is the live heap limit of one Lua state.
+	LuaStateMemoryLimit int64
+	// LuaStateRetainedLimit is the most a state may keep after a call and
+	// still return to the pool.
+	LuaStateRetainedLimit int64
+	// LuaPluginIdleMemoryLimit is the most the idle states of one plugin
+	// may keep together.
+	LuaPluginIdleMemoryLimit int64
+	// LuaStateIdleTimeout closes idle states unused this long.
+	LuaStateIdleTimeout time.Duration
 	// CredentialsKey is the base64 AES-256 key encrypting stored credential
 	// data. Empty falls back to CredentialsKeyFile.
 	CredentialsKey string
@@ -171,16 +190,20 @@ type Config struct {
 // parents of the default database files.
 func FromValues(values configuration.Values, layout directories.Layout) (*Config, error) {
 	result := &Config{
-		Addr:                configuration.JoinHostPort(Host.From(values), Port.From(values)),
-		DBPath:              DatabasePath.From(values),
-		CachePath:           CachePath.From(values),
-		EventsPath:          EventsPath.From(values),
-		EventsRetentionDays: EventsRetentionDays.From(values),
-		LogLevel:            Level.From(values),
-		DevUIRedirect:       DevUIRedirect.From(values),
-		LuaPoolBucketSize:   LuaPoolBucketSize.From(values),
-		CredentialsKey:      CredentialsKey.From(values),
-		CredentialsKeyFile:  CredentialsKeyFile.From(values),
+		Addr:                     configuration.JoinHostPort(Host.From(values), Port.From(values)),
+		DBPath:                   DatabasePath.From(values),
+		CachePath:                CachePath.From(values),
+		EventsPath:               EventsPath.From(values),
+		EventsRetentionDays:      EventsRetentionDays.From(values),
+		LogLevel:                 Level.From(values),
+		DevUIRedirect:            DevUIRedirect.From(values),
+		LuaPoolBucketSize:        LuaPoolBucketSize.From(values),
+		LuaStateMemoryLimit:      LuaStateMemoryLimit.From(values),
+		LuaStateRetainedLimit:    LuaStateRetainedLimit.From(values),
+		LuaPluginIdleMemoryLimit: LuaPluginIdleMemoryLimit.From(values),
+		LuaStateIdleTimeout:      LuaStateIdleTimeout.From(values),
+		CredentialsKey:           CredentialsKey.From(values),
+		CredentialsKeyFile:       CredentialsKeyFile.From(values),
 	}
 	if admin := AdminPort.From(values); admin != 0 {
 		result.AdminAddr = configuration.JoinHostPort(AdminHost, admin)
@@ -201,4 +224,44 @@ func LockPath(values configuration.Values) string {
 
 func samePath(first, second string) bool {
 	return strings.EqualFold(filepath.Clean(first), filepath.Clean(second))
+}
+
+var byteSizeUnits = []struct {
+	suffix string
+	factor int64
+}{{"GiB", 1 << 30}, {"MiB", 1 << 20}, {"KiB", 1 << 10}, {"B", 1}}
+
+// parseByteSize reads "128MiB", "2GiB", "512KiB" or a byte count within
+// minimum and maximum.
+func parseByteSize(minimum, maximum int64) func(string) (int64, error) {
+	return func(raw string) (int64, error) {
+		text := strings.TrimSpace(raw)
+		factor := int64(1)
+		for _, unit := range byteSizeUnits {
+			if strings.HasSuffix(text, unit.suffix) {
+				text = strings.TrimSpace(strings.TrimSuffix(text, unit.suffix))
+				factor = unit.factor
+				break
+			}
+		}
+		var amount int64
+		if _, err := fmt.Sscanf(text, "%d", &amount); err != nil || fmt.Sprint(amount) != text {
+			return 0, fmt.Errorf("%q is not a size like 128MiB", raw)
+		}
+		size := amount * factor
+		if size < minimum || size > maximum {
+			return 0, fmt.Errorf("%q must be from %s to %s", raw, formatByteSize(minimum), formatByteSize(maximum))
+		}
+		return size, nil
+	}
+}
+
+// formatByteSize renders a size in the largest whole unit.
+func formatByteSize(size int64) string {
+	for _, unit := range byteSizeUnits {
+		if size >= unit.factor && size%unit.factor == 0 {
+			return fmt.Sprintf("%d%s", size/unit.factor, unit.suffix)
+		}
+	}
+	return fmt.Sprintf("%dB", size)
 }

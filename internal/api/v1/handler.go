@@ -458,7 +458,7 @@ func (h *Handler) audioSpeech(w http.ResponseWriter, r *http.Request, grant *mod
 	}
 	w.Header().Set("Content-Type", models.SpeechContentType(format))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(response.Audio)
+	h.writeMedia(w, r, request.Model, response.Body, response.Audio)
 }
 
 // imageGenerations handles POST /v1/images/generations
@@ -750,6 +750,19 @@ func (h *Handler) openStream(w http.ResponseWriter, r *http.Request, model model
 	}
 	h.writeError(w, http.StatusInternalServerError, "server_error", "streaming is not supported by this server", nil)
 	return nil, false
+}
+
+// writeMedia sends a media answer: the upstream body when the backend
+// passes it through, else the buffered bytes. It closes the body.
+func (h *Handler) writeMedia(w http.ResponseWriter, r *http.Request, model models.ModelId, body io.ReadCloser, buffered []byte) {
+	if body == nil {
+		_, _ = w.Write(buffered)
+		return
+	}
+	defer body.Close()
+	if _, err := io.Copy(w, body); err != nil {
+		h.logStreamFailure(r, model, err)
+	}
 }
 
 // logStreamFailure records a failure after the stream committed.

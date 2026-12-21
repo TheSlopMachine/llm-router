@@ -5,14 +5,6 @@ import (
 	"time"
 )
 
-// intervalSecondsToDuration converts a job interval to a duration.
-func intervalSecondsToDuration(seconds int64) time.Duration {
-	if seconds <= 0 {
-		return 0
-	}
-	return time.Duration(seconds) * time.Second
-}
-
 func nowUTC() time.Time { return time.Now().UTC() }
 
 // jobBusyError reports a manual trigger overlapping a running job.

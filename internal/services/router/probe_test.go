@@ -10,9 +10,9 @@ import (
 )
 
 func modelProbeFixture(source string, withCheck bool) mockplugin.Fixture {
-	handlers := []string{"complete"}
+	handlers := []string{"chat"}
 	if withCheck {
-		handlers = append(handlers, "check_model")
+		handlers = append(handlers, "test_model")
 	}
 	return mockplugin.Fixture{
 		PluginName: "Model Probe",
@@ -24,26 +24,25 @@ func modelProbeFixture(source string, withCheck bool) mockplugin.Fixture {
 }
 
 func modelProbeSource(checkBody string) string {
-	registration := `  complete = function(ctx, request)
-    return nil, { message = "unused", code = "server_error" }
-  end,
-  validate_credentials = function(data)
-    return true
+	registration := `  credentials = { ui.raw_json_form },
+  models = { { name = "chat" } },
+  chat = function(ctx, request, reply)
+    error(errors.upstream("unused"))
   end,
 `
 	if checkBody != "" {
-		registration += fmt.Sprintf(`  check_model = function(ctx, model_ref)
+		registration += fmt.Sprintf(`  test_model = function(ctx, model)
 %s
   end,
 `, checkBody)
 	}
-	return `--- @plugin Model Probe
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+	return `local plugin = require("plugin")
+local ui = require("ui")
+local errors = require("errors")
 
-llm_router.register("model-probe-type", {
+plugin.manifest { id = "tester/model-probe", name = "Model Probe", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("model-probe-type", {
 ` + registration + `})
 `
 }
@@ -56,7 +55,7 @@ func setupModelProbeRouter(t *testing.T, checkBody string) (*Service, string) {
 }
 
 func TestProbeModelHealthy(t *testing.T) {
-	service, providerID := setupModelProbeRouter(t, `    return { status = "healthy", response = "alive" }`)
+	service, providerID := setupModelProbeRouter(t, `    return "healthy", nil, "alive"`)
 	result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), "chat")
 	if !result.OK || result.Response != "alive" {
 		t.Fatalf("healthy must pass with response: %+v", result)
@@ -67,7 +66,7 @@ func TestProbeModelHealthy(t *testing.T) {
 }
 
 func TestProbeModelQuotaStaysTemporary(t *testing.T) {
-	service, providerID := setupModelProbeRouter(t, `    return { status = "quota_exceeded", message = "slow down" }`)
+	service, providerID := setupModelProbeRouter(t, `    return "limited", "slow down"`)
 	result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), "chat")
 	if result.OK {
 		t.Fatalf("quota must fail: %+v", result)
@@ -78,7 +77,7 @@ func TestProbeModelQuotaStaysTemporary(t *testing.T) {
 }
 
 func TestProbeModelUnhealthyMapsToUnavailable(t *testing.T) {
-	service, providerID := setupModelProbeRouter(t, `    return { status = "unhealthy", message = "retired upstream" }`)
+	service, providerID := setupModelProbeRouter(t, `    return "unhealthy", "retired upstream"`)
 	result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), "chat")
 	if result.OK {
 		t.Fatalf("unhealthy must fail: %+v", result)
@@ -92,7 +91,7 @@ func TestProbeModelUnhealthyMapsToUnavailable(t *testing.T) {
 }
 
 func TestProbeModelUnknownKeeps(t *testing.T) {
-	service, providerID := setupModelProbeRouter(t, `    return { status = "unknown", message = "try later" }`)
+	service, providerID := setupModelProbeRouter(t, `    return "unknown", "try later"`)
 	result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), "chat")
 	if result.OK || result.Code != "unknown" {
 		t.Fatalf("unknown must fail with code: %+v", result)
@@ -100,7 +99,7 @@ func TestProbeModelUnknownKeeps(t *testing.T) {
 }
 
 func TestProbeModelInvalidShapeFails(t *testing.T) {
-	service, providerID := setupModelProbeRouter(t, `    return "not-a-table"`)
+	service, providerID := setupModelProbeRouter(t, `    return "not-a-status"`)
 	result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), "chat")
 	if result.OK || result.Code != "upstream_error" {
 		t.Fatalf("invalid verdict must fail as upstream_error: %+v", result)
@@ -116,21 +115,21 @@ func TestProbeModelUnsupported(t *testing.T) {
 }
 
 func TestProbeModelEndpointPassthrough(t *testing.T) {
-	service, providerID := setupModelProbeRouter(t, `    return { status = "healthy", response = model_ref.endpoint }`)
-	for _, endpoint := range []string{"", "chat", "vision", "speech", "transcription", "image", "embeddings", "video", "moderate"} {
-		want := endpoint
-		if want == "" {
-			want = "chat"
-		}
+	service, providerID := setupModelProbeRouter(t, `    return "healthy", nil, model.family .. ":" .. model.input`)
+	cases := map[string]string{
+		"": "chat:text", "chat": "chat:text", "vision": "chat:image", "speech": "speech:text",
+		"transcription": "transcriptions:audio", "image": "images:text", "embeddings": "embeddings:text",
+	}
+	for endpoint, want := range cases {
 		result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), endpoint)
 		if !result.OK || result.Response != want {
-			t.Fatalf("endpoint %q must pass through, got %+v", endpoint, result)
+			t.Fatalf("endpoint %q: got %+v, want %q", endpoint, result, want)
 		}
 	}
 }
 
 func TestProbeModelInvalidID(t *testing.T) {
-	service, _ := setupModelProbeRouter(t, `    return { status = "healthy" }`)
+	service, _ := setupModelProbeRouter(t, `    return "healthy"`)
 	result := service.TestModel(context.Background(), models.ModelId("not-a-model-id"), "chat")
 	if result.OK {
 		t.Fatalf("invalid id must fail: %+v", result)

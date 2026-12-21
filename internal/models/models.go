@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"slices"
@@ -372,17 +373,65 @@ type ChatMessage struct {
 	// ReasoningContent carries chain-of-thought text exposed by reasoning
 	// models (DeepSeek `reasoning_content`, Groq `reasoning`).
 	ReasoningContent string `json:"reasoning_content,omitempty"`
+	// ReasoningSignature is an opaque upstream signature of the reasoning,
+	// kept for replay.
+	ReasoningSignature string `json:"reasoning_signature,omitempty"`
+	// Annotations are citations of the content.
+	Annotations []ChatAnnotation `json:"annotations,omitempty"`
+	// Images are generated images of an assistant turn.
+	Images []ChatImage `json:"images,omitempty"`
+	// Audio is generated audio of an assistant turn.
+	Audio *ChatAudio `json:"audio,omitempty"`
+}
+
+// ChatAnnotation is one citation of assistant content.
+type ChatAnnotation struct {
+	Type        string           `json:"type"`
+	URLCitation *ChatURLCitation `json:"url_citation,omitempty"`
+}
+
+// ChatURLCitation is a web citation with its character range.
+type ChatURLCitation struct {
+	URL        string `json:"url"`
+	Title      string `json:"title,omitempty"`
+	StartIndex int    `json:"start_index"`
+	EndIndex   int    `json:"end_index"`
+}
+
+// ChatImage is one generated image, as a data URL or a remote URL.
+type ChatImage struct {
+	Type          string       `json:"type"`
+	ImageURL      ChatImageURL `json:"image_url"`
+	RevisedPrompt string       `json:"revised_prompt,omitempty"`
+}
+
+// ChatImageURL holds the address of a generated image.
+type ChatImageURL struct {
+	URL string `json:"url"`
+}
+
+// ChatAudio is generated audio with its transcript.
+type ChatAudio struct {
+	ID         string `json:"id,omitempty"`
+	Data       string `json:"data,omitempty"`
+	Format     string `json:"format,omitempty"`
+	Transcript string `json:"transcript,omitempty"`
+	ExpiresAt  int64  `json:"expires_at,omitempty"`
 }
 
 func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 	type rawMessage struct {
-		Role             string          `json:"role"`
-		Content          json.RawMessage `json:"content"`
-		ToolCalls        []ChatToolCall  `json:"tool_calls,omitempty"`
-		ToolCallID       string          `json:"tool_call_id,omitempty"`
-		Name             string          `json:"name,omitempty"`
-		Refusal          *string         `json:"refusal,omitempty"`
-		ReasoningContent string          `json:"reasoning_content,omitempty"`
+		Role               string           `json:"role"`
+		Content            json.RawMessage  `json:"content"`
+		ToolCalls          []ChatToolCall   `json:"tool_calls,omitempty"`
+		ToolCallID         string           `json:"tool_call_id,omitempty"`
+		Name               string           `json:"name,omitempty"`
+		Refusal            *string          `json:"refusal,omitempty"`
+		ReasoningContent   string           `json:"reasoning_content,omitempty"`
+		ReasoningSignature string           `json:"reasoning_signature,omitempty"`
+		Annotations        []ChatAnnotation `json:"annotations,omitempty"`
+		Images             []ChatImage      `json:"images,omitempty"`
+		Audio              *ChatAudio       `json:"audio,omitempty"`
 		// Groq-style alias.
 		Reasoning string `json:"reasoning,omitempty"`
 	}
@@ -399,6 +448,10 @@ func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 	if m.ReasoningContent == "" {
 		m.ReasoningContent = raw.Reasoning
 	}
+	m.ReasoningSignature = raw.ReasoningSignature
+	m.Annotations = raw.Annotations
+	m.Images = raw.Images
+	m.Audio = raw.Audio
 	m.Content = ""
 	m.ContentParts = nil
 	rawContent := strings.TrimSpace(string(raw.Content))
@@ -423,13 +476,17 @@ func (m ChatMessage) MarshalJSON() ([]byte, error) {
 	type rawMessage struct {
 		// omitempty: stream deltas without a role must not emit "role":"" —
 		// strict clients (older Zed) reject an empty string as an invalid role.
-		Role             string         `json:"role,omitempty"`
-		Content          any            `json:"content"`
-		ToolCalls        []ChatToolCall `json:"tool_calls,omitempty"`
-		ToolCallID       string         `json:"tool_call_id,omitempty"`
-		Name             string         `json:"name,omitempty"`
-		Refusal          *string        `json:"refusal,omitempty"`
-		ReasoningContent string         `json:"reasoning_content,omitempty"`
+		Role               string           `json:"role,omitempty"`
+		Content            any              `json:"content"`
+		ToolCalls          []ChatToolCall   `json:"tool_calls,omitempty"`
+		ToolCallID         string           `json:"tool_call_id,omitempty"`
+		Name               string           `json:"name,omitempty"`
+		Refusal            *string          `json:"refusal,omitempty"`
+		ReasoningContent   string           `json:"reasoning_content,omitempty"`
+		ReasoningSignature string           `json:"reasoning_signature,omitempty"`
+		Annotations        []ChatAnnotation `json:"annotations,omitempty"`
+		Images             []ChatImage      `json:"images,omitempty"`
+		Audio              *ChatAudio       `json:"audio,omitempty"`
 	}
 	content := any(m.Content)
 	if len(m.ContentParts) > 0 {
@@ -438,7 +495,8 @@ func (m ChatMessage) MarshalJSON() ([]byte, error) {
 	return json.Marshal(rawMessage{
 		Role: m.Role, Content: content, ToolCalls: m.ToolCalls,
 		ToolCallID: m.ToolCallID, Name: m.Name, Refusal: m.Refusal,
-		ReasoningContent: m.ReasoningContent,
+		ReasoningContent: m.ReasoningContent, ReasoningSignature: m.ReasoningSignature,
+		Annotations: m.Annotations, Images: m.Images, Audio: m.Audio,
 	})
 }
 
@@ -702,12 +760,15 @@ type ChatCompletionUsage struct {
 
 	PromptTokensDetails     *PromptTokensDetails     `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails *CompletionTokensDetails `json:"completion_tokens_details,omitempty"`
+	// Cost is the charge the upstream reported for the request, in USD.
+	Cost *float64 `json:"cost,omitempty"`
 }
 
 // PromptTokensDetails is the OpenAI breakdown of prompt-side token usage.
 type PromptTokensDetails struct {
-	CachedTokens int `json:"cached_tokens,omitempty"`
-	AudioTokens  int `json:"audio_tokens,omitempty"`
+	CachedTokens     int `json:"cached_tokens,omitempty"`
+	AudioTokens      int `json:"audio_tokens,omitempty"`
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 }
 
 // CompletionTokensDetails is the OpenAI breakdown of completion-side token usage.
@@ -776,6 +837,49 @@ type ModelInfo struct {
 	// MaxMessages caps the chat messages of one request, system messages
 	// included. Zero means no cap.
 	MaxMessages int64 `json:"max_messages,omitempty"`
+
+	// Rank anchors a model the global ranking does not know.
+	Rank *RankAnchor `json:"rank,omitempty"`
+	// Pricing holds the list prices of the model.
+	Pricing *ModelPricing `json:"pricing,omitempty"`
+	// MeterGroup names the meter group the model draws from.
+	MeterGroup string `json:"meter_group,omitempty"`
+	// CredentialCount is how many credentials list the model, for
+	// providers with a catalog per credential. Zero means every credential.
+	CredentialCount int `json:"credential_count,omitempty"`
+}
+
+// RankAnchor places a model next to one the global ranking knows. Exactly
+// one field is set.
+type RankAnchor struct {
+	Like   string `json:"like,omitempty"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+}
+
+// PriceTier holds prices for prompts above a token count.
+type PriceTier struct {
+	Above       int64    `json:"above"`
+	Input       *float64 `json:"input,omitempty"`
+	Output      *float64 `json:"output,omitempty"`
+	CachedInput *float64 `json:"cached_input,omitempty"`
+	CacheWrite  *float64 `json:"cache_write,omitempty"`
+}
+
+// ModelPricing are the list prices of a model, per 1M tokens unless noted,
+// in Currency.
+type ModelPricing struct {
+	Currency    string      `json:"currency"`
+	Input       *float64    `json:"input,omitempty"`
+	Output      *float64    `json:"output,omitempty"`
+	CachedInput *float64    `json:"cached_input,omitempty"`
+	CacheWrite  *float64    `json:"cache_write,omitempty"`
+	AudioInput  *float64    `json:"audio_input,omitempty"`
+	AudioOutput *float64    `json:"audio_output,omitempty"`
+	Request     *float64    `json:"request,omitempty"`
+	ImageOutput *float64    `json:"image_output,omitempty"`
+	Second      *float64    `json:"second,omitempty"`
+	Tiers       []PriceTier `json:"tiers,omitempty"`
 }
 
 // SupportsStreaming reports whether the model streams chat. A card that
@@ -1015,6 +1119,9 @@ type SpeechRequest struct {
 type SpeechResponse struct {
 	Audio  []byte
 	Format string // mp3, opus, aac, flac, wav, pcm
+	// Body streams the audio from the upstream instead of Audio. The
+	// router copies it to the client and closes it.
+	Body io.ReadCloser
 }
 
 // SpeechContentType maps a speech format to its wire Content-Type.
@@ -1305,6 +1412,9 @@ type VideoGenerationResponse struct {
 type VideoContentResponse struct {
 	Video       []byte
 	ContentType string
+	// Body streams the video from the upstream instead of Video. The
+	// router copies it to the client and closes it.
+	Body io.ReadCloser
 }
 
 // VideoContentType defaults empty content types to video/mp4.
@@ -1652,8 +1762,16 @@ type ProviderInstance struct {
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// DisabledAt marks when the provider was disabled. Nil when enabled.
 	DisabledAt *time.Time `json:"disabled_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	// StatusJSON is the plugin status line, decoded by the plugin service.
+	StatusJSON string `json:"-"`
+	// MigratedVersion is the plugin version the provider data migrated to.
+	MigratedVersion string `json:"-"`
+	// Migrating holds requests while data migrations run or after one
+	// failed.
+	Migrating        bool      `json:"migrating,omitempty"`
+	MigrationFailure string    `json:"migration_failure,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // BaseURL returns Config["base_url"] for OpenAI-compatible providers.
@@ -1720,6 +1838,9 @@ type Credential struct {
 	ExpiresAt  *time.Time     `json:"expires_at,omitempty"`
 	CreatedAt  time.Time      `json:"created_at"`
 	UpdatedAt  time.Time      `json:"updated_at"`
+	// Renewable marks a credential whose provider declares
+	// credentials.refresh. The credential service sets it on load.
+	Renewable bool `json:"-"`
 
 	LastUsedAt   *time.Time `json:"last_used_at,omitempty"`
 	RequestCount int64      `json:"request_count"`
@@ -1738,11 +1859,22 @@ type Credential struct {
 	// Order is the admin-defined pool position (1-based). 0 means unordered:
 	// unordered credentials sort after ordered ones by computed priority.
 	Order int `json:"order,omitempty"`
+	// StatusJSON is the plugin status line, decoded by the plugin service.
+	StatusJSON string `json:"-"`
+	// Billing is how requests on the credential are paid: metered,
+	// prepaid, free or subscription.
+	Billing string `json:"billing"`
+	// MigratedVersion is the last data migration step the credential
+	// passed.
+	MigratedVersion string `json:"-"`
 }
 
-// IsExpired reports whether the credential has passed its expiry time.
+// IsExpired reports whether the credential is past its expiry time and its
+// provider cannot renew it. ExpiresAt is the expiry of the current token: a
+// provider with credentials.refresh renews the token on the next use, so
+// its credential never expires.
 func (c *Credential) IsExpired() bool {
-	if c.ExpiresAt == nil {
+	if c.ExpiresAt == nil || c.Renewable {
 		return false
 	}
 	return time.Now().After(*c.ExpiresAt)
@@ -1752,10 +1884,12 @@ func (c *Credential) IsExpired() bool {
 // dashboard-visible, but plugin rotation skips it until Until passes.
 // Transient states only (rate limits, quota windows); dead keys disable.
 type ParkEntry struct {
-	CredentialID string    `json:"credential_id"`
-	Reason       string    `json:"reason,omitempty"`
-	Until        time.Time `json:"until"`
-	ParkedAt     time.Time `json:"parked_at"`
+	CredentialID string `json:"credential_id"`
+	// Scope is "" for the whole key, "model:<name>" or "key:<text>".
+	Scope    string    `json:"scope,omitempty"`
+	Reason   string    `json:"reason,omitempty"`
+	Until    time.Time `json:"until"`
+	ParkedAt time.Time `json:"parked_at"`
 }
 
 // Expired reports whether the park no longer holds.
@@ -2190,6 +2324,8 @@ type ProxyView struct {
 	URL     string `json:"url"`
 	Country string `json:"country,omitempty"`
 	Pool    string `json:"pool"`
+	// LatencyMilliseconds is the last measured latency, 0 when unknown.
+	LatencyMilliseconds int64 `json:"latency_ms,omitempty"`
 }
 
 // ProxyRequire is one proxies.require call.

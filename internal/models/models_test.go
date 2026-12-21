@@ -248,6 +248,16 @@ func TestCredential_IsExpired_Expired(t *testing.T) {
 	}
 }
 
+// A provider that renews tokens refreshes a lapsed one on the next use: the
+// credential stays usable.
+func TestCredential_IsExpired_RenewableNeverExpires(t *testing.T) {
+	past := time.Now().Add(-1 * time.Hour)
+	cred := &Credential{ExpiresAt: &past, Renewable: true}
+	if cred.IsExpired() {
+		t.Error("a renewable credential past its token expiry counts as expired")
+	}
+}
+
 func TestCredential_IsExpired_NoExpiry(t *testing.T) {
 	cred := &Credential{ExpiresAt: nil}
 	if cred.IsExpired() {

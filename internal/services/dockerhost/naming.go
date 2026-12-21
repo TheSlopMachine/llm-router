@@ -9,7 +9,10 @@ import (
 // Labels on every object the router creates. Labels own identity; names
 // only give uniqueness and readability.
 const (
-	labelNamespace  = "io.llm-router.namespace"
+	labelNamespace = "io.llm-router.namespace"
+	// labelInstance is the instance id of the router that created the
+	// object: routers that share a host may share a namespace.
+	labelInstance   = "io.llm-router.instance"
 	labelPlugin     = "io.llm-router.plugin"
 	labelKey        = "io.llm-router.key"
 	labelService    = "io.llm-router.service"
@@ -170,10 +173,24 @@ func repositoryComponent(text string) string {
 
 // ownerLabels are the labels every object of one plugin carries.
 func (session *session) ownerLabels(pluginID, role string) map[string]string {
-	return map[string]string{labelNamespace: session.namespace, labelPlugin: pluginID, labelRole: role}
+	return map[string]string{labelNamespace: session.namespace, labelInstance: session.instanceID, labelPlugin: pluginID, labelRole: role}
 }
 
-// namespaceLabels select every object of this router.
+// namespaceLabels select every object of the namespace. Other routers may
+// share a namespace, so only reads and explicit removals of one plugin use
+// them; sweeps and host cleanup use instanceLabels.
 func (session *session) namespaceLabels() map[string]string {
 	return map[string]string{labelNamespace: session.namespace}
+}
+
+// instanceLabels select the objects this router created.
+func (session *session) instanceLabels() map[string]string {
+	return map[string]string{labelNamespace: session.namespace, labelInstance: session.instanceID}
+}
+
+// foreign reports an object another router created. Objects from before
+// instance labels carry none and count as this router's.
+func (session *session) foreign(labels map[string]string) bool {
+	instance := labels[labelInstance]
+	return instance != "" && instance != session.instanceID
 }

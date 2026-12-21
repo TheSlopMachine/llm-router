@@ -101,6 +101,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		"metric_bucket_tokens",
 		"metric_bucket_error_types",
 		"network_node_states",
+		"meter_states",
 	}
 	cacheMigrator := database.Cache.Migrator()
 	for _, table := range cacheTables {
@@ -108,8 +109,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 			t.Errorf("cache missing table %s", table)
 		}
 	}
-	if len(cacheTables) != 25 {
-		t.Errorf("cache schema holds %d tables, want 25", len(cacheTables))
+	if len(cacheTables) != 26 {
+		t.Errorf("cache schema holds %d tables, want 26", len(cacheTables))
 	}
 	eventsMigrator := database.Events.Migrator()
 	for _, table := range []string{"schema_migrations", "event_records", "event_keys"} {

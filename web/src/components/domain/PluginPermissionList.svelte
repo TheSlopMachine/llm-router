@@ -4,12 +4,14 @@
   import { Banner, Chip, HStack, Text, VStack } from '@fuckyouryan/fui'
   import { t, tx } from '$lib/i18n.svelte'
   import type { DockerLimitField, PermissionDiff } from '$lib/plugin-permissions'
-  import type { DockerDirectives } from '$lib/types'
+  import type { PluginDockerManifest } from '$lib/types'
 
-  let { hosts, unsafe, docker, diff = null }: {
+  let { hosts, unsafe, docker, libraries = {}, diff = null }: {
     hosts: string[]
     unsafe: boolean
-    docker: DockerDirectives | null
+    docker: PluginDockerManifest | null
+    /** library id to the version range the plugin requires */
+    libraries?: Record<string, string>
     diff?: PermissionDiff | null
   } = $props()
 
@@ -17,16 +19,25 @@
     return diff?.dockerDiff?.limitChanges.find((change) => change.field === field) ?? null
   }
 
+  const megabyte = 1024 * 1024
+
+  // Memory shows in MB; the manifest counts bytes.
+  function shown(field: DockerLimitField, value: number): number {
+    return field === 'memory_bytes' ? Math.round(value / megabyte) : value
+  }
+
   function formatLimit(key: 'plugins.permissions.memory.label' | 'plugins.permissions.cpu.label' | 'plugins.permissions.gpu.label' | 'plugins.permissions.container_limit.label', value: number, field: DockerLimitField): { text: string; changed: boolean } {
     const change = limitChange(field)
     if (change) {
       return {
-        text: `${tx(key, { value: change.after })} (${tx('plugins.permissions.was_value', { value: change.before })})`,
+        text: `${tx(key, { value: shown(field, change.after) })} (${tx('plugins.permissions.was_value', { value: shown(field, change.before) })})`,
         changed: true,
       }
     }
-    return { text: tx(key, { value }), changed: false }
+    return { text: tx(key, { value: shown(field, value) }), changed: false }
   }
+
+  const libraryIds = $derived(Object.keys(libraries).sort())
 
   const showDocker = $derived(docker !== null || diff?.dockerStatus === 'removed')
 </script>
@@ -78,15 +89,15 @@
         {#if diff?.dockerStatus === 'removed'}
           <Text size="sm" foregroundStyle="secondary">{t('plugins.permissions.docker_removed.desc')}</Text>
         {:else if docker}
-          {@const memory = formatLimit('plugins.permissions.memory.label', docker.memory_limit_mb, 'memory_limit_mb')}
-          {@const cpu = formatLimit('plugins.permissions.cpu.label', docker.cpu_limit, 'cpu_limit')}
-          {@const containers = formatLimit('plugins.permissions.container_limit.label', docker.container_limit, 'container_limit')}
-          {@const gpu = formatLimit('plugins.permissions.gpu.label', docker.gpu_limit, 'gpu_limit')}
+          {@const memory = formatLimit('plugins.permissions.memory.label', docker.limits.memory_bytes, 'memory_bytes')}
+          {@const cpu = formatLimit('plugins.permissions.cpu.label', docker.limits.cpu, 'cpu')}
+          {@const containers = formatLimit('plugins.permissions.container_limit.label', docker.limits.containers, 'containers')}
+          {@const gpu = formatLimit('plugins.permissions.gpu.label', docker.limits.gpus, 'gpus')}
           <Text size="sm" foregroundStyle="secondary">{t('plugins.permissions.docker.desc')}</Text>
           <Text size="sm" tint={memory.changed ? 'warning' : undefined}>{memory.text}</Text>
           <Text size="sm" tint={cpu.changed ? 'warning' : undefined}>{cpu.text}</Text>
           <Text size="sm" tint={containers.changed ? 'warning' : undefined}>{containers.text}</Text>
-          {#if docker.gpu_limit > 0 || gpu.changed}
+          {#if docker.limits.gpus > 0 || gpu.changed}
             <Text size="sm" tint={gpu.changed ? 'warning' : undefined}>{gpu.text}</Text>
           {/if}
           {#each diff?.dockerDiff?.addedImages ?? [] as image (image)}
@@ -105,6 +116,19 @@
             <Text size="xs" mono foregroundStyle="tertiary">- {build}</Text>
           {/each}
         {/if}
+      </VStack>
+    {/if}
+
+    {#if libraryIds.length > 0}
+      <VStack spacing="tight">
+        <Text tag="h3" size="sm" weight="bold">{t('plugins.permissions.libraries.title')}</Text>
+        {#each libraryIds as id (id)}
+          {#if diff?.librariesChanged.includes(id)}
+            <Text size="xs" mono tint="success">+ {id} {libraries[id]}</Text>
+          {:else}
+            <Text size="xs" mono foregroundStyle="secondary">{id} {libraries[id]}</Text>
+          {/if}
+        {/each}
       </VStack>
     {/if}
   </VStack>

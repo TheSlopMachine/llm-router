@@ -1,13 +1,6 @@
 package luaplugin
 
-import (
-	"errors"
-	"fmt"
-)
-
-// ErrHandlerNotFound is returned when a plugin does not declare the
-// requested handler. Callers apply the fixed fallback behavior per handler.
-var ErrHandlerNotFound = errors.New("luaplugin: handler not declared")
+import "errors"
 
 // ErrTypeKeyConflict is returned when installing a plugin whose type key is
 // already served by a different plugin. The registry is a single source of
@@ -27,16 +20,3 @@ var ErrPermissionsChanged = errors.New("plugin permissions changed: review and a
 // ErrDockerUnconfigured is returned when enabling a plugin that needs the
 // Docker API while no Docker host is configured.
 var ErrDockerUnconfigured = errors.New("this plugin needs Docker: set up a Docker host first")
-
-// notFoundError wraps ErrHandlerNotFound with plugin context.
-type notFoundError struct {
-	PluginID string
-	TypeKey  string
-	Handler  string
-}
-
-func (e *notFoundError) Error() string {
-	return fmt.Sprintf("plugin %q (type %q) does not declare handler %q", e.PluginID, e.TypeKey, e.Handler)
-}
-
-func (e *notFoundError) Unwrap() error { return ErrHandlerNotFound }

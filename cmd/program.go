@@ -53,6 +53,7 @@ func Program(build lifecycle.Build) *lifecycle.Program {
 
 	app.Command(newPasswordCommand).Group(lifecycle.GroupConfigure)
 	app.Command(newLogsCommand).Group(lifecycle.GroupMaintain)
+	app.Command(newPluginCommand).Group(lifecycle.GroupMaintain)
 
 	return app
 }

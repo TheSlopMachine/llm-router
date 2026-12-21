@@ -104,7 +104,7 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	providers.RegisterGoAdapter(&generic.Adapter{})
 	credentials := credential.NewGorm(database, providers)
 	modelInfo := modelinfo.NewGorm(database, providers, credentials, time.Hour)
-	health := healthcheck.NewGormService(database, nil, credentials, providers)
+	health := healthcheck.NewGormService(database, nil, credentials)
 	service := New(Dependencies{
 		Database:      database,
 		Providers:     providers,
@@ -165,14 +165,14 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add parked: %v", err)
 	}
-	if err := credentials.Park(ctx, parked.ID, time.Hour, "rate_limit"); err != nil {
+	if err := credentials.Park(ctx, parked.ID, "", time.Hour, "rate_limit"); err != nil {
 		t.Fatalf("park cred: %v", err)
 	}
 	unhealthy, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "unhealthy", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0013"}})
 	if err != nil {
 		t.Fatalf("add unhealthy: %v", err)
 	}
-	if err := health.Stamp(ctx, unhealthy.ID, string(luaplugin.HealthUnhealthy)); err != nil {
+	if err := health.Stamp(ctx, unhealthy.ID, luaplugin.TestUnhealthy); err != nil {
 		t.Fatalf("stamp unhealthy: %v", err)
 	}
 

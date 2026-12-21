@@ -93,6 +93,9 @@ func (service *Service) findContainer(ctx context.Context, current *session, plu
 	if labels[labelNamespace] != current.namespace || labels[labelPlugin] != pluginID || labels[labelKey] != target.key || labels[labelService] != target.service {
 		return nil, newFault(ReasonOwnershipConflict, nil, "container %s exists and is not owned by this plugin", name)
 	}
+	if current.foreign(labels) {
+		return nil, newFault(ReasonOwnershipConflict, nil, "container %s belongs to another router on this Docker host: give this router its own Docker namespace", name)
+	}
 	return &details, nil
 }
 
@@ -908,7 +911,9 @@ func (service *Service) removeNetwork(ctx context.Context, current *session, nam
 
 // removeVolumes removes the named volumes the removed containers mounted.
 func (service *Service) removeVolumes(ctx context.Context, current *session, pluginID, volumeKey string, containers []*dockerengine.ContainerDetails) error {
-	labels := current.ownerLabels(pluginID, roleVolume)
+	labels := current.namespaceLabels()
+	labels[labelPlugin] = pluginID
+	labels[labelRole] = roleVolume
 	labels[labelKey] = volumeKey
 	volumes, err := current.client.VolumeList(ctx, labels)
 	if err != nil {
@@ -924,12 +929,13 @@ func (service *Service) removeVolumes(ctx context.Context, current *session, plu
 		}
 	}
 	for _, volume := range volumes {
-		if !mounted[volume.Name] {
+		if !mounted[volume.Name] || current.foreign(volume.Labels) {
 			continue
 		}
 		if err := current.client.VolumeRemove(ctx, volume.Name); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
 			return service.faultFromError(err, "remove volume %s", volume.Name)
 		}
+		service.logInfo("Docker object removed", "object_kind", "volume", "object_name", volume.Name, "plugin_id", pluginID)
 	}
 	return nil
 }

@@ -263,8 +263,8 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 			view.Permissions = cached.Permissions
 			view.Subsystems = cached.Subsystems
 			view.IconURL = cached.IconURL
-			if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, &luaplugin.Manifest{Author: cached.Author, Plugin: cached.DisplayName}); err == nil {
-				if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
+			if cached.PluginID != "" {
+				if existing, err := h.luaService.GetSQLite(r.Context(), cached.PluginID); err == nil && existing != nil {
 					view.Installed = true
 					view.InstalledVersion = existing.Version
 					if cached.Compatibility != nil && cached.Compatibility.Compatible {
@@ -289,25 +289,29 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 			out[index] = view
 			return
 		}
-		view.DisplayName = manifest.Plugin
-		view.Author = manifest.Author
+		view.DisplayName = manifest.Name
+		view.Author = manifest.Author()
 		view.Version = manifest.Version
 		view.Description = manifest.Description
 		view.Subsystems = []string{}
-		compatibility := luaplugin.CheckManifestCompatibility(manifest)
+		compatibility := luaplugin.Compatibility(manifest.API)
 		view.Compatibility = &compatibility
-		permissions := manifest.Permissions()
+		permissions := manifest.Permissions(nil)
 		view.Permissions = &permissions
 		if compatibility.Compatible {
-			if description, err := h.luaService.Describe(source, manifest); err == nil {
+			libraries, libraryError := h.repositoryService.Libraries(r.Context(), repoID)
+			if libraryError != nil {
+				h.logDebug("Store libraries not read", "repository_id", repoID, "error", libraryError)
+			}
+			if description, err := h.luaService.Describe(r.Context(), source, luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, libraries); err == nil {
 				view.Subsystems = description.Subsystems
 				view.IconURL = description.Icon
 			} else {
 				h.logDebug("Plugin description fails", "repository_id", repoID, "path", file.Path, "error", err)
 			}
 		}
-		if id, err := luaplugin.BuildID(luaplugin.PluginOrigin{RepoID: repoID, Path: file.Path}, manifest); err == nil {
-			if existing, err := h.luaService.GetSQLite(r.Context(), id); err == nil && existing != nil {
+		if manifest.ID != "" {
+			if existing, err := h.luaService.GetSQLite(r.Context(), manifest.ID); err == nil && existing != nil {
 				view.Installed = true
 				view.InstalledVersion = existing.Version
 				if compatibility.Compatible {
@@ -361,12 +365,16 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 			resolvedCommit = head.CommitHash
 		}
 	}
-	record, ok := h.installPlugin(w, r, source, luaplugin.PluginOrigin{RepoID: body.RepoID, Path: body.Path, Commit: resolvedCommit}, body.PermissionsDigest)
+	record, ok := h.installPlugin(w, r, luaplugin.InstallRequest{
+		Source:         source,
+		Origin:         luaplugin.PluginOrigin{RepoID: body.RepoID, Path: body.Path, Commit: resolvedCommit},
+		ApprovedDigest: body.PermissionsDigest,
+	})
 	if !ok {
 		return
 	}
 	h.logInfo("Plugin installed from repository", "plugin_id", record.ID, "repository_id", body.RepoID)
-	h.writePluginView(w, record)
+	h.writePluginView(w, r, record)
 }
 
 // apiStoreUpdates lists installed repo-backed plugins with newer upstream versions.
@@ -437,9 +445,9 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view.Latest = manifest.Version
-		compatibility := luaplugin.CheckManifestCompatibility(manifest)
+		compatibility := luaplugin.Compatibility(manifest.API)
 		view.Compatibility = &compatibility
-		permissions := manifest.Permissions()
+		permissions := manifest.Permissions(nil)
 		view.NewPermissions = &permissions
 		if compatibility.Compatible {
 			if comparison, comparisonError := luaplugin.CompareVersions(manifest.Version, record.Version); comparisonError == nil && comparison > 0 {

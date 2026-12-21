@@ -32,13 +32,13 @@ type jobCall struct {
 // involved.
 type stubJobBackend struct {
 	mutex    sync.Mutex
-	jobs     map[string]map[string]luaplugin.JobSpec
+	jobs     map[string]map[string]luaplugin.JobDescriptor
 	calls    []jobCall
 	runError error
 	release  chan struct{}
 }
 
-func (s *stubJobBackend) Jobs(typeKey string) map[string]luaplugin.JobSpec {
+func (s *stubJobBackend) Jobs(typeKey string) map[string]luaplugin.JobDescriptor {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	return s.jobs[typeKey]
@@ -291,8 +291,8 @@ func waitForGormCondition(t *testing.T, what string, condition func() bool) {
 }
 
 func TestGormRunDueJobsRunsEnabledSkipsDisabled(t *testing.T) {
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
-		"test-type": {"nightly": {IntervalSeconds: 0}},
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
+		"test-type": {"nightly": {}},
 	}}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
 		"enabled":  {ID: "enabled", TypeKey: "test-type"},
@@ -306,8 +306,8 @@ func TestGormRunDueJobsRunsEnabledSkipsDisabled(t *testing.T) {
 }
 
 func TestGormRunDueJobsIntervalGatesTickStartupBypasses(t *testing.T) {
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
-		"test-type": {"hourly": {IntervalSeconds: 3600, RunOnStartup: true}},
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
+		"test-type": {"hourly": {Every: time.Hour, OnStart: true}},
 	}}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
 		"provider": {ID: "provider", TypeKey: "test-type"},
@@ -326,8 +326,8 @@ func TestGormRunDueJobsIntervalGatesTickStartupBypasses(t *testing.T) {
 }
 
 func TestGormRunDueJobsStartupSkipsNonStartup(t *testing.T) {
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
-		"test-type": {"periodic": {IntervalSeconds: 0}},
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
+		"test-type": {"periodic": {}},
 	}}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
 		"provider": {ID: "provider", TypeKey: "test-type"},
@@ -351,7 +351,7 @@ func TestGormRunDueJobsNilDependenciesSkip(t *testing.T) {
 }
 
 func TestGormRunDueJobsListErrorStops(t *testing.T) {
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
 		"test-type": {"nightly": {}},
 	}}
 	providers := &stubProviderSource{listError: errors.New("list failed")}
@@ -364,7 +364,7 @@ func TestGormRunDueJobsListErrorStops(t *testing.T) {
 
 func TestGormRunDueJobsOverlapSkips(t *testing.T) {
 	backend := &stubJobBackend{
-		jobs:    map[string]map[string]luaplugin.JobSpec{"test-type": {"nightly": {}}},
+		jobs:    map[string]map[string]luaplugin.JobDescriptor{"test-type": {"nightly": {}}},
 		release: make(chan struct{}),
 	}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
@@ -394,7 +394,7 @@ func TestGormRunDueJobsOverlapSkips(t *testing.T) {
 }
 
 func TestGormRunJobUnknownFails(t *testing.T) {
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
 		"test-type": {"nightly": {}},
 	}}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
@@ -412,7 +412,7 @@ func TestGormRunJobUnknownFails(t *testing.T) {
 
 func TestGormRunJobBusyRefuses(t *testing.T) {
 	backend := &stubJobBackend{
-		jobs:    map[string]map[string]luaplugin.JobSpec{"test-type": {"nightly": {}}},
+		jobs:    map[string]map[string]luaplugin.JobDescriptor{"test-type": {"nightly": {}}},
 		release: make(chan struct{}),
 	}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
@@ -446,7 +446,7 @@ func TestGormRunJobProviderMissFails(t *testing.T) {
 
 func TestGormRunJobBackendErrorStaysSilent(t *testing.T) {
 	backend := &stubJobBackend{
-		jobs:     map[string]map[string]luaplugin.JobSpec{"test-type": {"nightly": {}}},
+		jobs:     map[string]map[string]luaplugin.JobDescriptor{"test-type": {"nightly": {}}},
 		runError: errors.New("upstream failed"),
 	}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
@@ -556,10 +556,10 @@ func TestGormSyncProviderModelsVirtualFailureStaysSilent(t *testing.T) {
 }
 
 func TestGormStartupRefreshRunsStartupJobs(t *testing.T) {
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
 		"test-type": {
-			"boot":     {IntervalSeconds: 3600, RunOnStartup: true},
-			"periodic": {IntervalSeconds: 0},
+			"boot":     {Every: time.Hour, OnStart: true},
+			"periodic": {},
 		},
 	}}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
@@ -570,13 +570,13 @@ func TestGormStartupRefreshRunsStartupJobs(t *testing.T) {
 	if got := backend.callCount(); got != 1 {
 		t.Fatalf("startup calls = %d, want only the startup-flagged job", got)
 	}
-	if reasons := backend.reasons(); len(reasons) != 1 || reasons[0] != "startup" {
+	if reasons := backend.reasons(); len(reasons) != 1 || reasons[0] != "start" {
 		t.Fatalf("reasons = %v, want one startup reason", reasons)
 	}
 }
 
 func TestGormStartTicksJobs(t *testing.T) {
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
 		"test-type": {"nightly": {}},
 	}}
 	providers := &stubProviderSource{providers: map[string]*models.ProviderInstance{
@@ -602,7 +602,7 @@ func TestGormAgainstRealProviderGormService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed provider: %v", err)
 	}
-	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobSpec{
+	backend := &stubJobBackend{jobs: map[string]map[string]luaplugin.JobDescriptor{
 		"test-type": {"nightly": {}},
 	}}
 	service := NewGormService(backend, providerService, nil)

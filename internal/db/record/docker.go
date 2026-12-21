@@ -10,9 +10,12 @@ import (
 // DockerConnection is the single Docker daemon connection row. The
 // identifier is always 1. An empty endpoint means Docker is unconfigured.
 type DockerConnection struct {
-	ID           int64  `gorm:"primaryKey;check:id = 1"`
-	Endpoint     string `gorm:"not null"`
-	Namespace    string `gorm:"not null"`
+	ID        int64  `gorm:"primaryKey;check:id = 1"`
+	Endpoint  string `gorm:"not null"`
+	Namespace string `gorm:"not null"`
+	// InstanceID labels the objects this router creates, so routers that
+	// share a host and a namespace never sweep each other's objects.
+	InstanceID   string `gorm:"not null;default:''"`
 	DialMode     string `gorm:"not null"`
 	GatewayImage string `gorm:"not null"`
 	SSHHostKey   string `gorm:"column:ssh_host_key;not null"`

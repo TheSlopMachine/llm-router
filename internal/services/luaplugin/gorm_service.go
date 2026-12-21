@@ -2,256 +2,114 @@ package luaplugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
-	"time"
-
-	stdErrors "errors"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
-	"github.com/TheSlopMachine/llm-router/internal/services/events"
-	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/statepool"
-	"github.com/TheSlopMachine/llm-router/internal/util"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// eventsRetentionDays carries the events service retention for plugin log
-// persistence. The plugin service never prunes; the server-owned service
-// owns the hourly prune with the configured retention.
-const eventsRetentionDays = 3
-
-// New constructs a SQLite-backed plugin Service and loads the in-memory
-// registry from the plugin rows. Construction reads storage once so
-// handler lookups never touch the database.
-func New(sqliteDatabase *db.Database, logger *slog.Logger) (*Service, error) {
-	if sqliteDatabase == nil || sqliteDatabase.Handle == nil || sqliteDatabase.Cache == nil || sqliteDatabase.Events == nil {
-		return nil, fmt.Errorf("luaplugin sqlite handle is not configured: %w", apierrors.ErrInvalidInput)
-	}
-	eventsService, err := events.New(sqliteDatabase, eventsRetentionDays)
-	if err != nil {
-		return nil, err
-	}
-	service := &Service{
-		database:      sqliteDatabase.Handle,
-		cache:         sqliteDatabase.Cache,
-		logger:        logger,
-		eventsService: eventsService,
-		registry:      map[string]*PluginRecord{},
-		disabledTypes: map[string]bool{},
-		crashes:       map[string][]CrashEntry{},
-	}
-	if err := service.rebuild(context.Background()); err != nil {
-		return nil, err
-	}
-	return service, nil
-}
-
-// requireHandle fails closed when either SQLite handle is missing.
-func (service *Service) requireHandle() error {
-	if service == nil || service.database == nil || service.cache == nil {
+func (s *Service) requireHandle() error {
+	if s == nil || s.database == nil || s.cache == nil {
 		return fmt.Errorf("luaplugin sqlite handle is not configured: %w", apierrors.ErrInvalidInput)
 	}
 	return nil
 }
 
-// orderPluginsByIdentifier sorts plugin rows by primary key.
-func orderPluginsByIdentifier() clause.OrderBy {
+func orderByID() clause.OrderBy {
 	return clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "id"}}}}
 }
 
-// orderAllowHostsByHost sorts allow host rows by host for determinism.
-func orderAllowHostsByHost() clause.OrderBy {
+func orderByHost() clause.OrderBy {
 	return clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "host"}}}}
 }
 
-// InstallSQLite validates plugin source outside the transaction and persists
-// the plugin row plus allow host child rows in one transaction.
-// Lua execution stays outside the transaction; the transaction uses its
-// handle only.
-func (service *Service) InstallSQLite(ctx context.Context, source []byte, origin PluginOrigin) (*PluginRecord, error) {
-	if len(source) == 0 {
-		return nil, fmt.Errorf("plugin source is empty")
+// writeRecord upserts the plugin row and replaces its allow host rows in
+// one transaction.
+func (s *Service) writeRecord(ctx context.Context, pluginRecord *PluginRecord) error {
+	if err := s.requireHandle(); err != nil {
+		return err
 	}
-	if len(source) > maxPluginSource {
-		return nil, fmt.Errorf("plugin source exceeds %d bytes", maxPluginSource)
-	}
-	manifest, err := ParseManifest(source)
+	row, err := pluginRowFromRecord(pluginRecord)
 	if err != nil {
-		return nil, fmt.Errorf("manifest: %w", err)
+		return err
 	}
-	if err := CheckPluginAPI(manifest); err != nil {
-		service.logAPIIncompatible(manifest, origin, err)
-		return nil, err
-	}
-	identifier, err := BuildID(origin, manifest)
-	if err != nil {
-		return nil, err
-	}
-	dryOutput, err := service.dryRun(identifier, source, manifest)
-	if err != nil {
-		return nil, err
-	}
-	typeKeys := dryOutput.keys
-	waitsForDocker, err := service.waitsForDocker(ctx, manifest)
-	if err != nil {
-		return nil, err
-	}
-	if err := service.requireHandle(); err != nil {
-		return nil, err
-	}
-	var installed *PluginRecord
-	var previousKeys []string
-	var previousRecord *PluginRecord
-	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := checkTypeKeyConflictsInTransaction(ctx, transaction, identifier, typeKeys); err != nil {
-			return err
+	return s.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		rows := []record.Plugin{row}
+		if err := query.CreateInBatches(ctx, transaction, &rows, 1, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
+			return db.Translate(err)
 		}
-		existingRow, exists, err := loadPluginRowInTransaction(ctx, transaction, identifier)
-		if err != nil {
-			return err
+		if _, err := query.Delete[record.PluginAllowHost](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginRecord.ID}); err != nil {
+			return db.Translate(err)
 		}
-		now := util.Now()
-		if !exists {
-			pluginRecord := &PluginRecord{
-				ID:                  identifier,
-				DisplayName:         manifest.Plugin,
-				Author:              manifest.Author,
-				Version:             manifest.Version,
-				PluginAPI:           manifest.PluginAPI,
-				Description:         manifest.Description,
-				License:             manifest.License,
-				AllowHosts:          append([]string(nil), manifest.AllowHosts...),
-				Unsafe:              manifest.Unsafe,
-				Disabled:            waitsForDocker,
-				ProxySourceKeys:     append([]string(nil), dryOutput.sourceKeys...),
-				ModelSpecifications: dryOutput.specifications,
-				HealthCooldown:      dryOutput.cooldowns,
-				Schemas:             dryOutput.schemas,
-				Locales:             dryOutput.locales,
-				Jobs:                dryOutput.jobs,
-				ProxyHints:          dryOutput.proxyHints,
-				TypeKeys:            append([]string(nil), typeKeys...),
-				Handlers:            dryOutput.handlers,
-				Icons:               dryOutput.icons,
-				Source:              append([]byte(nil), source...),
-				Origin:              origin,
-				InstalledAt:         now,
-				UpdatedAt:           now,
+		hosts := allowHostRowsFromRecord(pluginRecord)
+		if len(hosts) > 0 {
+			if err := query.CreateInBatches(ctx, transaction, &hosts, 500); err != nil {
+				return db.Translate(err)
 			}
-			if err := writePluginRecordInTransaction(ctx, transaction, pluginRecord, now, now); err != nil {
-				return err
-			}
-			installed = pluginRecord
-			return nil
 		}
-		existingRecord, err := func() (*PluginRecord, error) {
-			hostRows, hostErr := query.Find[record.PluginAllowHost](ctx, transaction, clause.Eq{Column: "plugin_id", Value: identifier}, orderAllowHostsByHost())
-			if hostErr != nil {
-				return nil, db.Translate(hostErr)
-			}
-			return pluginRecordFromRows(existingRow, hostRows)
-		}()
-		if err != nil {
-			return err
-		}
-		previousKeys = append([]string(nil), existingRecord.TypeKeys...)
-		previousRecord = existingRecord
-		updated := &PluginRecord{
-			ID:                  identifier,
-			DisplayName:         manifest.Plugin,
-			Author:              manifest.Author,
-			Version:             manifest.Version,
-			PluginAPI:           manifest.PluginAPI,
-			Description:         manifest.Description,
-			License:             manifest.License,
-			AllowHosts:          append([]string(nil), manifest.AllowHosts...),
-			Unsafe:              manifest.Unsafe,
-			Disabled:            existingRecord.Disabled || waitsForDocker,
-			ProxySourceKeys:     append([]string(nil), dryOutput.sourceKeys...),
-			ModelSpecifications: dryOutput.specifications,
-			HealthCooldown:      dryOutput.cooldowns,
-			Schemas:             dryOutput.schemas,
-			Locales:             dryOutput.locales,
-			Jobs:                dryOutput.jobs,
-			ProxyHints:          dryOutput.proxyHints,
-			TypeKeys:            append([]string(nil), typeKeys...),
-			Handlers:            dryOutput.handlers,
-			Icons:               dryOutput.icons,
-			Source:              append([]byte(nil), source...),
-			Origin:              origin,
-			InstalledAt:         existingRecord.InstalledAt,
-			UpdatedAt:           now,
-		}
-		if err := writePluginRecordInTransaction(ctx, transaction, updated, existingRecord.InstalledAt, now); err != nil {
-			return err
-		}
-		installed = updated
 		return nil
-	}); err != nil {
-		return nil, err
-	}
-	if err := service.rebuild(ctx); err != nil {
-		return nil, err
-	}
-	previousSources := []string{}
-	if previousRecord != nil {
-		previousSources = previousRecord.ProxySourceKeys
-	}
-	service.invalidatePoolBuckets(installed.ID, unionKeys(previousKeys, installed.TypeKeys), unionKeys(previousSources, installed.ProxySourceKeys))
-	if err := service.removeTypes(ctx, droppedKeys(previousKeys, installed.TypeKeys)); err != nil {
-		return nil, fmt.Errorf("delete providers of types plugin %q dropped: %w", installed.ID, err)
-	}
-	service.notify(unionKeys(previousKeys, installed.TypeKeys)...)
-	if previousRecord != nil {
-		service.launchReplacementHooks(previousRecord, installed)
-	} else if !installed.Disabled {
-		service.launchLifecycleHook(installed, string(HandlerInitialize), InitializeReasonInstall)
-	}
-	return installed, nil
+	})
 }
 
-// GetSQLite returns one plugin record with its hosts assembled in one
-// transaction. A miss reports the not-found sentinel.
-func (service *Service) GetSQLite(ctx context.Context, pluginID string) (*PluginRecord, error) {
-	if err := service.requireHandle(); err != nil {
+// GetSQLite returns one plugin record.
+func (s *Service) GetSQLite(ctx context.Context, pluginID string) (*PluginRecord, error) {
+	if err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	var result *PluginRecord
-	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		baseRow, err := query.First[record.Plugin](ctx, transaction, clause.Eq{Column: "id", Value: pluginID})
-		if err != nil {
-			return db.Translate(err)
-		}
-		hostRows, err := query.Find[record.PluginAllowHost](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginID}, orderAllowHostsByHost())
-		if err != nil {
-			return db.Translate(err)
-		}
-		assembled, err := pluginRecordFromRows(baseRow, hostRows)
-		if err != nil {
-			return err
-		}
-		result = assembled
-		return nil
-	}); err != nil {
-		if stdErrors.Is(err, apierrors.ErrNotFound) {
+	row, err := query.First[record.Plugin](ctx, s.database, clause.Eq{Column: "id", Value: pluginID})
+	if err != nil {
+		translated := db.Translate(err)
+		if errors.Is(translated, apierrors.ErrNotFound) {
 			return nil, fmt.Errorf("plugin %q: %w", pluginID, apierrors.ErrNotFound)
 		}
-		return nil, err
+		return nil, translated
 	}
-	return result, nil
+	hosts, err := query.Find[record.PluginAllowHost](ctx, s.database, clause.Eq{Column: "plugin_id", Value: pluginID}, orderByHost())
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	return pluginRecordFromRows(row, hosts)
 }
 
-// PluginNames maps every installed plugin ID to its display name.
-func (service *Service) PluginNames(ctx context.Context) (map[string]string, error) {
-	if err := service.requireHandle(); err != nil {
+// ListSQLite returns every plugin record, ordered by id.
+func (s *Service) ListSQLite(ctx context.Context) ([]*PluginRecord, error) {
+	if err := s.requireHandle(); err != nil {
 		return nil, err
 	}
-	columns := clause.Select{Columns: []clause.Column{{Name: "id"}, {Name: "display_name"}}}
-	rows, err := query.Find[record.Plugin](ctx, service.database, columns)
+	rows, err := query.Find[record.Plugin](ctx, s.database, orderByID())
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	hostRows, err := query.Find[record.PluginAllowHost](ctx, s.database, orderByHost())
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	hostsByPlugin := map[string][]record.PluginAllowHost{}
+	for _, host := range hostRows {
+		hostsByPlugin[host.PluginID] = append(hostsByPlugin[host.PluginID], host)
+	}
+	records := make([]*PluginRecord, 0, len(rows))
+	for _, row := range rows {
+		pluginRecord, err := pluginRecordFromRows(row, hostsByPlugin[row.ID])
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, pluginRecord)
+	}
+	return records, nil
+}
+
+// PluginNames maps every installed plugin id to its display name.
+func (s *Service) PluginNames(ctx context.Context) (map[string]string, error) {
+	if err := s.requireHandle(); err != nil {
+		return nil, err
+	}
+	rows, err := query.Find[record.Plugin](ctx, s.database, clause.Select{Columns: []clause.Column{{Name: "id"}, {Name: "display_name"}}})
 	if err != nil {
 		return nil, db.Translate(err)
 	}
@@ -260,272 +118,4 @@ func (service *Service) PluginNames(ctx context.Context) (map[string]string, err
 		names[row.ID] = row.DisplayName
 	}
 	return names, nil
-}
-
-// ListSQLite returns every plugin record ordered by identifier with hosts
-// assembled per row in one transaction.
-func (service *Service) ListSQLite(ctx context.Context) ([]*PluginRecord, error) {
-	if err := service.requireHandle(); err != nil {
-		return nil, err
-	}
-	var result []*PluginRecord
-	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		pluginRows, err := query.Find[record.Plugin](ctx, transaction, orderPluginsByIdentifier())
-		if err != nil {
-			return db.Translate(err)
-		}
-		hostRows, err := query.Find[record.PluginAllowHost](ctx, transaction, orderAllowHostsByHost())
-		if err != nil {
-			return db.Translate(err)
-		}
-		hostsByPlugin := map[string][]record.PluginAllowHost{}
-		for _, hostRow := range hostRows {
-			hostsByPlugin[hostRow.PluginID] = append(hostsByPlugin[hostRow.PluginID], hostRow)
-		}
-		assembled := make([]*PluginRecord, 0, len(pluginRows))
-		for _, pluginRow := range pluginRows {
-			pluginRecord, err := pluginRecordFromRows(pluginRow, hostsByPlugin[pluginRow.ID])
-			if err != nil {
-				return err
-			}
-			assembled = append(assembled, pluginRecord)
-		}
-		result = assembled
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-// DeleteSQLite removes one plugin row. The providers of its types go first,
-// while the plugin still serves them, so their deinitialize hooks run. A
-// provider delete failure keeps the plugin. Allow host and durable storage
-// rows cascade from the base delete; TTL storage rows reference the
-// plugin softly from the cache file and clear explicitly after the durable
-// delete succeeds. A zero-row delete reports the not-found sentinel.
-// The registry rebuilds and notifies the removed type keys.
-func (service *Service) DeleteSQLite(ctx context.Context, pluginID string) error {
-	if err := service.requireHandle(); err != nil {
-		return err
-	}
-	existing, err := service.GetSQLite(ctx, pluginID)
-	if err != nil {
-		return err
-	}
-	if err := service.removeTypes(ctx, existing.TypeKeys); err != nil {
-		return fmt.Errorf("delete providers of plugin %q: %w", pluginID, err)
-	}
-	// The delete waits for the deinitialize hook (skipped for incompatible
-	// plugins so outdated Lua never runs), then for the removal of the
-	// plugin's Docker objects. A failed removal keeps the plugin installed,
-	// so a retry reaches the same objects.
-	if CheckPluginAPI(&Manifest{PluginAPI: existing.PluginAPI}) == nil {
-		service.launchLifecycleHook(existing, string(HandlerDeinitialize), DeinitializeReasonDelete)
-		if err := service.lifecycle.awaitSteps(ctx, pluginID); err != nil {
-			return fmt.Errorf("wait for the deinitialize hook of plugin %q: %w", pluginID, err)
-		}
-	}
-	if err := service.removeDockerObjects(ctx, existing); err != nil {
-		return err
-	}
-	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		affected, err := query.Delete[record.Plugin](ctx, transaction, clause.Eq{Column: "id", Value: pluginID})
-		if err != nil {
-			return db.Translate(err)
-		}
-		if affected == 0 {
-			return fmt.Errorf("plugin %q: %w", pluginID, apierrors.ErrNotFound)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if _, err := query.Delete[record.PluginStorage](ctx, service.cache, clause.Eq{Column: "plugin_id", Value: pluginID}); err != nil {
-		if logger := service.getLogger(); logger != nil {
-			logger.Warn("Plugin cache storage cleanup fails", "plugin_id", pluginID, "error", err.Error())
-		}
-	}
-	if err := service.rebuild(ctx); err != nil {
-		return err
-	}
-	service.evictPluginCaches(existing.ID)
-	service.invalidatePoolBuckets(existing.ID, existing.TypeKeys, existing.ProxySourceKeys)
-	service.notify(existing.TypeKeys...)
-	return nil
-}
-
-func (service *Service) evictPluginCaches(pluginID string) {
-	if pluginID == "" {
-		return
-	}
-	service.manifestCache.Delete(pluginID)
-	service.logMu.Lock()
-	delete(service.crashes, pluginID)
-	service.logMu.Unlock()
-}
-
-// SetDisabled flips the operator-owned disabled flag for one plugin row.
-// The flag persists across restarts and reinstalls. Enabling re-enters the type registry, disabling leaves
-// it. A no-op returns the stored record without lifecycle hooks. Disable
-// fires deinitialize with reason disable; enable fires initialize with
-// reason enable. Both run detached and never block the caller. One
-// transaction holds the read-modify-write on the transaction handle only.
-func (service *Service) SetDisabled(ctx context.Context, pluginID string, disabled bool) (*PluginRecord, error) {
-	if err := service.requireHandle(); err != nil {
-		return nil, err
-	}
-	existing, err := service.GetSQLite(ctx, pluginID)
-	if err != nil {
-		return nil, err
-	}
-	if existing.Disabled == disabled {
-		return existing, nil
-	}
-	if !disabled {
-		manifest, err := ParseManifest(existing.Source)
-		if err != nil {
-			return nil, fmt.Errorf("manifest: %w", err)
-		}
-		if err := CheckPluginAPI(manifest); err != nil {
-			return nil, err
-		}
-		waitsForDocker, err := service.waitsForDocker(ctx, manifest)
-		if err != nil {
-			return nil, err
-		}
-		if waitsForDocker {
-			return nil, ErrDockerUnconfigured
-		}
-	}
-	now := util.Now()
-	updated := *existing
-	updated.Disabled = disabled
-	updated.UpdatedAt = now
-	if err := service.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		return writePluginRecordInTransaction(ctx, transaction, &updated, existing.InstalledAt, now)
-	}); err != nil {
-		return nil, err
-	}
-	if err := service.rebuild(ctx); err != nil {
-		return nil, err
-	}
-	service.invalidatePoolBuckets(updated.ID, unionKeys(existing.TypeKeys, updated.TypeKeys), unionKeys(existing.ProxySourceKeys, updated.ProxySourceKeys))
-	service.notify(updated.TypeKeys...)
-	if disabled {
-		service.launchLifecycleHook(&updated, string(HandlerDeinitialize), DeinitializeReasonDisable)
-	} else {
-		service.launchLifecycleHook(&updated, string(HandlerInitialize), InitializeReasonEnable)
-	}
-	if logger := service.getLogger(); logger != nil {
-		logger.Info("Plugin admin state changed", "plugin_id", pluginID, "disabled", disabled)
-	}
-	return &updated, nil
-}
-
-// checkTypeKeyConflictsInTransaction rejects type keys already served by
-// another plugin row on the transaction handle. Updating the same plugin
-// identifier is allowed; claiming a foreign key is not.
-func checkTypeKeyConflictsInTransaction(ctx context.Context, transaction *gorm.DB, identifier string, typeKeys []string) error {
-	claimed := make(map[string]string, len(typeKeys))
-	for _, typeKey := range typeKeys {
-		claimed[typeKey] = identifier
-	}
-	pluginRows, err := query.Find[record.Plugin](ctx, transaction)
-	if err != nil {
-		return db.Translate(err)
-	}
-	for _, pluginRow := range pluginRows {
-		if pluginRow.ID == identifier {
-			continue
-		}
-		var storedKeys []string
-		if err := decodeDeclarationsField(pluginRow.Declarations, "type_keys", &storedKeys); err != nil {
-			return err
-		}
-		for _, typeKey := range storedKeys {
-			if owner, ok := claimed[typeKey]; ok && owner == identifier {
-				return fmt.Errorf("%w: type key %q claimed by plugin %q", ErrTypeKeyConflict, typeKey, pluginRow.ID)
-			}
-		}
-	}
-	return nil
-}
-
-// loadPluginRowInTransaction reads one plugin row on the transaction handle.
-// A miss returns exists false with a translated nil error, never a
-// not-found error, so callers branch on existence.
-func loadPluginRowInTransaction(ctx context.Context, transaction *gorm.DB, pluginID string) (record.Plugin, bool, error) {
-	pluginRow, err := query.First[record.Plugin](ctx, transaction, clause.Eq{Column: "id", Value: pluginID})
-	if err != nil {
-		translated := db.Translate(err)
-		if stdErrors.Is(translated, apierrors.ErrNotFound) {
-			return record.Plugin{}, false, nil
-		}
-		return record.Plugin{}, false, translated
-	}
-	return pluginRow, true, nil
-}
-
-// writePluginRecordInTransaction upserts the base plugin row and replaces
-// its allow host rows on the transaction handle. Host replacement deletes
-// by plugin condition then batch-inserts the current list. The conflict
-// target is the primary key so secondary violations surface as duplicates.
-func writePluginRecordInTransaction(ctx context.Context, transaction *gorm.DB, pluginRecord *PluginRecord, installedAt time.Time, updatedAt time.Time) error {
-	pluginRow := pluginRowFromRecord(pluginRecord, installedAt, updatedAt)
-	rows := []record.Plugin{pluginRow}
-	if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
-		return db.Translate(err)
-	}
-	if _, err := query.Delete[record.PluginAllowHost](ctx, transaction, clause.Eq{Column: "plugin_id", Value: pluginRecord.ID}); err != nil {
-		return db.Translate(err)
-	}
-	hostRows := allowHostRowsFromRecord(pluginRecord)
-	if len(hostRows) > 0 {
-		if err := query.CreateInBatches(ctx, transaction, &hostRows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "plugin_id"}, {Name: "host"}}, UpdateAll: true}); err != nil {
-			return db.Translate(err)
-		}
-	}
-	return nil
-}
-
-// invalidatePoolBuckets drops idle pooled states for one plugin. Type keys
-// and proxy source names share the plugin identifier prefix, so callers
-// pass both lists and the helper qualifies each entry.
-func (service *Service) invalidatePoolBuckets(pluginID string, typeKeys []string, sourceKeys []string) {
-	if pluginID == "" {
-		return
-	}
-	for _, typeKey := range typeKeys {
-		if typeKey == "" {
-			continue
-		}
-		statepool.Invalidate(pluginID + "\x00" + typeKey)
-	}
-	for _, sourceKey := range sourceKeys {
-		if sourceKey == "" {
-			continue
-		}
-		statepool.Invalidate(pluginID + "\x00" + sourceKey)
-	}
-}
-
-// logAPIIncompatible records a plugin API version mismatch at warning level
-// with machine-readable reason for dashboard diagnosis.
-func (service *Service) logAPIIncompatible(manifest *Manifest, origin PluginOrigin, compatError error) {
-	if compatError == nil {
-		return
-	}
-	logger := service.getLogger()
-	if logger == nil {
-		return
-	}
-	compat, ok := compatError.(*APICompatError)
-	if !ok {
-		logger.Warn("Plugin API check fails", "error", compatError.Error())
-		return
-	}
-	_ = manifest
-	_ = origin
-	logger.Warn("Plugin API incompatible", "reason", compat.Reason, "error", compat.Error())
 }

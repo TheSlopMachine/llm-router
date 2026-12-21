@@ -145,8 +145,8 @@ restart:
 e2e:
 	@cd scripts && GOWORK=off go run ./e2e
 
-# Upload every .lua plugin in the store dir to the running dev stack via
-# install-file (version matches skip). Targets the admin listener like e2e.
+# Install every plugin in the store dir into the running dev stack with
+# `llm-router plugin install --yes` from the dev binary (installed versions skip).
 upload-plugins:
 	@cd scripts && GOWORK=off go run ./uploadplugins
 

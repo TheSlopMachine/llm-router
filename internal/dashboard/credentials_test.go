@@ -47,7 +47,7 @@ func decodeOK(t *testing.T, recorder *httptest.ResponseRecorder) map[string]any 
 func TestCredentialsUnparkRoundTrip(t *testing.T) {
 	h, credentialService, id := newUnparkHandler(t)
 
-	if err := credentialService.Park(context.Background(), id, time.Hour, "quota"); err != nil {
+	if err := credentialService.Park(context.Background(), id, "", time.Hour, "quota"); err != nil {
 		t.Fatalf("park: %v", err)
 	}
 

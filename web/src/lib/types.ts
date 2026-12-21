@@ -374,96 +374,178 @@ export interface RouterConfiguration {
   proxy_pool_enabled?: boolean
 }
 
-export interface UINode {
-  type: 'text' | 'input' | 'select' | 'checkbox' | 'button' | 'link' | 'banner' | 'group' | 'flow' | 'grid' | 'section' | 'spacer' | 'divider' | 'secret' | 'code'
+export interface SurfaceMethod {
+  id: string
+  label: string
+  view: string
+  reauth: boolean
+}
+
+export interface SurfacePage {
+  id: string
+  title: string
+  icon: string
+  view: string
+}
+
+export interface SurfaceMeter {
+  key: string
+  title: string
+  description: string
+  unit: string
+  unit_title: string
+  scope: string
+  window: string
+  hidden: boolean
+}
+
+export interface SurfaceStatus {
+  text: string
+  tint: string
+  detail: string
+}
+
+export interface ProviderSurface {
+  credentials_enabled: boolean
+  credential_methods: SurfaceMethod[]
+  settings_view: string
+  proxies_enabled: boolean
+  allow_auto_pool: boolean
+  proxy_view: string
+  pages: SurfacePage[]
+  meters: SurfaceMeter[]
+  status: SurfaceStatus | null
+  migrating: boolean
+  migration_failure: string
+  pending_delete_hooks: number
+}
+
+export interface ViewNode {
+  type: string
+  key?: string
+  visible?: boolean
+  disabled?: boolean
+  tooltip?: string
   text?: string
-  name?: string
   label?: string
-  input_type?: string
-  required?: boolean
-  options?: string[]
-  url?: string
-  variant?: string
-  form_action?: string
-  content?: UINode[]
-  placeholder?: string
-  value?: unknown
-  direction?: string
-  align?: string
-  justify?: string
-  gap?: string
-  columns?: number
   title?: string
   subtitle?: string
+  hint?: string
+  placeholder?: string
+  style?: string
+  tint?: string
+  icon?: string
+  url?: string
+  src?: string
+  alt?: string
+  value?: unknown
+  bind?: string
+  required?: boolean
+  multiline?: boolean
+  /** Text rows of a multiline input, or the static rows of ui.table and ui.list. */
+  rows?: number | ViewRow[]
+  min?: number | string
+  max?: number | string
+  step?: number
+  unit?: string
+  copy?: boolean
   wrap?: boolean
-  grow?: boolean
+  language?: string
+  gap?: string
+  padding?: string
   size?: string
-  option_labels?: Record<string, string>
+  align?: string
+  justify?: string
+  grow?: boolean
+  columns?: number | ViewColumn[]
+  options?: (string | [string, string] | { value: string; label: string })[]
+  on_click?: string
+  on_change?: string
+  on_select?: string
+  on_tick?: string
+  on_fire?: string
+  on_event?: string
+  every_ms?: number
+  after_ms?: number
+  immediate?: boolean
+  at?: number
+  confirm?: string
+  busy?: boolean
+  external?: boolean
+  kind?: string
+  /** Children of containers; ui.menu holds ViewMenuItem objects and dividers here. */
+  children?: (ViewNode | ViewMenuItem)[]
+  actions?: ViewNode[]
+  badge?: string
+  trend?: string
+  width?: number | string
+  height?: number | string
+  /** True when ui.table or ui.list loads its rows from a data loader. */
+  loader?: boolean
+  row_key?: string
+  search?: boolean
+  empty?: string
+  searchable?: boolean
+  accept?: string
 }
 
-export interface SchemaResponse {
-  nodes: UINode[] | null
-  fallback?: string
-  enabled?: boolean
+export interface ViewColumn {
+  key: string
+  title?: string
+  align?: string
+  width?: string
+  sortable?: boolean
 }
 
-export interface ProxySchemaResponse {
-  nodes: UINode[] | null
-  enabled: boolean
-  allow_auto_pool: boolean
+export interface ViewMenuItem {
+  text?: string
+  icon?: string
+  on_click?: string
+  tint?: string
+  confirm?: string
 }
 
-export type AuthStepStatus = 'render' | 'redirect' | 'complete'
+export interface ViewEffect {
+  kind: string
+  text?: string
+  tint?: string
+  url?: string
+  table?: string
+}
 
-export interface AuthStepResponse {
-  status: AuthStepStatus
-  nodes?: UINode[]
-  redirect_url?: string
-  flow_id?: string
+export interface ViewRender {
+  session: string
+  revision: number
+  tree: ViewNode[]
+  effects: ViewEffect[]
+  error?: string
+  crashed?: boolean
+}
+
+export interface ViewOpenRequest {
+  slot: 'credential' | 'settings' | 'proxy' | 'page' | 'plugin_page'
   provider_id?: string
-  message?: string
+  plugin_id?: string
+  view: string
+  page?: string
   credential_id?: string
 }
 
-// Discriminated auth steps. New code prefers this over optional-field
-// AuthStepResponse; the wire interface stays for existing call sites.
-export type AuthStep =
-  | { status: 'render'; nodes: UINode[]; flow_id: string; provider_id?: string }
-  | { status: 'redirect'; redirect_url: string; provider_id?: string }
-  | { status: 'complete'; credential_id: string; provider_id?: string }
-
-// Discriminated UI nodes. New code narrows on `type` instead of reading
-// optional fields; UINode stays for existing DynamicForm call sites.
-export type UITextNode = { type: 'text'; text: string }
-export type UIInputNode = {
-  type: 'input' | 'secret' | 'code'
-  name: string
-  label?: string
-  placeholder?: string
-  input_type?: string
-  required?: boolean
-  value?: unknown
-}
-export type UISelectNode = {
-  type: 'select'
-  name: string
-  label?: string
-  options: string[]
-  option_labels?: Record<string, string>
-  required?: boolean
-}
-export type UIContainerNode = {
-  type: 'group' | 'flow' | 'grid' | 'section'
-  title?: string
-  subtitle?: string
-  content: UINode[]
-  columns?: number
+export interface ViewQuery {
+  key: string
+  offset: number
+  limit: number
+  sort?: string
   direction?: string
-  align?: string
-  justify?: string
-  gap?: string
-  wrap?: boolean
-  grow?: boolean
+  search?: string
+}
+
+/** One row of a table: cells are strings, numbers or nodes. */
+export type ViewRow = Record<string, unknown>
+
+export interface ViewRows {
+  total: number
+  rows: ViewRow[]
 }
 
 export type APICompatibilityReason = 'too_new' | 'too_old' | 'no_api_version' | 'invalid'
@@ -490,6 +572,8 @@ export interface Plugin {
   subsystems: string[]
   icon_url: string
   origin: { repo_id: string; path: string; commit?: string; manual: boolean }
+  /** plugin.page views. */
+  pages: SurfacePage[]
   installed_at: string
   updated_at: string
 }
@@ -505,11 +589,29 @@ export interface DockerDirectives {
   shm_limit_mb: number
 }
 
+/** Docker needs of a plugin manifest: image names to pinned references, builds and container limits. */
+export interface PluginDockerManifest {
+  images: Record<string, string>
+  builds: Record<string, { url: string; dockerfile: string }>
+  limits: PluginDockerLimits
+}
+
+export interface PluginDockerLimits {
+  memory_bytes: number
+  cpu: number
+  pids: number
+  containers: number
+  gpus: number
+  shm_bytes: number
+}
+
 /** what the operator approves on install; docker is null when the plugin needs no Docker */
 export interface PluginPermissions {
-  allow_hosts: string[]
+  hosts: string[]
   unsafe: boolean
-  docker: DockerDirectives | null
+  docker: PluginDockerManifest | null
+  /** library id to the version range the plugin requires */
+  libraries: Record<string, string>
   digest: string
 }
 

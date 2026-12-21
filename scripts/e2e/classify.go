@@ -21,6 +21,7 @@ var skipCodes = map[string]bool{
 	"endpoint_not_supported": true,
 	"content_policy":         true,
 	"model_unavailable":      true,
+	"unavailable":            true,
 	"geo_blocked":            true,
 	"overloaded":             true,
 	"no_credential":          true,
@@ -29,7 +30,7 @@ var skipCodes = map[string]bool{
 
 func isExhaustedCode(code string) bool {
 	switch code {
-	case "payment_required", "quota_exceeded", "insufficient_quota", "model_not_found", "not_found", "model_unavailable", "geo_blocked":
+	case "payment_required", "quota_exceeded", "insufficient_quota", "model_not_found", "not_found", "model_unavailable", "unavailable", "geo_blocked":
 		return true
 	}
 	return false

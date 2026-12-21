@@ -489,7 +489,7 @@ func (s *Service) queryAuto(country string, limit int) []models.ProxyView {
 		if country != "" && !strings.EqualFold(proxyInfo.Location, country) {
 			continue
 		}
-		output = append(output, models.ProxyView{ID: proxyID(proxyInfo.URL), URL: proxyInfo.URL, Country: proxyInfo.Location, Pool: models.DefaultProxyPool})
+		output = append(output, models.ProxyView{ID: proxyID(proxyInfo.URL), URL: proxyInfo.URL, Country: proxyInfo.Location, Pool: models.DefaultProxyPool, LatencyMilliseconds: proxyInfo.Latency.Milliseconds()})
 		matchedRank = rank
 		if limit > 0 && len(output) >= limit {
 			break

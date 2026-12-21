@@ -153,7 +153,7 @@ func TestGoogleAuthAndErrorEnvelopes(t *testing.T) {
 func TestGoogleGenerateContentAndInternalEndToEnd(t *testing.T) {
 	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.AccessRules{
 		AllowAllProviders: true,
-		AllowAllModels:    true,
+		AllowAllModels:    true, AllowAllCredentials: true,
 	})
 	mux := http.NewServeMux()
 	handler.Register(mux)
@@ -198,7 +198,7 @@ func TestGoogleGenerateContentAndInternalEndToEnd(t *testing.T) {
 func TestGoogleStreamGenerateContentEndToEnd(t *testing.T) {
 	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Stream(), models.AccessRules{
 		AllowAllProviders: true,
-		AllowAllModels:    true,
+		AllowAllModels:    true, AllowAllCredentials: true,
 	})
 	mux := http.NewServeMux()
 	handler.Register(mux)
@@ -234,7 +234,7 @@ func TestGoogleStreamGenerateContentEndToEnd(t *testing.T) {
 func TestGoogleCountTokensModelsAndCodeAssist(t *testing.T) {
 	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Chat(), models.AccessRules{
 		AllowAllProviders: true,
-		AllowAllModels:    true,
+		AllowAllModels:    true, AllowAllCredentials: true,
 	})
 	mux := http.NewServeMux()
 	handler.Register(mux)
@@ -308,7 +308,7 @@ func TestGoogleCountTokensModelsAndCodeAssist(t *testing.T) {
 func TestGoogleEmbeddingsEndToEnd(t *testing.T) {
 	handler, providerID, rawKey := setupGoogleHandlerWithToken(t, mockplugin.Embeddings(), models.AccessRules{
 		AllowAllProviders: true,
-		AllowAllModels:    true,
+		AllowAllModels:    true, AllowAllCredentials: true,
 	})
 	mux := http.NewServeMux()
 	handler.Register(mux)

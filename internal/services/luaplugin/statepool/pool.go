@@ -1,271 +1,200 @@
-// Package statepool holds idle Lua states in per-key buckets.
+// Package statepool keeps idle Lua states per bucket.
 //
-// Buckets grow on demand. Acquire pops an idle state or builds one through
-// the caller factory. Return stores the state again or closes it when the
-// bucket already holds the configured maximum.
+// Acquire takes the most recently returned state. States idle longer than
+// the idle timeout close, except the newest state of a bucket the caller
+// keeps warm. A bucket keeps at most MaximumIdle states, and the idle
+// states of one group (a plugin) keep at most GroupBudget bytes together:
+// over it, the least recently used idle states of the group close first.
+// The pool never limits how many states are in use.
 package statepool
 
 import (
+	"sort"
+	"strings"
 	"sync"
-
-	lua "github.com/yuin/gopher-lua"
+	"time"
 )
 
-// DefaultBucketSize caps idle states stored per bucket.
-const DefaultBucketSize = 16
-
-// Pool keeps idle Lua states keyed by bucket.
-type Pool struct {
-	mutex            sync.Mutex
-	buckets          map[string][]*lua.LState
-	outstanding      map[*lua.LState]bool
-	stored           map[*lua.LState]bool
-	maximumPerBucket int
+// Item is one pooled state.
+type Item interface {
+	Close()
 }
 
-// NewPool builds an empty pool holding at most maximumPerBucket idle states
-// per bucket. Negative values disable storage.
-func NewPool(maximumPerBucket int) *Pool {
-	if maximumPerBucket < 0 {
-		maximumPerBucket = 0
-	}
-	return &Pool{
-		buckets:          map[string][]*lua.LState{},
-		outstanding:      map[*lua.LState]bool{},
-		stored:           map[*lua.LState]bool{},
-		maximumPerBucket: maximumPerBucket,
-	}
+// Options configure a pool.
+type Options struct {
+	MaximumIdle int
+	IdleTimeout time.Duration
+	GroupBudget int64
+	// KeepWarm reports whether the newest idle state of bucket survives the
+	// idle timeout.
+	KeepWarm func(bucket string) bool
+	Now      func() time.Time
 }
 
-// Acquire pops an idle state for bucketKey or builds one with createState.
-// The factory runs without holding the pool lock. A nil factory on a miss
-// returns nil. An empty bucket key bypasses storage and always builds.
-func (pool *Pool) Acquire(bucketKey string, createState func() *lua.LState) *lua.LState {
-	if pool == nil {
-		if createState == nil {
-			return nil
-		}
-		return createState()
+type idleEntry[T Item] struct {
+	item     T
+	bucket   string
+	group    string
+	size     int64
+	returned time.Time
+}
+
+// Pool keeps idle states.
+type Pool[T Item] struct {
+	mutex   sync.Mutex
+	options Options
+	buckets map[string][]*idleEntry[T]
+}
+
+// New builds an empty pool.
+func New[T Item](options Options) *Pool[T] {
+	if options.Now == nil {
+		options.Now = time.Now
 	}
-	if bucketKey == "" {
-		if createState == nil {
-			return nil
-		}
-		return createState()
+	if options.MaximumIdle < 0 {
+		options.MaximumIdle = 0
 	}
+	return &Pool[T]{options: options, buckets: map[string][]*idleEntry[T]{}}
+}
+
+// SetOptions replaces the options. Existing idle states follow the new
+// rules at the next return or sweep.
+func (pool *Pool[T]) SetOptions(options Options) {
 	pool.mutex.Lock()
-	stored := pool.buckets[bucketKey]
-	if len(stored) > 0 {
-		state := stored[len(stored)-1]
-		rest := stored[:len(stored)-1]
-		if len(rest) == 0 {
-			delete(pool.buckets, bucketKey)
-		} else {
-			pool.buckets[bucketKey] = rest
-		}
-		delete(pool.stored, state)
-		if state == nil || state.IsClosed() {
-			pool.mutex.Unlock()
-			if createState == nil {
-				return nil
-			}
-			fresh := createState()
-			if fresh == nil {
-				return nil
-			}
-			pool.mutex.Lock()
-			pool.outstanding[fresh] = true
-			pool.mutex.Unlock()
-			return fresh
-		}
-		pool.outstanding[state] = true
-		pool.mutex.Unlock()
-		return state
+	defer pool.mutex.Unlock()
+	if options.Now == nil {
+		options.Now = time.Now
 	}
+	pool.options = options
+}
+
+// Acquire takes the most recently returned idle state of bucket.
+func (pool *Pool[T]) Acquire(bucket string) (T, bool) {
+	pool.mutex.Lock()
+	defer pool.mutex.Unlock()
+	entries := pool.buckets[bucket]
+	if len(entries) == 0 {
+		var zero T
+		return zero, false
+	}
+	last := entries[len(entries)-1]
+	pool.buckets[bucket] = entries[:len(entries)-1]
+	if len(pool.buckets[bucket]) == 0 {
+		delete(pool.buckets, bucket)
+	}
+	return last.item, true
+}
+
+// Return stores an idle state of size bytes. It closes the state when the
+// bucket is full, and closes the oldest idle states of the group while the
+// group is over its budget.
+func (pool *Pool[T]) Return(bucket, group string, item T, size int64) {
+	pool.mutex.Lock()
+	if pool.options.MaximumIdle == 0 || len(pool.buckets[bucket]) >= pool.options.MaximumIdle {
+		pool.mutex.Unlock()
+		item.Close()
+		return
+	}
+	pool.buckets[bucket] = append(pool.buckets[bucket], &idleEntry[T]{
+		item: item, bucket: bucket, group: group, size: size, returned: pool.options.Now(),
+	})
+	closing := pool.trimGroupLocked(group)
 	pool.mutex.Unlock()
-	if createState == nil {
+	for _, closed := range closing {
+		closed.Close()
+	}
+}
+
+func (pool *Pool[T]) trimGroupLocked(group string) []T {
+	if pool.options.GroupBudget <= 0 {
 		return nil
 	}
-	fresh := createState()
-	if fresh == nil {
+	var entries []*idleEntry[T]
+	var total int64
+	for _, bucket := range pool.buckets {
+		for _, entry := range bucket {
+			if entry.group == group {
+				entries = append(entries, entry)
+				total += entry.size
+			}
+		}
+	}
+	if total <= pool.options.GroupBudget {
 		return nil
 	}
-	pool.mutex.Lock()
-	pool.outstanding[fresh] = true
-	pool.mutex.Unlock()
-	return fresh
-}
-
-// Return stores state for bucketKey or closes it when the bucket is full.
-// Nil states are ignored. Unknown pointers are closed, never stored, so a
-// duplicate return cannot hand one state to two callers. Closed states are
-// forgotten without a second close.
-func (pool *Pool) Return(bucketKey string, state *lua.LState) {
-	if pool == nil || state == nil {
-		return
-	}
-	pool.mutex.Lock()
-	if state.IsClosed() {
-		delete(pool.outstanding, state)
-		delete(pool.stored, state)
-		pool.mutex.Unlock()
-		return
-	}
-	if !pool.outstanding[state] {
-		if pool.stored[state] {
-			pool.mutex.Unlock()
-			return
+	sort.Slice(entries, func(i, j int) bool { return entries[i].returned.Before(entries[j].returned) })
+	var closing []T
+	for _, entry := range entries {
+		if total <= pool.options.GroupBudget {
+			break
 		}
-		pool.mutex.Unlock()
-		state.Close()
-		return
+		pool.removeLocked(entry)
+		closing = append(closing, entry.item)
+		total -= entry.size
 	}
-	delete(pool.outstanding, state)
-	if bucketKey == "" || pool.maximumPerBucket <= 0 {
-		pool.mutex.Unlock()
-		state.Close()
-		return
-	}
-	stored := pool.buckets[bucketKey]
-	if len(stored) >= pool.maximumPerBucket {
-		pool.mutex.Unlock()
-		state.Close()
-		return
-	}
-	pool.buckets[bucketKey] = append(stored, state)
-	pool.stored[state] = true
-	pool.mutex.Unlock()
+	return closing
 }
 
-// Invalidate closes every idle state for bucketKey and drops the bucket.
-// States checked out before the call stay checked out; they close or store
-// on Return under the normal limit rules.
-func (pool *Pool) Invalidate(bucketKey string) {
-	if pool == nil || bucketKey == "" {
-		return
-	}
-	pool.mutex.Lock()
-	stored := pool.buckets[bucketKey]
-	delete(pool.buckets, bucketKey)
-	for _, state := range stored {
-		delete(pool.stored, state)
-	}
-	pool.mutex.Unlock()
-	for _, state := range stored {
-		if state != nil && !state.IsClosed() {
-			state.Close()
+func (pool *Pool[T]) removeLocked(target *idleEntry[T]) {
+	entries := pool.buckets[target.bucket]
+	for i, entry := range entries {
+		if entry == target {
+			pool.buckets[target.bucket] = append(entries[:i], entries[i+1:]...)
+			break
 		}
 	}
-}
-
-// InvalidateAll closes every idle state in every bucket.
-func (pool *Pool) InvalidateAll() {
-	if pool == nil {
-		return
-	}
-	pool.mutex.Lock()
-	stored := make([]*lua.LState, 0)
-	for key, entries := range pool.buckets {
-		stored = append(stored, entries...)
-		delete(pool.buckets, key)
-	}
-	pool.stored = map[*lua.LState]bool{}
-	pool.mutex.Unlock()
-	for _, state := range stored {
-		if state != nil && !state.IsClosed() {
-			state.Close()
-		}
+	if len(pool.buckets[target.bucket]) == 0 {
+		delete(pool.buckets, target.bucket)
 	}
 }
 
-// SetBucketSize replaces the per-bucket idle limit. Negative disables
-// storage. Shrinking closes the newest excess idle states immediately.
-func (pool *Pool) SetBucketSize(size int) {
-	if pool == nil {
-		return
-	}
-	if size < 0 {
-		size = 0
-	}
+// Sweep closes the states idle past the timeout and returns how many. The
+// newest idle state of a warm bucket stays.
+func (pool *Pool[T]) Sweep() int {
+	var closing []T
 	pool.mutex.Lock()
-	pool.maximumPerBucket = size
-	var excess []*lua.LState
-	for key, entries := range pool.buckets {
-		if len(entries) > size {
-			excess = append(excess, entries[size:]...)
-			for _, state := range entries[size:] {
-				delete(pool.stored, state)
+	if pool.options.IdleTimeout > 0 {
+		cutoff := pool.options.Now().Add(-pool.options.IdleTimeout)
+		for bucket, entries := range pool.buckets {
+			warm := pool.options.KeepWarm != nil && pool.options.KeepWarm(bucket)
+			kept := make([]*idleEntry[T], 0, len(entries))
+			for i, entry := range entries {
+				newest := i == len(entries)-1
+				if entry.returned.Before(cutoff) && !(warm && newest) {
+					closing = append(closing, entry.item)
+					continue
+				}
+				kept = append(kept, entry)
 			}
-			if size == 0 {
-				delete(pool.buckets, key)
+			if len(kept) == 0 {
+				delete(pool.buckets, bucket)
 			} else {
-				pool.buckets[key] = entries[:size]
+				pool.buckets[bucket] = kept
 			}
 		}
 	}
 	pool.mutex.Unlock()
-	for _, state := range excess {
-		if state != nil && !state.IsClosed() {
-			state.Close()
+	for _, item := range closing {
+		item.Close()
+	}
+	return len(closing)
+}
+
+// Drop closes every idle state of the buckets that start with prefix.
+func (pool *Pool[T]) Drop(prefix string) {
+	var closing []T
+	pool.mutex.Lock()
+	for bucket, entries := range pool.buckets {
+		if !strings.HasPrefix(bucket, prefix) {
+			continue
 		}
+		for _, entry := range entries {
+			closing = append(closing, entry.item)
+		}
+		delete(pool.buckets, bucket)
 	}
-}
-
-// BucketSize reports the per-bucket idle limit.
-func (pool *Pool) BucketSize() int {
-	if pool == nil {
-		return 0
+	pool.mutex.Unlock()
+	for _, item := range closing {
+		item.Close()
 	}
-	pool.mutex.Lock()
-	defer pool.mutex.Unlock()
-	return pool.maximumPerBucket
-}
-
-// Length reports idle states stored for bucketKey.
-func (pool *Pool) Length(bucketKey string) int {
-	if pool == nil || bucketKey == "" {
-		return 0
-	}
-	pool.mutex.Lock()
-	defer pool.mutex.Unlock()
-	return len(pool.buckets[bucketKey])
-}
-
-var defaultPool = NewPool(DefaultBucketSize)
-
-// Acquire pops an idle state for bucketKey from the shared pool or builds
-// one with createState.
-func Acquire(bucketKey string, createState func() *lua.LState) *lua.LState {
-	return defaultPool.Acquire(bucketKey, createState)
-}
-
-// Return stores state for bucketKey in the shared pool or closes it when
-// the bucket is full.
-func Return(bucketKey string, state *lua.LState) {
-	defaultPool.Return(bucketKey, state)
-}
-
-// Invalidate closes every idle state for bucketKey in the shared pool.
-func Invalidate(bucketKey string) {
-	defaultPool.Invalidate(bucketKey)
-}
-
-// InvalidateAll closes every idle state in the shared pool.
-func InvalidateAll() {
-	defaultPool.InvalidateAll()
-}
-
-// SetBucketSize replaces the shared pool per-bucket idle limit.
-func SetBucketSize(size int) {
-	defaultPool.SetBucketSize(size)
-}
-
-// BucketSize reports the shared pool per-bucket idle limit.
-func BucketSize() int {
-	return defaultPool.BucketSize()
-}
-
-// Length reports idle states the shared pool stores for bucketKey.
-func Length(bucketKey string) int {
-	return defaultPool.Length(bucketKey)
 }

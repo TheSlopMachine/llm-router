@@ -27,6 +27,8 @@ func newProvidersUIHandler(t *testing.T) (*Handler, *provider.GormService, *db.D
 	return &Handler{gormProviderService: providerService}, providerService, database
 }
 
+var seedPluginSource = testPluginSource("tester/seed", "Seed Plugin", "1.0.0", "zen", []string{"example.com"}, "")
+
 func seedUIRows(t *testing.T, providerService *provider.GormService, database *db.Database) *luaplugin.Service {
 	t.Helper()
 	ctx := context.Background()
@@ -34,17 +36,7 @@ func seedUIRows(t *testing.T, providerService *provider.GormService, database *d
 	if err != nil {
 		t.Fatalf("lua service: %v", err)
 	}
-	const source = `--- @plugin Seed Plugin
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
-
-llm_router.register("zen", {
-  complete = function() end,
-})
-`
-	if _, err := luaService.InstallSQLite(ctx, []byte(source), luaplugin.PluginOrigin{Manual: true}); err != nil {
+	if _, err := luaService.InstallSQLite(ctx, []byte(seedPluginSource), luaplugin.PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("install plugin: %v", err)
 	}
 	providerService.SetLuaService(luaService)
@@ -112,7 +104,7 @@ func TestProvidersListHidesUnavailableBackend(t *testing.T) {
 		t.Fatalf("list plugins: %v", err)
 	}
 	for _, record := range records {
-		for _, key := range record.TypeKeys {
+		for _, key := range record.TypeKeys() {
 			if key == "zen" {
 				pluginID = record.ID
 			}
@@ -153,17 +145,7 @@ func TestProvidersListHidesUnavailableBackend(t *testing.T) {
 		t.Fatalf("unavailable models: got %d, want 404, body %s", recorder.Code, recorder.Body.String())
 	}
 
-	const source = `--- @plugin Seed Plugin
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
-
-llm_router.register("zen", {
-  complete = function() end,
-})
-`
-	if _, err := luaService.InstallSQLite(ctx, []byte(source), luaplugin.PluginOrigin{Manual: true}); err != nil {
+	if _, err := luaService.InstallSQLite(ctx, []byte(seedPluginSource), luaplugin.PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("reinstall plugin: %v", err)
 	}
 	restored := false
@@ -287,16 +269,16 @@ func TestProvidersDeleteGuards(t *testing.T) {
 	}
 }
 
-func TestProviderSchemasHidden404(t *testing.T) {
+func TestProviderSurfaceHidden404(t *testing.T) {
 	h, providerService, database := newProvidersUIHandler(t)
 	seedUIRows(t, providerService, database)
 
-	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers/virtual/credential-schema", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers/virtual/surface", nil)
 	request.SetPathValue("id", "virtual")
 	recorder := httptest.NewRecorder()
-	h.apiProviderCredentialSchema(recorder, request)
+	h.apiProviderSurface(recorder, request)
 	if recorder.Code != http.StatusNotFound {
-		t.Errorf("hidden schema: got %d, want 404", recorder.Code)
+		t.Errorf("hidden surface: got %d, want 404", recorder.Code)
 	}
 }
 
@@ -472,16 +454,23 @@ func TestProvidersStatsCountsEnabledModels(t *testing.T) {
 	}
 }
 
-func postAuthInitiate(t *testing.T, h *Handler, providerID string) *httptest.ResponseRecorder {
+func readSurface(t *testing.T, h *Handler, providerID string) providerSurface {
 	t.Helper()
-	body := strings.NewReader(`{"provider_id":"` + providerID + `"}`)
-	request := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/auth/initiate", body)
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers/"+providerID+"/surface", nil)
+	request.SetPathValue("id", providerID)
 	recorder := httptest.NewRecorder()
-	h.authInitiate(recorder, request)
-	return recorder
+	h.apiProviderSurface(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("surface(%s): got %d, body %s", providerID, recorder.Code, recorder.Body.String())
+	}
+	var surface providerSurface
+	if err := json.Unmarshal(recorder.Body.Bytes(), &surface); err != nil {
+		t.Fatalf("decode surface(%s): %v", providerID, err)
+	}
+	return surface
 }
 
-func TestAuthInitiateGoBackendFallsBack409(t *testing.T) {
+func TestProviderSurfaceOfBuiltInProvider(t *testing.T) {
 	h, providerService, _ := newProvidersUIHandler(t)
 	ctx := context.Background()
 	providerService.RegisterGoAdapter(testutil.NewMockAdapter("custom"))
@@ -490,48 +479,27 @@ func TestAuthInitiateGoBackendFallsBack409(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create custom provider: %v", err)
 	}
-
-	recorder := postAuthInitiate(t, h, instance.ID)
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("status: got %d, body %s", recorder.Code, recorder.Body.String())
-	}
-	if code := responseErrorCode(t, recorder); code != errorCodeAuthFlowUnsupported {
-		t.Fatalf("code: got %q, body %s", code, recorder.Body.String())
+	surface := readSurface(t, h, instance.ID)
+	if !surface.CredentialsEnabled || !surface.ProxiesEnabled || len(surface.CredentialMethods) != 0 || surface.Pages == nil {
+		t.Fatalf("built-in surface: %+v", surface)
 	}
 }
 
-func TestAuthInitiateLuaWithoutHandlerFallsBack409(t *testing.T) {
+func TestProviderSurfaceOfKeylessPlugin(t *testing.T) {
 	h, providerService, database := newProvidersUIHandler(t)
 	h.luaService = seedUIRows(t, providerService, database)
-	ctx := context.Background()
-
-	providers, err := providerService.List(ctx)
-	if err != nil {
-		t.Fatalf("list providers: %v", err)
-	}
-	zenID := ""
-	for _, provider := range providers {
-		if provider.TypeKey == "zen" {
-			zenID = provider.ID
-		}
-	}
-	if zenID == "" {
-		t.Fatal("seeded zen provider missing")
-	}
-
-	recorder := postAuthInitiate(t, h, zenID)
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("status: got %d, body %s", recorder.Code, recorder.Body.String())
-	}
-	if code := responseErrorCode(t, recorder); code != errorCodeAuthFlowUnsupported {
-		t.Fatalf("code: got %q, body %s", code, recorder.Body.String())
+	surface := readSurface(t, h, "zen")
+	if surface.CredentialsEnabled || len(surface.CredentialMethods) != 0 || surface.SettingsView != "" {
+		t.Fatalf("keyless surface: %+v", surface)
 	}
 }
 
-func TestAuthInitiateMissingProvider404(t *testing.T) {
+func TestProviderSurfaceMissingProvider404(t *testing.T) {
 	h, _, _ := newProvidersUIHandler(t)
-
-	recorder := postAuthInitiate(t, h, "nope")
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers/nope/surface", nil)
+	request.SetPathValue("id", "nope")
+	recorder := httptest.NewRecorder()
+	h.apiProviderSurface(recorder, request)
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status: got %d, body %s", recorder.Code, recorder.Body.String())
 	}
@@ -568,23 +536,20 @@ func TestProvidersListHidesOrphanedPluginRows(t *testing.T) {
 	}
 }
 
-func TestProviderProxySchemaAndAutoPoolRejected400(t *testing.T) {
+func TestProviderSurfaceAutoPoolAndRejected400(t *testing.T) {
 	h, providerService, database := newProvidersUIHandler(t)
 	luaService := seedUIRows(t, providerService, database)
 	providerService.SetLuaService(luaService)
 	h.luaService = luaService
 	ctx := context.Background()
 
-	const noAutoSrc = `--- @plugin No Auto
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.2.0
---- @allow_host example.com
+	const noAutoSrc = `local plugin = require("plugin")
 
-llm_router.register("noauto", {
-  proxy_schema = {},
-  proxy = { allow_auto_pool = false },
-  complete = function() end,
+plugin.manifest { id = "tester/no-auto", name = "No Auto", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("noauto", {
+  proxy = { auto_pool = false },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
 })
 `
 	if _, err := luaService.InstallSQLite(ctx, []byte(noAutoSrc), luaplugin.PluginOrigin{Manual: true}); err != nil {
@@ -595,27 +560,11 @@ llm_router.register("noauto", {
 		t.Fatalf("create noauto provider: %v", err)
 	}
 
-	readProxySchema := func(id string) map[string]any {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers/"+id+"/proxy-schema", nil)
-		req.SetPathValue("id", id)
-		rec := httptest.NewRecorder()
-		h.apiProviderProxySchema(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("proxy-schema(%s): got %d, body %s", id, rec.Code, rec.Body.String())
-		}
-		var out map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("decode proxy-schema(%s): %v", id, err)
-		}
-		return out
+	if surface := readSurface(t, h, "zen"); !surface.AllowAutoPool {
+		t.Fatalf("zen allow_auto_pool = false, want true")
 	}
-
-	if got := readProxySchema("zen")["allow_auto_pool"]; got != true {
-		t.Fatalf("zen allow_auto_pool = %v, want true", got)
-	}
-	if got := readProxySchema(noAutoProv.ID)["allow_auto_pool"]; got != false {
-		t.Fatalf("noauto allow_auto_pool = %v, want false", got)
+	if surface := readSurface(t, h, noAutoProv.ID); surface.AllowAutoPool || !surface.ProxiesEnabled {
+		t.Fatalf("noauto surface: %+v", surface)
 	}
 
 	req := httptest.NewRequest(http.MethodPut, "/api/llm-router/dashboard/providers/"+noAutoProv.ID, strings.NewReader(`{"name":"No Auto","config":{"proxy":{"pool":"auto"}}}`))

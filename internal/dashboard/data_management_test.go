@@ -24,15 +24,14 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/token"
 )
 
-const archivePluginSource = `--- @plugin Archive Test
---- @author tester
---- @version 1.2.3
---- @plugin_api 2.0.0
---- @allow_host example.com
+const archivePluginSource = `local plugin = require("plugin")
+local ui = require("ui")
 
-llm_router.register("archive-type", {
-  complete = function() end,
-  validate_credentials = function() return true end,
+plugin.manifest { id = "tester/archive-test", name = "Archive Test", version = "1.2.3", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("archive-type", {
+  credentials = { ui.raw_json_form },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
 })
 `
 
@@ -557,7 +556,7 @@ func TestBackupStorePluginNeedsItsApprovedPermissions(test *testing.T) {
 	installFromStore(test, handler, store)
 	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
 	clearEverything(test, mux)
-	store.source = strings.Replace(archivePluginSource, "--- @allow_host example.com", "--- @allow_host example.com\n--- @allow_host other.example.com", 1)
+	store.source = strings.Replace(archivePluginSource, `hosts = { "example.com" }`, `hosts = { "example.com", "other.example.com" }`, 1)
 	response := uploadBackup(test, mux, "import", archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
 	var result datamanagement.ImportResult
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Failure == nil || result.Failure.Section != datamanagement.SectionPlugins {
@@ -577,7 +576,7 @@ func TestBackupProvidersImportBringsTheirPlugin(test *testing.T) {
 	seeded := seedRouter(test, handler)
 	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
 	clearEverything(test, mux)
-	other, err := handler.luaService.InstallSQLite(ctx, []byte(strings.NewReplacer("Archive Test", "Other Test", "archive-type", "other-type").Replace(archivePluginSource)), luaplugin.PluginOrigin{Manual: true})
+	other, err := handler.luaService.InstallSQLite(ctx, []byte(strings.NewReplacer("Archive Test", "Other Test", "archive-type", "other-type", "archive-test", "other-test").Replace(archivePluginSource)), luaplugin.PluginOrigin{Manual: true})
 	if err != nil {
 		test.Fatalf("install other plugin: %v", err)
 	}

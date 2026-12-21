@@ -16,8 +16,9 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
 )
 
-// PolicySource lists the policies of every installed plugin that declares
-// @require_api docker, enabled or disabled.
+// PolicySource lists the policies of every installed plugin, enabled or
+// disabled. A plugin that declares no Docker table has empty directives: it
+// still counts as installed, so the sweep keeps objects it created before.
 type PolicySource func(ctx context.Context) ([]Policy, error)
 
 // ConnectionRemovedHook runs after the operator removes the Docker host.
@@ -120,6 +121,7 @@ type session struct {
 	client       *dockerengine.Client
 	endpoint     dockerengine.Endpoint
 	namespace    string
+	instanceID   string
 	dialMode     string
 	gatewayImage string
 	info         dockerengine.SystemInfo
@@ -173,6 +175,7 @@ func (service *Service) session(ctx context.Context) (*session, error) {
 		client:       client,
 		endpoint:     options.Endpoint,
 		namespace:    row.Namespace,
+		instanceID:   row.InstanceID,
 		gatewayImage: row.GatewayImage,
 		info:         info,
 		version:      version,

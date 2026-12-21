@@ -114,9 +114,12 @@ func loadConfig() (configuration, error) {
 
 	defaultStore := shared.DefaultStoreDir()
 	if mode == modeMock {
-		defaultStore = filepath.Join("..", "test", "e2e", "plugins")
+		defaultStore = filepath.Join("test", "e2e", "plugins")
 	}
-	store := getenv("E2E_STORE_DIR", defaultStore)
+	store, err := shared.RootPath(getenv("E2E_STORE_DIR", defaultStore))
+	if err != nil {
+		return configuration{}, err
+	}
 	sources, err := discoverPlugins(store)
 	if err != nil {
 		return configuration{}, err
@@ -228,19 +231,9 @@ func discoverPlugins(storeDir string) (map[string]string, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".lua") {
 			continue
 		}
+		// A plugin file is named after the provider key it declares.
 		path := filepath.Join(storeDir, entry.Name())
-		source, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("plugin source %q: %w", path, err)
-		}
-		key := registerKey(source)
-		if key == "" {
-			key = strings.TrimSuffix(entry.Name(), ".lua")
-		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		if key == "" {
-			continue
-		}
+		key := strings.ToLower(strings.TrimSuffix(entry.Name(), ".lua"))
 		if prev, dup := sources[key]; dup {
 			return nil, fmt.Errorf("plugin type %q from %q and %q", key, prev, path)
 		}
@@ -250,27 +243,6 @@ func discoverPlugins(storeDir string) (map[string]string, error) {
 		return nil, fmt.Errorf("plugin store %q holds no .lua files", storeDir)
 	}
 	return sources, nil
-}
-
-func registerKey(source []byte) string {
-	for _, line := range strings.Split(string(source), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "--") {
-			continue
-		}
-		rest, ok := strings.CutPrefix(trimmed, "llm_router.register(")
-		if !ok {
-			continue
-		}
-		rest = strings.TrimSpace(rest)
-		if len(rest) < 2 || (rest[0] != '"' && rest[0] != '\'') {
-			continue
-		}
-		if end := strings.IndexByte(rest[1:], rest[0]); end >= 0 {
-			return rest[1 : 1+end]
-		}
-	}
-	return ""
 }
 
 func sortedKeys(sources map[string]string) []string {

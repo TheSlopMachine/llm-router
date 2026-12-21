@@ -9,6 +9,8 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/network"
 )
 
 // Router-side validation and missing-record failures use ProviderError so
@@ -67,10 +69,35 @@ func quoteJSONString(value string) string {
 // Responses
 // ─────────────────────────────────────────────
 
-// CreateResponse runs the request through the chat pipeline and persists
-// the response object, unless Store is explicitly false. Background is
-// accepted and executed inline: the router has no deferred worker, so the
-// object always returns completed or failed.
+// resolveResponses resolves a Lua plugin that implements a native responses
+// handler. ok is false when the model's backend serves responses through chat.
+func (s *Service) resolveResponses(ctx context.Context, model models.ModelId, grant *models.Grant) (context.Context, resolvedRequest, bool, error) {
+	resolvedCtx, resolution, err := s.resolveRequest(ctx, model, grant, false, models.EndpointChatCompletions)
+	if err != nil {
+		return ctx, resolvedRequest{}, false, err
+	}
+	if !resolution.resolved.IsLua() {
+		return ctx, resolvedRequest{}, false, nil
+	}
+	luaService := s.providerService.LuaService()
+	if luaService == nil {
+		return ctx, resolvedRequest{}, false, errors.New("lua runtime is not wired")
+	}
+	_, descriptor, err := luaService.ProviderDescriptor(resolution.resolved.Instance.TypeKey)
+	if err != nil {
+		return ctx, resolvedRequest{}, false, fmt.Errorf("read provider descriptor: %w", err)
+	}
+	if !descriptor.Serves(luaplugin.HandlerResponses) {
+		return ctx, resolvedRequest{}, false, nil
+	}
+	return resolvedCtx, resolution, true, nil
+}
+
+// CreateResponse runs the request through a native responses handler when the
+// provider declares one, or through the chat pipeline, and persists the
+// response object unless Store is explicitly false. Background is accepted and
+// executed inline: the router has no deferred worker, so the object always
+// returns completed or failed.
 func (s *Service) CreateResponse(
 	ctx context.Context,
 	request *models.ResponseRequest,
@@ -104,7 +131,25 @@ func (s *Service) CreateResponse(
 			return nil, deny
 		}
 	}
-	response, err := s.complete(ctx, chatRequest, grant, false)
+	var response *models.ChatCompletionResponse
+	resolvedCtx, resolvedRequest, native, err := s.resolveResponses(ctx, request.Model, grant)
+	if err != nil {
+		return nil, err
+	}
+	if native {
+		response, err = pooled(s, resolvedCtx, resolvedRequest, request.Model, grant, nil,
+			func(ctx context.Context, attempt BackendAttempt) (*models.ChatCompletionResponse, error) {
+				return s.providerService.LuaService().Respond(ctx, s.handlerMetadata(attempt.Resolved, request.Model, attempt.Allowed), request, nil)
+			},
+			func(ctx context.Context, target network.Target) (*models.ChatCompletionResponse, network.Next, error) {
+				return network.RemoteComplete(ctx, target, chatRequest)
+			})
+		if response != nil {
+			response.Model = request.Model.String()
+		}
+	} else {
+		response, err = s.complete(ctx, chatRequest, grant, false)
+	}
 	if err != nil {
 		return nil, err
 	}

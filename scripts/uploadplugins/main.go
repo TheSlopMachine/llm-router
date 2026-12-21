@@ -1,56 +1,33 @@
 package main
 
 import (
-	"fmt"
+	"errors"
 	"os"
-	"sort"
-	"strings"
 
 	"github.com/TheSlopMachine/llm-router/scripts/shared"
 )
 
-// Uploads every .lua plugin in the store dir to the running dev stack via
-// install-file. Version matches skip without reinstalling. Targets the
-// admin listener (no login needed).
+// Installs every plugin in the store dir into the running dev stack with
+// `llm-router plugin install --yes`, run from the dev binary that make start
+// builds and with the settings of the last start. Installed versions skip.
 func main() {
-	web := shared.AdminBaseURL()
-	store := shared.Getenv("UPLOAD_STORE_DIR", shared.DefaultStoreDir())
-	if err := shared.WaitReady(web); err != nil {
+	root, err := shared.RootDir()
+	if err != nil {
 		shared.Failf("%v", err)
 	}
-	entries, err := os.ReadDir(store)
+	if _, err := os.Stat(shared.DevelopmentBinary()); errors.Is(err, os.ErrNotExist) {
+		shared.Failf("no dev binary at %s: run `make start` first", shared.DevelopmentBinary())
+	}
+	store, err := shared.RootPath(shared.GetenvPath("UPLOAD_STORE_DIR", shared.DefaultStoreDir()))
 	if err != nil {
-		shared.Failf("read store dir %s: %v", store, err)
+		shared.Failf("store dir: %v", err)
 	}
-	var names []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".lua") {
-			continue
-		}
-		names = append(names, strings.TrimSuffix(entry.Name(), ".lua"))
+	params := shared.RecordedStartParams(shared.GetenvPath("PID_FILE", shared.DefaultPidFile()))
+	code, err := shared.RunBackend(root, params.Settings(params.Port), "plugin", "install", store, "--yes")
+	if err != nil {
+		shared.Failf("plugin install: %v", err)
 	}
-	sort.Strings(names)
-	if len(names) == 0 {
-		shared.Failf("no .lua plugins in %s", store)
+	if code != 0 {
+		os.Exit(code)
 	}
-	installed, current := 0, 0
-	for _, pluginType := range names {
-		source, err := shared.PluginSource(store, pluginType)
-		if err != nil {
-			shared.Failf("%v", err)
-		}
-		ran, err := shared.InstallPlugin(web, pluginType, source)
-		if err != nil {
-			shared.Failf("%v", err)
-		}
-		version := shared.ManifestVersion(source)
-		if ran {
-			installed++
-			fmt.Printf("[OK] %s %s installed\n", pluginType, version)
-		} else {
-			current++
-			fmt.Printf("[>] %s %s already current\n", pluginType, version)
-		}
-	}
-	shared.OKf("upload-plugins: %d installed, %d already current", installed, current)
 }

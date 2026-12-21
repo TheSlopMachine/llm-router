@@ -62,7 +62,7 @@ type TokenBackend interface {
 // cascade from the plugin delete in the owning service.
 type PluginBackend interface {
 	ListSQLite(ctx context.Context) ([]*luaplugin.PluginRecord, error)
-	InstallSQLite(ctx context.Context, source []byte, origin luaplugin.PluginOrigin) (*luaplugin.PluginRecord, error)
+	Install(ctx context.Context, request luaplugin.InstallRequest) (*luaplugin.PluginRecord, error)
 	SetDisabled(ctx context.Context, pluginID string, disabled bool) (*luaplugin.PluginRecord, error)
 	DeleteSQLite(ctx context.Context, pluginID string) error
 }

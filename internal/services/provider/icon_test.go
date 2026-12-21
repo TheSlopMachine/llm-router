@@ -9,16 +9,15 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
-const iconTypePluginSource = `--- @plugin Icon Type Plugin
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+const iconTypePluginSource = `local plugin = require("plugin")
+local errors = require("errors")
 
-llm_router.register("icon-type", {
+plugin.manifest { id = "tester/icon-type", name = "Icon Type Plugin", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("icon-type", {
   icon = "https://example.com/plugin.svg",
-  complete = function(ctx, request)
-    return nil, { message = "unreachable" }
+  chat = function(ctx, request, reply)
+    error(errors.unavailable("unreachable"))
   end,
 })
 `

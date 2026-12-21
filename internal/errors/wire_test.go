@@ -53,6 +53,10 @@ func TestWireMappingsPerCode(t *testing.T) {
 		{CodeInternalError, "api_error", "server_error", routerStatus, "INTERNAL", routerStatus},
 		{CodeNetworkReentry, "api_error", "server_error", routerStatus, "INTERNAL", routerStatus},
 		{CodeNetworkBusy, "rate_limit_error", "rate_limit_error", 429, "RESOURCE_EXHAUSTED", 429},
+		{CodeAuthenticationError, "authentication_error", "invalid_request_error", routerStatus, "UNAUTHENTICATED", 401},
+		{CodePermissionDenied, "permission_error", "invalid_request_error", routerStatus, "PERMISSION_DENIED", 403},
+		{CodeInsufficientQuota, "rate_limit_error", "rate_limit_error", 429, "RESOURCE_EXHAUSTED", 429},
+		{CodeUnavailable, "api_error", "server_error", routerStatus, "UNAVAILABLE", 503},
 	}
 	if len(cases) != len(wireMetadata) {
 		t.Fatalf("table covers %d codes, wireMetadata holds %d", len(cases), len(wireMetadata))

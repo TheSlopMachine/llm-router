@@ -9,937 +9,877 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"sort"
-	"sync/atomic"
+	"strings"
 	"time"
 
+	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/dialogue"
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
-	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
-	lua "github.com/yuin/gopher-lua"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 )
 
-// ctxTable builds the ctx argument for handlers. Auth flows carry flow_id;
-// request handlers additionally expose provider_config when non-empty.
-func ctxTable(L *lua.LState, flowID string, providerConfig map[string]any) *lua.LTable {
-	table := L.NewTable()
-	if flowID != "" {
-		table.RawSetString("flow_id", lua.LString(flowID))
-	}
-	if len(providerConfig) > 0 {
-		table.RawSetString("provider_config", toLuaValue(L, providerConfig))
-	}
-	return table
+// HandlerMeta carries the identity of one request into a handler call.
+type HandlerMeta struct {
+	ProviderID     string
+	TypeKey        string
+	Model          models.ModelId
+	ProviderConfig map[string]any
+	// AllowedCredentials is the token allow-list. Nil means unrestricted.
+	AllowedCredentials []string
+	// Traffic marks a client request: its failures queue background
+	// credential tests.
+	Traffic bool
+	TokenID string
+	// Origin is "local" or "network".
+	Origin string
+	// Record receives what a text handler reported besides the answer.
+	Record func(ReplyRecord)
 }
 
-func credentialTable(L *lua.LState, credential *models.Credential) *lua.LTable {
-	table := L.NewTable()
-	if credential == nil {
-		table.RawSetString("id", lua.LString(""))
-		table.RawSetString("data", L.NewTable())
-		return table
-	}
-	table.RawSetString("id", lua.LString(credential.ID))
-	// The dashboard label, so plugin errors can name the key they mean.
-	table.RawSetString("label", lua.LString(credential.Label))
-	if credential.Data == nil {
-		table.RawSetString("data", L.NewTable())
-	} else {
-		table.RawSetString("data", toLuaValue(L, credential.Data))
-	}
-	return table
+// ErrEndpointNotSupported answers a handler the provider does not declare.
+// It is the router-wide sentinel, so every caller renders
+// endpoint_not_supported.
+var ErrEndpointNotSupported = apierrors.ErrEndpointNotSupported
+
+// chatFields are the canonical chat request fields. Every other client
+// field arrives under request.extra.
+var chatFields = map[string]bool{
+	"model": true, "messages": true, "tools": true, "tool_choice": true, "parallel_tool_calls": true,
+	"max_tokens": true, "max_completion_tokens": true, "temperature": true, "top_p": true, "n": true,
+	"stop": true, "seed": true, "frequency_penalty": true, "presence_penalty": true, "logprobs": true,
+	"top_logprobs": true, "response_format": true, "user": true, "service_tier": true,
+	"reasoning_effort": true, "verbosity": true, "stream_options": true, "prompt_cache_key": true, "stream": true,
 }
 
-func requestTable(L *lua.LState, request *models.ChatCompletionRequest) *lua.LTable {
-	return requestTableWithSession(L, request, "")
+// droppedChatFields are aliases the router folds or accepts and ignores.
+var droppedChatFields = map[string]bool{
+	"random_seed": true, "options": true, "format": true, "think": true, "keep_alive": true,
+	"reasoning": true, "session_id": true, "guardrails": true,
 }
 
-func requestTableWithSession(L *lua.LState, request *models.ChatCompletionRequest, sessionID string) *lua.LTable {
-	v := goToLuaJSON(L, request)
-	table, ok := v.(*lua.LTable)
-	if !ok {
-		table = L.NewTable()
+func toMap(value any) (map[string]any, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
 	}
-	// The stream flag is absent by contract: stream/non-stream is
-	// determined by which handler is invoked.
-	table.RawSetString("stream", lua.LNil)
-	// model_name is the bare model without the provider prefix, for
-	// upstream payloads. model keeps the full ModelId.
-	table.RawSetString("model_name", lua.LString(request.Model.Name()))
-	// cache_key is the cross-turn prefix-cache partition, stable for the
-	// whole conversation (see prefixCacheKey).
-	table.RawSetString("cache_key", lua.LString(prefixCacheKey(request)))
-	if sessionID != "" {
-		table.RawSetString("session_id", lua.LString(sessionID))
+	var result map[string]any
+	if err := json.Unmarshal(encoded, &result); err != nil {
+		return nil, err
 	}
-	return table
+	return result, nil
 }
 
-// prefixCacheKey hashes the conversation root (model, first message,
-// sorted tool names) into a stable opaque partition key. Appends keep the
-// root identical, so every turn of one conversation reuses the partition
-// and upstream prefix caches hit on the shared part. Different roots only
-// miss, never poison: content still addresses the cache within a partition.
+// chatRequestValue builds the clean chat request of a handler.
+func chatRequestValue(request *models.ChatCompletionRequest, stream bool) (map[string]any, error) {
+	normalized := *request
+	normalized.NormalizeAliases()
+	raw, err := toMap(&normalized)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{}
+	extra := map[string]any{}
+	for key, value := range raw {
+		switch {
+		case chatFields[key]:
+			result[key] = value
+		case droppedChatFields[key]:
+		default:
+			extra[key] = value
+		}
+	}
+	if normalized.Reasoning != nil && normalized.Reasoning.MaxTokens != nil {
+		extra["reasoning"] = map[string]any{"max_tokens": *normalized.Reasoning.MaxTokens}
+	}
+	result["model"] = request.Model.Name()
+	result["stream"] = stream
+	if len(extra) > 0 {
+		result["extra"] = extra
+	}
+	return result, nil
+}
+
+// prefixCacheKey hashes the conversation root into a stable partition key:
+// appends keep the root, so every turn of one conversation shares it.
 func prefixCacheKey(request *models.ChatCompletionRequest) string {
-	if len(request.Messages) == 0 {
-		return "prefix-boot"
-	}
 	names := make([]string, 0, len(request.Tools))
-	for _, t := range request.Tools {
-		name := t.Name
-		if t.Function != nil && t.Function.Name != "" {
-			name = t.Function.Name
+	for _, tool := range request.Tools {
+		name := tool.Name
+		if tool.Function != nil && tool.Function.Name != "" {
+			name = tool.Function.Name
 		}
 		if name != "" {
 			names = append(names, name)
 		}
 	}
 	sort.Strings(names)
-	raw, err := json.Marshal(map[string]any{
-		"model": request.Model.String(),
-		"first": request.Messages[0],
-		"tools": names,
-	})
+	var first any
+	if len(request.Messages) > 0 {
+		first = request.Messages[0]
+	}
+	raw, err := json.Marshal(map[string]any{"model": request.Model.String(), "first": first, "tools": names})
 	if err != nil {
-		return "prefix-boot"
+		raw = []byte(request.Model.String())
 	}
 	sum := sha256.Sum256(raw)
 	return "pck_" + hex.EncodeToString(sum[:16])
 }
 
-// Complete invokes the complete handler and validates the response shape.
-// Proxy retries belong to the higher-level retry engine: one handler call
-// uses one ordered pick list, and transport failover stays inside it.
-func (s *Service) Complete(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.ChatCompletionRequest,
-) (*models.ChatCompletionResponse, error) {
-	sessionID := ""
-	if session := dialogue.SessionFromContext(goCtx); session != nil {
-		sessionID = session.ID()
+func sessionOf(ctx context.Context, request *models.ChatCompletionRequest) *Session {
+	session := &Session{CacheKey: prefixCacheKey(request)}
+	if current := dialogue.SessionFromContext(ctx); current != nil {
+		session.ID = current.ID()
 	}
-	return callAndDecode(s, goCtx, handlerMetadata, "complete", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(requestTableWithSession(L, request, sessionID))
-	}, []string{"choices", "tool_calls"}, func(out *models.ChatCompletionResponse) error {
-		if len(out.Choices) == 0 {
-			return errEmptyChoices
-		}
-		return nil
-	})
+	return session
 }
 
-// CompleteStream invokes complete_stream with an emit callback. When the
-// plugin does not declare complete_stream, the stream is emulated with a
-// single chunk produced by complete plus [DONE].
-func (s *Service) CompleteStream(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.ChatCompletionRequest,
-	w io.Writer,
-) error {
-	record, err := s.Lookup(handlerMetadata.TypeKey)
+func (meta HandlerMeta) route(handler, family string) *Route {
+	origin := meta.Origin
+	if origin == "" {
+		origin = "local"
+	}
+	return &Route{ModelID: meta.Model.String(), Family: family, Handler: handler, TokenID: meta.TokenID, Origin: origin}
+}
+
+// requestSpec builds the call of one request handler.
+func (s *Service) requestSpec(ctx context.Context, meta HandlerMeta, handler, family string) (callSpec, error) {
+	pluginRecord, provider, err := s.ProviderDescriptor(meta.TypeKey)
 	if err != nil {
-		s.logLookupFailed(handlerMetadata.TypeKey, "complete_stream", err)
-		return err
+		return callSpec{}, err
 	}
-	// Tracks whether any stream output reached the client: before the first
-	// write a transport failure may still be retried on another proxy.
-	var delivered atomic.Bool
-	handlerMetadata.delivered = &delivered
-	emitFunction := func(L *lua.LState) int {
-		chunkVal := L.Get(1)
-		raw, merr := marshalLua(chunkVal)
-		if merr != nil {
-			L.RaiseError("emit: encode chunk: %s", merr.Error())
-			return 0
-		}
-		var chunk models.StreamChunk
-		if uerr := unmarshalTo(normalizeEmptyObjects(raw, "choices", "tool_calls"), &chunk); uerr != nil {
-			L.RaiseError("emit: invalid chunk shape: %s", uerr.Error())
-			return 0
-		}
-		if len(chunk.Choices) == 0 && chunk.Usage == nil {
-			L.RaiseError("emit: chunk has neither choices nor usage")
-			return 0
-		}
-		// Emit the canonical struct encoding, not the raw plugin bytes:
-		// this normalizes alias fields (reasoning -> reasoning_content)
-		// and keeps the wire shape identical to non-stream responses.
-		canonical, cerr := marshalGoJSON(chunk)
-		if cerr != nil {
-			L.RaiseError("emit: encode canonical chunk: %s", cerr.Error())
-			return 0
-		}
-		if _, werr := fmt.Fprintf(w, "data: %s\n\n", string(canonical)); werr != nil {
-			L.RaiseError("emit: write: %s", werr.Error())
-			return 0
-		}
-		delivered.Store(true)
-		return 0
+	if !provider.Serves(handler) {
+		return callSpec{}, fmt.Errorf("provider %q, handler %s: %w", meta.TypeKey, handler, ErrEndpointNotSupported)
 	}
-	sessionID := ""
-	if session := dialogue.SessionFromContext(goCtx); session != nil {
-		sessionID = session.ID()
+	instance, err := s.instanceFor(ctx, meta.ProviderID, meta.TypeKey, meta.ProviderConfig)
+	if err != nil {
+		return callSpec{}, err
 	}
-	callError := s.handlerCallEx(goCtx, record, handlerMetadata, "complete_stream", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(requestTableWithSession(L, request, sessionID))
-		L.Push(L.NewFunction(emitFunction))
-	}, 2, func(L *lua.LState) error {
-		_, returnError := splitReturn(L)
-		return s.contractErrOrInternal(record, handlerMetadata.TypeKey, returnError)
-	}, nil)
-	missingHandler := errors.Is(callError, ErrHandlerNotFound)
-	if callError != nil && !missingHandler {
-		return callError
+	// A provider whose data migrations run or failed serves nothing: its
+	// credentials may still hold the old data shape.
+	if instance != nil && instance.Migrating {
+		return callSpec{}, &models.ProviderError{StatusCode: http.StatusServiceUnavailable, Code: apierrors.CodeUnavailable,
+			Message: fmt.Sprintf("provider %q is migrating its data", instance.ID)}
 	}
-	if !missingHandler {
-		_, werr := io.WriteString(w, "data: [DONE]\n\n")
-		return werr
-	}
-	// Fallback: the plugin declares no complete_stream, so emulate streaming
-	// over complete().
-	response, cerr := s.Complete(goCtx, handlerMetadata, request)
-	if cerr != nil {
-		return cerr
-	}
-	chunk := models.StreamChunk{
-		ID: response.ID, Object: "chat.completion.chunk",
-		Created: time.Now().Unix(), Model: response.Model,
-	}
-	if len(response.Choices) > 0 {
-		msg := response.Choices[0].Message
-		finish := response.Choices[0].FinishReason
-		var toolCalls []models.ChatToolCall
-		if len(msg.ToolCalls) > 0 {
-			toolCalls = make([]models.ChatToolCall, len(msg.ToolCalls))
-			for i, tc := range msg.ToolCalls {
-				index := i
-				tc.Index = &index
-				toolCalls[i] = tc
-			}
-		}
-		chunk.Choices = []models.StreamChunkChoice{{
-			Index: 0, Delta: models.ChatMessage{Role: msg.Role, Content: msg.Content, ToolCalls: toolCalls},
-			FinishReason: &finish,
-		}}
-	}
-	raw, merr := marshalLuaChunk(chunk)
-	if merr != nil {
-		return fmt.Errorf("encode fallback stream chunk: %w", merr)
-	}
-	if _, werr := fmt.Fprintf(w, "data: %s\n\n", string(raw)); werr != nil {
-		return werr
-	}
-	_, werr := io.WriteString(w, "data: [DONE]\n\n")
-	return werr
+	return callSpec{
+		ctx: ctx, record: pluginRecord, providerKey: meta.TypeKey, instance: instance, kind: kindRequest,
+		timeout: requestTimeout, route: meta.route(handler, family), allowed: meta.AllowedCredentials,
+		restricted: meta.AllowedCredentials != nil, label: handler,
+	}, nil
 }
 
-func marshalLuaChunk(chunk models.StreamChunk) ([]byte, error) {
-	raw, err := marshalGoJSON(chunk)
-	return raw, err
+// keyCannotCause lists the error codes a credential never causes.
+var keyCannotCause = map[string]bool{
+	luaerror.CodeInvalidRequest: true, luaerror.CodeContextLength: true, luaerror.CodeModelNotFound: true,
+	luaerror.CodeCancelled: true,
 }
 
-// baseRequestTable builds the shared model/model_name preamble: model keeps
-// the full ModelId, model_name is the bare model without the provider
-// prefix, for upstream payloads. requestTable stays separate: it converts
-// via goToLuaJSON plus stream=nil/cache_key.
-func baseRequestTable(L *lua.LState, model models.ModelId) *lua.LTable {
-	table := L.NewTable()
-	table.RawSetString("model", lua.LString(model.String()))
-	table.RawSetString("model_name", lua.LString(model.Name()))
-	return table
-}
-
-// transcriptionRequestTable builds the transcribe request table. The audio
-// bytes pass as a raw Lua string — a JSON round trip would base64 them.
-// needs_segments tells the plugin to fetch segment timestamps (the router
-// renders srt/vtt from segments).
-func transcriptionRequestTable(L *lua.LState, request *models.TranscriptionRequest) *lua.LTable {
-	table := baseRequestTable(L, request.Model)
-	task := request.Task
-	if task == "" {
-		task = "transcribe"
+// afterRequest queues background tests and catalog updates after a failed
+// request.
+func (s *Service) afterRequest(meta HandlerMeta, used []string, started bool, err error) {
+	if err == nil {
+		return
 	}
-	table.RawSetString("task", lua.LString(task))
-	table.RawSetString("file", lua.LString(string(request.File)))
-	table.RawSetString("file_name", lua.LString(request.FileName))
-	table.RawSetString("content_type", lua.LString(request.ContentType))
-	if request.Language != "" {
-		table.RawSetString("language", lua.LString(request.Language))
-	}
-	if request.Prompt != "" {
-		table.RawSetString("prompt", lua.LString(request.Prompt))
-	}
-	if request.ResponseFormat != "" {
-		table.RawSetString("response_format", lua.LString(request.ResponseFormat))
-	}
-	if request.Temperature != nil {
-		table.RawSetString("temperature", lua.LNumber(*request.Temperature))
-	}
-	if len(request.TimestampGranularities) > 0 {
-		granularities := L.NewTable()
-		for _, g := range request.TimestampGranularities {
-			granularities.Append(lua.LString(g))
+	var pluginError *PluginError
+	if errors.As(err, &pluginError) && pluginError.Err.Code == luaerror.CodeModelNotFound {
+		s.wiringMu.RLock()
+		missing := s.modelMissing
+		s.wiringMu.RUnlock()
+		if missing != nil {
+			missing(meta.ProviderID, meta.Model.Name())
 		}
-		table.RawSetString("timestamp_granularities", granularities)
+		return
 	}
-	table.RawSetString("needs_segments", lua.LBool(request.ResponseFormat == "srt" || request.ResponseFormat == "vtt"))
-	return table
+	if !meta.Traffic || started || errors.Is(err, context.Canceled) || errors.Is(err, ErrEndpointNotSupported) {
+		return
+	}
+	if pluginError != nil && keyCannotCause[pluginError.Err.Code] {
+		return
+	}
+	s.wiringMu.RLock()
+	trigger := s.healthTrigger
+	s.wiringMu.RUnlock()
+	if trigger == nil {
+		return
+	}
+	pluginRecord, err := s.Lookup(meta.TypeKey)
+	if err != nil {
+		return
+	}
+	for _, id := range used {
+		trigger.SuspectFailed(pluginRecord.ID, meta.TypeKey, id)
+	}
 }
 
-// Transcribe invokes the transcribe handler. A missing handler reports
-// ErrHandlerNotFound so the router maps it to a clean "endpoint not
-// supported" error.
-func (s *Service) Transcribe(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.TranscriptionRequest,
-) (*models.TranscriptionResponse, error) {
-	return callAndDecode[models.TranscriptionResponse](s, goCtx, handlerMetadata, "transcribe", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(transcriptionRequestTable(L, request))
-	}, []string{"segments", "words"}, nil)
+// SetModelMissing wires the catalog update after errors.model_not_found.
+func (s *Service) SetModelMissing(missing func(providerID, model string)) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.modelMissing = missing
 }
 
-// speechRequestTable builds the speech request table.
-func speechRequestTable(L *lua.LState, request *models.SpeechRequest) *lua.LTable {
-	table := baseRequestTable(L, request.Model)
-	table.RawSetString("input", lua.LString(request.Input))
-	if request.Voice != "" {
-		table.RawSetString("voice", lua.LString(request.Voice))
+func usedCredentials(inv *invocation) []string {
+	used := make([]string, 0, len(inv.used))
+	for id := range inv.used {
+		used = append(used, id)
 	}
-	if request.ResponseFormat != "" {
-		table.RawSetString("response_format", lua.LString(request.ResponseFormat))
-	}
-	if request.Speed != nil {
-		table.RawSetString("speed", lua.LNumber(*request.Speed))
-	}
-	if request.Instructions != "" {
-		table.RawSetString("instructions", lua.LString(request.Instructions))
-	}
-	return table
+	sort.Strings(used)
+	return used
 }
 
-// Speech invokes the speech handler. The plugin returns {audio_b64,
-// format}: the JSON return path cannot carry raw bytes, so audio crosses
-// the boundary base64-encoded. A missing handler reports ErrHandlerNotFound
-// so the router maps it to a clean "endpoint not supported" error.
-func (s *Service) Speech(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.SpeechRequest,
-) (*models.SpeechResponse, error) {
-	out, err := callAndDecode(s, goCtx, handlerMetadata, "speech", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(speechRequestTable(L, request))
-	}, nil, func(payload *speechPayload) error {
-		audio, derr := base64.StdEncoding.DecodeString(payload.AudioB64)
-		if derr != nil {
-			return errInvalidAudioB64
-		}
-		if len(audio) == 0 {
-			return errEmptyAudio
-		}
-		return nil
-	})
+// textCall runs chat or responses with a reply writer.
+func (s *Service) textCall(ctx context.Context, meta HandlerMeta, request *models.ChatCompletionRequest, responsesRequest *models.ResponseRequest, out io.Writer) (*models.ChatCompletionResponse, error) {
+	_, provider, err := s.ProviderDescriptor(meta.TypeKey)
 	if err != nil {
 		return nil, err
 	}
-	audio, _ := base64.StdEncoding.DecodeString(out.AudioB64)
-	return &models.SpeechResponse{Audio: audio, Format: out.Format}, nil
-}
-
-// imageRequestTable builds the generate_image request table.
-func imageRequestTable(L *lua.LState, request *models.ImageGenerationRequest) *lua.LTable {
-	table := baseRequestTable(L, request.Model)
-	table.RawSetString("prompt", lua.LString(request.Prompt))
-	if request.N > 0 {
-		table.RawSetString("n", lua.LNumber(request.N))
+	handler := HandlerChat
+	if responsesRequest != nil {
+		handler = HandlerResponses
 	}
-	if request.Size != "" {
-		table.RawSetString("size", lua.LString(request.Size))
-	}
-	if request.Quality != "" {
-		table.RawSetString("quality", lua.LString(request.Quality))
-	}
-	if request.Style != "" {
-		table.RawSetString("style", lua.LString(request.Style))
-	}
-	if request.ResponseFormat != "" {
-		table.RawSetString("response_format", lua.LString(request.ResponseFormat))
-	}
-	if request.ImageB64 != "" {
-		table.RawSetString("image_b64", lua.LString(request.ImageB64))
-	}
-	if request.ImageName != "" {
-		table.RawSetString("image_name", lua.LString(request.ImageName))
-	}
-	if request.MaskB64 != "" {
-		table.RawSetString("mask_b64", lua.LString(request.MaskB64))
-	}
-	return table
-}
-
-// GenerateImage invokes the generate_image handler. A missing handler
-// reports ErrHandlerNotFound so the router maps it to a clean "endpoint
-// not supported" error.
-func (s *Service) GenerateImage(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.ImageGenerationRequest,
-) (*models.ImageGenerationResponse, error) {
-	return callAndDecode(s, goCtx, handlerMetadata, "generate_image", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(imageRequestTable(L, request))
-	}, []string{"data"}, func(out *models.ImageGenerationResponse) error {
-		if len(out.Data) == 0 {
-			return errEmptyImageData
+	if !provider.Serves(handler) {
+		switch {
+		case handler == HandlerChat && provider.Serves(HandlerResponses):
+			handler = HandlerResponses
+		case handler == HandlerResponses && provider.Serves(HandlerChat):
+			return nil, fmt.Errorf("responses through chat: %w", ErrEndpointNotSupported)
+		default:
+			return nil, fmt.Errorf("provider %q, text: %w", meta.TypeKey, ErrEndpointNotSupported)
 		}
-		return nil
+	}
+	spec, err := s.requestSpec(ctx, meta, handler, "chat")
+	if err != nil {
+		return nil, err
+	}
+	stream := out != nil
+	var body map[string]any
+	if request != nil {
+		spec.session = sessionOf(ctx, request)
+		if handler == HandlerChat {
+			body, err = chatRequestValue(request, stream)
+		} else {
+			body, err = responsesFromChat(request, stream)
+		}
+	} else {
+		body, err = responsesRequestValue(responsesRequest, stream)
+		root := sha256.Sum256([]byte(responsesRequest.Model.String() + "\x00" + responsesRequest.Instructions))
+		spec.session = &Session{CacheKey: "pck_" + hex.EncodeToString(root[:16])}
+		if current := dialogue.SessionFromContext(ctx); current != nil {
+			spec.session.ID = current.ID()
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	writer := newReplyWriter(handler, "chatcmpl-"+randomID("")[:24], meta.Model.String(), out, time.Now())
+	spec.reply = writer
+	var used []string
+	err = s.run(spec, func(inv *invocation) error {
+		defer func() { used = usedCredentials(inv) }()
+		_, _, _, recorder := inv.service.wiring()
+		if recorder != nil {
+			writer.convert = func(amount float64, from string) (float64, bool) {
+				converted, err := recorder.Convert(amount, from, "USD")
+				return converted, err == nil
+			}
+		}
+		replyValue := (&replyHandle{writer: writer, inv: inv}).value(inv.sb.L)
+		_, err := inv.callFunction(inv.functions.handlers[handler], 0, inv.ctxValue(), inv.push(body), replyValue)
+		if err != nil {
+			return err
+		}
+		return writer.err
 	})
+	s.afterRequest(meta, used, writer.started(), err)
+	if err != nil {
+		return nil, err
+	}
+	if err := writer.close(); err != nil {
+		return nil, err
+	}
+	if meta.Record != nil {
+		meta.Record(writer.record())
+	}
+	if out != nil {
+		return nil, nil
+	}
+	return writer.response()
 }
 
-// embeddingsRequestTable builds the embed request table.
-func embeddingsRequestTable(L *lua.LState, request *models.EmbeddingsRequest) *lua.LTable {
-	table := baseRequestTable(L, request.Model)
-	input := L.NewTable()
-	for _, s := range request.Input {
-		input.Append(lua.LString(s))
-	}
-	table.RawSetString("input", input)
-	if request.EncodingFormat != "" {
-		table.RawSetString("encoding_format", lua.LString(request.EncodingFormat))
-	}
-	if request.Dimensions > 0 {
-		table.RawSetString("dimensions", lua.LNumber(request.Dimensions))
-	}
-	return table
+// Complete serves a unary chat request.
+func (s *Service) Complete(ctx context.Context, meta HandlerMeta, request *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	return s.textCall(ctx, meta, request, nil, nil)
 }
 
-// Embed invokes the embed handler. A missing handler reports
-// ErrHandlerNotFound so the router maps it to a clean "endpoint not
-// supported" error.
-func (s *Service) Embed(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.EmbeddingsRequest,
-) (*models.EmbeddingsResponse, error) {
-	return callAndDecode(s, goCtx, handlerMetadata, "embed", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(embeddingsRequestTable(L, request))
-	}, []string{"data"}, func(out *models.EmbeddingsResponse) error {
-		if len(out.Data) != len(request.Input) {
-			return errEmbedLengthMismatch
-		}
-		for i := range out.Data {
-			if len(out.Data[i].Values) == 0 {
-				return errEmptyEmbeddingVector
-			}
-			out.Data[i].Index = i
-		}
-		return nil
-	})
+// CompleteStream serves a streamed chat request: OpenAI chunks on w.
+func (s *Service) CompleteStream(ctx context.Context, meta HandlerMeta, request *models.ChatCompletionRequest, w io.Writer) error {
+	_, err := s.textCall(ctx, meta, request, nil, w)
+	return err
 }
 
-// Moderate invokes the moderate handler. A missing handler reports
-// ErrHandlerNotFound so the router maps it to a clean "endpoint not
-// supported" error.
-func (s *Service) Moderate(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.ModerationRequest,
-) (*models.ModerationResponse, error) {
-	return callAndDecode(s, goCtx, handlerMetadata, "moderate", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(moderateRequestTable(L, request))
-	}, []string{"results"}, func(out *models.ModerationResponse) error {
-		if len(out.Results) != len(request.Input) {
-			return errModerationLengthMismatch
-		}
-		if out.ID == "" {
-			out.ID = "modr_router"
-		}
-		if out.Model == "" {
-			out.Model = request.Model.String()
-		}
-		for i := range out.Results {
-			if out.Results[i].Categories == nil {
-				out.Results[i].Categories = map[string]bool{}
-			}
-			if out.Results[i].CategoryScores == nil {
-				out.Results[i].CategoryScores = map[string]float64{}
-			}
-		}
-		return nil
-	})
+// Respond serves a /v1/responses request through a responses handler. The
+// answer comes back as chat: unary, or OpenAI chunks on w.
+func (s *Service) Respond(ctx context.Context, meta HandlerMeta, request *models.ResponseRequest, w io.Writer) (*models.ChatCompletionResponse, error) {
+	return s.textCall(ctx, meta, nil, request, w)
 }
 
-// moderateRequestTable builds the moderate request table.
-func moderateRequestTable(L *lua.LState, request *models.ModerationRequest) *lua.LTable {
-	table := baseRequestTable(L, request.Model)
-	input := L.NewTable()
-	for _, s := range request.Input {
-		input.Append(lua.LString(s))
+func responsesRequestValue(request *models.ResponseRequest, stream bool) (map[string]any, error) {
+	raw, err := toMap(request)
+	if err != nil {
+		return nil, err
 	}
-	table.RawSetString("input", input)
-	return table
+	result := map[string]any{}
+	extra := map[string]any{}
+	known := map[string]bool{
+		"input": true, "instructions": true, "tools": true, "tool_choice": true, "reasoning": true, "text": true,
+		"max_output_tokens": true, "temperature": true, "top_p": true, "store": true, "include": true,
+		"metadata": true, "previous_response_id": true, "user": true,
+	}
+	for key, value := range raw {
+		switch {
+		case key == "model" || key == "stream" || key == "conversation":
+		case known[key]:
+			result[key] = value
+		default:
+			extra[key] = value
+		}
+	}
+	if input, ok := result["input"].(string); ok {
+		result["input"] = []any{map[string]any{"type": "message", "role": "user", "content": input}}
+	}
+	if request.ReasoningEffort != nil {
+		reasoning, _ := result["reasoning"].(map[string]any)
+		if reasoning == nil {
+			reasoning = map[string]any{}
+		}
+		if _, set := reasoning["effort"]; !set {
+			reasoning["effort"] = *request.ReasoningEffort
+		}
+		result["reasoning"] = reasoning
+		delete(extra, "reasoning_effort")
+	}
+	result["model"] = request.Model.Name()
+	result["stream"] = stream
+	if len(extra) > 0 {
+		result["extra"] = extra
+	}
+	return result, nil
 }
 
-// videoSubmitTable builds the generate_video request table. Optional fields
-// enter only when set; callback_url travels for storage only and upstreams
-// must ignore unknown properties the same way they ignore model_name.
-func videoSubmitTable(L *lua.LState, request *models.VideoGenerationRequest) *lua.LTable {
-	table := baseRequestTable(L, request.Model)
-	if request.Prompt != "" {
-		table.RawSetString("prompt", lua.LString(request.Prompt))
+// responsesFromChat turns a chat request into a Responses request for a
+// provider that serves responses only.
+func responsesFromChat(request *models.ChatCompletionRequest, stream bool) (map[string]any, error) {
+	chat, err := chatRequestValue(request, stream)
+	if err != nil {
+		return nil, err
 	}
-	if request.Duration > 0 {
-		table.RawSetString("duration", lua.LNumber(request.Duration))
-	}
-	if request.Resolution != "" {
-		table.RawSetString("resolution", lua.LString(request.Resolution))
-	}
-	if request.AspectRatio != "" {
-		table.RawSetString("aspect_ratio", lua.LString(request.AspectRatio))
-	}
-	if request.Size != "" {
-		table.RawSetString("size", lua.LString(request.Size))
-	}
-	if request.Seed != nil {
-		table.RawSetString("seed", lua.LNumber(*request.Seed))
-	}
-	if request.GenerateAudio != nil {
-		table.RawSetString("generate_audio", lua.LBool(*request.GenerateAudio))
-	}
-	if len(request.FrameImages) > 0 {
-		frames := L.NewTable()
-		for _, f := range request.FrameImages {
-			entry := L.NewTable()
-			if f.Type != "" {
-				entry.RawSetString("type", lua.LString(f.Type))
+	input := []any{}
+	instructions := []string{}
+	messages, _ := chat["messages"].([]any)
+	for _, raw := range messages {
+		message, _ := raw.(map[string]any)
+		role, _ := message["role"].(string)
+		switch role {
+		case "system", "developer":
+			if text, ok := message["content"].(string); ok {
+				instructions = append(instructions, text)
+				continue
 			}
-			if f.ImageURL != nil {
-				url := L.NewTable()
-				url.RawSetString("url", lua.LString(f.ImageURL.URL))
-				entry.RawSetString("image_url", url)
+			input = append(input, map[string]any{"type": "message", "role": "developer", "content": responsesContent(message["content"], "input_text")})
+		case "tool":
+			output, _ := message["content"].(string)
+			if output == "" {
+				encoded, _ := json.Marshal(message["content"])
+				output = string(encoded)
 			}
-			if f.FrameType != "" {
-				entry.RawSetString("frame_type", lua.LString(f.FrameType))
+			input = append(input, map[string]any{"type": "function_call_output", "call_id": message["tool_call_id"], "output": output})
+		case "assistant":
+			if content := responsesContent(message["content"], "output_text"); len(content) > 0 {
+				input = append(input, map[string]any{"type": "message", "role": "assistant", "content": content})
 			}
-			frames.Append(entry)
+			calls, _ := message["tool_calls"].([]any)
+			for _, rawCall := range calls {
+				call, _ := rawCall.(map[string]any)
+				function, _ := call["function"].(map[string]any)
+				input = append(input, map[string]any{"type": "function_call", "call_id": call["id"], "name": function["name"], "arguments": function["arguments"]})
+			}
+		default:
+			input = append(input, map[string]any{"type": "message", "role": "user", "content": responsesContent(message["content"], "input_text")})
 		}
-		table.RawSetString("frame_images", frames)
 	}
-	if len(request.InputReferences) > 0 {
-		refs := L.NewTable()
-		for _, r := range request.InputReferences {
-			entry := L.NewTable()
-			if r.Type != "" {
-				entry.RawSetString("type", lua.LString(r.Type))
+	result := map[string]any{"model": chat["model"], "input": input, "stream": stream}
+	if len(instructions) > 0 {
+		result["instructions"] = strings.Join(instructions, "\n\n")
+	}
+	if tools, ok := chat["tools"].([]any); ok {
+		converted := []any{}
+		for _, rawTool := range tools {
+			tool, _ := rawTool.(map[string]any)
+			function, _ := tool["function"].(map[string]any)
+			if function == nil {
+				continue
 			}
-			setRefURL := func(key string, u *models.VideoReferenceURL) {
-				if u == nil {
-					return
-				}
-				url := L.NewTable()
-				url.RawSetString("url", lua.LString(u.URL))
-				entry.RawSetString(key, url)
-			}
-			setRefURL("image_url", r.ImageURL)
-			setRefURL("audio_url", r.AudioURL)
-			setRefURL("video_url", r.VideoURL)
-			refs.Append(entry)
+			converted = append(converted, map[string]any{"type": "function", "name": function["name"], "description": function["description"], "parameters": function["parameters"], "strict": function["strict"]})
 		}
-		table.RawSetString("input_references", refs)
+		result["tools"] = converted
 	}
-	if request.PreviousJobID != "" {
-		table.RawSetString("previous_job_id", lua.LString(request.PreviousJobID))
+	if choice, ok := chat["tool_choice"]; ok {
+		if object, isObject := choice.(map[string]any); isObject {
+			if function, ok := object["function"].(map[string]any); ok {
+				choice = map[string]any{"type": "function", "name": function["name"]}
+			}
+		}
+		result["tool_choice"] = choice
 	}
-	if request.CallbackURL != "" {
-		table.RawSetString("callback_url", lua.LString(request.CallbackURL))
+	for _, field := range []string{"temperature", "top_p", "user", "metadata"} {
+		if value, ok := chat[field]; ok {
+			result[field] = value
+		}
 	}
-	if len(request.ProviderOptions) > 0 {
-		table.RawSetString("provider", toLuaValue(L, map[string]any{"options": request.ProviderOptions}))
+	if limit, ok := chat["max_completion_tokens"]; ok {
+		result["max_output_tokens"] = limit
+	} else if limit, ok := chat["max_tokens"]; ok {
+		result["max_output_tokens"] = limit
 	}
-	if request.User != "" {
-		table.RawSetString("user", lua.LString(request.User))
+	if effort, ok := chat["reasoning_effort"]; ok {
+		result["reasoning"] = map[string]any{"effort": effort}
 	}
-	if request.SessionID != "" {
-		table.RawSetString("session_id", lua.LString(request.SessionID))
+	if format, ok := chat["response_format"].(map[string]any); ok {
+		result["text"] = map[string]any{"format": responsesFormat(format)}
 	}
-	return table
+	return result, nil
 }
 
-// validateVideoResponse rejects job tables without an ID or with an
-// unknown status.
-func validateVideoResponse(out *models.VideoGenerationResponse) error {
-	if out.ID == "" {
-		return errEmptyVideoJobID
+func responsesFormat(format map[string]any) map[string]any {
+	if format["type"] == "json_schema" {
+		schema, _ := format["json_schema"].(map[string]any)
+		converted := map[string]any{"type": "json_schema"}
+		for key, value := range schema {
+			converted[key] = value
+		}
+		return converted
 	}
-	if !models.ValidVideoStatus(out.Status) {
-		return errUnknownVideoStatus
+	return format
+}
+
+func responsesContent(content any, textType string) []any {
+	switch typed := content.(type) {
+	case string:
+		if typed == "" {
+			return nil
+		}
+		return []any{map[string]any{"type": textType, "text": typed}}
+	case []any:
+		parts := []any{}
+		for _, rawPart := range typed {
+			part, _ := rawPart.(map[string]any)
+			switch part["type"] {
+			case "text":
+				parts = append(parts, map[string]any{"type": textType, "text": part["text"]})
+			case "image_url":
+				image, _ := part["image_url"].(map[string]any)
+				parts = append(parts, map[string]any{"type": "input_image", "image_url": image["url"], "detail": image["detail"]})
+			case "file":
+				file, _ := part["file"].(map[string]any)
+				parts = append(parts, map[string]any{"type": "input_file", "file_data": file["file_data"], "filename": file["filename"]})
+			case "input_audio":
+				audio, _ := part["input_audio"].(map[string]any)
+				parts = append(parts, map[string]any{"type": "input_audio", "input_audio": audio})
+			}
+		}
+		return parts
 	}
 	return nil
 }
 
-// SubmitVideo invokes the generate_video handler. A missing handler reports
-// ErrHandlerNotFound so the router maps it to a clean "endpoint not
-// supported" error.
-func (s *Service) SubmitVideo(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	request *models.VideoGenerationRequest,
-) (*models.VideoGenerationResponse, error) {
-	return callAndDecode(s, goCtx, handlerMetadata, "generate_video", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(videoSubmitTable(L, request))
-	}, []string{"unsigned_urls"}, validateVideoResponse)
-}
-
-// videoJobTable builds the poll_video / video_content request table: the
-// upstream job ID plus the model pair for payload building.
-func videoJobTable(L *lua.LState, model models.ModelId, upstreamJobID string, index int, withIndex bool) *lua.LTable {
-	table := baseRequestTable(L, model)
-	table.RawSetString("job_id", lua.LString(upstreamJobID))
-	if withIndex {
-		table.RawSetString("index", lua.LNumber(index))
+// mediaCall runs one media handler and returns its result table as Go.
+func (s *Service) mediaCall(ctx context.Context, meta HandlerMeta, handler, family string, body map[string]any, read func(inv *invocation, result lua.LValue) error) error {
+	spec, err := s.requestSpec(ctx, meta, handler, family)
+	if err != nil {
+		return err
 	}
-	return table
-}
-
-// PollVideo invokes the poll_video handler for one upstream job ID.
-func (s *Service) PollVideo(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	model models.ModelId,
-	upstreamJobID string,
-) (*models.VideoGenerationResponse, error) {
-	return callAndDecode(s, goCtx, handlerMetadata, "poll_video", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(videoJobTable(L, model, upstreamJobID, 0, false))
-	}, []string{"unsigned_urls"}, validateVideoResponse)
-}
-
-// VideoContent invokes the video_content handler for one upstream job ID
-// and asset index. Video bytes cross the boundary base64-encoded like
-// speech audio. A missing handler reports ErrHandlerNotFound.
-func (s *Service) VideoContent(
-	goCtx context.Context,
-	handlerMetadata HandlerMeta,
-	model models.ModelId,
-	upstreamJobID string,
-	index int,
-) (*models.VideoContentResponse, error) {
-	out, err := callAndDecode(s, goCtx, handlerMetadata, "video_content", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", handlerMetadata.ProviderConfig))
-		L.Push(videoJobTable(L, model, upstreamJobID, index, true))
-	}, nil, func(payload *videoContentPayload) error {
-		video, derr := base64.StdEncoding.DecodeString(payload.VideoB64)
-		if derr != nil {
-			return errInvalidVideoB64
+	var used []string
+	err = s.run(spec, func(inv *invocation) error {
+		defer func() { used = usedCredentials(inv) }()
+		results, err := inv.callFunction(inv.functions.handlers[handler], 1, inv.ctxValue(), inv.push(body))
+		if err != nil {
+			return err
 		}
-		if len(video) == 0 {
-			return errEmptyVideo
+		if err := read(inv, results[0]); err != nil {
+			return &crashError{cause: handler + " returns an invalid result: " + err.Error(), closeState: false}
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	video, _ := base64.StdEncoding.DecodeString(out.VideoB64)
-	return &models.VideoContentResponse{Video: video, ContentType: out.ContentType}, nil
+	s.afterRequest(meta, used, false, err)
+	return err
 }
 
-// ValidateCredentials calls validate_credentials. Missing handler accepts
-// any data. Returns valid=false with a ProviderError on rejection.
-func (s *Service) ValidateCredentials(typeKey string, data map[string]any) (bool, error) {
-	record, err := s.Lookup(typeKey)
-	if err != nil {
-		s.logLookupFailed(typeKey, "validate_credentials", err)
-		return false, err
+// Embed serves /v1/embeddings.
+func (s *Service) Embed(ctx context.Context, meta HandlerMeta, request *models.EmbeddingsRequest) (*models.EmbeddingsResponse, error) {
+	body := map[string]any{"model": request.Model.Name(), "input": request.Input}
+	if request.EncodingFormat != "" {
+		body["encoding_format"] = request.EncodingFormat
 	}
-	if data == nil {
-		data = map[string]any{}
+	if request.Dimensions > 0 {
+		body["dimensions"] = request.Dimensions
 	}
-	valid := true
-	err = s.handlerCall(context.Background(), record, typeKey, "validate_credentials", func(L *lua.LState) {
-		L.Push(toLuaValue(L, data))
-	}, 2, func(L *lua.LState) error {
-		result, returnError := splitReturn(L)
-		if b, ok := result.(lua.LBool); ok && !bool(b) {
-			valid = false
-			if returnError == lua.LNil {
-				return &models.ProviderError{StatusCode: 400, Code: "invalid_request_error", Message: "credentials rejected"}
+	var response *models.EmbeddingsResponse
+	err := s.mediaCall(ctx, meta, HandlerEmbeddings, "embeddings", body, func(inv *invocation, result lua.LValue) error {
+		var decoded struct {
+			Vectors [][]float64 `json:"vectors"`
+			Usage   *struct {
+				InputTokens int `json:"input_tokens"`
+			} `json:"usage"`
+		}
+		if err := decodeLuaJSON(result, &decoded); err != nil {
+			return err
+		}
+		if len(decoded.Vectors) != len(request.Input) {
+			return fmt.Errorf("%d vectors for %d inputs", len(decoded.Vectors), len(request.Input))
+		}
+		response = &models.EmbeddingsResponse{Model: meta.Model.String(), Data: make([]models.Embedding, len(decoded.Vectors))}
+		for index, vector := range decoded.Vectors {
+			if len(vector) == 0 {
+				return fmt.Errorf("vector %d is empty", index+1)
 			}
-			return s.contractErrOrInternal(record, typeKey, returnError)
+			response.Data[index] = models.Embedding{Index: index, Object: "embedding", Values: vector}
 		}
-		if b, ok := result.(lua.LBool); ok && bool(b) {
-			return s.contractErrOrInternal(record, typeKey, returnError)
+		if decoded.Usage != nil {
+			response.Usage = &models.EmbeddingsUsage{PromptTokens: decoded.Usage.InputTokens, TotalTokens: decoded.Usage.InputTokens}
 		}
-		if result != lua.LNil {
-			if _, ok := result.(lua.LBool); !ok {
-				s.recordCrash(record.ID, typeKey, "validate_credentials must return boolean")
-				return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "validate_credentials must return boolean"}
-			}
-		}
-		return s.contractErrOrInternal(record, typeKey, returnError)
-	}, nil)
-	if errors.Is(err, ErrHandlerNotFound) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return valid, nil
-}
-
-// GetModelInfos calls get_model_infos with the provider config in ctx.
-// The plugin selects its own credential for discovery from the provider's
-// scope: providerID threads into the call so credentials.list() sees the
-// provider's rows. Missing handler reports ErrHandlerNotFound so callers
-// apply the fixed fallback.
-func (s *Service) GetModelInfos(
-	goCtx context.Context,
-	providerID string,
-	typeKey string,
-	providerConfig map[string]any,
-) ([]models.ModelInfo, error) {
-	record, err := s.Lookup(typeKey)
-	if err != nil {
-		s.logLookupFailed(typeKey, "get_model_infos", err)
-		return nil, err
-	}
-	var modelInfos []models.ModelInfo
-	handlerMetadata := HandlerMeta{ProviderID: providerID, TypeKey: typeKey, ProviderConfig: providerConfig}
-	callError := s.handlerCallEx(goCtx, record, handlerMetadata, "get_model_infos", func(L *lua.LState) {
-		L.Push(ctxTable(L, "", providerConfig))
-	}, 2, func(L *lua.LState) error {
-		result, returnError := splitReturn(L)
-		if cerr := s.contractErrOrInternal(record, typeKey, returnError); cerr != nil {
-			return cerr
-		}
-		if result == lua.LNil {
-			modelInfos = []models.ModelInfo{}
-			return nil
-		}
-		raw, merr := marshalLua(result)
-		if merr != nil {
-			s.recordCrash(record.ID, typeKey, "get_model_infos encode failure: "+merr.Error())
-			return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "encode model infos: " + merr.Error()}
-		}
-		var out []models.ModelInfo
-		if uerr := unmarshalTo(raw, &out); uerr != nil {
-			s.recordCrash(record.ID, typeKey, "get_model_infos schema violation: "+uerr.Error())
-			return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "get_model_infos schema violation: " + uerr.Error()}
-		}
-		if verr := validateChatLimits(record.PluginAPI, out); verr != nil {
-			s.recordCrash(record.ID, typeKey, "get_model_infos schema violation: "+verr.Error())
-			return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "get_model_infos schema violation: " + verr.Error()}
-		}
-		modelInfos = out
 		return nil
-	}, nil)
-	if callError != nil {
-		return nil, callError
-	}
-	modelInfos = applyModelSpecifications(modelInfos, record.ModelSpecifications[typeKey])
-	if modelInfos == nil {
-		modelInfos = []models.ModelInfo{}
-	}
-	return modelInfos, nil
+	})
+	return response, err
 }
 
-// Schema serves static UI tables from the stored record: credential_schema,
-// config_schema, settings_schema or proxy_schema. Missing tables report
-// ErrHandlerNotFound so callers hide the surface instead of rendering it.
-// Stored widget keys resolve through the type locales for locale.
-func (s *Service) Schema(typeKey, kind, locale string) ([]*models.UINode, error) {
-	switch kind {
-	case "credential_schema", "config_schema", "settings_schema", "proxy_schema":
-	default:
-		return nil, fmt.Errorf("unknown schema %q", kind)
+// Transcribe serves /v1/audio/transcriptions and translations.
+func (s *Service) Transcribe(ctx context.Context, meta HandlerMeta, request *models.TranscriptionRequest) (*models.TranscriptionResponse, error) {
+	task := request.Task
+	if task == "" {
+		task = "transcribe"
 	}
-	record, err := s.Lookup(typeKey)
-	if err != nil {
-		s.logLookupFailed(typeKey, kind, err)
-		return nil, err
+	family := "transcriptions"
+	if task == "translate" {
+		family = "translations"
 	}
-	nodes, ok := record.Schemas[typeKey][kind]
+	body := map[string]any{
+		"model": request.Model.Name(), "task": task, "file": string(request.File), "file_name": request.FileName,
+		"content_type":   request.ContentType,
+		"needs_segments": request.ResponseFormat == "srt" || request.ResponseFormat == "vtt" || request.ResponseFormat == "verbose_json",
+	}
+	if request.Language != "" {
+		body["language"] = request.Language
+	}
+	if request.Prompt != "" {
+		body["prompt"] = request.Prompt
+	}
+	if request.Temperature != nil {
+		body["temperature"] = *request.Temperature
+	}
+	if len(request.TimestampGranularities) > 0 {
+		body["timestamp_granularities"] = request.TimestampGranularities
+	}
+	var response *models.TranscriptionResponse
+	err := s.mediaCall(ctx, meta, HandlerTranscriptions, family, body, func(inv *invocation, result lua.LValue) error {
+		var decoded models.TranscriptionResponse
+		if err := decodeLuaJSON(result, &decoded); err != nil {
+			return err
+		}
+		if task == "translate" {
+			decoded.Task = &task
+		}
+		response = &decoded
+		return nil
+	})
+	return response, err
+}
+
+var speechFormats = map[string]bool{"mp3": true, "opus": true, "aac": true, "flac": true, "wav": true, "pcm": true}
+
+// passThrough takes an upstream response out of the call so the router can
+// copy its body after the call ends. Closing the body ends its context.
+func (inv *invocation) passThrough(value lua.LValue) (io.ReadCloser, string, error) {
+	userdata, ok := value.(*lua.LUserData)
+	var response *httpResponse
+	if ok {
+		response, ok = userdata.Value.(*httpResponse)
+	}
 	if !ok {
-		return nil, &notFoundError{PluginID: record.ID, TypeKey: typeKey, Handler: kind}
+		return nil, "", errors.New("response must be an upstream response")
 	}
-	return ResolveUINodes(nodes, record.Locales[typeKey], locale), nil
+	if !response.options.stream || response.consumed || response.buffered {
+		return nil, "", errors.New("a pass-through response must be sent with stream = true and stay unread")
+	}
+	if response.response.StatusCode < 200 || response.response.StatusCode > 299 {
+		return nil, "", errors.New("a pass-through response must be accepted (2xx)")
+	}
+	response.passThrough = true
+	inv.keepContext = true
+	body := &passThroughBody{Reader: response.reader, closer: response.response.Body, cancel: inv.cancel}
+	inv.passThroughs = append(inv.passThroughs, body)
+	return body, response.response.Header.Get("Content-Type"), nil
 }
 
-// AuthInitiate calls auth_initiate. Missing handler reports ErrHandlerNotFound
-// so the dashboard uses the single-step credential_schema form. Render trees
-// resolve through the type locales for locale.
-func (s *Service) AuthInitiate(goCtx context.Context, typeKey, flowID string, providerConfig map[string]any, locale string) (*models.AuthFlowResult, error) {
-	record, err := s.Lookup(typeKey)
-	if err != nil {
-		s.logLookupFailed(typeKey, "auth_initiate", err)
-		return nil, err
+type passThroughBody struct {
+	io.Reader
+	closer io.Closer
+	cancel context.CancelFunc
+}
+
+func (body *passThroughBody) Close() error {
+	err := body.closer.Close()
+	body.cancel()
+	return err
+}
+
+// Speech serves /v1/audio/speech.
+func (s *Service) Speech(ctx context.Context, meta HandlerMeta, request *models.SpeechRequest) (*models.SpeechResponse, error) {
+	body := map[string]any{"model": request.Model.Name(), "input": request.Input, "voice": request.Voice}
+	if request.ResponseFormat != "" {
+		body["format"] = request.ResponseFormat
 	}
-	var result *models.AuthFlowResult
-	err = s.handlerCall(goCtx, record, typeKey, "auth_initiate", func(L *lua.LState) {
-		L.Push(ctxTable(L, flowID, providerConfig))
-	}, 1, func(L *lua.LState) error {
-		parsed, perr := parseAuthResult(L.Get(-1))
-		if perr != nil {
-			s.recordCrash(record.ID, typeKey, "auth_initiate result violation: "+perr.Error())
-			return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "auth_initiate result violation: " + perr.Error()}
+	if request.Speed != nil {
+		body["speed"] = *request.Speed
+	}
+	if request.Instructions != "" {
+		body["instructions"] = request.Instructions
+	}
+	var response *models.SpeechResponse
+	err := s.mediaCall(ctx, meta, HandlerSpeech, "speech", body, func(inv *invocation, result lua.LValue) error {
+		options := luavalue.CheckOptions(inv.sb.L, result, "speech result", "audio", "format", "response")
+		format := options.String("format", "")
+		if !speechFormats[format] {
+			return fmt.Errorf("format %q is not mp3, opus, aac, flac, wav or pcm", format)
 		}
-		result = parsed
-		return nil
-	}, nil)
-	if err != nil {
-		return nil, err
-	}
-	if result != nil && len(result.Render) > 0 {
-		result.Render = ResolveUINodes(result.Render, record.Locales[typeKey], locale)
-	}
-	return result, nil
-}
-
-// AuthStep calls auth_step with {action, values}. Render trees resolve
-// through the type locales for locale.
-func (s *Service) AuthStep(goCtx context.Context, typeKey, flowID, action string, values map[string]any, providerConfig map[string]any, locale string) (*models.AuthFlowResult, error) {
-	record, err := s.Lookup(typeKey)
-	if err != nil {
-		s.logLookupFailed(typeKey, "auth_step", err)
-		return nil, err
-	}
-	if values == nil {
-		values = map[string]any{}
-	}
-	var result *models.AuthFlowResult
-	err = s.handlerCall(goCtx, record, typeKey, "auth_step", func(L *lua.LState) {
-		L.Push(ctxTable(L, flowID, providerConfig))
-		input := L.NewTable()
-		input.RawSetString("action", lua.LString(action))
-		input.RawSetString("values", toLuaValue(L, values))
-		L.Push(input)
-	}, 1, func(L *lua.LState) error {
-		parsed, perr := parseAuthResult(L.Get(-1))
-		if perr != nil {
-			s.recordCrash(record.ID, typeKey, "auth_step result violation: "+perr.Error())
-			return &models.PluginInternalError{PluginID: record.ID, TypeKey: typeKey, Cause: "auth_step result violation: " + perr.Error()}
-		}
-		result = parsed
-		return nil
-	}, nil)
-	if err != nil {
-		return nil, err
-	}
-	if result != nil && len(result.Render) > 0 {
-		result.Render = ResolveUINodes(result.Render, record.Locales[typeKey], locale)
-	}
-	return result, nil
-}
-
-// QualifiedSourceKey names one plugin's proxy-list source globally:
-// <recordID>/<declared>. Declared names are unique per plugin but not
-// across plugins, so the bare name cannot serve as an identity.
-func QualifiedSourceKey(recordID, name string) string {
-	return recordID + "/" + name
-}
-
-// ProxySourceKeys lists proxy-list sources registered by enabled plugins,
-// one qualified key per (record, declared name), first-seen order. Reads
-// storage: source-only plugins carry no type key, so the type-keyed
-// in-memory registry never holds them and a registry read would report no
-// sources after every startup. Disabled plugins stay skipped.
-func (s *Service) ProxySourceKeys() ([]string, error) {
-	records, err := s.ListSQLite(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
-	var keys []string
-	seen := map[string]bool{}
-	for _, record := range enabledRecords(records) {
-		for _, k := range record.ProxySourceKeys {
-			q := QualifiedSourceKey(record.ID, k)
-			if !seen[q] {
-				seen[q] = true
-				keys = append(keys, q)
+		if options.Has("response") {
+			stream, _, err := inv.passThrough(options.Get("response"))
+			if err != nil {
+				return err
 			}
-		}
-	}
-	return keys, nil
-}
-
-// FetchProxies invokes the fetch_proxies handler of an enabled proxy source
-// plugin. sourceKey is qualified; the owning record is resolved exactly, and
-// the routed call uses the declared name the plugin registered. Disabled
-// sources behave as missing.
-func (s *Service) FetchProxies(goCtx context.Context, sourceKey string) ([]proxypool.Candidate, error) {
-	records, err := s.ListSQLite(goCtx)
-	if err != nil {
-		return nil, err
-	}
-	var record *PluginRecord
-	declared := ""
-	for _, pluginRecord := range enabledRecords(records) {
-		for _, k := range pluginRecord.ProxySourceKeys {
-			if QualifiedSourceKey(pluginRecord.ID, k) == sourceKey {
-				record = pluginRecord
-				declared = k
-				break
-			}
-		}
-	}
-	if record == nil {
-		missing := fmt.Errorf("proxy source %q not found", sourceKey)
-		s.logLookupFailed(sourceKey, "fetch_proxies", missing)
-		return nil, missing
-	}
-	var candidates []proxypool.Candidate
-	err = s.handlerCall(goCtx, record, declared, "fetch_proxies", nil, 1, func(L *lua.LState) error {
-		result := L.Get(-1)
-		if result == lua.LNil {
-			candidates = []proxypool.Candidate{}
+			response = &models.SpeechResponse{Body: stream, Format: format}
 			return nil
 		}
-		raw, merr := marshalLua(result)
-		if merr != nil {
-			s.recordCrash(record.ID, declared, "fetch_proxies encode failure: "+merr.Error())
-			return &models.PluginInternalError{PluginID: record.ID, Cause: "encode proxies: " + merr.Error()}
+		audio := options.String("audio", "")
+		if audio == "" {
+			return errors.New("audio is empty")
 		}
-		// Feeds emit [{url=, country=}] or [{protocol=, host=, port=,
-		// country=}]: accept both shapes, drop rows without an address.
-		var rows []struct {
-			URL      string `json:"url"`
-			Protocol string `json:"protocol"`
-			Host     string `json:"host"`
-			Port     int    `json:"port"`
-			Country  string `json:"country"`
+		response = &models.SpeechResponse{Audio: []byte(audio), Format: format}
+		return nil
+	})
+	return response, err
+}
+
+// GenerateImage serves /v1/images.
+func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *models.ImageGenerationRequest) (*models.ImageGenerationResponse, error) {
+	operation := "generate"
+	body := map[string]any{"model": request.Model.Name(), "prompt": request.Prompt}
+	if request.ImageB64 != "" {
+		image, err := base64.StdEncoding.DecodeString(request.ImageB64)
+		if err != nil {
+			return nil, fmt.Errorf("decode image: %w", err)
 		}
-		if uerr := unmarshalTo(raw, &rows); uerr != nil {
-			s.recordCrash(record.ID, sourceKey, "fetch_proxies schema violation: "+uerr.Error())
-			return &models.PluginInternalError{PluginID: record.ID, Cause: "fetch_proxies schema violation: " + uerr.Error()}
+		body["image"] = string(image)
+		body["image_name"] = request.ImageName
+		operation = "variation"
+		if request.Prompt != "" {
+			operation = "edit"
 		}
-		candidates = make([]proxypool.Candidate, 0, len(rows))
-		for _, row := range rows {
-			u := row.URL
-			if u == "" && row.Host != "" && row.Port > 0 {
-				proto := row.Protocol
-				if proto == "" {
-					proto = "http"
+	}
+	if request.MaskB64 != "" {
+		mask, err := base64.StdEncoding.DecodeString(request.MaskB64)
+		if err != nil {
+			return nil, fmt.Errorf("decode mask: %w", err)
+		}
+		body["mask"] = string(mask)
+	}
+	body["operation"] = operation
+	for key, value := range map[string]string{"size": request.Size, "quality": request.Quality, "style": request.Style} {
+		if value != "" {
+			body[key] = value
+		}
+	}
+	if request.N > 0 {
+		body["n"] = request.N
+	}
+	var response *models.ImageGenerationResponse
+	err := s.mediaCall(ctx, meta, HandlerImages, "images", body, func(inv *invocation, result lua.LValue) error {
+		table, ok := result.(*lua.LTable)
+		if !ok {
+			return errors.New("the result must be a table")
+		}
+		images, ok := table.RawGetString("images").(*lua.LTable)
+		if !ok || images.Len() == 0 {
+			return errors.New("images must hold at least one image")
+		}
+		response = &models.ImageGenerationResponse{Created: time.Now().Unix()}
+		for i := 1; i <= images.Len(); i++ {
+			image := luavalue.CheckOptions(inv.sb.L, images.RawGetInt(i), "images result", "data", "url", "revised_prompt", "content_type")
+			entry := models.ImageData{RevisedPrompt: image.String("revised_prompt", "")}
+			switch {
+			case image.Has("data"):
+				encoded := base64.StdEncoding.EncodeToString([]byte(image.String("data", "")))
+				if request.ResponseFormat == "url" {
+					entry.URL = "data:" + image.String("content_type", "image/png") + ";base64," + encoded
+				} else {
+					entry.B64JSON = encoded
 				}
-				u = proto + "://" + row.Host + ":" + fmt.Sprintf("%d", row.Port)
+			case image.Has("url"):
+				entry.URL = image.String("url", "")
+			default:
+				return fmt.Errorf("image %d has neither data nor url", i)
 			}
-			if u != "" {
-				candidates = append(candidates, proxypool.Candidate{URL: u, Country: row.Country})
-			}
+			response.Data = append(response.Data, entry)
 		}
 		return nil
-	}, nil)
+	})
+	return response, err
+}
+
+// Moderate serves /v1/moderations.
+func (s *Service) Moderate(ctx context.Context, meta HandlerMeta, request *models.ModerationRequest) (*models.ModerationResponse, error) {
+	body := map[string]any{"model": request.Model.Name(), "input": request.Input}
+	var response *models.ModerationResponse
+	err := s.mediaCall(ctx, meta, HandlerModerations, "moderations", body, func(inv *invocation, result lua.LValue) error {
+		var decoded struct {
+			Results []models.ModerationResult `json:"results"`
+		}
+		if err := decodeLuaJSON(result, &decoded); err != nil {
+			return err
+		}
+		if len(decoded.Results) != len(request.Input) {
+			return fmt.Errorf("%d results for %d inputs", len(decoded.Results), len(request.Input))
+		}
+		for index := range decoded.Results {
+			if decoded.Results[index].Categories == nil {
+				decoded.Results[index].Categories = map[string]bool{}
+			}
+			if decoded.Results[index].CategoryScores == nil {
+				decoded.Results[index].CategoryScores = map[string]float64{}
+			}
+		}
+		response = &models.ModerationResponse{ID: models.NewModerationID(), Model: meta.Model.String(), Results: decoded.Results}
+		return nil
+	})
+	return response, err
+}
+
+var videoStatuses = map[string]bool{"pending": true, "in_progress": true, "completed": true, "failed": true, "cancelled": true, "expired": true}
+
+func (s *Service) videoCall(ctx context.Context, meta HandlerMeta, function string, body map[string]any, read func(inv *invocation, result lua.LValue) error) error {
+	spec, err := s.requestSpec(ctx, meta, HandlerVideos, "videos")
+	if err != nil {
+		return err
+	}
+	var used []string
+	err = s.run(spec, func(inv *invocation) error {
+		defer func() { used = usedCredentials(inv) }()
+		results, err := inv.callFunction(inv.functions.videos[function], 1, inv.ctxValue(), inv.push(body))
+		if err != nil {
+			return err
+		}
+		if err := read(inv, results[0]); err != nil {
+			return &crashError{cause: "videos." + function + " returns an invalid result: " + err.Error()}
+		}
+		return nil
+	})
+	s.afterRequest(meta, used, false, err)
+	return err
+}
+
+func videoJob(result lua.LValue) (*models.VideoGenerationResponse, error) {
+	var decoded struct {
+		ID           string   `json:"id"`
+		Status       string   `json:"status"`
+		GenerationID string   `json:"generation_id"`
+		URLs         []string `json:"urls"`
+		Usage        *struct {
+			Cost *float64 `json:"cost"`
+		} `json:"usage"`
+		Error any `json:"error"`
+	}
+	if err := decodeLuaJSON(result, &decoded); err != nil {
+		return nil, err
+	}
+	if decoded.ID == "" || !videoStatuses[decoded.Status] {
+		return nil, errors.New("a job needs id and a known status")
+	}
+	job := &models.VideoGenerationResponse{ID: decoded.ID, Status: decoded.Status, GenerationID: decoded.GenerationID, UnsignedURLs: decoded.URLs}
+	if decoded.Usage != nil {
+		job.Usage = &models.VideoGenerationUsage{Cost: decoded.Usage.Cost}
+	}
+	switch typed := decoded.Error.(type) {
+	case string:
+		job.Error = typed
+	case map[string]any:
+		if message, ok := typed["message"].(string); ok {
+			job.Error = message
+		}
+	}
+	return job, nil
+}
+
+// SubmitVideo serves POST /v1/videos.
+func (s *Service) SubmitVideo(ctx context.Context, meta HandlerMeta, request *models.VideoGenerationRequest) (*models.VideoGenerationResponse, error) {
+	raw, err := toMap(request)
 	if err != nil {
 		return nil, err
 	}
-	return candidates, nil
+	delete(raw, "callback_url")
+	delete(raw, "session_id")
+	if options, ok := raw["provider"]; ok {
+		raw["options"] = options
+		delete(raw, "provider")
+	}
+	raw["model"] = request.Model.Name()
+	var job *models.VideoGenerationResponse
+	err = s.videoCall(ctx, meta, "create", raw, func(inv *invocation, result lua.LValue) error {
+		parsed, err := videoJob(result)
+		job = parsed
+		return err
+	})
+	return job, err
+}
+
+// PollVideo serves GET /v1/videos/{id}.
+func (s *Service) PollVideo(ctx context.Context, meta HandlerMeta, model models.ModelId, jobID string) (*models.VideoGenerationResponse, error) {
+	var job *models.VideoGenerationResponse
+	err := s.videoCall(ctx, meta, "poll", map[string]any{"model": model.Name(), "job_id": jobID}, func(inv *invocation, result lua.LValue) error {
+		parsed, err := videoJob(result)
+		job = parsed
+		return err
+	})
+	return job, err
+}
+
+// VideoContent serves GET /v1/videos/{id}/content.
+func (s *Service) VideoContent(ctx context.Context, meta HandlerMeta, model models.ModelId, jobID string, index int) (*models.VideoContentResponse, error) {
+	var content *models.VideoContentResponse
+	err := s.videoCall(ctx, meta, "content", map[string]any{"model": model.Name(), "job_id": jobID, "index": index}, func(inv *invocation, result lua.LValue) error {
+		options := luavalue.CheckOptions(inv.sb.L, result, "videos.content result", "data", "content_type", "response")
+		contentType := options.String("content_type", "")
+		if options.Has("response") {
+			stream, upstreamType, err := inv.passThrough(options.Get("response"))
+			if err != nil {
+				return err
+			}
+			if contentType == "" {
+				contentType = upstreamType
+			}
+			content = &models.VideoContentResponse{Body: stream, ContentType: models.VideoContentType(contentType)}
+			return nil
+		}
+		data := options.String("data", "")
+		if data == "" {
+			return errors.New("data is empty")
+		}
+		if contentType == "" {
+			contentType = http.DetectContentType([]byte(data))
+		}
+		content = &models.VideoContentResponse{Video: []byte(data), ContentType: models.VideoContentType(contentType)}
+		return nil
+	})
+	return content, err
 }

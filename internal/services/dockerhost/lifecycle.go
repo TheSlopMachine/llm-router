@@ -62,6 +62,9 @@ func (service *Service) stopContainers(ctx context.Context, current *session, co
 		}()
 	}
 	for _, summary := range containers {
+		if current.foreign(summary.Labels) {
+			continue
+		}
 		if summary.State == "running" || summary.State == "restarting" || summary.State == "paused" {
 			work <- summary
 		}
@@ -120,15 +123,22 @@ func (service *Service) RemovePlugin(ctx context.Context, pluginID string) error
 	return err
 }
 
-// removeOwned removes the namespace objects of one plugin. The caller holds
-// the plugin lock exclusively.
+// removeOwned removes the objects of one uninstalled plugin, volumes
+// included. The caller holds the plugin lock exclusively.
 func (service *Service) removeOwned(ctx context.Context, current *session, pluginID string) error {
 	labels := current.namespaceLabels()
 	labels[labelPlugin] = pluginID
-	err := service.removeLabeled(ctx, current, labels)
+	err := service.removeLabeled(ctx, current, labels, removeVolumes)
 	service.dropTransports(func(key transportKey) bool { return key.pluginID == pluginID })
 	return err
 }
+
+// Whether a removal takes volumes. Volumes hold user data such as sign-ins:
+// only an explicit uninstall or host cleanup removes them.
+const (
+	keepVolumes   = false
+	removeVolumes = true
+)
 
 // clearNamespace removes every object of the stored namespace on the stored
 // host: containers, gateways, networks, volumes and built images. It holds
@@ -140,7 +150,7 @@ func (service *Service) clearNamespace(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHostCleanup, err)
 	}
-	pluginIDs, err := service.owners(ctx, current)
+	pluginIDs, err := service.owners(ctx, current, current.namespaceLabels())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHostCleanup, err)
 	}
@@ -165,7 +175,7 @@ func (service *Service) clearNamespace(ctx context.Context) (func(), error) {
 			unlocks[index]()
 		}
 	}
-	if err := service.removeLabeled(ctx, current, current.namespaceLabels()); err != nil {
+	if err := service.removeLabeled(ctx, current, current.namespaceLabels(), removeVolumes); err != nil {
 		release()
 		return nil, fmt.Errorf("%w: %w", ErrHostCleanup, err)
 	}
@@ -174,34 +184,55 @@ func (service *Service) clearNamespace(ctx context.Context) (func(), error) {
 }
 
 // removeLabeled removes the objects that carry all labels: containers
-// first, then networks, volumes and images.
-func (service *Service) removeLabeled(ctx context.Context, current *session, labels map[string]string) error {
+// first, then networks, volumes when volumes is set, and images. Objects
+// another router created are never removed. Every removal logs.
+func (service *Service) removeLabeled(ctx context.Context, current *session, labels map[string]string, volumes bool) error {
 	var failures error
+	removed := func(kind, name string, labels map[string]string) {
+		service.logInfo("Docker object removed", "object_kind", kind, "object_name", name, "plugin_id", labels[labelPlugin])
+	}
 	containers, err := current.client.ContainerList(ctx, labels)
 	if err != nil {
 		return service.faultFromError(err, "list containers")
 	}
 	for _, summary := range containers {
+		if current.foreign(summary.Labels) {
+			continue
+		}
 		if err := current.client.ContainerRemove(ctx, summary.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
 			failures = errors.Join(failures, service.faultFromError(err, "remove container %s", firstName(summary)))
+			continue
 		}
+		removed("container", strings.TrimPrefix(firstName(summary), "/"), summary.Labels)
 	}
 	networks, err := current.client.NetworkList(ctx, labels)
 	if err != nil {
 		return errors.Join(failures, service.faultFromError(err, "list networks"))
 	}
 	for _, network := range networks {
+		if current.foreign(network.Labels) {
+			continue
+		}
 		if err := current.client.NetworkRemove(ctx, network.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
 			failures = errors.Join(failures, service.faultFromError(err, "remove network %s", network.Name))
+			continue
 		}
+		removed("network", network.Name, network.Labels)
 	}
-	volumes, err := current.client.VolumeList(ctx, labels)
-	if err != nil {
-		return errors.Join(failures, service.faultFromError(err, "list volumes"))
-	}
-	for _, volume := range volumes {
-		if err := current.client.VolumeRemove(ctx, volume.Name); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
-			failures = errors.Join(failures, service.faultFromError(err, "remove volume %s", volume.Name))
+	if volumes {
+		listed, err := current.client.VolumeList(ctx, labels)
+		if err != nil {
+			return errors.Join(failures, service.faultFromError(err, "list volumes"))
+		}
+		for _, volume := range listed {
+			if current.foreign(volume.Labels) {
+				continue
+			}
+			if err := current.client.VolumeRemove(ctx, volume.Name); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+				failures = errors.Join(failures, service.faultFromError(err, "remove volume %s", volume.Name))
+				continue
+			}
+			removed("volume", volume.Name, volume.Labels)
 		}
 	}
 	images, err := current.client.ImageList(ctx, labels)
@@ -209,9 +240,14 @@ func (service *Service) removeLabeled(ctx context.Context, current *session, lab
 		return errors.Join(failures, service.faultFromError(err, "list images"))
 	}
 	for _, image := range images {
+		if current.foreign(image.Labels) {
+			continue
+		}
 		if err := current.client.ImageRemove(ctx, image.ID); err != nil {
 			failures = errors.Join(failures, service.faultFromError(err, "remove image %s", image.ID))
+			continue
 		}
+		removed("image", image.ID, image.Labels)
 	}
 	return failures
 }
@@ -280,7 +316,10 @@ func (service *Service) Sweep(ctx context.Context) error {
 		}
 		return err
 	}
-	owners, err := service.owners(ctx, current)
+	// Only objects this router labeled: a router that shares the host may
+	// share the namespace, and objects from before instance labels could be
+	// either router's.
+	owners, err := service.owners(ctx, current, current.instanceLabels())
 	if err != nil {
 		return err
 	}
@@ -298,7 +337,8 @@ func (service *Service) Sweep(ctx context.Context) error {
 }
 
 // sweepOwner removes the objects of one plugin unless it is installed by
-// the time the exclusive plugin lock is held.
+// the time the exclusive plugin lock is held. Volumes stay: they hold user
+// data, and only an uninstall through the router removes them.
 func (service *Service) sweepOwner(ctx context.Context, current *session, source PolicySource, pluginID string) error {
 	unlock := service.lockPlugin(pluginID)
 	defer unlock()
@@ -306,7 +346,11 @@ func (service *Service) sweepOwner(ctx context.Context, current *session, source
 	if err != nil || installed[pluginID] {
 		return err
 	}
-	return service.removeOwned(ctx, current, pluginID)
+	labels := current.instanceLabels()
+	labels[labelPlugin] = pluginID
+	err = service.removeLabeled(ctx, current, labels, keepVolumes)
+	service.dropTransports(func(key transportKey) bool { return key.pluginID == pluginID })
+	return err
 }
 
 // StopInactive stops the running containers of installed plugins that are
@@ -342,7 +386,7 @@ func (service *Service) StopInactive(ctx context.Context) error {
 	}
 	running := map[string]bool{}
 	for _, summary := range listed {
-		if inactive[summary.Labels[labelPlugin]] && summary.State == "running" {
+		if inactive[summary.Labels[labelPlugin]] && summary.State == "running" && !current.foreign(summary.Labels) {
 			running[summary.Labels[labelPlugin]] = true
 		}
 	}
@@ -393,31 +437,31 @@ func installedPlugins(ctx context.Context, source PolicySource) (map[string]bool
 	return installed, nil
 }
 
-// owners lists the plugin IDs that own namespace objects, sorted.
-func (service *Service) owners(ctx context.Context, current *session) ([]string, error) {
+// owners lists the plugin IDs that own objects with labels, sorted.
+func (service *Service) owners(ctx context.Context, current *session, labels map[string]string) ([]string, error) {
 	found := map[string]bool{}
-	containers, err := current.client.ContainerList(ctx, current.namespaceLabels())
+	containers, err := current.client.ContainerList(ctx, labels)
 	if err != nil {
 		return nil, service.faultFromError(err, "list containers")
 	}
 	for _, summary := range containers {
 		found[summary.Labels[labelPlugin]] = true
 	}
-	networks, err := current.client.NetworkList(ctx, current.namespaceLabels())
+	networks, err := current.client.NetworkList(ctx, labels)
 	if err != nil {
 		return nil, service.faultFromError(err, "list networks")
 	}
 	for _, network := range networks {
 		found[network.Labels[labelPlugin]] = true
 	}
-	volumes, err := current.client.VolumeList(ctx, current.namespaceLabels())
+	volumes, err := current.client.VolumeList(ctx, labels)
 	if err != nil {
 		return nil, service.faultFromError(err, "list volumes")
 	}
 	for _, volume := range volumes {
 		found[volume.Labels[labelPlugin]] = true
 	}
-	images, err := current.client.ImageList(ctx, current.namespaceLabels())
+	images, err := current.client.ImageList(ctx, labels)
 	if err != nil {
 		return nil, service.faultFromError(err, "list images")
 	}

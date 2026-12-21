@@ -15,29 +15,27 @@ import (
 	"log/slog"
 )
 
-const healthProbePluginSource = `--- @plugin Health Probe
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+const healthProbePluginSource = `local plugin = require("plugin")
+local ui = require("ui")
+local errors = require("errors")
 
-llm_router.register("health-probe-type", {
-  complete = function(ctx, request)
-    return nil, { message = "unused", code = "server_error" }
+plugin.manifest { id = "tester/health-probe", name = "Health Probe", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("health-probe-type", {
+  credentials = { ui.raw_json_form },
+
+  chat = function(ctx, request, reply)
+    error(errors.upstream("unused"))
   end,
 
-  check_health = function(ctx, credential)
+  test_credential = function(ctx, credential)
     local key = credential.data.api_key or ""
     if key == "dead-key" then
-      return { status = "unhealthy", message = "key revoked" }
+      return "unhealthy", "key revoked"
     elseif key == "flaky-key" then
-      return { status = "unknown", message = "try later" }
+      return "unknown", "try later"
     end
-    return { status = "healthy" }
-  end,
-
-  validate_credentials = function(data)
-    return true
+    return "healthy"
   end,
 })
 `
@@ -102,8 +100,8 @@ func TestRouterService_TestCredentialUnhealthyDisables(t *testing.T) {
 		t.Fatalf("unhealthy must fail with code: %+v", result)
 	}
 	got, err := service.credentialService.Get(context.Background(), dead.ID)
-	if err != nil || !got.Disabled || got.DisabledBy != "healthcheck" {
-		t.Fatalf("unhealthy must disable by healthcheck: %+v %v", got, err)
+	if err != nil || !got.Disabled || got.DisabledBy != models.DisabledByPlugin {
+		t.Fatalf("unhealthy must disable through the plugin: %+v %v", got, err)
 	}
 }
 
@@ -119,6 +117,10 @@ func TestRouterService_TestCredentialUnhealthyKeepsWhenAutomationOff(t *testing.
 	got, err := service.credentialService.Get(context.Background(), dead.ID)
 	if err != nil || got.Disabled {
 		t.Fatalf("automation off must keep the credential enabled: %+v %v", got, err)
+	}
+	park, err := service.credentialService.Parked(context.Background(), dead.ID)
+	if err != nil || park == nil {
+		t.Fatalf("automation off must park the rejected credential: %+v %v", park, err)
 	}
 }
 
@@ -136,17 +138,17 @@ func TestRouterService_TestCredentialUnknownKeeps(t *testing.T) {
 
 func TestRouterService_TestCredentialUnsupported(t *testing.T) {
 	service, _, _, _, _ := setupHealthProbeRouter(t)
-	if _, err := service.providerService.LuaService().InstallSQLite(context.Background(), []byte(`--- @plugin Plain Plugin
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+	if _, err := service.providerService.LuaService().InstallSQLite(context.Background(), []byte(`local plugin = require("plugin")
+local ui = require("ui")
+local errors = require("errors")
 
-llm_router.register("plain-type", {
-  complete = function(ctx, request)
-    return nil, { message = "plain", code = "server_error" }
+plugin.manifest { id = "tester/plain", name = "Plain Plugin", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("plain-type", {
+  credentials = { ui.raw_json_form },
+  chat = function(ctx, request, reply)
+    error(errors.upstream("plain"))
   end,
-  validate_credentials = function(data) return true end,
 })`), luaplugin.PluginOrigin{Manual: true}); err != nil {
 		t.Fatalf("install plain plugin: %v", err)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
@@ -33,9 +34,46 @@ type GormService struct {
 
 // NewGorm constructs a GORM-backed credential service on the SQLite handle.
 // providerService serves backend validation through provider.Resolve; it
-// must read non-nil. Construction performs no I/O.
+// must read non-nil. When the provider service carries the plugin runtime,
+// the runtime gets this service as its credential store. Construction
+// performs no I/O.
 func NewGorm(database *db.Database, providerService *provider.GormService) *GormService {
-	return &GormService{database: database, providerService: providerService}
+	service := &GormService{database: database, providerService: providerService}
+	if providerService != nil && providerService.LuaService() != nil {
+		runtime := providerService.LuaService()
+		runtime.SetCredentialStore(service.RuntimeStore())
+		runtime.SetCredentialRemover(service.Delete)
+	}
+	return service
+}
+
+// converter turns rows into models and marks the credentials whose provider
+// renews lapsed tokens. It looks each provider up once per call. A provider
+// it cannot read counts as not renewing, so its lapsed keys stay hidden.
+func (s *GormService) converter(ctx context.Context) func(record.Credential) *models.Credential {
+	renewable := map[string]bool{}
+	return func(row record.Credential) *models.Credential {
+		credential := credentialModelFromRecord(row)
+		known, ok := renewable[row.ProviderID]
+		if !ok {
+			known = s.renewable(ctx, row.ProviderID)
+			renewable[row.ProviderID] = known
+		}
+		credential.Renewable = known
+		return credential
+	}
+}
+
+func (s *GormService) renewable(ctx context.Context, providerID string) bool {
+	if s.providerService == nil {
+		return false
+	}
+	instance, err := s.providerService.Get(ctx, providerID)
+	if err != nil {
+		s.log().Debug("Provider lookup for credential renewal fails", "provider_id", providerID, "error", err)
+		return false
+	}
+	return s.providerService.CredentialsRenewable(instance.TypeKey)
 }
 
 // SetLogger wires structured logging.
@@ -83,29 +121,38 @@ func (s *GormService) requireProviderService() (*provider.GormService, error) {
 // or the Lua validate_credentials handler for the provider type key. Runs
 // outside transactions: Lua and adapter calls never run on a transaction
 // handle.
-func (s *GormService) validateCredentialData(ctx context.Context, providerService *provider.GormService, providerID string, data map[string]any) error {
+func (s *GormService) validateCredentialData(ctx context.Context, providerService *provider.GormService, providerID string, data map[string]any) (map[string]any, error) {
 	resolved, err := provider.Resolve(providerService, ctx, providerID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resolved.IsLua() {
 		luaService := providerService.LuaService()
 		if luaService == nil {
-			return fmt.Errorf("no backend for provider type %q: plugin service not wired", resolved.Instance.TypeKey)
+			return nil, fmt.Errorf("no backend for provider type %q: plugin service not wired", resolved.Instance.TypeKey)
 		}
-		ok, validateError := luaService.ValidateCredentials(resolved.Instance.TypeKey, data)
+		validated, validateError := luaService.ValidateCredentialData(ctx, resolved.Instance, data)
 		if validateError != nil {
-			return fmt.Errorf("invalid credentials: %w", validateError)
+			return nil, fmt.Errorf("invalid credentials: %w", validateError)
 		}
-		if !ok {
-			return fmt.Errorf("invalid credentials: rejected by provider")
-		}
-		return nil
+		return validated, nil
 	}
 	if err := resolved.Go.ValidateCredentials(data); err != nil {
-		return fmt.Errorf("invalid credentials: %w", err)
+		return nil, fmt.Errorf("invalid credentials: %w", err)
 	}
-	return nil
+	return data, nil
+}
+
+// pluginInstance returns the provider instance when a plugin serves it.
+func (s *GormService) pluginInstance(ctx context.Context, providerService *provider.GormService, providerID string) (*models.ProviderInstance, *luaplugin.Service, error) {
+	resolved, err := provider.Resolve(providerService, ctx, providerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !resolved.IsLua() || providerService.LuaService() == nil {
+		return nil, nil, nil
+	}
+	return resolved.Instance, providerService.LuaService(), nil
 }
 
 // Add validates and persists a new credential for the given provider.
@@ -124,10 +171,28 @@ func (s *GormService) Add(ctx context.Context, options AddOptions) (*models.Cred
 	if data == nil {
 		data = map[string]any{}
 	}
-	if err := s.validateCredentialData(ctx, providerService, options.ProviderID, data); err != nil {
+	instance, luaService, err := s.pluginInstance(ctx, providerService, options.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	if luaService != nil {
+		return luaService.CreateCredential(ctx, instance, options.Label, data)
+	}
+	validated, err := s.validateCredentialData(ctx, providerService, options.ProviderID, data)
+	if err != nil {
 		s.log().Debug("Credential validation rejects input", "provider_id", options.ProviderID, "error", err)
 		return nil, err
 	}
+	return s.CreateRaw(ctx, options.ProviderID, options.Label, validated, nil, "")
+}
+
+// CreateRaw stores a credential as given, without validation or hooks.
+// The plugin runtime calls it after it validated the data.
+func (s *GormService) CreateRaw(ctx context.Context, providerID, label string, data map[string]any, expiresAt *time.Time, billing string) (*models.Credential, error) {
+	if _, err := s.requireHandle(); err != nil {
+		return nil, err
+	}
+	options := AddOptions{ProviderID: providerID, Label: label, Data: data}
 	identifier, err := util.GenerateID()
 	if err != nil {
 		s.log().Debug("Credential creation fails", "provider_id", options.ProviderID, "operation", "generate_id", "error", err)
@@ -139,6 +204,8 @@ func (s *GormService) Add(ctx context.Context, options AddOptions) (*models.Cred
 		ProviderID: options.ProviderID,
 		Label:      options.Label,
 		Data:       data,
+		ExpiresAt:  expiresAt,
+		Billing:    billing,
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
@@ -153,7 +220,7 @@ func (s *GormService) Add(ctx context.Context, options AddOptions) (*models.Cred
 		return nil, err
 	}
 	s.log().Info("Credential creation succeeds", "cred_id", identifier, "provider_id", options.ProviderID)
-	return credentialModelFromRecord(row), nil
+	return s.converter(ctx)(row), nil
 }
 
 // Restore writes a backup credential under its own identifier: a new row, or
@@ -176,8 +243,9 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 	if data == nil {
 		data = map[string]any{}
 	}
-	if err := s.validateCredentialData(ctx, providerService, credential.ProviderID, data); err != nil {
-		s.log().Debug("Credential validation rejects input", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
+	data, err = s.validateCredentialData(ctx, providerService, credential.ProviderID, data)
+	if err != nil {
+		s.log().Debug("Credential validation rejects input", "credential_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
 		return err
 	}
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
@@ -231,7 +299,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Crede
 		s.log().Debug("Credential lookup fails", "cred_id", identifier, "operation", "get", "error", translated)
 		return nil, translated
 	}
-	credential := credentialModelFromRecord(row)
+	credential := s.converter(ctx)(row)
 	s.log().Debug("Credential lookup succeeds", "cred_id", identifier, "provider_id", credential.ProviderID)
 	return credential, nil
 }
@@ -252,8 +320,9 @@ func (s *GormService) ListUsable(ctx context.Context, providerID string) ([]*mod
 	available := make([]*models.Credential, 0, len(rows))
 	expired := 0
 	disabled := 0
+	convert := s.converter(ctx)
 	for _, row := range rows {
-		credential := credentialModelFromRecord(row)
+		credential := convert(row)
 		if credential.IsExpired() {
 			expired++
 			continue
@@ -295,8 +364,9 @@ func (s *GormService) ListByProvider(ctx context.Context, providerID string) ([]
 		return nil, translated
 	}
 	items := make([]*models.Credential, 0, len(rows))
+	convert := s.converter(ctx)
 	for _, row := range rows {
-		items = append(items, credentialModelFromRecord(row))
+		items = append(items, convert(row))
 	}
 	s.log().Debug("Credential listing succeeds", "provider_id", providerID, "count", len(items))
 	return items, nil
@@ -315,8 +385,9 @@ func (s *GormService) ListAll(ctx context.Context) ([]*models.Credential, error)
 		return nil, translated
 	}
 	items := make([]*models.Credential, 0, len(rows))
+	convert := s.converter(ctx)
 	for _, row := range rows {
-		items = append(items, credentialModelFromRecord(row))
+		items = append(items, convert(row))
 	}
 	s.log().Debug("Credential listing succeeds", "count", len(items))
 	return items, nil
@@ -372,8 +443,17 @@ func (s *GormService) UpdateDetails(ctx context.Context, identifier string, labe
 		if err != nil {
 			return err
 		}
-		if err := s.validateCredentialData(ctx, providerService, current.ProviderID, data); err != nil {
-			s.log().Debug("Credential validation rejects input", "cred_id", identifier, "provider_id", current.ProviderID, "error", err)
+		instance, luaService, err := s.pluginInstance(ctx, providerService, current.ProviderID)
+		if err != nil {
+			return err
+		}
+		if luaService != nil {
+			if err := luaService.UpdateCredentialData(ctx, instance, current, data); err != nil {
+				return fmt.Errorf("invalid credentials: %w", err)
+			}
+			data = nil
+		} else if data, err = s.validateCredentialData(ctx, providerService, current.ProviderID, data); err != nil {
+			s.log().Debug("Credential validation rejects input", "credential_id", identifier, "provider_id", current.ProviderID, "error", err)
 			return err
 		}
 	}
@@ -590,7 +670,7 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 // bounded. The existence check reads the durable database; the park upsert
 // runs in one transaction on the cache handle. The two files share no
 // transaction, so the upsert targets the cache handle only.
-func (s *GormService) Park(ctx context.Context, identifier string, ttl time.Duration, reason string) error {
+func (s *GormService) Park(ctx context.Context, identifier, scope string, ttl time.Duration, reason string) error {
 	if ttl <= 0 {
 		s.log().Warn("Credential park rejects invalid TTL", "cred_id", identifier, "wait", ttl, "reason", "non_positive_ttl")
 		return fmt.Errorf("park ttl must be positive")
@@ -608,13 +688,14 @@ func (s *GormService) Park(ctx context.Context, identifier string, ttl time.Dura
 	now := util.Now()
 	entry := &models.ParkEntry{
 		CredentialID: identifier,
+		Scope:        scope,
 		Reason:       reason,
 		Until:        now.Add(ttl),
 		ParkedAt:     now,
 	}
 	row := parkRecordFromModel(entry)
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := query.Create(ctx, transaction, &row, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
+		if err := query.Create(ctx, transaction, &row, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
 		return nil
@@ -622,20 +703,19 @@ func (s *GormService) Park(ctx context.Context, identifier string, ttl time.Dura
 		s.log().Debug("Credential park fails", "cred_id", identifier, "operation", "park", "error", err)
 		return err
 	}
-	s.log().Info("Credential park succeeds", "cred_id", identifier, "reason", reason, "until", entry.Until.UTC().Format(time.RFC3339))
+	s.log().Info("Credential park succeeds", "credential_id", identifier, "reason", reason, "scope", scope, "until", entry.Until.UTC().Format(time.RFC3339))
 	return nil
 }
 
-// Unpark clears a cooldown park so the credential serves immediately.
-// Missing parks succeed: unparking is idempotent. One transaction holds the
-// conditioned delete on the cache handle only.
-func (s *GormService) Unpark(ctx context.Context, identifier string) error {
+// Unpark clears one scoped park so the credential serves immediately.
+// Missing parks succeed: unparking is idempotent.
+func (s *GormService) Unpark(ctx context.Context, identifier, scope string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
 	var removed int64
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		affected, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier})
+		affected, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}, clause.Eq{Column: "scope", Value: scope})
 		if err != nil {
 			return db.Translate(err)
 		}
@@ -652,10 +732,24 @@ func (s *GormService) Unpark(ctx context.Context, identifier string) error {
 	return nil
 }
 
-// Parked returns the live park entry for a credential, or nil when absent
-// or lapsed. Lapsed rows delete on read through the credential_id key. One
-// transaction holds the read and the conditional delete on the cache handle
-// only.
+// Parks returns the live parks of a credential, every scope.
+func (s *GormService) Parks(ctx context.Context, identifier string) ([]*models.ParkEntry, error) {
+	if _, err := s.requireHandle(); err != nil {
+		return nil, err
+	}
+	rows, err := query.Find[record.CredentialPark](ctx, s.database.Cache, clause.Eq{Column: "credential_id", Value: identifier}, clause.Gt{Column: "until", Value: util.Now()})
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	parks := make([]*models.ParkEntry, 0, len(rows))
+	for _, row := range rows {
+		parks = append(parks, parkModelFromRecord(row))
+	}
+	return parks, nil
+}
+
+// Parked returns the live whole-key park of a credential, or nil when
+// absent or lapsed. Lapsed rows delete on read.
 func (s *GormService) Parked(ctx context.Context, identifier string) (*models.ParkEntry, error) {
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
@@ -663,7 +757,7 @@ func (s *GormService) Parked(ctx context.Context, identifier string) (*models.Pa
 	var result *models.ParkEntry
 	expired := false
 	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := query.First[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier})
+		row, err := query.First[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}, clause.Eq{Column: "scope", Value: ""})
 		if err != nil {
 			if stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 				return nil
@@ -672,7 +766,7 @@ func (s *GormService) Parked(ctx context.Context, identifier string) (*models.Pa
 		}
 		entry := parkModelFromRecord(row)
 		if entry.Expired(util.Now()) {
-			if _, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}); err != nil {
+			if _, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}, clause.Eq{Column: "scope", Value: ""}); err != nil {
 				return db.Translate(err)
 			}
 			expired = true
@@ -727,6 +821,10 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
+	existing, err := s.Get(ctx, identifier)
+	if err != nil {
+		return err
+	}
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		affected, err := query.Delete[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
 		if err != nil {
@@ -745,7 +843,14 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		return err
 	}
 	s.clearCachedCredentialRows(ctx, []string{identifier})
-	s.log().Info("Credential deletion succeeds", "cred_id", identifier, "count", 1)
+	s.log().Info("Credential deletion succeeds", "credential_id", identifier, "count", 1)
+	if s.providerService != nil {
+		if instance, luaService, err := s.pluginInstance(ctx, s.providerService, existing.ProviderID); err == nil && luaService != nil {
+			if err := luaService.CredentialDeleted(ctx, instance, existing); err != nil {
+				s.log().Error("Credential on_delete not queued", "credential_id", identifier, "error", err)
+			}
+		}
+	}
 	return nil
 }
 

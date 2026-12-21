@@ -6,6 +6,7 @@
   import { api } from '$lib/api'
   import { t, tx } from '$lib/i18n.svelte'
   import { getErrorMessage } from '$lib/errors'
+  import { manifestFromDirectives } from '$lib/plugin-permissions'
   import { containerStatus, containerTarget, describeImage, describeWait, dockerBusy, dockerRows, stageHint } from '$lib/docker'
   import type { DockerRow, DockerSectionState } from '$lib/docker'
   import type { DockerContainerStatus, DockerPluginView } from '$lib/types'
@@ -168,7 +169,7 @@
 
   <FloatingView open={permissionsOpen} anchor={permissionsAnchor} width="sm" onclose={() => { permissionsOpen = false }} label={t('plugins.permissions.title')}>
     {#snippet children()}
-      <PluginPermissionList hosts={policy.allow_hosts} unsafe={policy.allow_hosts.includes('*')} docker={policy.directives} />
+      <PluginPermissionList hosts={policy.allow_hosts} unsafe={policy.allow_hosts.includes('*')} docker={manifestFromDirectives(policy.directives)} />
     {/snippet}
   </FloatingView>
 {:else if error}

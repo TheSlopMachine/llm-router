@@ -63,7 +63,7 @@ func TestProviderDeleteCascades(t *testing.T) {
 	seedCredential(t, ctx, database, "credential", "provider")
 	now := time.Now().UTC()
 
-	parks := repository.NewGormRepository[record.CredentialPark](database.Cache, "credential_id")
+	parks := repository.NewGormRepository[record.CredentialPark](database.Cache, "credential_id", "scope")
 	if err := parks.Upsert(ctx, record.CredentialPark{CredentialID: "credential", Until: now.Add(time.Hour), ParkedAt: now}); err != nil {
 		t.Fatalf("seed park: %v", err)
 	}

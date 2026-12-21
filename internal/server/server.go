@@ -33,8 +33,8 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	"github.com/TheSlopMachine/llm-router/internal/services/healthcheck"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
-	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/statepool"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
+	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
@@ -132,7 +132,13 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	if err != nil {
 		return nil, fmt.Errorf("init plugin service: %w", err)
 	}
-	statepool.SetBucketSize(applicationConfig.LuaPoolBucketSize)
+	luaService.SetLimits(luaplugin.Limits{
+		StateMemory:   applicationConfig.LuaStateMemoryLimit,
+		StateRetained: applicationConfig.LuaStateRetainedLimit,
+		PluginIdle:    applicationConfig.LuaPluginIdleMemoryLimit,
+		StateIdle:     applicationConfig.LuaStateIdleTimeout,
+		IdlePerBucket: applicationConfig.LuaPoolBucketSize,
+	})
 
 	providerService := provider.NewGorm(sqliteDatabase)
 	providerService.SetLogger(logger)
@@ -156,7 +162,10 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	configService.SetLogger(logger)
 	repositoryService := pluginrepo.New(sqliteDatabase)
 	repositoryService.SetLogger(logger)
-	repositoryService.SetDescriber(luaService.Describe)
+	repositoryService.SetDescriber(func(ctx context.Context, source []byte, libraries []luaplugin.Library) (luaplugin.Description, error) {
+		return luaService.Describe(ctx, source, luaplugin.PluginOrigin{}, libraries)
+	})
+	luaService.SetLibraryResolver(repositoryService.ResolveLibrary)
 	if err := repositoryService.EnsureBuiltinRepos(); err != nil {
 		return nil, fmt.Errorf("seed built-in plugin repos: %w", err)
 	}
@@ -196,7 +205,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	routerService.SetDialogueTracker(dialogue.NewTracker(luaService, logger))
 	virtualAdapter := virtualadapter.New(routerService, virtualService, logger)
 	providerService.RegisterGoAdapter(virtualAdapter)
-	healthService := healthcheck.NewGormService(sqliteDatabase, luaService, credentialService, providerService)
+	healthService := healthcheck.NewGormService(sqliteDatabase, luaService, credentialService)
 	healthService.SetLogger(logger)
 	networkService := network.New(network.Dependencies{
 		Database:      sqliteDatabase,
@@ -213,33 +222,27 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	routerService.SetNetwork(networkService)
 	luaService.SetHealthTrigger(healthService)
 	luaService.SetMarkDead(proxyService.MarkDead)
-	luaService.SetProxyQuery(proxyService.Query)
-	luaService.SetProxyRequire(proxyService.Require)
-	luaService.SetProxyAdmission(proxyService.AdmitProxyURL)
 	luaService.SetProxyService(proxyService)
-	luaService.SetCredentialAccess(
-		func(ctx context.Context, providerID string) ([]*models.Credential, error) {
-			return credentialService.ListUsable(ctx, providerID)
-		},
-		func(ctx context.Context, id string) (*models.Credential, error) {
-			return credentialService.Get(ctx, id)
-		},
-		func(ctx context.Context, id string, data map[string]any) error {
-			return credentialService.Update(ctx, id, data, nil)
-		},
-	)
-	luaService.SetCredentialLifecycle(
-		credentialService.DisableByPlugin,
-		credentialService.EnableByPlugin,
-		func(providerID string) bool {
-			instance, err := providerService.Get(context.Background(), providerID)
-			if err != nil || instance == nil {
-				return false
-			}
-			return models.CredentialAutomationOn(instance.Config)
-		},
-	)
-	luaService.SetCredentialParks(credentialService.Park, credentialService.Unpark, credentialService.Parked)
+	meterService := meters.New(sqliteDatabase, func(ctx context.Context, providerID string) ([]luaplugin.MeterDescriptor, error) {
+		instance, err := providerService.Get(ctx, providerID)
+		if err != nil {
+			return nil, err
+		}
+		_, descriptor, err := luaService.ProviderDescriptor(instance.TypeKey)
+		if err != nil {
+			return nil, err
+		}
+		return descriptor.Meters, nil
+	}, logger)
+	if err := meterService.Load(context.Background()); err != nil {
+		return nil, fmt.Errorf("load meter states: %w", err)
+	}
+	luaService.SetUsageRecorder(meterService)
+	luaService.SetModelMissing(func(providerID, model string) {
+		if _, err := modelInfoService.RemoveModel(context.Background(), providerID, model); err != nil {
+			logger.Warn("Missing model removal fails", "provider_id", providerID, "model", model, "error", err)
+		}
+	})
 	dockerService := dockerhost.New(sqliteDatabase)
 	dockerService.SetLogger(logger)
 	dockerService.SetPolicySource(luaService.DockerPolicies)
@@ -261,6 +264,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	}
 
 	maintenanceService := maintenance.NewGormService(luaService, providerService, logger)
+	luaService.SetJobTrigger(maintenanceService.TriggerJob)
 	maintenanceService.SetModelInfoService(modelInfoService)
 	maintenanceService.SetVirtualSyncer(virtualService)
 	maintenanceService.SetModelProber(routerService)

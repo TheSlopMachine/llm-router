@@ -35,6 +35,9 @@ var RegistryCache = []migrate.Migration{
 	{Version: 8, Name: "video_job_pins", Up: upCacheVideoJobPins},
 	{Version: 9, Name: "model_rechecks", Up: upCacheModelRechecks},
 	{Version: 10, Name: "plugin_repo_cache", Up: upCachePluginRepo},
+	{Version: 11, Name: "scoped_credential_parks", Up: upCacheScopedParks},
+	{Version: 12, Name: "plugin_repo_version_ids", Up: upCacheRepoVersionPluginID},
+	{Version: 13, Name: "meter_states", Up: upCacheMeterStates},
 }
 
 type cacheSession struct {
@@ -443,7 +446,12 @@ func CopyLegacyCacheTables(ctx context.Context, primary, cache *gorm.DB) error {
 	if err := copyCacheTable[cacheModelInfoEndpoint](ctx, primary, cache); err != nil {
 		return err
 	}
-	if err := copyCacheTable[cacheCredentialPark](ctx, primary, cache); err != nil {
+	// The cache file is on its latest schema when the copy runs: parks are
+	// keyed by credential and scope there, and legacy rows land in the
+	// whole-key scope.
+	if err := copyCacheTableOnConflict[cacheCredentialPark](ctx, primary, cache, clause.OnConflict{
+		Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true,
+	}); err != nil {
 		return err
 	}
 	if err := copyCacheTable[cacheCredentialHealth](ctx, primary, cache); err != nil {
@@ -493,6 +501,11 @@ func copyCacheTable[Row any](ctx context.Context, primary, cache *gorm.DB) error
 // large telemetry tables never load fully into memory. The cache upsert
 // carries UpdateAll so interrupted startups converge on retry.
 func copyCacheTableWhere[Row any](ctx context.Context, primary, cache *gorm.DB, conditions ...clause.Expression) error {
+	return copyCacheTableOnConflict[Row](ctx, primary, cache, clause.OnConflict{UpdateAll: true}, conditions...)
+}
+
+// copyCacheTableOnConflict streams one table with an explicit upsert target.
+func copyCacheTableOnConflict[Row any](ctx context.Context, primary, cache *gorm.DB, conflict clause.OnConflict, conditions ...clause.Expression) error {
 	var batch []Row
 	query := primary.WithContext(ctx)
 	if len(conditions) > 0 {
@@ -503,7 +516,7 @@ func copyCacheTableWhere[Row any](ctx context.Context, primary, cache *gorm.DB, 
 			return nil
 		}
 		rows := batch
-		if err := dbquery.CreateInBatches(ctx, cache, &rows, 500, clause.OnConflict{UpdateAll: true}); err != nil {
+		if err := dbquery.CreateInBatches(ctx, cache, &rows, 500, conflict); err != nil {
 			return fmt.Errorf("copy cache table: %w", err)
 		}
 		return nil

@@ -27,7 +27,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const healthUnhealthy = string(luaplugin.HealthUnhealthy)
+const healthUnhealthy = luaplugin.TestUnhealthy
 
 // Dependencies are the services the network service reads.
 type Dependencies struct {

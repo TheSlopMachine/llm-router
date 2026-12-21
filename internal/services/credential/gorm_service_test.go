@@ -302,7 +302,7 @@ func TestGormParkRoundTrip(t *testing.T) {
 	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
 		t.Fatalf("unparked must read nil: %+v %v", got, err)
 	}
-	if err := service.Park(ctx, credential.ID, time.Hour, "quota"); err != nil {
+	if err := service.Park(ctx, credential.ID, "", time.Hour, "quota"); err != nil {
 		t.Fatalf("park: %v", err)
 	}
 	got, err := service.Parked(ctx, credential.ID)
@@ -312,23 +312,47 @@ func TestGormParkRoundTrip(t *testing.T) {
 	if !got.Until.After(time.Now()) || got.ParkedAt.IsZero() {
 		t.Fatalf("park times: %+v", got)
 	}
-	if err := service.Unpark(ctx, credential.ID); err != nil {
+	if err := service.Unpark(ctx, credential.ID, ""); err != nil {
 		t.Fatalf("unpark: %v", err)
 	}
 	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
 		t.Fatalf("unparked must read nil: %+v %v", got, err)
 	}
-	if err := service.Unpark(ctx, credential.ID); err != nil {
+	if err := service.Unpark(ctx, credential.ID, ""); err != nil {
 		t.Fatalf("second unpark: %v", err)
 	}
-	if err := service.Park(ctx, "missing", time.Hour, "reason"); err == nil {
+	if err := service.Park(ctx, "missing", "", time.Hour, "reason"); err == nil {
 		t.Fatal("park of unknown identifier must fail")
 	}
-	if err := service.Park(ctx, credential.ID, 0, "reason"); err == nil {
+	if err := service.Park(ctx, credential.ID, "", 0, "reason"); err == nil {
 		t.Fatal("non-positive ttl must fail")
 	}
-	if err := service.Park(ctx, credential.ID, 100*24*time.Hour, "reason"); err == nil {
+	if err := service.Park(ctx, credential.ID, "", 100*24*time.Hour, "reason"); err == nil {
 		t.Fatal("overlong ttl must fail")
+	}
+}
+
+func TestGormScopedParksStayApart(t *testing.T) {
+	service, ctx := setupGormCredential(t)
+	credential := addGormKey(t, service, ctx, "candidate")
+	if err := service.Park(ctx, credential.ID, "model:large", time.Hour, "quota"); err != nil {
+		t.Fatalf("park model scope: %v", err)
+	}
+	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
+		t.Fatalf("a model park must not park the whole key: %+v %v", got, err)
+	}
+	if err := service.Park(ctx, credential.ID, "", time.Hour, "banned"); err != nil {
+		t.Fatalf("park whole key: %v", err)
+	}
+	parks, err := service.Parks(ctx, credential.ID)
+	if err != nil || len(parks) != 2 {
+		t.Fatalf("parks: %+v %v", parks, err)
+	}
+	if err := service.Unpark(ctx, credential.ID, "model:large"); err != nil {
+		t.Fatalf("unpark model scope: %v", err)
+	}
+	if got, err := service.Parked(ctx, credential.ID); err != nil || got == nil || got.Reason != "banned" {
+		t.Fatalf("whole-key park must survive a scoped unpark: %+v %v", got, err)
 	}
 }
 
@@ -337,7 +361,7 @@ func TestGormParkedExpiryDeletesOnRead(t *testing.T) {
 	credential := addGormKey(t, service, ctx, "candidate")
 	past := util.Now().Add(-time.Minute)
 	stale := record.CredentialPark{CredentialID: credential.ID, Reason: "stale", Until: past, ParkedAt: past}
-	if err := query.Create(ctx, service.database.Cache, &stale, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
+	if err := query.Create(ctx, service.database.Cache, &stale, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed expired park: %v", err)
 	}
 	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
@@ -352,12 +376,12 @@ func TestGormPurgeExpiredParks(t *testing.T) {
 	service, ctx := setupGormCredential(t)
 	live := addGormKey(t, service, ctx, "live")
 	stale := addGormKey(t, service, ctx, "stale")
-	if err := service.Park(ctx, live.ID, time.Hour, "quota"); err != nil {
+	if err := service.Park(ctx, live.ID, "", time.Hour, "quota"); err != nil {
 		t.Fatalf("park live: %v", err)
 	}
 	past := util.Now().Add(-time.Minute)
 	expired := record.CredentialPark{CredentialID: stale.ID, Reason: "stale", Until: past, ParkedAt: past}
-	if err := query.Create(ctx, service.database.Cache, &expired, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
+	if err := query.Create(ctx, service.database.Cache, &expired, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed expired park: %v", err)
 	}
 	removed, err := service.PurgeExpiredParks(ctx)
@@ -385,7 +409,7 @@ func TestGormPurgeExpiredParks(t *testing.T) {
 func TestGormDelete(t *testing.T) {
 	service, ctx := setupGormCredential(t)
 	credential := addGormKey(t, service, ctx, "candidate")
-	if err := service.Park(ctx, credential.ID, time.Hour, "quota"); err != nil {
+	if err := service.Park(ctx, credential.ID, "", time.Hour, "quota"); err != nil {
 		t.Fatalf("park: %v", err)
 	}
 	if err := service.Delete(ctx, credential.ID); err != nil {

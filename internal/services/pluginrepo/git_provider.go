@@ -38,7 +38,32 @@ type gitSyncResult struct {
 }
 
 // DescribeFunc resolves plugin subsystems and icon without installing.
-type DescribeFunc func(source []byte, manifest *luaplugin.Manifest) (luaplugin.Description, error)
+// Libraries are the shared libraries of the same repository version.
+type DescribeFunc func(ctx context.Context, source []byte, libraries []luaplugin.Library) (luaplugin.Description, error)
+
+// treeLibraries reads the shared libraries of one commit.
+func treeLibraries(tree *object.Tree, repositoryTitle string) []luaplugin.Library {
+	libraries := []luaplugin.Library{}
+	directory, err := tree.Tree(strings.TrimSuffix(libraryDirectory, "/"))
+	if err != nil {
+		return libraries
+	}
+	for _, entry := range directory.Entries {
+		if !entry.Mode.IsFile() || !strings.HasSuffix(entry.Name, ".lua") {
+			continue
+		}
+		file, err := directory.TreeEntryFile(&entry)
+		if err != nil || file.Size > maxGitBlobBytes {
+			continue
+		}
+		contents, err := file.Contents()
+		if err != nil {
+			continue
+		}
+		libraries = append(libraries, luaplugin.Library{Source: []byte(contents), Origin: repositoryTitle + ": " + libraryDirectory + entry.Name})
+	}
+	return libraries
+}
 
 func syncGitRepository(
 	ctx context.Context,
@@ -305,6 +330,8 @@ func indexGitVersions(
 			continue
 		}
 		var parentTree *object.Tree
+		// libraries load once per commit, only when a plugin changed in it.
+		var libraries []luaplugin.Library
 		if commit.NumParents() > 0 {
 			if parent, err := commit.Parent(0); err == nil {
 				parentTree, _ = parent.Tree()
@@ -321,7 +348,10 @@ func indexGitVersions(
 					continue
 				}
 			}
-			versionRow := buildPluginVersionRow(repo, repoID, path, commit, entry.Hash, describer, logger)
+			if libraries == nil {
+				libraries = treeLibraries(tree, repoID)
+			}
+			versionRow := buildPluginVersionRow(ctx, repo, repoID, path, commit, entry.Hash, libraries, describer, logger)
 			if err := query.Create(ctx, cache, &versionRow, clause.OnConflict{UpdateAll: true}); err != nil {
 				return err
 			}
@@ -331,11 +361,13 @@ func indexGitVersions(
 }
 
 func buildPluginVersionRow(
+	ctx context.Context,
 	repo *git.Repository,
 	repoID string,
 	path string,
 	commit *object.Commit,
 	blobHash plumbing.Hash,
+	libraries []luaplugin.Library,
 	describer DescribeFunc,
 	logger *slog.Logger,
 ) record.PluginRepoVersion {
@@ -370,21 +402,22 @@ func buildPluginVersionRow(
 		row.ParseError = "manifest: " + err.Error()
 		return row
 	}
+	row.PluginID = manifest.ID
 	row.Version = manifest.Version
-	row.PluginAPIVersion = manifest.PluginAPI
-	row.DisplayName = manifest.Plugin
-	row.Author = manifest.Author
+	row.PluginAPIVersion = manifest.API
+	row.DisplayName = manifest.Name
+	row.Author = manifest.Author()
 	row.Description = manifest.Description
 
-	permissions := manifest.Permissions()
+	permissions := manifest.Permissions(nil)
 	if rawPerms, err := json.Marshal(permissions); err == nil {
 		row.PermissionsJSON = rawPerms
 	}
 
-	compatibility := luaplugin.CheckManifestCompatibility(manifest)
+	compatibility := luaplugin.Compatibility(manifest.API)
 	subsystems := []string{}
 	if compatibility.Compatible && describer != nil {
-		if desc, err := describer(source, manifest); err == nil {
+		if desc, err := describer(ctx, source, libraries); err == nil {
 			if desc.Subsystems != nil {
 				subsystems = desc.Subsystems
 			}

@@ -124,7 +124,7 @@ func newGitHTTPServer(t *testing.T, repoDir string) *httptest.Server {
 }
 
 func pluginSourceForVersion(version string) string {
-	return fmt.Sprintf("--- @plugin Demo\n--- @author tester\n--- @version %s\n--- @plugin_api 2.0.0\n--- @allow_host example.com\n\nllm_router.register(\"demo\", {\n  complete = function() end,\n})\n", version)
+	return fmt.Sprintf("local plugin = require(\"plugin\")\n\nplugin.manifest { id = \"tester/demo\", name = \"Demo\", version = %q, api = \"3.0\", hosts = { \"example.com\" } }\n\nplugin.provider(\"demo\", {\n  chat = function(ctx, request, reply) reply:finish(\"stop\") end,\n})\n", version)
 }
 
 func TestGitRepoAddSyncCacheAndRollback(t *testing.T) {
@@ -206,7 +206,7 @@ func TestGitRepoAddSyncCacheAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchFileAtCommit: %v", err)
 	}
-	if !strings.Contains(string(rolledBack), "@version 1.0.0") {
+	if !strings.Contains(string(rolledBack), `version = "1.0.0"`) {
 		t.Fatalf("expected v1.0.0 content, got %q", string(rolledBack))
 	}
 }

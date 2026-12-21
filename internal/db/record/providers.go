@@ -28,8 +28,14 @@ type ProviderInstance struct {
 	IsUIHidden               bool           `gorm:"not null"`
 	IconURL                  string         `gorm:"not null"`
 	Settings                 map[string]any `gorm:"serializer:json"`
-	CreatedAt                time.Time      `gorm:"not null"`
-	UpdatedAt                time.Time      `gorm:"not null"`
+	// StatusJSON is the plugin status line of the provider, or "".
+	StatusJSON string `gorm:"not null;default:''"`
+	// MigratedVersion is the plugin version the provider data migrated to.
+	MigratedVersion  string    `gorm:"not null;default:''"`
+	Migrating        bool      `gorm:"not null;default:false"`
+	MigrationFailure string    `gorm:"not null;default:''"`
+	CreatedAt        time.Time `gorm:"not null"`
+	UpdatedAt        time.Time `gorm:"not null"`
 }
 
 // TableName pins the provider instances table name.
@@ -58,8 +64,14 @@ type Credential struct {
 	DisabledReason string         `gorm:"not null"`
 	DisabledAt     *time.Time     `gorm:""`
 	SortOrder      int            `gorm:"not null"`
-	CreatedAt      time.Time      `gorm:"not null"`
-	UpdatedAt      time.Time      `gorm:"not null"`
+	// StatusJSON is the plugin status line of the credential, or "".
+	StatusJSON string `gorm:"not null;default:''"`
+	// Billing is the billing kind; "" reads as metered.
+	Billing string `gorm:"not null;default:''"`
+	// MigratedVersion is the last data migration step the credential passed.
+	MigratedVersion string    `gorm:"not null;default:''"`
+	CreatedAt       time.Time `gorm:"not null"`
+	UpdatedAt       time.Time `gorm:"not null"`
 }
 
 // TableName pins the credentials table name.
@@ -70,11 +82,35 @@ func (Credential) TableName() string {
 // CredentialPark is one transient cooldown park. Expired rows read as
 // missing; cleanup removes them through the Until index.
 type CredentialPark struct {
-	CredentialID string     `gorm:"primaryKey"`
-	Credential   Credential `gorm:"foreignKey:CredentialID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
-	Reason       string     `gorm:"not null"`
-	Until        time.Time  `gorm:"not null;index"`
-	ParkedAt     time.Time  `gorm:"not null"`
+	CredentialID string `gorm:"primaryKey"`
+	// Scope is "" for the whole key, "model:<name>" or "key:<text>".
+	Scope    string    `gorm:"primaryKey"`
+	Reason   string    `gorm:"not null"`
+	Until    time.Time `gorm:"not null;index:idx_credential_parks_scoped_until"`
+	ParkedAt time.Time `gorm:"not null"`
+}
+
+// PluginHookOutbox is one credential hook that retries in the background.
+// Data keeps the credential's last data, sealed like credential data.
+type PluginHookOutbox struct {
+	ID           string         `gorm:"primaryKey"`
+	PluginID     string         `gorm:"not null;index"`
+	ProviderID   string         `gorm:"not null;index"`
+	TypeKey      string         `gorm:"not null"`
+	Hook         string         `gorm:"not null"`
+	CredentialID string         `gorm:"not null"`
+	Label        string         `gorm:"not null"`
+	Data         map[string]any `gorm:"serializer:credential_cipher"`
+	ExpiresAt    *time.Time     `gorm:""`
+	Attempts     int            `gorm:"not null"`
+	NextAt       time.Time      `gorm:"not null;index"`
+	LastError    string         `gorm:"not null;default:''"`
+	CreatedAt    time.Time      `gorm:"not null"`
+}
+
+// TableName pins the plugin hook outbox table name.
+func (PluginHookOutbox) TableName() string {
+	return "plugin_hook_outbox"
 }
 
 // TableName pins the credential parks table name.

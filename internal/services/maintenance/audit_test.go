@@ -10,12 +10,12 @@ import (
 )
 
 type blockingJobs struct {
-	jobs    map[string]luaplugin.JobSpec
+	jobs    map[string]luaplugin.JobDescriptor
 	started chan string
 	release chan struct{}
 }
 
-func (b *blockingJobs) Jobs(typeKey string) map[string]luaplugin.JobSpec { return b.jobs }
+func (b *blockingJobs) Jobs(typeKey string) map[string]luaplugin.JobDescriptor { return b.jobs }
 
 func (b *blockingJobs) RunJob(ctx context.Context, typeKey, jobName, reason, providerID string, providerConfig map[string]any) error {
 	b.started <- providerID + ":" + jobName
@@ -52,7 +52,7 @@ func TestRunDueJobsReleasesRemainingTasksOnCancel(t *testing.T) {
 		})
 	}
 	backend := &blockingJobs{
-		jobs:    map[string]luaplugin.JobSpec{"sync": {IntervalSeconds: 60}},
+		jobs:    map[string]luaplugin.JobDescriptor{"sync": {Every: time.Minute}},
 		started: make(chan string, maxJobWorkers+3),
 		release: make(chan struct{}),
 	}

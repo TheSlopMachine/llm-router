@@ -1,7 +1,17 @@
 # Changelog
 
-## Done (2026-12-19, v3.3.2)
+## Done (2026-12-21, v4.0.0)
 
+- **Plugin API 3.0.** Plugins use a new contract (`docs/PLUGIN-API.md`). Plugins written for 2.x stop serving requests: the Plugins page lists them as incompatible until a 3.0 version is installed. Every plugin of the official store has a 3.0 version. Plugin ids are lowercase now, and installed plugins move to the new ids by themselves, with their providers and keys.
+- **Plugin views.** Sign-in, plugin settings, proxy fields and extra provider sections are drawn by the plugin. A view can show forms, tables, lists, tabs, menus, meters, QR codes and live progress. Plugins can also add their own pages, opened from the plugin details on the Plugins page.
+- **Usage meters.** Plugins report quotas such as requests per day or token budgets. A key whose quota is spent is skipped until the reset, for one model or for all of them.
+- **Plugin commands.** `llm-router plugin install` and `llm-router plugin list` manage the plugins of a running router. `llm-router plugin check`, `plugin test` and `plugin index` work on plugin files without a router: they check a plugin, run its test file against mocked upstreams, and write a repository's `index.json`.
+- **Shared plugin libraries.** A plugin can use libraries published in the same repository. They install with the plugin.
+- **Key removal hooks.** When a plugin needs to clean up after a removed key and fails, the router retries for up to 7 days, also after the provider is deleted.
+- **Docker data of other routers is safe.** Two routers on one Docker host used the same namespace, so each one's hourly cleanup removed the other's plugin containers and volumes, sign-ins included. Each router now labels its objects with its own id and cleans up only those. The cleanup never removes volumes: they go only when you uninstall the plugin or remove the Docker host's objects. Shutdown stops only this router's containers, a plugin the router cannot read still counts as installed, and every removed object is logged.
+- **Keys with renewable tokens stay in use.** A key whose provider renews its sign-in token, such as Kiro, was left out of requests and marked Expired once its token lapsed. The router now renews the token on the next request, and the key no longer shows Expired.
+- **Plugin view buttons in the footer.** The closing buttons of a sign-in or plugin page sit in the window footer next to Cancel, and at the right edge of plugin settings.
+- **Native Responses API.** Plugins that implement `/v1/responses` themselves get those requests directly instead of through chat.
 - **Metrics time range.** The Overview tab opens on the shortest range that shows requests. Before, requests the chart leaves out, such as virtual model requests no member answered, could make it open on an empty range.
 
 ## Done (2026-12-19, v3.3.1)

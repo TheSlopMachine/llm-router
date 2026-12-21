@@ -27,8 +27,8 @@ func TestAllFixturesInstall(t *testing.T) {
 			if err != nil {
 				t.Fatalf("lookup: %v", err)
 			}
-			if len(record.TypeKeys) != 1 || record.TypeKeys[0] != fixture.TypeKey {
-				t.Fatalf("type keys: got %v, want [%s]", record.TypeKeys, fixture.TypeKey)
+			if keys := record.TypeKeys(); len(keys) != 1 || keys[0] != fixture.TypeKey {
+				t.Fatalf("type keys: got %v, want [%s]", keys, fixture.TypeKey)
 			}
 			for _, handler := range fixture.Handlers {
 				if !service.HasHandler(fixture.TypeKey, handler) {

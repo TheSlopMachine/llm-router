@@ -2,16 +2,15 @@
   import { onMount } from 'svelte'
   import { api } from '../../lib/api'
   import { modal, toast, ContentUnavailable, ProgressView, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
-  import { hasUiNodes } from '$lib/ui-helpers'
   import { errorCode, getErrorMessage } from '../../lib/errors'
-  import type { Credential, Provider, ProxyPool, TestResult, UINode } from '../../lib/types'
+  import type { Credential, Provider, ProviderSurface, ProxyPool, TestResult } from '../../lib/types'
   import EditCredentialLabel from './components/EditCredentialLabel.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
   import ProviderCredentialWizard from './components/ProviderCredentialWizard.svelte'
   import ModelsSection from './components/ModelsSection.svelte'
   import DockerSection from './components/DockerSection.svelte'
   import type { DockerSectionState } from '$lib/docker'
-  import DynamicForm from '../../components/domain/DynamicForm.svelte'
+  import PluginView from '../../components/domain/PluginView.svelte'
   import ExportWizard from '../settings/ExportWizard.svelte'
   import { t, tx } from '$lib/i18n.svelte'
   import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
@@ -54,7 +53,7 @@
   let proxyStickyTTL = $state('0')
   let poolOptions = $state<ProxyPool[]>([])
   let poolsLoaded = $state(false)
-  let proxyNodes = $state<UINode[]>([])
+  let surface = $state.raw<ProviderSurface | null>(null)
   let proxiesEnabled = $state(false)
   let allowAutoPool = $state(true)
   let savingProxy = $state(false)
@@ -66,7 +65,6 @@
   const autoPoolRejected = $derived(proxyEnabled && !allowAutoPool && proxyPool === 'auto')
   const noSelectablePools = $derived(!allowAutoPool && poolsLoaded && poolOptions.length === 0)
 
-  let settingsNodes = $state<UINode[]>([])
   let settingsValues = $state<Record<string, unknown>>({})
   let savingSettings = $state(false)
 
@@ -377,22 +375,16 @@
 
   async function loadCapabilities(): Promise<void> {
     if (!provider) return
-    // A schema that fails to load hides its section and says why; the other sections still load.
-    const reportFailure = (failure: unknown): null => {
+    try {
+      const loaded = await api.providers.surface(provider.id)
+      surface = loaded
+      credentialsEnabled = loaded.credentials_enabled
+      proxiesEnabled = loaded.proxies_enabled
+      allowAutoPool = loaded.allow_auto_pool
+      settingsValues = { ...((provider.config?.settings ?? {}) as Record<string, unknown>) }
+    } catch (failure) {
       error = getErrorMessage(failure)
-      return null
     }
-    const [credSchema, settingsSchema, proxySchema] = await Promise.all([
-      api.providers.credentialSchema(provider.id).catch(reportFailure),
-      api.providers.settingsSchema(provider.id).catch(reportFailure),
-      api.providers.proxySchema(provider.id).catch(reportFailure),
-    ])
-    credentialsEnabled = hasUiNodes(credSchema)
-    settingsNodes = settingsSchema?.nodes ?? []
-    settingsValues = { ...((provider.config?.settings ?? {}) as Record<string, unknown>) }
-    proxyNodes = proxySchema?.nodes ?? []
-    proxiesEnabled = hasUiNodes(proxySchema)
-    allowAutoPool = proxySchema ? proxySchema.allow_auto_pool : true
   }
 
   function testIcon(result: TestResult | 'loading' | undefined, idleTitle: string): { icon: IconName; title: string } {
@@ -656,21 +648,30 @@
             {/if}
           </Form>
         {/if}
-        {#if proxyEnabled && proxyNodes.length > 0}
-          <DynamicForm nodes={proxyNodes} bind:values={settingsValues} busy={savingProxy} />
+        {#if proxyEnabled && surface?.proxy_view}
+          <PluginView
+            request={{ slot: 'proxy', provider_id: provider.id, view: surface.proxy_view }}
+          />
         {/if}
     </Section>
   {/if}
 
-  {#if settingsNodes.length > 0}
-    {#snippet saveSettingsAction()}
-      <Button buttonStyle="prominent" onclick={() => void saveSettings()} disabled={savingSettings}>
-        {savingSettings ? t('common.actions.saving') : t('providers.detail.save_settings')}
-      </Button>
-    {/snippet}
-    <Section title={t('providers.detail.plugin_settings')} actions={saveSettingsAction}>
-      <DynamicForm nodes={settingsNodes} bind:values={settingsValues} busy={savingSettings} />
+  {#if surface?.settings_view}
+    <Section title={t('providers.detail.plugin_settings')}>
+      <PluginView
+        request={{ slot: 'settings', provider_id: provider.id, view: surface.settings_view }}
+      />
     </Section>
+  {/if}
+
+  {#if surface && surface.pages.length > 0}
+    {#each surface.pages as page (page.id)}
+      <Section title={page.title}>
+        <PluginView
+          request={{ slot: 'page', provider_id: provider.id, page: page.id, view: page.view }}
+        />
+      </Section>
+    {/each}
   {/if}
 
   <DockerSection providerId={provider.id} onstate={onDockerState} />

@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { CredentialScope } from './types'
-import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, SchemaResponse, ProxySchemaResponse, AuthStepResponse, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -171,29 +171,32 @@ export const api = {
       return out
     },
 
-    configSchema: (id: string): Promise<SchemaResponse> =>
-      fetch(withLocale(`/api/llm-router/dashboard/providers/${encodeURIComponent(id)}/config-schema`)).then(assertOk),
+    surface: (id: string): Promise<ProviderSurface> =>
+      fetch(withLocale(`/api/llm-router/dashboard/providers/${encodeURIComponent(id)}/surface`)).then(assertOk),
 
-    credentialSchema: (id: string): Promise<SchemaResponse> =>
-      fetch(withLocale(`/api/llm-router/dashboard/providers/${encodeURIComponent(id)}/credential-schema`)).then(assertOk),
-
-    settingsSchema: (id: string): Promise<SchemaResponse> =>
-      fetch(withLocale(`/api/llm-router/dashboard/providers/${encodeURIComponent(id)}/settings-schema`)).then(assertOk),
-
-    proxySchema: (id: string): Promise<ProxySchemaResponse> =>
-      fetch(withLocale(`/api/llm-router/dashboard/providers/${encodeURIComponent(id)}/proxy-schema`)).then(assertOk),
+    retryMigration: (id: string): Promise<{ ok: boolean }> =>
+      postJson(`/api/llm-router/dashboard/providers/${encodeURIComponent(id)}/migration/retry`, {}),
 
     runJob: (id: string, job: string): Promise<{ ok: boolean }> =>
       postJson(`/api/llm-router/dashboard/providers/${encodeURIComponent(id)}/jobs/${encodeURIComponent(job)}`, {}),
   },
 
-  // Auth wizards (lua UI-tree)
-  auth: {
-    initiate: (provider_id: string): Promise<AuthStepResponse> =>
-      postJson(withLocale('/api/llm-router/dashboard/auth/initiate'), { provider_id, locale: locale() }),
+  // Plugin views (3.0)
+  views: {
+    open: (payload: ViewOpenRequest): Promise<ViewRender> =>
+      postJson(withLocale('/api/llm-router/dashboard/views'), payload),
 
-    step: (payload: { provider_id: string; flow_id: string; action: string; values: Record<string, unknown> }): Promise<AuthStepResponse> =>
-      postJson(withLocale('/api/llm-router/dashboard/auth/step'), { ...payload, locale: locale() }),
+    event: (session: string, payload: { revision: number; handle: string; values: Record<string, unknown>; event?: Record<string, unknown>; label?: string }): Promise<ViewRender> =>
+      postJson(`/api/llm-router/dashboard/views/${encodeURIComponent(session)}/events`, payload),
+
+    data: (session: string, query: ViewQuery): Promise<ViewRows> =>
+      postJson(`/api/llm-router/dashboard/views/${encodeURIComponent(session)}/data`, query),
+
+    close: (session: string): Promise<void> =>
+      fetch(`/api/llm-router/dashboard/views/${encodeURIComponent(session)}`, { method: 'DELETE' }).then(assertOkVoid),
+
+    streamUrl: (session: string): string =>
+      `/api/llm-router/dashboard/views/${encodeURIComponent(session)}/stream`,
   },
 
   // Installed plugins

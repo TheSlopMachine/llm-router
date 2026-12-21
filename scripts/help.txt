@@ -9,7 +9,7 @@ Targets:
   stop              Stop the backend with `llm-router daemon stop`, then the frontend
   restart           Build first, then make stop + make start with the last start params
   e2e               Run the e2e suite against the running dev stack (no restart; `make start` first)
-  upload-plugins    Upload every store .lua plugin via the admin listener (no restart)
+  upload-plugins    Install every store plugin with the dev binary's `llm-router plugin install` (no restart)
   status            Show dev server status
   log               Query persisted events (follows on TTY, dumps and exits otherwise)
   log-frontend      Tail frontend log (follows on TTY, dumps and exits otherwise)
@@ -51,9 +51,9 @@ Variables:
   E2E_PLUGINS        Comma plugin names for e2e (or "all"). Default: "all"
   E2E_TARGETS        Comma targets for e2e (or "all"). Default: "all" in mock mode; text, protocol, dialogue and negative suites in live mode
   E2E_SCENARIOS      Comma dialogue/negative scenario filter for e2e (or "all"). Default: "all"
-  E2E_STORE_DIR      Plugin dir for e2e. Default: "../test/e2e/plugins" in mock mode, "../../llm-router-store/llm-router-plugins" in live mode
+  E2E_STORE_DIR      Plugin dir for e2e, relative to the repository root. Default: "test/e2e/plugins" in mock mode, "../llm-router-store/llm-router-plugins" in live mode
   E2E_TIMEOUT        Time budget of one e2e scenario, every model and retry included. Default: "60s"
-  UPLOAD_STORE_DIR   Store dir for upload-plugins. Default: "../../llm-router-store/llm-router-plugins"
+  UPLOAD_STORE_DIR   Store dir for upload-plugins, relative to the repository root. Default: "../llm-router-store/llm-router-plugins"
   HARNESS            Harness to validate (CI only): antigravity, claude, codex or opencode (required)
   HARNESS_SCENARIOS  Comma scenario filter for harness-test (or "all"). Default: "all"
   HARNESS_PUBLIC_URL Public listener URL for harness-test. Default: "http://127.0.0.1:38081"

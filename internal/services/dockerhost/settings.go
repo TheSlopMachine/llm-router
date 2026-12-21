@@ -2,6 +2,7 @@ package dockerhost
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"regexp"
@@ -103,8 +104,10 @@ type RegistryCredentialUpdate struct {
 
 var registryHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$`)
 
+// defaultConnectionRow is the row before the first save. Its instance id
+// is stored with that save and never changes after.
 func defaultConnectionRow() record.DockerConnection {
-	return record.DockerConnection{ID: connectionRowID, Namespace: DefaultNamespace, DialMode: DialModeAuto}
+	return record.DockerConnection{ID: connectionRowID, Namespace: DefaultNamespace, InstanceID: strings.ToLower(rand.Text()), DialMode: DialModeAuto}
 }
 
 func (service *Service) loadConnectionRow(ctx context.Context, handle *gorm.DB) (record.DockerConnection, error) {

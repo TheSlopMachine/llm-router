@@ -278,7 +278,7 @@ func TestMockPluginV1Image_URL(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(response.Data) != 1 || response.Data[0].URL != "http://example.com/mockplugin.png" {
+	if len(response.Data) != 1 || response.Data[0].URL != "data:image/png;base64,aGk=" {
 		t.Fatalf("data: %+v", response.Data)
 	}
 }
@@ -454,21 +454,19 @@ func TestMockPluginV1Models_AutoSyncOffAndDisabledPlugin(t *testing.T) {
 	providerService := provider.NewGorm(database)
 	providerService.SetLuaService(luaService)
 
-	const source = `--- @plugin AutoSync Test
---- @author tester
---- @version 1.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
+	const source = `local plugin = require("plugin")
+
+plugin.manifest { id = "tester/autosync", name = "AutoSync Test", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
 
 local count = 0
-llm_router.register("autosync-test", {
-  get_model_infos = function()
+plugin.provider("autosync-test", {
+  models = function(ctx)
     count = count + 1
     return {
       { name = "model-" .. tostring(count) },
     }
   end,
-  complete = function() end,
+  chat = function(ctx, request, reply) reply:finish("stop") end,
 })
 `
 	rec, err := luaService.InstallSQLite(ctx, []byte(source), luaplugin.PluginOrigin{Manual: true})

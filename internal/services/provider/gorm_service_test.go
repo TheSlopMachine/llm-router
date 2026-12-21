@@ -388,7 +388,7 @@ func TestGormDeleteCascadesCredentials(t *testing.T) {
 		t.Fatalf("seed credential: %v", err)
 	}
 	parkRow := record.CredentialPark{CredentialID: "credential-one", Reason: "rate", Until: now.Add(time.Hour), ParkedAt: now}
-	if err := query.Create(ctx, database.Cache, &parkRow, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
+	if err := query.Create(ctx, database.Cache, &parkRow, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed park: %v", err)
 	}
 	healthRow := record.CredentialHealth{CredentialID: "credential-one", LastCheckAt: now, LastStatus: "healthy"}
@@ -573,53 +573,50 @@ func TestGormEnsureSeededCreatesVirtualRow(t *testing.T) {
 	}
 }
 
-func TestNetworkProviderSchemasAndCapabilities(t *testing.T) {
+func TestBuiltInProviderCapabilities(t *testing.T) {
 	service, _, _ := setupGormProvider(t)
+	cases := map[string]bool{TypeCustom: true, TypeVirtual: false, TypeNetwork: false}
+	for typeKey, enabled := range cases {
+		if service.CredentialsEnabled(typeKey) != enabled || service.ProxiesEnabled(typeKey) != enabled {
+			t.Fatalf("%s: credentials %v, proxies %v, want %v", typeKey, service.CredentialsEnabled(typeKey), service.ProxiesEnabled(typeKey), enabled)
+		}
+	}
+}
 
-	for _, typeKey := range []string{TypeCustom, TypeVirtual, TypeNetwork} {
-		configNodes, err := service.ConfigSchema(typeKey, "en")
-		if err != nil {
-			t.Fatalf("ConfigSchema(%q): %v", typeKey, err)
-		}
-		credentialNodes, err := service.CredentialSchema(typeKey, "en")
-		if err != nil {
-			t.Fatalf("CredentialSchema(%q): %v", typeKey, err)
-		}
-		settingsNodes, err := service.SettingsSchema(typeKey, "en")
-		if err != nil {
-			t.Fatalf("SettingsSchema(%q): %v", typeKey, err)
-		}
-		proxyNodes, err := service.ProxySchema(typeKey, "en")
-		if err != nil {
-			t.Fatalf("ProxySchema(%q): %v", typeKey, err)
-		}
-
-		switch typeKey {
-		case TypeCustom:
-			if len(configNodes) == 0 || len(credentialNodes) == 0 {
-				t.Fatalf("TypeCustom expected non-empty config and credential schemas")
-			}
-			if settingsNodes != nil || proxyNodes != nil {
-				t.Fatalf("TypeCustom expected nil settings/proxy schemas")
-			}
-			if !service.CredentialsEnabled(typeKey) || !service.ProxiesEnabled(typeKey) {
-				t.Fatalf("TypeCustom expected CredentialsEnabled and ProxiesEnabled true")
-			}
-		case TypeVirtual:
-			if configNodes != nil || len(credentialNodes) == 0 || settingsNodes != nil || proxyNodes != nil {
-				t.Fatalf("TypeVirtual schemas mismatch: config=%v cred=%v settings=%v proxy=%v", configNodes, credentialNodes, settingsNodes, proxyNodes)
-			}
-			if service.CredentialsEnabled(typeKey) || service.ProxiesEnabled(typeKey) {
-				t.Fatalf("TypeVirtual expected CredentialsEnabled and ProxiesEnabled false")
-			}
-		case TypeNetwork:
-			if configNodes != nil || credentialNodes != nil || settingsNodes != nil || proxyNodes != nil {
-				t.Fatalf("TypeNetwork expected all nil schemas")
-			}
-			if service.CredentialsEnabled(typeKey) || service.ProxiesEnabled(typeKey) {
-				t.Fatalf("TypeNetwork expected CredentialsEnabled and ProxiesEnabled false")
-			}
-		}
+func TestDirectoryKeepsPluginStateApartFromConfig(t *testing.T) {
+	service, _, ctx := setupGormProvider(t)
+	created, err := service.Create(ctx, CreateOptions{Name: "Pool", TypeKey: TypeCustom, Config: map[string]any{"base_url": "https://example.com/v1"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	directory := service.Directory()
+	if err := directory.SaveSettings(ctx, created.ID, map[string]any{"region": "eu"}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if err := directory.SetStatus(ctx, created.ID, &luaplugin.Status{Text: luaplugin.Text{Plain: "ok"}, Tint: "success"}); err != nil {
+		t.Fatalf("set status: %v", err)
+	}
+	if err := directory.SetMigrating(ctx, created.ID, true, "step failed"); err != nil {
+		t.Fatalf("set migrating: %v", err)
+	}
+	if err := directory.SetMigratedVersion(ctx, created.ID, "1.2.0"); err != nil {
+		t.Fatalf("set migrated version: %v", err)
+	}
+	row, err := service.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if luaplugin.ProviderSettings(row.Config)["region"] != "eu" || row.Config["base_url"] != "https://example.com/v1" {
+		t.Fatalf("config = %+v", row.Config)
+	}
+	if !row.Migrating || row.MigrationFailure != "step failed" || row.MigratedVersion != "1.2.0" || row.StatusJSON == "" {
+		t.Fatalf("plugin state = %+v", row)
+	}
+	if err := directory.SetStatus(ctx, created.ID, nil); err != nil {
+		t.Fatalf("clear status: %v", err)
+	}
+	if row, err = service.Get(ctx, created.ID); err != nil || row.StatusJSON != "" {
+		t.Fatalf("status must clear: %+v %v", row, err)
 	}
 }
 
@@ -729,16 +726,13 @@ func TestAutoProxyPoolRejectedOnCreateAndUpdate(t *testing.T) {
 	}
 	service.SetLuaService(luaService)
 
-	const src = `--- @plugin No Auto Provider
---- @author test
---- @version 1.0.0
---- @plugin_api 2.2.0
---- @allow_host example.com
+	const src = `local plugin = require("plugin")
 
-llm_router.register("noauto", {
-  proxy_schema = {},
-  proxy = { allow_auto_pool = false },
-  complete = function() end,
+plugin.manifest { id = "test/noauto", name = "No Auto Provider", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+plugin.provider("noauto", {
+  proxy = { auto_pool = false },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
 })
 `
 	if _, err := luaService.InstallSQLite(ctx, []byte(src), luaplugin.PluginOrigin{Manual: true}); err != nil {

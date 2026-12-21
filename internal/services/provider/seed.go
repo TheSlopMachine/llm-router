@@ -71,7 +71,7 @@ func (s *GormService) EnsureSeeded(ctx context.Context) error {
 	}
 	seen := map[string]string{}
 	for _, record := range records {
-		for _, key := range record.TypeKeys {
+		for _, key := range record.TypeKeys() {
 			if _, ok := seen[key]; !ok {
 				seen[key] = record.DisplayName
 			}

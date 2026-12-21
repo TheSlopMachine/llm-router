@@ -83,61 +83,74 @@ func (s *Service) TestCredential(ctx context.Context, providerID, credentialID s
 		return TestResult{Error: "credential does not belong to this provider", Code: "invalid_request_error"}
 	}
 	luaService := s.providerService.LuaService()
-	if luaService == nil || !luaService.HasHandler(resolved.Instance.TypeKey, string(luaplugin.HandlerCheckHealth)) {
-		s.debug("Probing credential skips unsupported health check",
-			"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
-			"reason", "healthcheck_unsupported")
-		return TestResult{Error: "health check not supported for this provider", Code: "unsupported", Summary: "health check not supported"}
+	if luaService == nil || !luaService.HasHandler(resolved.Instance.TypeKey, "test_credential") {
+		s.debug("Probing credential skips unsupported test",
+			"provider_id", providerID, "type", resolved.Instance.TypeKey, "credential_id", credentialID,
+			"reason", "test_unsupported")
+		return TestResult{Error: "credential test not supported for this provider", Code: "unsupported", Summary: "credential test not supported"}
 	}
 	start := time.Now()
 	checkCtx, cancel := context.WithTimeout(ctx, healthcheck.CheckTimeout)
 	defer cancel()
-	status, message, healthError := luaService.CheckHealth(checkCtx, resolved.Instance.TypeKey, credential, resolved.Instance.Config)
+	result, testError := luaService.TestCredential(checkCtx, providerID, resolved.Instance.TypeKey, credential)
 	latency := time.Since(start).Milliseconds()
-	if healthError != nil {
-		s.debug("Probing credential health check fails",
-			"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
-			"latency_ms", latency, "error", healthError)
-		return TestResult{Error: healthError.Error(), Code: "upstream_error", Summary: "health check failed", Latency: latency}
+	if testError != nil {
+		s.debug("Probing credential test fails",
+			"provider_id", providerID, "type", resolved.Instance.TypeKey, "credential_id", credentialID,
+			"latency_ms", latency, "error", testError)
+		return TestResult{Error: testError.Error(), Code: "upstream_error", Summary: "credential test failed", Latency: latency}
 	}
-	switch status {
-	case luaplugin.HealthHealthy:
+	message := result.Message
+	switch result.Status {
+	case luaplugin.TestHealthy:
 		s.info("Probing credential reports healthy",
-			"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
-			"latency_ms", latency)
+			"provider_id", providerID, "type", resolved.Instance.TypeKey, "credential_id", credentialID, "latency_ms", latency)
 		return TestResult{OK: true, Latency: latency, Response: "healthy"}
-	case luaplugin.HealthUnhealthy:
-		reason := message
-		if reason == "" {
-			reason = "health check reported unhealthy"
+	case luaplugin.TestLimited:
+		if message == "" {
+			message = "the credential is limited for now"
 		}
-		// The provider automation switch masters every non-manual disable:
-		// off reports the verdict without touching the credential.
-		if !disableFailedCredentials(resolved) {
-			s.warn("Probing credential reports unhealthy",
-				"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
-				"reason", reason, "latency_ms", latency)
-			return TestResult{Error: reason, Code: "unhealthy", Summary: "credential unhealthy", Latency: latency}
+		s.info("Probing credential reports limited",
+			"provider_id", providerID, "type", resolved.Instance.TypeKey, "credential_id", credentialID, "reason", message, "latency_ms", latency)
+		return TestResult{Error: message, Code: "limited", Summary: "credential limited", Latency: latency, QuotaExceeded: true}
+	case luaplugin.TestUnhealthy:
+		if message == "" {
+			message = "the credential test reports unhealthy"
 		}
-		if disableError := s.credentialService.DisableUnhealthy(ctx, credentialID, reason); disableError != nil {
-			s.warn("Disabling unhealthy credential fails",
-				"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
-				"operation", "test_credential", "reason", reason, "error", disableError)
-			return TestResult{Error: disableError.Error(), Code: "upstream_error", Summary: "disable failed", Latency: latency}
-		}
-		s.warn("Disabling unhealthy credential after probe",
-			"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
-			"reason", reason, "latency_ms", latency)
-		return TestResult{Error: reason, Code: "unhealthy", Summary: "credential unhealthy, disabled", Latency: latency}
+		s.warn("Probing credential reports unhealthy",
+			"provider_id", providerID, "type", resolved.Instance.TypeKey, "credential_id", credentialID, "reason", message, "latency_ms", latency)
+		return TestResult{Error: message, Code: "unhealthy", Summary: "credential unhealthy", Latency: latency}
 	default:
 		if message == "" {
-			message = "health check inconclusive"
+			message = "credential test inconclusive"
 		}
 		s.debug("Probing credential reports inconclusive result",
-			"provider_id", providerID, "type", resolved.Instance.TypeKey, "cred_id", credentialID,
-			"reason", message, "latency_ms", latency)
-		return TestResult{Error: message, Code: "unknown", Summary: "health check inconclusive", Latency: latency}
+			"provider_id", providerID, "type", resolved.Instance.TypeKey, "credential_id", credentialID, "reason", message, "latency_ms", latency)
+		return TestResult{Error: message, Code: "unknown", Summary: "credential test inconclusive", Latency: latency}
 	}
+}
+
+// testFamily maps a probe endpoint onto a test family and input modality.
+func testFamily(endpoint string) (string, string) {
+	switch endpoint {
+	case "vision", "image_input":
+		return "chat", "image"
+	case "audio_input":
+		return "chat", "audio"
+	case "file_input":
+		return "chat", "file"
+	case "transcription", "transcriptions":
+		return "transcriptions", "audio"
+	case "translation", "translations":
+		return "translations", "audio"
+	case "embedding", "embeddings":
+		return "embeddings", "text"
+	case "image", "images":
+		return "images", "text"
+	case "speech", "moderations", "videos":
+		return endpoint, "text"
+	}
+	return "chat", "text"
 }
 
 // logProbeResult records the probe mapping outcome. Quota exhaustion stays
@@ -198,7 +211,7 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 		return result
 	}
 	luaService := s.providerService.LuaService()
-	if luaService == nil || !luaService.HasHandler(resolved.Instance.TypeKey, string(luaplugin.HandlerCheckModel)) {
+	if luaService == nil || !luaService.HasHandler(resolved.Instance.TypeKey, "test_model") {
 		s.debug("Probing model skips unsupported model check",
 			"provider_id", providerID, "type", resolved.Instance.TypeKey, "model", modelID.String(), "endpoint", endpoint,
 			"reason", "modelcheck_unsupported")
@@ -214,7 +227,8 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, healthcheck.CheckTimeout)
 	defer cancel()
-	health, checkError := luaService.CheckModel(checkCtx, metadata, endpoint)
+	family, input := testFamily(endpoint)
+	health, checkError := luaService.TestModel(checkCtx, metadata, family, input)
 	latency := time.Since(start).Milliseconds()
 	if checkError != nil {
 		s.debug("Probing model health check fails",
@@ -226,19 +240,19 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 	}
 	var result TestResult
 	switch health.Status {
-	case luaplugin.ModelHealthy:
-		response := health.Response
+	case luaplugin.TestHealthy:
+		response := health.Sample
 		if response == "" {
 			response = "healthy"
 		}
 		result = TestResult{OK: true, Latency: latency, Response: response}
-	case luaplugin.ModelQuotaExceeded:
+	case luaplugin.TestLimited:
 		reason := health.Message
 		if reason == "" {
 			reason = "quota exceeded, temporary"
 		}
 		result = TestResult{Error: reason, Code: "quota_exceeded", Summary: "quota exceeded, temporary", Latency: latency, QuotaExceeded: true}
-	case luaplugin.ModelUnhealthy:
+	case luaplugin.TestUnhealthy:
 		reason := health.Message
 		if reason == "" {
 			reason = "health check reported unhealthy"

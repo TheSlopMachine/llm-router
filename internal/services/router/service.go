@@ -399,15 +399,6 @@ func (s *Service) requireCapability(resolved *provider.Resolved, handler string,
 	return nil
 }
 
-// mapHandlerNotFound converts a missing Lua handler into the shared
-// endpoint error. Other errors pass through unchanged.
-func mapHandlerNotFound(resolved *provider.Resolved, handler string, err error) error {
-	if errors.Is(err, luaplugin.ErrHandlerNotFound) {
-		return fmt.Errorf("%w: provider %q has no %s handler", apierrors.ErrEndpointNotSupported, resolved.Instance.Name, handler)
-	}
-	return err
-}
-
 // isCredentialAllowed reports whether id passes the allow-list. Nil means
 // unrestricted (admin probes).
 func isCredentialAllowed(allowed []string, id string) bool {
@@ -425,8 +416,8 @@ func isCredentialAllowed(allowed []string, id string) bool {
 // modelBlamingCodes are the plugin failure codes that blame the model
 // itself rather than a key, the client request or the transport.
 var modelBlamingCodes = map[string]bool{
-	apierrors.CodeNotFound:         true,
-	apierrors.CodeModelUnavailable: true,
+	apierrors.CodeModelNotFound: true,
+	apierrors.CodeUnavailable:   true,
 }
 
 // suspectModel hands a local model that a plugin failure blames to the
@@ -445,9 +436,10 @@ func (s *Service) suspectModel(ctx context.Context, resolution resolvedRequest, 
 	s.modelVerifier.SuspectModel(resolution.providerID, resolution.modelName, info.ProbeEndpoint())
 }
 
-// dropMissingModel removes the model from the info cache when the backend
-// reports it does not exist upstream. Best-effort: the original error is
-// always returned untouched.
+// dropMissingModel removes the model from the info cache when a Go backend
+// reports it does not exist upstream. Plugin backends report
+// model_not_found, which the plugin runtime handles. Best-effort: the
+// original error is always returned untouched.
 func (s *Service) dropMissingModel(ctx context.Context, providerID, modelName string, err error) {
 	if err == nil {
 		return
@@ -626,11 +618,7 @@ func (s *Service) CompleteStream(
 // credentials and proxies internally; Go adapters receive the gated pool.
 func (s *Service) transcribeOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.TranscriptionRequest) (*models.TranscriptionResponse, error) {
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().Transcribe(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
-		if err = mapHandlerNotFound(resolved, "transcribe", err); err != nil {
-			return nil, err
-		}
-		return response, nil
+		return s.providerService.LuaService().Transcribe(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
 	}
 	transcriber, ok := resolved.Go.(provider.Transcriber)
 	if !ok {
@@ -686,7 +674,7 @@ func (s *Service) transcribe(
 	}
 	// Capability pre-check: fail loudly before touching the credential gate.
 	_, goSupported := resolved.Go.(provider.Transcriber)
-	if err := s.requireCapability(resolved, "transcribe", goSupported, fmt.Sprintf("provider %q does not support audio task %q", resolved.Instance.Name, task)); err != nil {
+	if err := s.requireCapability(resolved, luaplugin.HandlerTranscriptions, goSupported, fmt.Sprintf("provider %q does not support audio task %q", resolved.Instance.Name, task)); err != nil {
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", endpoint,
@@ -713,11 +701,7 @@ func (s *Service) transcribe(
 // Go adapters receive the gated pool.
 func (s *Service) speechOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.SpeechRequest) (*models.SpeechResponse, error) {
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().Speech(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
-		if err = mapHandlerNotFound(resolved, "speech", err); err != nil {
-			return nil, err
-		}
-		return response, nil
+		return s.providerService.LuaService().Speech(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
 	}
 	speaker, ok := resolved.Go.(provider.Speaker)
 	if !ok {
@@ -761,7 +745,7 @@ func (s *Service) speech(
 	}
 	// Capability pre-check: fail loudly before touching the credential gate.
 	_, goSupported := resolved.Go.(provider.Speaker)
-	if err := s.requireCapability(resolved, "speech", goSupported, fmt.Sprintf("provider %q does not support text-to-speech", resolved.Instance.Name)); err != nil {
+	if err := s.requireCapability(resolved, luaplugin.HandlerSpeech, goSupported, fmt.Sprintf("provider %q does not support text-to-speech", resolved.Instance.Name)); err != nil {
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointAudioSpeech,
@@ -788,11 +772,7 @@ func (s *Service) speech(
 // internally; Go adapters receive the gated pool.
 func (s *Service) generateImageOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.ImageGenerationRequest) (*models.ImageGenerationResponse, error) {
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().GenerateImage(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
-		if err = mapHandlerNotFound(resolved, "generate_image", err); err != nil {
-			return nil, err
-		}
-		return response, nil
+		return s.providerService.LuaService().GenerateImage(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
 	}
 	imageGenerator, ok := resolved.Go.(provider.ImageGenerator)
 	if !ok {
@@ -836,7 +816,7 @@ func (s *Service) generateImage(
 	}
 	// Capability pre-check: fail loudly before touching the credential gate.
 	_, goSupported := resolved.Go.(provider.ImageGenerator)
-	if err := s.requireCapability(resolved, "generate_image", goSupported, fmt.Sprintf("provider %q does not support image generation", resolved.Instance.Name)); err != nil {
+	if err := s.requireCapability(resolved, luaplugin.HandlerImages, goSupported, fmt.Sprintf("provider %q does not support image generation", resolved.Instance.Name)); err != nil {
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointImagesGenerations,
@@ -863,11 +843,7 @@ func (s *Service) generateImage(
 // Go adapters receive the gated pool.
 func (s *Service) embedOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.EmbeddingsRequest) (*models.EmbeddingsResponse, error) {
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().Embed(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
-		if err = mapHandlerNotFound(resolved, "embed", err); err != nil {
-			return nil, err
-		}
-		return response, nil
+		return s.providerService.LuaService().Embed(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
 	}
 	embedder, ok := resolved.Go.(provider.Embedder)
 	if !ok {
@@ -912,7 +888,7 @@ func (s *Service) embed(
 	}
 	// Capability pre-check: fail loudly before touching the credential gate.
 	_, goSupported := resolved.Go.(provider.Embedder)
-	if err := s.requireCapability(resolved, "embed", goSupported, fmt.Sprintf("provider %q does not support embeddings", resolved.Instance.Name)); err != nil {
+	if err := s.requireCapability(resolved, luaplugin.HandlerEmbeddings, goSupported, fmt.Sprintf("provider %q does not support embeddings", resolved.Instance.Name)); err != nil {
 		s.debug("Denying request without backend capability",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointEmbeddings,

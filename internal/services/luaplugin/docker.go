@@ -1,169 +1,597 @@
 package luaplugin
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
+	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
-	lua "github.com/yuin/gopher-lua"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 )
 
-// Docker call bounds of the Lua surface.
+// DockerHost is the Docker surface the plugin runtime calls.
+type DockerHost interface {
+	Ensure(ctx context.Context, policy dockerhost.Policy, key string, spec dockerhost.ContainerSpec) (dockerhost.Status, error)
+	Compose(ctx context.Context, policy dockerhost.Policy, key string, project dockerhost.ProjectSpec) (dockerhost.ProjectStatus, error)
+	Status(ctx context.Context, policy dockerhost.Policy, text string) (any, error)
+	List(ctx context.Context, policy dockerhost.Policy) ([]dockerhost.Status, error)
+	Start(ctx context.Context, policy dockerhost.Policy, text string) (any, error)
+	Stop(ctx context.Context, policy dockerhost.Policy, text string, timeoutSeconds int) (any, error)
+	Remove(ctx context.Context, policy dockerhost.Policy, text string, volumes bool) error
+	Logs(ctx context.Context, policy dockerhost.Policy, text string, tail int) (string, error)
+	RunCommand(ctx context.Context, policy dockerhost.Policy, text string, command []string, options dockerhost.CommandOptions) (dockerhost.CommandResult, error)
+	Wait(ctx context.Context, policy dockerhost.Policy, text string, port int, timeout time.Duration) (any, error)
+	OpenHTTP(policy dockerhost.Policy, text string, port int, timeout time.Duration) (dockerhost.ContainerHTTP, error)
+	Connection(ctx context.Context) (dockerhost.ConnectionSettings, error)
+	Refresh(policy dockerhost.Policy, pullTags bool)
+	StopPlugin(ctx context.Context, pluginID string) error
+	RemovePlugin(ctx context.Context, pluginID string) error
+}
+
+var _ DockerHost = (*dockerhost.Service)(nil)
+
+// Docker call bounds.
 const (
-	defaultDockerWaitMs    = 60000
-	maximumDockerWaitMs    = 900000
-	defaultDockerExecMs    = 60000
-	defaultStopSeconds     = 10
-	maximumStopSeconds     = 300
-	defaultDockerLogTail   = 200
-	maximumDockerLogTail   = 10000
-	defaultContainerHTTPMs = 60000
+	defaultDockerWait     = 60 * time.Second
+	maxDockerWait         = 15 * time.Minute
+	defaultDockerExec     = 60 * time.Second
+	defaultStopTimeout    = 10 * time.Second
+	maxStopTimeout        = 5 * time.Minute
+	defaultLogTail        = 200
+	maxLogTail            = 10000
+	preparingRetryAfter   = 30 * time.Second
+	defaultParkExitPeriod = 5 * time.Minute
 )
 
-// dockerBridge binds the Docker service to one plugin policy for one call.
-// settle, when set, blocks each Docker call until the plugin's pending
-// lifecycle steps finish. idle, when set, reports that no provider of the
-// plugin is enabled: ensure, compose and start then fail.
-type dockerBridge struct {
-	service *dockerhost.Service
-	policy  dockerhost.Policy
-	settle  func(ctx context.Context) error
-	idle    func(ctx context.Context) (bool, error)
+// dockerError turns a Docker fault into a typed error.
+func dockerError(fault *dockerhost.Fault) *luaerror.Error {
+	status := fault.Status()
+	code := luaerror.CodeUpstream
+	switch status {
+	case 503:
+		code = luaerror.CodeUnavailable
+	case 504:
+		code = luaerror.CodeTimeout
+	}
+	result := &luaerror.Error{Code: code, Status: status, Source: luaerror.SourceDocker, Reason: fault.Reason, Message: fault.Message}
+	if fault.Reason == dockerhost.ReasonPreparing {
+		result.WithRetryAfter(preparingRetryAfter)
+	}
+	return result
 }
 
-// SetDocker wires the Docker host service for plugins declaring
-// @require_api docker. Removing the Docker host disables those plugins.
-func (s *Service) SetDocker(service *dockerhost.Service) {
-	s.wiringMu.Lock()
-	s.docker = service
-	s.wiringMu.Unlock()
-	if service != nil {
-		service.SetConnectionRemovedHook(s.disableDockerPlugins)
-	}
+// dockerTarget is a container handle or a compose project handle.
+type dockerTarget struct {
+	inv     *invocation
+	key     string
+	service string
+	spec    *dockerhost.ContainerSpec
+	project *dockerhost.ProjectSpec
 }
 
-func (s *Service) dockerHost() *dockerhost.Service {
-	s.wiringMu.RLock()
-	defer s.wiringMu.RUnlock()
-	return s.docker
+func (target *dockerTarget) text() string {
+	if target.service != "" {
+		return target.key + "/" + target.service
+	}
+	return target.key
 }
 
-// dockerConfigured reports whether a Docker host is configured. Without the
-// Docker service no host is.
-func (s *Service) dockerConfigured(ctx context.Context) (bool, error) {
-	dockerService := s.dockerHost()
-	if dockerService == nil {
-		return false, nil
+func (inv *invocation) dockerPolicy(L *lua.LState) (DockerHost, dockerhost.Policy) {
+	service := inv.service.dockerHost()
+	if service == nil {
+		luaerror.Raise(L, dockerError(&dockerhost.Fault{Reason: dockerhost.ReasonUnconfigured, Message: "docker is not available in this router"}))
 	}
-	connection, err := dockerService.Connection(ctx)
-	if err != nil {
-		return false, fmt.Errorf("read docker connection: %w", err)
+	policy, declared := inv.record.Manifest().DockerPolicy(inv.record.ID)
+	if !declared {
+		L.RaiseError("ctx.docker: the manifest declares no docker table")
 	}
-	return connection.Endpoint != "", nil
-}
-
-// waitsForDocker reports whether a plugin source must stay disabled: it
-// needs Docker and no Docker host is configured.
-func (s *Service) waitsForDocker(ctx context.Context, manifest *Manifest) (bool, error) {
-	if !manifest.RequiresAPI(dockerhost.API) {
-		return false, nil
-	}
-	configured, err := s.dockerConfigured(ctx)
-	return !configured, err
-}
-
-// disableDockerPlugins disables every enabled plugin that needs Docker. It
-// runs after the Docker host is removed.
-func (s *Service) disableDockerPlugins(ctx context.Context) error {
-	records, err := s.ListSQLite(ctx)
-	if err != nil {
-		return err
-	}
-	var failures error
-	for _, record := range enabledRecords(records) {
-		_, declared, err := s.dockerPolicy(record)
-		if err == nil && declared {
-			_, err = s.SetDisabled(ctx, record.ID, true)
+	if inv.kind != kindLifecycle {
+		if err := inv.service.lifecycle.await(inv.ctx, inv.record.ID); err != nil {
+			luaerror.Raise(L, inv.lockError(err))
 		}
-		failures = errors.Join(failures, err)
 	}
-	return failures
+	return service, policy
 }
 
-// afterInitialize refreshes the images of an enabled Docker plugin once its
-// hook has run. An update pulls tags again, so containers move to the image
-// the new manifest names even when the tag stayed.
-func (s *Service) afterInitialize(record *PluginRecord, reason string) {
-	dockerService := s.dockerHost()
-	if dockerService == nil || record.Disabled {
-		return
-	}
-	if policy, declared, err := s.dockerPolicy(record); err == nil && declared {
-		dockerService.Refresh(policy, reason == InitializeReasonUpdate)
-	}
-}
-
-// manifestFacts are the manifest values read on every call, memoized per
-// plugin for its current source revision.
-type manifestFacts struct {
-	revision    string
-	permissions Permissions
-	policy      dockerhost.Policy
-	declared    bool
-}
-
-// manifestFacts keys the cache by plugin id, so a new revision replaces the
-// facts of the old one instead of adding an entry per update.
-func (s *Service) manifestFacts(record *PluginRecord) (manifestFacts, error) {
-	revision := record.Version + "\x00" + record.UpdatedAt.String()
-	if cached, ok := s.manifestCache.Load(record.ID); ok && cached.(manifestFacts).revision == revision {
-		return cached.(manifestFacts), nil
-	}
-	manifest, err := ParseManifest(record.Source)
+// requireActive refuses to create or start containers while every
+// provider of the plugin is disabled.
+func (inv *invocation) requireActive(L *lua.LState) {
+	idle, err := inv.service.pluginIdle(inv.ctx, inv.record)
 	if err != nil {
-		return manifestFacts{}, fmt.Errorf("parse manifest of %s: %w", record.ID, err)
+		inv.fail(L, "ctx.docker", err)
 	}
-	policy, declared := manifest.DockerPolicy(record.ID)
-	facts := manifestFacts{revision: revision, permissions: manifest.Permissions(), policy: policy, declared: declared}
-	s.manifestCache.Store(record.ID, facts)
-	return facts, nil
+	if idle {
+		luaerror.Raise(L, dockerError(&dockerhost.Fault{Reason: dockerhost.ReasonProviderDisabled, Message: "every provider of this plugin is disabled"}))
+	}
 }
 
-// dockerPolicy returns the Docker policy of a record.
-func (s *Service) dockerPolicy(record *PluginRecord) (dockerhost.Policy, bool, error) {
-	facts, err := s.manifestFacts(record)
-	return facts.policy, facts.declared, err
+func (inv *invocation) dockerFailure(L *lua.LState, caller string, err error) {
+	if inv.ctx.Err() != nil {
+		luaerror.Raise(L, inv.lockError(inv.ctx.Err()))
+	}
+	var specError *dockerhost.SpecError
+	if errors.As(err, &specError) {
+		L.RaiseError("%s: %s", caller, specError.Message)
+	}
+	if fault, ok := dockerhost.AsFault(err); ok {
+		luaerror.Raise(L, dockerError(fault))
+	}
+	luaerror.Raise(L, dockerError(&dockerhost.Fault{Reason: dockerhost.ReasonDaemonError, Message: err.Error(), Cause: err}))
 }
 
-// Permissions returns the permissions an installed record requests.
-func (s *Service) Permissions(record *PluginRecord) (Permissions, error) {
-	facts, err := s.manifestFacts(record)
-	return facts.permissions, err
+// readContainerSpec reads a contract container spec. Its image names a
+// manifest docker.images entry and becomes that pinned reference.
+func (inv *invocation) readContainerSpec(L *lua.LState, value lua.LValue, caller string, compose bool) dockerhost.ContainerSpec {
+	fields := []string{"image", "build", "command", "entrypoint", "environment", "working_directory", "user", "ports", "volumes", "files", "health", "restart", "memory", "cpu", "gpus", "shm", "read_only", "proxy_provider"}
+	if compose {
+		fields = append(fields, "depends_on")
+	}
+	options := luavalue.CheckOptions(L, value, caller, fields...)
+	spec := dockerhost.ContainerSpec{
+		Image: options.String("image", ""), Build: options.String("build", ""),
+		Command: options.StringList("command"), Entrypoint: options.StringList("entrypoint"),
+		Environment: options.StringMap("environment"), WorkingDirectory: options.String("working_directory", ""),
+		User: options.String("user", ""), Volumes: options.StringMap("volumes"), Files: options.StringMap("files"),
+		ReadOnly: options.Bool("read_only", false), ProxyProvider: options.String("proxy_provider", ""),
+		CPULimit: options.Number("cpu", 0, 0, 64), GPUs: options.Integer("gpus", 0, 0, 16),
+	}
+	if (spec.Image == "") == (spec.Build == "") {
+		L.RaiseError("%s: set exactly one of image and build", caller)
+	}
+	if spec.Image != "" {
+		docker := inv.record.Manifest().Docker
+		reference, declared := "", false
+		if docker != nil {
+			reference, declared = docker.Images[spec.Image]
+		}
+		if !declared {
+			options.Fail("image", "must name an image of the manifest docker.images")
+		}
+		spec.Image = reference
+	}
+	if ports := options.TableField("ports"); ports != nil {
+		for i := 1; i <= ports.Len(); i++ {
+			port, ok := ports.RawGetInt(i).(lua.LNumber)
+			if !ok || port < 1 || port > 65535 || float64(port) != float64(int(port)) {
+				options.Fail("ports", "must hold TCP port numbers")
+			}
+			spec.Ports = append(spec.Ports, int(port))
+		}
+	}
+	switch restart := options.String("restart", dockerhost.RestartNo); restart {
+	case dockerhost.RestartNo, dockerhost.RestartOnFailure:
+		spec.Restart = restart
+	default:
+		options.Fail("restart", "must be \"no\" or \"on_failure\"")
+	}
+	if options.Has("memory") {
+		spec.MemoryLimitMB = int(options.Size("memory", 0, 16<<20, 64<<30) >> 20)
+	}
+	if options.Has("shm") {
+		spec.ShmSizeMB = int(options.Size("shm", 0, 1<<20, 64<<30) >> 20)
+	}
+	if health := options.TableField("health"); health != nil {
+		healthOptions := luavalue.CheckOptions(L, health, caller+": health", "command", "interval", "timeout", "start_period", "retries")
+		spec.Health = &dockerhost.HealthSpec{
+			Command:            healthOptions.StringList("command"),
+			IntervalSeconds:    healthOptions.Duration("interval", 10*time.Second, time.Second, time.Hour).Seconds(),
+			TimeoutSeconds:     healthOptions.Duration("timeout", 5*time.Second, time.Second, time.Hour).Seconds(),
+			StartPeriodSeconds: healthOptions.Duration("start_period", 0, 0, time.Hour).Seconds(),
+			Retries:            healthOptions.Integer("retries", 3, 1, 100),
+		}
+		if len(spec.Health.Command) == 0 {
+			healthOptions.Fail("command", "is required")
+		}
+	}
+	if compose {
+		switch dependencies := options.Get("depends_on").(type) {
+		case *lua.LNilType:
+		case *lua.LTable:
+			spec.DependsOn = map[string]string{}
+			if dependencies.Len() > 0 {
+				for _, name := range luavalue.StringArray(L, dependencies, caller+": depends_on") {
+					spec.DependsOn[name] = dockerhost.ConditionStarted
+				}
+			} else {
+				dependencies.ForEach(func(key, condition lua.LValue) {
+					name, nameOK := key.(lua.LString)
+					text, textOK := condition.(lua.LString)
+					if !nameOK || !textOK || (text != "started" && text != "healthy") {
+						L.RaiseError("%s: depends_on maps names to \"started\" or \"healthy\"", caller)
+					}
+					if text == "healthy" {
+						spec.DependsOn[string(name)] = dockerhost.ConditionHealthy
+					} else {
+						spec.DependsOn[string(name)] = dockerhost.ConditionStarted
+					}
+				})
+			}
+		default:
+			options.Fail("depends_on", "must be a list of names or a table of conditions")
+		}
+	}
+	return spec
 }
 
-// DockerPolicies lists the Docker policies of every installed plugin that
-// declares @require_api docker, disabled plugins included. Active marks
-// the enabled plugins that are not idle (pluginIdle).
+// dockerValue builds ctx.docker.
+func (inv *invocation) dockerValue() lua.LValue {
+	L := inv.sb.L
+	table := L.NewTable()
+	table.RawSetString("container", L.NewFunction(func(L *lua.LState) int {
+		key := L.CheckString(2)
+		if !dockerhost.ValidKey(key) {
+			L.ArgError(2, "container keys match ^[a-z0-9][a-z0-9_-]{0,31}$")
+		}
+		spec := inv.readContainerSpec(L, L.Get(3), "ctx.docker:container("+key+")", false)
+		L.Push((&dockerTarget{inv: inv, key: key, spec: &spec}).value(L))
+		return 1
+	}))
+	table.RawSetString("compose", L.NewFunction(func(L *lua.LState) int {
+		key := L.CheckString(2)
+		if !dockerhost.ValidKey(key) {
+			L.ArgError(2, "project keys match ^[a-z0-9][a-z0-9_-]{0,31}$")
+		}
+		project := inv.readProject(L, L.Get(3), "ctx.docker:compose("+key+")")
+		L.Push((&dockerTarget{inv: inv, key: key, project: &project}).value(L))
+		return 1
+	}))
+	table.RawSetString("list", L.NewFunction(func(L *lua.LState) int {
+		service, policy := inv.dockerPolicy(L)
+		statuses, err := service.List(inv.ctx, policy)
+		if err != nil {
+			inv.dockerFailure(L, "ctx.docker:list", err)
+		}
+		rows := L.CreateTable(len(statuses), 0)
+		for _, status := range statuses {
+			rows.Append(statusValue(L, status))
+		}
+		L.Push(rows)
+		return 1
+	}))
+	table.RawSetString("park_exit", L.NewFunction(func(L *lua.LState) int {
+		cooldown := defaultParkExitPeriod
+		if L.Get(2) != lua.LNil {
+			parsed, err := luavalue.DurationValue(L.Get(2))
+			if err != nil || parsed < time.Second || parsed > 24*time.Hour {
+				L.ArgError(2, "cooldown must be from 1s to 1d")
+			}
+			cooldown = parsed
+		}
+		inv.service.wiringMu.RLock()
+		proxyService := inv.service.proxyService
+		inv.service.wiringMu.RUnlock()
+		if proxyService == nil || inv.instance == nil {
+			L.Push(lua.LFalse)
+			return 1
+		}
+		L.Push(lua.LBool(proxyService.ParkDockerExit(inv.instance.ID, cooldown)))
+		return 1
+	}))
+	return luavalue.Freeze(L, table, "ctx.docker")
+}
+
+func (inv *invocation) readProject(L *lua.LState, value lua.LValue, caller string) dockerhost.ProjectSpec {
+	options := luavalue.CheckOptions(L, value, caller, "services", "yaml", "variables")
+	if options.Has("yaml") {
+		if options.Has("services") {
+			L.RaiseError("%s: pass services or yaml, not both", caller)
+		}
+		variables := map[string]string{}
+		if table := options.TableField("variables"); table != nil {
+			table.ForEach(func(key, item lua.LValue) {
+				name, ok := key.(lua.LString)
+				if !ok {
+					L.RaiseError("%s: variables need string names", caller)
+				}
+				switch typed := item.(type) {
+				case lua.LString, lua.LNumber, lua.LBool:
+					variables[string(name)] = typed.String()
+				default:
+					L.RaiseError("%s: variable %s must be a string, number or boolean", caller, string(name))
+				}
+			})
+		}
+		policy, _ := inv.record.Manifest().DockerPolicy(inv.record.ID)
+		project, err := dockerhost.ParseCompose(options.String("yaml", ""), variables, policy)
+		if err != nil {
+			L.RaiseError("%s: %s", caller, err.Error())
+		}
+		return project
+	}
+	services := options.TableField("services")
+	if services == nil {
+		L.RaiseError("%s: services or yaml is required", caller)
+	}
+	project := dockerhost.ProjectSpec{Services: map[string]dockerhost.ContainerSpec{}}
+	services.ForEach(func(key, item lua.LValue) {
+		name, ok := key.(lua.LString)
+		if !ok || !dockerhost.ValidKey(string(name)) {
+			L.RaiseError("%s: service names match ^[a-z0-9][a-z0-9_-]{0,31}$", caller)
+		}
+		project.Services[string(name)] = inv.readContainerSpec(L, item, caller+": services."+string(name), true)
+	})
+	return project
+}
+
+func statusValue(L *lua.LState, status dockerhost.Status) *lua.LTable {
+	table := L.NewTable()
+	table.RawSetString("key", lua.LString(status.Key))
+	if status.Service != "" {
+		table.RawSetString("service", lua.LString(status.Service))
+	}
+	table.RawSetString("state", lua.LString(status.State))
+	table.RawSetString("health", lua.LString(status.Health))
+	table.RawSetString("exit_code", lua.LNumber(status.ExitCode))
+	if status.StartedAt != "" {
+		table.RawSetString("started_at", lua.LString(status.StartedAt))
+	}
+	if status.Image != "" {
+		table.RawSetString("image", lua.LString(status.Image))
+	}
+	return table
+}
+
+// anyStatusValue renders a container or a project status.
+func anyStatusValue(L *lua.LState, value any) lua.LValue {
+	switch typed := value.(type) {
+	case dockerhost.Status:
+		return statusValue(L, typed)
+	case dockerhost.ProjectStatus:
+		table := L.NewTable()
+		table.RawSetString("key", lua.LString(typed.Key))
+		table.RawSetString("state", lua.LString(typed.State))
+		services := L.NewTable()
+		names := make([]string, 0, len(typed.Services))
+		for name := range typed.Services {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			services.RawSetString(name, statusValue(L, typed.Services[name]))
+		}
+		table.RawSetString("services", services)
+		return table
+	}
+	return luavalue.FromGo(L, value)
+}
+
+const dockerTargetMetatableKey = "luaplugin.docker_target"
+
+func checkTarget(L *lua.LState) *dockerTarget {
+	if userdata, ok := L.Get(1).(*lua.LUserData); ok {
+		if target, ok := userdata.Value.(*dockerTarget); ok {
+			return target
+		}
+	}
+	L.RaiseError("a container method needs the container: call it with ':'")
+	return nil
+}
+
+func (target *dockerTarget) value(L *lua.LState) lua.LValue {
+	userdata := L.NewUserData()
+	userdata.Value = target
+	metatable, ok := L.G.Registry.RawGetString(dockerTargetMetatableKey).(*lua.LTable)
+	if !ok {
+		metatable = L.NewTable()
+		metatable.RawSetString("__index", dockerMethods(L))
+		metatable.RawSetString("__metatable", lua.LFalse)
+		L.G.Registry.RawSetString(dockerTargetMetatableKey, metatable)
+	}
+	userdata.Metatable = metatable
+	return userdata
+}
+
+// ensure makes the container or project match its spec.
+func (target *dockerTarget) ensure(L *lua.LState) any {
+	inv := target.inv
+	service, policy := inv.dockerPolicy(L)
+	inv.requireActive(L)
+	switch {
+	case target.spec != nil:
+		status, err := service.Ensure(inv.ctx, policy, target.key, *target.spec)
+		if err != nil {
+			inv.dockerFailure(L, "container:ensure", err)
+		}
+		return status
+	case target.project != nil:
+		status, err := service.Compose(inv.ctx, policy, target.key, *target.project)
+		if err != nil {
+			inv.dockerFailure(L, "project:ensure", err)
+		}
+		return status
+	}
+	L.RaiseError("container:ensure: a service handle of a project is ensured through its project")
+	return nil
+}
+
+func stateOf(value any) string {
+	switch typed := value.(type) {
+	case dockerhost.Status:
+		return typed.State
+	case dockerhost.ProjectStatus:
+		return typed.State
+	}
+	return ""
+}
+
+func dockerMethods(L *lua.LState) *lua.LTable {
+	methods := L.NewTable()
+	set := func(name string, function func(target *dockerTarget, L *lua.LState) int) {
+		methods.RawSetString(name, L.NewFunction(func(L *lua.LState) int {
+			return function(checkTarget(L), L)
+		}))
+	}
+	waitOptions := func(L *lua.LState, index int, caller string) (int, time.Duration) {
+		options := luavalue.CheckOptions(L, L.Get(index), caller, "port", "timeout")
+		return options.Integer("port", 0, 0, 65535), options.Duration("timeout", defaultDockerWait, time.Second, maxDockerWait)
+	}
+	set("ensure", func(target *dockerTarget, L *lua.LState) int {
+		L.Push(anyStatusValue(L, target.ensure(L)))
+		return 1
+	})
+	set("up", func(target *dockerTarget, L *lua.LState) int {
+		port, timeout := waitOptions(L, 2, "container:up")
+		inv := target.inv
+		status := target.ensure(L)
+		if stateOf(status) == dockerhost.StatePreparing {
+			luaerror.Raise(L, dockerError(&dockerhost.Fault{Reason: dockerhost.ReasonPreparing, Message: "the image is still preparing"}))
+		}
+		service, policy := inv.dockerPolicy(L)
+		if _, err := service.Start(inv.ctx, policy, target.text()); err != nil {
+			inv.dockerFailure(L, "container:up", err)
+		}
+		waited, err := service.Wait(inv.ctx, policy, target.text(), port, timeout)
+		if err != nil {
+			inv.dockerFailure(L, "container:up", err)
+		}
+		L.Push(anyStatusValue(L, waited))
+		return 1
+	})
+	set("start", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		service, policy := inv.dockerPolicy(L)
+		inv.requireActive(L)
+		status, err := service.Start(inv.ctx, policy, target.text())
+		if err != nil {
+			inv.dockerFailure(L, "container:start", err)
+		}
+		L.Push(anyStatusValue(L, status))
+		return 1
+	})
+	set("stop", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		options := luavalue.CheckOptions(L, L.Get(2), "container:stop", "timeout")
+		timeout := options.Duration("timeout", defaultStopTimeout, 0, maxStopTimeout)
+		service, policy := inv.dockerPolicy(L)
+		status, err := service.Stop(inv.ctx, policy, target.text(), int(timeout/time.Second))
+		if err != nil {
+			inv.dockerFailure(L, "container:stop", err)
+		}
+		L.Push(anyStatusValue(L, status))
+		return 1
+	})
+	set("remove", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		options := luavalue.CheckOptions(L, L.Get(2), "container:remove", "volumes")
+		service, policy := inv.dockerPolicy(L)
+		if err := service.Remove(inv.ctx, policy, target.text(), options.Bool("volumes", false)); err != nil {
+			inv.dockerFailure(L, "container:remove", err)
+		}
+		return 0
+	})
+	set("status", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		service, policy := inv.dockerPolicy(L)
+		status, err := service.Status(inv.ctx, policy, target.text())
+		if err != nil {
+			inv.dockerFailure(L, "container:status", err)
+		}
+		L.Push(anyStatusValue(L, status))
+		return 1
+	})
+	set("wait", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		port, timeout := waitOptions(L, 2, "container:wait")
+		service, policy := inv.dockerPolicy(L)
+		status, err := service.Wait(inv.ctx, policy, target.text(), port, timeout)
+		if err != nil {
+			inv.dockerFailure(L, "container:wait", err)
+		}
+		L.Push(anyStatusValue(L, status))
+		return 1
+	})
+	set("exec", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		command := luavalue.StringArray(L, L.CheckTable(2), "container:exec: command")
+		options := luavalue.CheckOptions(L, L.Get(3), "container:exec", "timeout", "environment", "user", "working_directory", "stdin")
+		commandOptions := dockerhost.CommandOptions{
+			Timeout:          options.Duration("timeout", defaultDockerExec, time.Second, maxDockerWait),
+			Environment:      options.StringMap("environment"),
+			User:             options.String("user", ""),
+			WorkingDirectory: options.String("working_directory", ""),
+		}
+		if options.Has("stdin") {
+			stdin := options.String("stdin", "")
+			commandOptions.Stdin = &stdin
+		}
+		service, policy := inv.dockerPolicy(L)
+		result, err := service.RunCommand(inv.ctx, policy, target.text(), command, commandOptions)
+		if err != nil {
+			inv.dockerFailure(L, "container:exec", err)
+		}
+		table := L.NewTable()
+		table.RawSetString("exit_code", lua.LNumber(result.ExitCode))
+		table.RawSetString("stdout", lua.LString(result.Stdout))
+		table.RawSetString("stderr", lua.LString(result.Stderr))
+		table.RawSetString("truncated", lua.LBool(result.Truncated))
+		L.Push(table)
+		return 1
+	})
+	set("logs", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		options := luavalue.CheckOptions(L, L.Get(2), "container:logs", "tail")
+		service, policy := inv.dockerPolicy(L)
+		text, err := service.Logs(inv.ctx, policy, target.text(), options.Integer("tail", defaultLogTail, 1, maxLogTail))
+		if err != nil {
+			inv.dockerFailure(L, "container:logs", err)
+		}
+		L.Push(lua.LString(text))
+		return 1
+	})
+	set("http", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		port := L.CheckInt(2)
+		if port < 1 || port > 65535 {
+			L.ArgError(2, "port must be 1 to 65535")
+		}
+		service, policy := inv.dockerPolicy(L)
+		opened, err := service.OpenHTTP(policy, target.text(), port, maxHTTPTimeout)
+		if err != nil {
+			inv.dockerFailure(L, "container:http", err)
+		}
+		base := inv.defaultClient().(*lua.LUserData).Value.(*httpClient)
+		client := base.derive()
+		client.container = &opened
+		client.defaults = inv.mergeOptions(L, defaultRequestOptions(), L.Get(3), "container:http", false)
+		L.Push(client.value())
+		return 1
+	})
+	set("service", func(target *dockerTarget, L *lua.LState) int {
+		if target.project == nil {
+			L.RaiseError("container:service: only a compose project has services")
+		}
+		name := L.CheckString(2)
+		if _, ok := target.project.Services[name]; !ok {
+			L.ArgError(2, fmt.Sprintf("the project declares no service %q", name))
+		}
+		L.Push((&dockerTarget{inv: target.inv, key: target.key, service: name}).value(L))
+		return 1
+	})
+	return methods
+}
+
+// DockerPolicies lists the Docker policies of every installed plugin, for
+// the Docker sweep. A plugin without a Docker table, such as a 2.x plugin
+// the router cannot read, is listed inactive with empty directives: it is
+// still installed, and its objects stay.
 func (s *Service) DockerPolicies(ctx context.Context) ([]dockerhost.Policy, error) {
 	records, err := s.ListSQLite(ctx)
 	if err != nil {
 		return nil, err
 	}
 	policies := []dockerhost.Policy{}
-	for _, record := range records {
-		policy, declared, err := s.dockerPolicy(record)
-		if err != nil {
-			return nil, err
-		}
+	for _, pluginRecord := range records {
+		policy, declared := pluginRecord.Manifest().DockerPolicy(pluginRecord.ID)
 		if !declared {
+			policies = append(policies, dockerhost.Policy{PluginID: pluginRecord.ID, AllowHosts: pluginRecord.AllowHosts})
 			continue
 		}
-		if !record.Disabled && CheckPluginAPI(&Manifest{PluginAPI: record.PluginAPI}) == nil {
-			idle, err := s.pluginIdle(ctx, record)
+		if !pluginRecord.Disabled && CheckAPI(pluginRecord.PluginAPI) == nil {
+			idle, err := s.pluginIdle(ctx, pluginRecord)
 			if err != nil {
 				return nil, err
 			}
@@ -174,441 +602,29 @@ func (s *Service) DockerPolicies(ctx context.Context) ([]dockerhost.Policy, erro
 	return policies, nil
 }
 
-// PluginForType returns the installed plugin that registers typeKey,
-// enabled or disabled, or nil when none does.
-func (s *Service) PluginForType(ctx context.Context, typeKey string) (*PluginRecord, error) {
-	records, err := s.ListSQLite(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, record := range records {
-		for _, key := range record.TypeKeys {
-			if key == typeKey {
-				return record, nil
-			}
-		}
-	}
-	return nil, nil
-}
-
-// DockerPolicy returns the Docker policy of one installed plugin, or false
-// when it does not declare @require_api docker.
+// DockerPolicy returns the Docker policy of one installed plugin.
 func (s *Service) DockerPolicy(ctx context.Context, pluginID string) (dockerhost.Policy, bool, error) {
-	record, err := s.GetSQLite(ctx, pluginID)
+	pluginRecord, err := s.GetSQLite(ctx, pluginID)
 	if err != nil {
 		return dockerhost.Policy{}, false, err
 	}
-	return s.dockerPolicy(record)
+	policy, declared := pluginRecord.Manifest().DockerPolicy(pluginRecord.ID)
+	return policy, declared, nil
 }
 
-// pushDockerFault pushes nil plus the fault table. Spec errors raise.
-func pushDockerFault(L *lua.LState, err error) int {
-	var specErr *dockerhost.SpecError
-	if errors.As(err, &specErr) {
-		L.RaiseError("llm_router.docker: %s", specErr.Message)
-		return 0
+// waitsForDocker reports whether a plugin must stay disabled: it declares
+// docker and no Docker host is configured.
+func (s *Service) waitsForDocker(ctx context.Context, manifest *Manifest) (bool, error) {
+	if manifest.Docker == nil {
+		return false, nil
 	}
-	L.Push(lua.LNil)
-	L.Push(dockerFaultTable(L, err))
-	return 2
-}
-
-// dockerFaultTable renders a runtime failure as an error-contract table
-// with docker = true and reason set.
-func dockerFaultTable(L *lua.LState, err error) *lua.LTable {
-	fault, ok := dockerhost.AsFault(err)
-	if !ok {
-		fault = &dockerhost.Fault{Reason: dockerhost.ReasonDaemonError, Message: err.Error(), Cause: err}
+	service := s.dockerHost()
+	if service == nil {
+		return true, nil
 	}
-	table := L.NewTable()
-	table.RawSetString("message", lua.LString(fault.Message))
-	table.RawSetString("code", lua.LString("server_error"))
-	table.RawSetString("status", lua.LNumber(fault.Status()))
-	table.RawSetString("docker", lua.LTrue)
-	table.RawSetString("reason", lua.LString(fault.Reason))
-	return table
-}
-
-// pushDockerResult pushes value through JSON plus nil, or the fault.
-func pushDockerResult(L *lua.LState, value any, err error) int {
+	connection, err := service.Connection(ctx)
 	if err != nil {
-		return pushDockerFault(L, err)
+		return false, fmt.Errorf("read docker connection: %w", err)
 	}
-	L.Push(goToLuaJSON(L, value))
-	L.Push(lua.LNil)
-	return 2
-}
-
-// dockerOptions reads an optional options table at idx.
-func dockerOptions(L *lua.LState, idx int, caller string) *lua.LTable {
-	value := L.Get(idx)
-	if value == lua.LNil {
-		return L.NewTable()
-	}
-	table, ok := value.(*lua.LTable)
-	if !ok {
-		L.RaiseError("llm_router.docker.%s: options must be a table", caller)
-		return nil
-	}
-	return table
-}
-
-// optionalNumber reads a whole number option within bounds.
-func optionalNumber(L *lua.LState, options *lua.LTable, name, caller string, fallback, minimum, maximum int) int {
-	value := options.RawGetString(name)
-	if value == lua.LNil {
-		return fallback
-	}
-	number, ok := value.(lua.LNumber)
-	if !ok || float64(number) != float64(int(number)) || int(number) < minimum || int(number) > maximum {
-		L.RaiseError("llm_router.docker.%s: %s must be a whole number from %d to %d", caller, name, minimum, maximum)
-		return fallback
-	}
-	return int(number)
-}
-
-// checkOptionNames raises on unknown option keys.
-func checkOptionNames(L *lua.LState, options *lua.LTable, caller string, allowed ...string) {
-	known := map[string]bool{}
-	for _, name := range allowed {
-		known[name] = true
-	}
-	options.ForEach(func(key, _ lua.LValue) {
-		name, ok := key.(lua.LString)
-		if !ok || !known[string(name)] {
-			L.RaiseError("llm_router.docker.%s: unknown option %s", caller, key.String())
-		}
-	})
-}
-
-// specArrayFields are spec fields that hold arrays: an empty Lua table
-// encodes as an object and must read as an empty array.
-var specArrayFields = []string{"command", "entrypoint", "ports"}
-
-// decodeStrict decodes a generic value into target, rejecting unknown
-// fields.
-func decodeStrict(value any, target any) error {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	raw = normalizeEmptyObjects(raw, specArrayFields...)
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
-}
-
-// containerSpecFrom reads one container spec table. A depends_on array
-// becomes a map with the started condition.
-func containerSpecFrom(L *lua.LState, value lua.LValue, field string) dockerhost.ContainerSpec {
-	table, ok := value.(*lua.LTable)
-	if !ok {
-		L.RaiseError("llm_router.docker: %s must be a table", field)
-		return dockerhost.ContainerSpec{}
-	}
-	generic, err := tableToGo(table)
-	if err != nil {
-		L.RaiseError("llm_router.docker: %s: %s", field, err.Error())
-		return dockerhost.ContainerSpec{}
-	}
-	if object, ok := generic.(map[string]any); ok {
-		if names, isList := object["depends_on"].([]any); isList {
-			dependencies := map[string]any{}
-			for _, name := range names {
-				if text, isText := name.(string); isText {
-					dependencies[text] = dockerhost.ConditionStarted
-				}
-			}
-			object["depends_on"] = dependencies
-		}
-	}
-	var spec dockerhost.ContainerSpec
-	if err := decodeStrict(generic, &spec); err != nil {
-		L.RaiseError("llm_router.docker: %s: %s", field, err.Error())
-	}
-	return spec
-}
-
-// projectFrom reads a compose project: {services = {...}} or
-// {yaml = text, variables = {...}}.
-func projectFrom(L *lua.LState, bridge *dockerBridge, value lua.LValue) dockerhost.ProjectSpec {
-	table, ok := value.(*lua.LTable)
-	if !ok {
-		L.RaiseError("llm_router.docker.compose: project must be a table")
-		return dockerhost.ProjectSpec{}
-	}
-	if text, isYAML := table.RawGetString("yaml").(lua.LString); isYAML {
-		checkOptionNames(L, table, "compose", "yaml", "variables")
-		variables := map[string]string{}
-		if raw := table.RawGetString("variables"); raw != lua.LNil {
-			variablesTable, ok := raw.(*lua.LTable)
-			if !ok {
-				L.RaiseError("llm_router.docker.compose: variables must be a table")
-				return dockerhost.ProjectSpec{}
-			}
-			variablesTable.ForEach(func(key, value lua.LValue) {
-				name, nameOK := key.(lua.LString)
-				if !nameOK {
-					L.RaiseError("llm_router.docker.compose: variables need string names")
-					return
-				}
-				switch typed := value.(type) {
-				case lua.LString:
-					variables[string(name)] = string(typed)
-				case lua.LNumber, lua.LBool:
-					variables[string(name)] = typed.String()
-				default:
-					L.RaiseError("llm_router.docker.compose: variable %s must be a string, number or boolean", string(name))
-				}
-			})
-		}
-		project, err := dockerhost.ParseCompose(string(text), variables, bridge.policy)
-		if err != nil {
-			L.RaiseError("llm_router.docker.compose: %s", err.Error())
-			return dockerhost.ProjectSpec{}
-		}
-		return project
-	}
-	checkOptionNames(L, table, "compose", "services")
-	servicesTable, ok := table.RawGetString("services").(*lua.LTable)
-	if !ok {
-		L.RaiseError("llm_router.docker.compose: project needs services or yaml")
-		return dockerhost.ProjectSpec{}
-	}
-	project := dockerhost.ProjectSpec{Services: map[string]dockerhost.ContainerSpec{}}
-	servicesTable.ForEach(func(key, value lua.LValue) {
-		name, ok := key.(lua.LString)
-		if !ok {
-			L.RaiseError("llm_router.docker.compose: services need string names")
-			return
-		}
-		project.Services[string(name)] = containerSpecFrom(L, value, "services."+string(name))
-	})
-	return project
-}
-
-// stringList reads a Lua array of strings.
-func stringList(L *lua.LState, value lua.LValue, caller, name string) []string {
-	table, ok := value.(*lua.LTable)
-	if !ok {
-		L.RaiseError("llm_router.docker.%s: %s must be an array of strings", caller, name)
-		return nil
-	}
-	values := []string{}
-	for index := 1; index <= table.Len(); index++ {
-		text, ok := table.RawGetInt(index).(lua.LString)
-		if !ok {
-			L.RaiseError("llm_router.docker.%s: %s must be an array of strings", caller, name)
-			return nil
-		}
-		values = append(values, string(text))
-	}
-	return values
-}
-
-// newDockerTable builds llm_router.docker for one execution.
-func newDockerTable(L *lua.LState, ctx *executionContext) *lua.LTable {
-	bridge := ctx.docker
-	table := L.NewTable()
-	callContext := ctx.callContext
-	// blocked pushes nil plus a fault and reports true when a call cannot
-	// run: Docker is unavailable, or a lifecycle step of this plugin did not
-	// finish within the call context.
-	blocked := func(L *lua.LState) bool {
-		if bridge.service == nil {
-			L.Push(lua.LNil)
-			L.Push(dockerFaultTable(L, &dockerhost.Fault{Reason: dockerhost.ReasonUnconfigured, Message: "docker is not available in this router"}))
-			return true
-		}
-		if bridge.settle == nil {
-			return false
-		}
-		if err := bridge.settle(callContext()); err != nil {
-			L.Push(lua.LNil)
-			L.Push(dockerFaultTable(L, &dockerhost.Fault{Reason: dockerhost.ReasonTimeout, Message: "plugin lifecycle step did not finish: " + err.Error(), Cause: err}))
-			return true
-		}
-		return false
-	}
-	// idle pushes nil plus a provider_disabled fault and reports true when
-	// no provider of the plugin is enabled. A failed check raises.
-	idle := func(L *lua.LState) bool {
-		if bridge.idle == nil {
-			return false
-		}
-		disabled, err := bridge.idle(callContext())
-		if err != nil {
-			L.RaiseError("llm_router.docker: %v", err)
-			return true
-		}
-		if disabled {
-			L.Push(lua.LNil)
-			L.Push(dockerFaultTable(L, &dockerhost.Fault{Reason: dockerhost.ReasonProviderDisabled, Message: "every provider of this plugin is disabled"}))
-		}
-		return disabled
-	}
-	set := func(name string, function lua.LGFunction) {
-		table.RawSetString(name, L.NewFunction(function))
-	}
-
-	set("ensure", func(L *lua.LState) int {
-		key := L.CheckString(1)
-		spec := containerSpecFrom(L, L.Get(2), key)
-		if blocked(L) || idle(L) {
-			return 2
-		}
-		status, err := bridge.service.Ensure(callContext(), bridge.policy, key, spec)
-		return pushDockerResult(L, status, err)
-	})
-	set("compose", func(L *lua.LState) int {
-		key := L.CheckString(1)
-		if blocked(L) || idle(L) {
-			return 2
-		}
-		project := projectFrom(L, bridge, L.Get(2))
-		status, err := bridge.service.Compose(callContext(), bridge.policy, key, project)
-		return pushDockerResult(L, status, err)
-	})
-	set("start", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		if blocked(L) || idle(L) {
-			return 2
-		}
-		status, err := bridge.service.Start(callContext(), bridge.policy, target)
-		return pushDockerResult(L, status, err)
-	})
-	set("stop", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		options := dockerOptions(L, 2, "stop")
-		checkOptionNames(L, options, "stop", "timeout_seconds")
-		timeout := optionalNumber(L, options, "timeout_seconds", "stop", defaultStopSeconds, 0, maximumStopSeconds)
-		if blocked(L) {
-			return 2
-		}
-		status, err := bridge.service.Stop(callContext(), bridge.policy, target, timeout)
-		return pushDockerResult(L, status, err)
-	})
-	set("remove", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		options := dockerOptions(L, 2, "remove")
-		checkOptionNames(L, options, "remove", "volumes")
-		volumes := lua.LVAsBool(options.RawGetString("volumes"))
-		if blocked(L) {
-			return 2
-		}
-		if err := bridge.service.Remove(callContext(), bridge.policy, target, volumes); err != nil {
-			return pushDockerFault(L, err)
-		}
-		L.Push(lua.LTrue)
-		L.Push(lua.LNil)
-		return 2
-	})
-	set("status", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		if blocked(L) {
-			return 2
-		}
-		status, err := bridge.service.Status(callContext(), bridge.policy, target)
-		return pushDockerResult(L, status, err)
-	})
-	set("list", func(L *lua.LState) int {
-		if blocked(L) {
-			return 2
-		}
-		statuses, err := bridge.service.List(callContext(), bridge.policy)
-		if err != nil {
-			return pushDockerFault(L, err)
-		}
-		list := L.NewTable()
-		for _, status := range statuses {
-			list.Append(goToLuaJSON(L, status))
-		}
-		L.Push(list)
-		L.Push(lua.LNil)
-		return 2
-	})
-	set("logs", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		options := dockerOptions(L, 2, "logs")
-		checkOptionNames(L, options, "logs", "tail")
-		tail := optionalNumber(L, options, "tail", "logs", defaultDockerLogTail, 1, maximumDockerLogTail)
-		if blocked(L) {
-			return 2
-		}
-		text, err := bridge.service.Logs(callContext(), bridge.policy, target, tail)
-		if err != nil {
-			return pushDockerFault(L, err)
-		}
-		L.Push(lua.LString(text))
-		L.Push(lua.LNil)
-		return 2
-	})
-	set("wait", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		options := dockerOptions(L, 2, "wait")
-		checkOptionNames(L, options, "wait", "port", "timeout_ms")
-		port := optionalNumber(L, options, "port", "wait", 0, 1, 65535)
-		timeout := optionalNumber(L, options, "timeout_ms", "wait", defaultDockerWaitMs, 100, maximumDockerWaitMs)
-		if blocked(L) {
-			return 2
-		}
-		status, err := bridge.service.Wait(callContext(), bridge.policy, target, port, time.Duration(timeout)*time.Millisecond)
-		return pushDockerResult(L, status, err)
-	})
-	set("exec", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		command := stringList(L, L.Get(2), "exec", "command")
-		options := dockerOptions(L, 3, "exec")
-		checkOptionNames(L, options, "exec", "timeout_ms", "environment", "user", "working_directory", "stdin")
-		timeout := optionalNumber(L, options, "timeout_ms", "exec", defaultDockerExecMs, 100, maximumDockerWaitMs)
-		commandOptions := dockerhost.CommandOptions{
-			User:             luaTableString(options, "user", ""),
-			WorkingDirectory: luaTableString(options, "working_directory", ""),
-			Environment:      luaTableStringMap(options, "environment"),
-			Timeout:          time.Duration(timeout) * time.Millisecond,
-		}
-		if stdin, ok := options.RawGetString("stdin").(lua.LString); ok {
-			text := string(stdin)
-			commandOptions.Stdin = &text
-		}
-		if blocked(L) {
-			return 2
-		}
-		result, err := bridge.service.RunCommand(callContext(), bridge.policy, target, command, commandOptions)
-		return pushDockerResult(L, result, err)
-	})
-	set("open_http", func(L *lua.LState) int {
-		target := L.CheckString(1)
-		port := L.CheckInt(2)
-		options := dockerOptions(L, 3, "open_http")
-		checkOptionNames(L, options, "open_http", "timeout_ms")
-		timeoutMs := optionalNumber(L, options, "timeout_ms", "open_http", defaultContainerHTTPMs, minHTTPTimeoutMs, maxHTTPTimeoutMs)
-		if port < 1 || port > 65535 {
-			L.RaiseError("llm_router.docker.open_http: port %d is out of range", port)
-			return 0
-		}
-		container := dockerhost.UnavailableHTTP()
-		if bridge.service != nil {
-			if blocked(L) {
-				return 2
-			}
-			opened, err := bridge.service.OpenHTTP(bridge.policy, target, port, time.Duration(timeoutMs)*time.Millisecond)
-			if err != nil {
-				return pushDockerFault(L, err)
-			}
-			container = opened
-		}
-		client := newContainerHTTPClient(ctx, container, timeoutMs)
-		L.Push(client.toLua(L))
-		return 1
-	})
-	set("park_exit", func(L *lua.LState) int {
-		options := dockerOptions(L, 1, "park_exit")
-		checkOptionNames(L, options, "park_exit", "cooldown_seconds")
-		seconds := optionalNumber(L, options, "cooldown_seconds", "park_exit", defaultParkSeconds, 1, maximumParkSeconds)
-		parked := ctx.proxyService != nil && ctx.proxyService.ParkDockerExit(ctx.providerID, time.Duration(seconds)*time.Second)
-		L.Push(lua.LBool(parked))
-		return 1
-	})
-	return table
+	return connection.Endpoint == "", nil
 }
