@@ -24,7 +24,7 @@ export const TIME_RANGES: ReadonlyArray<{ id: string; minutes: number; label: Tr
 // Keys the services log (docs/EVENT-KEYS.md); keys seen in loaded events are added on top.
 export const KNOWN_KEYS = [
   'subsystem', 'provider_id', 'type', 'model', 'endpoint', 'token_id', 'code', 'status',
-  'operation', 'cred_id', 'plugin', 'event', 'source', 'lane', 'pool', 'reason',
+  'operation', 'credential_id', 'plugin', 'event', 'source', 'lane', 'pool', 'reason',
 ] as const
 
 // Keys worth a facet: few distinct values, each one a sensible filter.

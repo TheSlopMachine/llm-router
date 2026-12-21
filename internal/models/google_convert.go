@@ -385,14 +385,10 @@ func applyGoogleGenerationConfig(out *ChatCompletionRequest, generationConfig *G
 		return nil
 	}
 	if generationConfig.MaxOutputTokens > 0 {
-		out.MaxTokens = generationConfig.MaxOutputTokens
+		out.MaxTokens = &generationConfig.MaxOutputTokens
 	}
-	if generationConfig.Temperature != nil {
-		out.Temperature = *generationConfig.Temperature
-	}
-	if generationConfig.TopP != nil {
-		out.TopP = *generationConfig.TopP
-	}
+	out.Temperature = generationConfig.Temperature
+	out.TopP = generationConfig.TopP
 	if len(generationConfig.StopSequences) > 0 {
 		out.Stop = generationConfig.StopSequences
 	}

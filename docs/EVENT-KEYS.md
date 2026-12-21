@@ -45,7 +45,7 @@ key[=value]`, `--from`, `--to`, `--limit`, `-f` map onto the mechanics above.
 ## Prefer stable keys
 
 `code`, `model`, `type`, `provider_id`, `endpoint`, `operation`, `event`,
-`cred_id` carry bounded values and make reliable filters. `reason`, `error`,
+`credential_id` carry bounded values and make reliable filters. `reason`, `error`,
 `detail`, `body`, `line`, `msg` carry variable text; use them to read, not
 to filter, except for exact `msg=` matches against stable one-sentence
 plugin messages.
@@ -93,7 +93,7 @@ limited model never reads as dead. `internal/services/maintenance` logs
 | `reason` | Verdict reason (`quota_exhausted`, ...) | `EVENT_FILTERS="reason=quota_exhausted"` |
 | `error` | Variable upstream text behind the verdict | read, do not filter |
 | `latency_ms` | Probe round-trip time (number) | read, do not filter |
-| `provider_id`, `type`, `cred_id` | Credential probe identity | `EVENT_FILTERS="cred_id=<id>"` |
+| `provider_id`, `type`, `credential_id` | Credential probe identity | `EVENT_FILTERS="credential_id=<id>"` |
 | `operation` | Always `test_credential` on disable-path failures | `EVENT_FILTERS="operation=test_credential"` |
 
 ## Credentials
@@ -105,7 +105,7 @@ park succeeds`, `Credential creation succeeds`, `Credential disables by
 
 | Key | Meaning | Example filter |
 |---|---|---|
-| `cred_id` | Credential identifier attempting or affected by the call | `EVENT_FILTERS="cred_id=<id>"` |
+| `credential_id` | Credential identifier attempting or affected by the call | `EVENT_FILTERS="credential_id=<id>"` |
 | `provider_id` | Owning provider instance | `EVENT_FILTERS="provider_id=google"` |
 | `reason` | Variable cause (`gemini rate limited`, ...) | read, do not filter |
 | `until` | Park expiry, RFC3339 (`Credential park succeeds` only) | read, do not filter |
@@ -184,7 +184,7 @@ are reserved and rejected in Lua keys.
 | `event` | High-volume debug category (`exits`, `rate_limit`, `forbidden`, `request_dump`, `response_dump`, `reasoning_replay`, `payload`, `cache`, `request_start`, `http`, `http_error`, `stream`, `stream_response`, `stream_error`, `stream_done`, `sse`) | `EVENT_FILTERS="event=stream_error"` |
 
 Remaining Lua keys follow the `docs/PLUGIN-API.md` vocabulary (`status`,
-`code`, `cred_id`, `provider_id`, `token_id`, `model`, `endpoint`, `count`,
+`code`, `credential_id`, `provider_id`, `token_id`, `model`, `endpoint`, `count`,
 `job`, `attempt`, `reason`, `detail`, `wait`, `latency_ms`, `exit`,
 `proxy_url`, `body`, `line`, payload facts) plus per-plugin extras; filter
 the stable ones, read the variable ones.
@@ -241,7 +241,7 @@ credential park or only cool down:
 ```
 make log EVENT_FILTERS="code=rate_limit" EVENTS_LIMIT=50
 make log EVENT_FILTERS="type=google" EVENTS_START="<window-start>" EVENTS_END="<window-end>"
-make log EVENT_FILTERS="cred_id=<id>" EVENTS_LIMIT=20
+make log EVENT_FILTERS="credential_id=<id>" EVENTS_LIMIT=20
 make log EVENT_FILTERS="type=google !event=stream" EVENTS_LIMIT=50
 ```
 

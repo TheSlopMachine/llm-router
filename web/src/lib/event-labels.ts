@@ -12,7 +12,7 @@ const KEY_LABELS: Readonly<Record<string, TranslationKey>> = {
   code: 'metrics.logs.key_code.label',
   status: 'metrics.logs.key_status.label',
   operation: 'metrics.logs.key_operation.label',
-  cred_id: 'metrics.logs.key_cred_id.label',
+  credential_id: 'metrics.logs.key_credential_id.label',
   plugin: 'metrics.logs.key_plugin.label',
   event: 'metrics.logs.key_event.label',
   source: 'metrics.logs.key_source.label',

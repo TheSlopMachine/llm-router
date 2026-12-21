@@ -58,7 +58,7 @@ func TestCompletionRequest_ToChat(t *testing.T) {
 	if len(user.ContentParts) != 2 {
 		t.Fatalf("parts: %+v", user.ContentParts)
 	}
-	if chat.MaxTokens != 32 || chat.Temperature != 0.5 {
+	if chat.MaxTokens == nil || *chat.MaxTokens != 32 || chat.Temperature == nil || *chat.Temperature != 0.5 {
 		t.Fatalf("options: %+v", chat)
 	}
 }
@@ -107,11 +107,33 @@ func TestChatCompletionRequest_NormalizeAliases(t *testing.T) {
 	if request.ResponseFormat == nil {
 		t.Fatal("format must map to response_format")
 	}
-	if request.Temperature != 0.3 || request.TopP != 0.9 {
+	if request.Temperature == nil || *request.Temperature != 0.3 || request.TopP == nil || *request.TopP != 0.9 {
 		t.Fatalf("options: %+v", request)
 	}
-	if request.MaxTokens != 64 {
-		t.Fatalf("num_predict: %d", request.MaxTokens)
+	if request.MaxTokens == nil || *request.MaxTokens != 64 {
+		t.Fatalf("num_predict: %v", request.MaxTokens)
+	}
+}
+
+func TestChatCompletionRequest_KeepsSentZeros(t *testing.T) {
+	var request ChatCompletionRequest
+	body := `{"model":"custom/model","messages":[{"role":"user","content":"hi"}],"max_tokens":0,"temperature":0,"top_p":0,"options":{"temperature":0.7,"top_p":0.9,"num_predict":64}}`
+	if err := json.Unmarshal([]byte(body), &request); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	request.NormalizeAliases()
+	encoded, err := json.Marshal(&request)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatalf("decode the encoded request: %v", err)
+	}
+	for _, key := range []string{"max_tokens", "temperature", "top_p"} {
+		if fields[key] != 0.0 {
+			t.Errorf("%s: a sent zero became %v", key, fields[key])
+		}
 	}
 }
 

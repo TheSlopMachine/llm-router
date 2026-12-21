@@ -66,15 +66,11 @@ func AnthropicBlocks(raw json.RawMessage) ([]AnthropicContentBlock, error) {
 // accepted and documented; they carry no mapping.
 func (r *AnthropicMessageRequest) ToChat() (*ChatCompletionRequest, error) {
 	out := &ChatCompletionRequest{
-		Model:     ModelId(r.Model),
-		Stream:    r.Stream,
-		MaxTokens: r.MaxTokens,
-	}
-	if r.Temperature != nil {
-		out.Temperature = *r.Temperature
-	}
-	if r.TopP != nil {
-		out.TopP = *r.TopP
+		Model:       ModelId(r.Model),
+		Stream:      r.Stream,
+		MaxTokens:   &r.MaxTokens,
+		Temperature: r.Temperature,
+		TopP:        r.TopP,
 	}
 	if len(r.StopSequences) > 0 {
 		out.Stop = r.StopSequences

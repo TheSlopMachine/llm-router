@@ -19,10 +19,11 @@ func TestPassthroughPayloadForwardsAllFields(t *testing.T) {
 	user := "u-1"
 	tier := "flex"
 	effort := "high"
+	temperature := 0.0
 	request := &models.ChatCompletionRequest{
 		Model:           "custom/gpt-5",
 		Messages:        []models.ChatMessage{{Role: "user", Content: "hi"}},
-		Temperature:     0,
+		Temperature:     &temperature,
 		Seed:            &seed,
 		User:            &user,
 		ServiceTier:     &tier,
@@ -42,8 +43,11 @@ func TestPassthroughPayloadForwardsAllFields(t *testing.T) {
 			t.Errorf("field %q dropped from payload", key)
 		}
 	}
-	if _, ok := payload["temperature"]; ok {
-		t.Errorf("zero temperature should stay omitted, got %v", payload["temperature"])
+	if payload["temperature"] != 0.0 {
+		t.Errorf("a sent zero temperature must be forwarded, got %v", payload["temperature"])
+	}
+	if _, ok := payload["top_p"]; ok {
+		t.Errorf("an unset top_p must stay omitted, got %v", payload["top_p"])
 	}
 }
 

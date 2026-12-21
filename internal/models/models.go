@@ -575,10 +575,10 @@ type ChatCompletionRequest struct {
 	ParallelToolCalls   *bool          `json:"parallel_tool_calls,omitempty"`
 	Stream              bool           `json:"stream,omitempty" example:"false"`
 	StreamOptions       *StreamOptions `json:"stream_options,omitempty"`
-	MaxTokens           int            `json:"max_tokens,omitempty" example:"1000"`
+	MaxTokens           *int           `json:"max_tokens,omitempty" example:"1000"`
 	MaxCompletionTokens *int           `json:"max_completion_tokens,omitempty"`
-	Temperature         float64        `json:"temperature,omitempty" example:"0.7"`
-	TopP                float64        `json:"top_p,omitempty" example:"1.0"`
+	Temperature         *float64       `json:"temperature,omitempty" example:"0.7"`
+	TopP                *float64       `json:"top_p,omitempty" example:"1.0"`
 	N                   *int           `json:"n,omitempty"`
 	// Stop is a string, a list of strings, or nil (polymorphic by design).
 	Stop             any      `json:"stop,omitempty"`
@@ -706,14 +706,14 @@ func (r *ChatCompletionRequest) NormalizeAliases() {
 		}
 		return 0, false
 	}
-	if r.Temperature == 0 {
+	if r.Temperature == nil {
 		if v, ok := num("temperature"); ok {
-			r.Temperature = v
+			r.Temperature = &v
 		}
 	}
-	if r.TopP == 0 {
+	if r.TopP == nil {
 		if v, ok := num("top_p"); ok {
-			r.TopP = v
+			r.TopP = &v
 		}
 	}
 	if r.Seed == nil {
@@ -727,9 +727,10 @@ func (r *ChatCompletionRequest) NormalizeAliases() {
 			r.Stop = v
 		}
 	}
-	if r.MaxTokens == 0 {
+	if r.MaxTokens == nil {
 		if v, ok := num("num_predict"); ok && v > 0 {
-			r.MaxTokens = int(v)
+			maxTokens := int(v)
+			r.MaxTokens = &maxTokens
 		}
 	}
 }

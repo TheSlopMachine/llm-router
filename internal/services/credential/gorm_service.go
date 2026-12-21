@@ -219,7 +219,7 @@ func (s *GormService) CreateRaw(ctx context.Context, providerID, label string, d
 		s.log().Debug("Credential creation fails", "provider_id", options.ProviderID, "operation", "create", "error", err)
 		return nil, err
 	}
-	s.log().Info("Credential creation succeeds", "cred_id", identifier, "provider_id", options.ProviderID)
+	s.log().Info("Credential creation succeeds", "credential_id", identifier, "provider_id", options.ProviderID)
 	return s.converter(ctx)(row), nil
 }
 
@@ -276,10 +276,10 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 		}
 		return nil
 	}); err != nil {
-		s.log().Debug("Credential restore fails", "cred_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
+		s.log().Debug("Credential restore fails", "credential_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
 		return err
 	}
-	s.log().Info("Credential restore succeeds", "cred_id", credential.ID, "provider_id", credential.ProviderID)
+	s.log().Info("Credential restore succeeds", "credential_id", credential.ID, "provider_id", credential.ProviderID)
 	return nil
 }
 
@@ -293,14 +293,14 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Crede
 	if err != nil {
 		translated := db.Translate(err)
 		if stdErrors.Is(translated, apierrors.ErrNotFound) {
-			s.log().Debug("Credential lookup misses", "cred_id", identifier)
+			s.log().Debug("Credential lookup misses", "credential_id", identifier)
 			return nil, apierrors.NewNotFoundError("credential", identifier)
 		}
-		s.log().Debug("Credential lookup fails", "cred_id", identifier, "operation", "get", "error", translated)
+		s.log().Debug("Credential lookup fails", "credential_id", identifier, "operation", "get", "error", translated)
 		return nil, translated
 	}
 	credential := s.converter(ctx)(row)
-	s.log().Debug("Credential lookup succeeds", "cred_id", identifier, "provider_id", credential.ProviderID)
+	s.log().Debug("Credential lookup succeeds", "credential_id", identifier, "provider_id", credential.ProviderID)
 	return credential, nil
 }
 
@@ -416,13 +416,13 @@ func (s *GormService) Update(ctx context.Context, identifier string, data map[st
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
-			s.log().Debug("Credential update misses", "cred_id", identifier)
+			s.log().Debug("Credential update misses", "credential_id", identifier)
 		} else {
-			s.log().Debug("Credential update fails", "cred_id", identifier, "operation", "update", "error", err)
+			s.log().Debug("Credential update fails", "credential_id", identifier, "operation", "update", "error", err)
 		}
 		return err
 	}
-	s.log().Info("Credential update succeeds", "cred_id", identifier, "provider_id", providerID)
+	s.log().Info("Credential update succeeds", "credential_id", identifier, "provider_id", providerID)
 	return nil
 }
 
@@ -491,20 +491,20 @@ func (s *GormService) UpdateDetails(ctx context.Context, identifier string, labe
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
-			s.log().Debug("Credential update misses", "cred_id", identifier)
+			s.log().Debug("Credential update misses", "credential_id", identifier)
 		} else {
-			s.log().Debug("Credential update fails", "cred_id", identifier, "operation", "update_details", "error", err)
+			s.log().Debug("Credential update fails", "credential_id", identifier, "operation", "update_details", "error", err)
 		}
 		return err
 	}
 	if disabled != nil {
 		if *disabled {
-			s.log().Info("Credential disables by admin", "cred_id", identifier, "provider_id", txnProviderID)
+			s.log().Info("Credential disables by admin", "credential_id", identifier, "provider_id", txnProviderID)
 		} else {
-			s.log().Info("Credential enables by admin", "cred_id", identifier, "provider_id", txnProviderID)
+			s.log().Info("Credential enables by admin", "credential_id", identifier, "provider_id", txnProviderID)
 		}
 	} else {
-		s.log().Info("Credential update succeeds", "cred_id", identifier, "provider_id", txnProviderID)
+		s.log().Info("Credential update succeeds", "credential_id", identifier, "provider_id", txnProviderID)
 	}
 	return nil
 }
@@ -548,16 +548,16 @@ func (s *GormService) DisableUnhealthy(ctx context.Context, identifier, reason s
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
-			s.log().Debug("Credential disable misses", "cred_id", identifier, "operation", "disable_unhealthy")
+			s.log().Debug("Credential disable misses", "credential_id", identifier, "operation", "disable_unhealthy")
 		} else {
-			s.log().Debug("Credential disable fails", "cred_id", identifier, "operation", "disable_unhealthy", "error", err)
+			s.log().Debug("Credential disable fails", "credential_id", identifier, "operation", "disable_unhealthy", "error", err)
 		}
 		return err
 	}
 	if changed {
-		s.log().Info("Credential disables by healthcheck", "cred_id", identifier, "reason", reason)
+		s.log().Info("Credential disables by healthcheck", "credential_id", identifier, "reason", reason)
 	} else if noop {
-		s.log().Debug("Credential disable skips disabled credential", "cred_id", identifier, "operation", "disable_unhealthy")
+		s.log().Debug("Credential disable skips disabled credential", "credential_id", identifier, "operation", "disable_unhealthy")
 	}
 	return nil
 }
@@ -601,16 +601,16 @@ func (s *GormService) DisableByPlugin(ctx context.Context, identifier, reason st
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
-			s.log().Debug("Credential disable misses", "cred_id", identifier, "operation", "disable_by_plugin")
+			s.log().Debug("Credential disable misses", "credential_id", identifier, "operation", "disable_by_plugin")
 		} else {
-			s.log().Debug("Credential disable fails", "cred_id", identifier, "operation", "disable_by_plugin", "error", err)
+			s.log().Debug("Credential disable fails", "credential_id", identifier, "operation", "disable_by_plugin", "error", err)
 		}
 		return err
 	}
 	if changed {
-		s.log().Info("Credential disables by plugin", "cred_id", identifier, "reason", reason)
+		s.log().Info("Credential disables by plugin", "credential_id", identifier, "reason", reason)
 	} else if noop {
-		s.log().Debug("Credential disable skips disabled credential", "cred_id", identifier, "operation", "disable_by_plugin")
+		s.log().Debug("Credential disable skips disabled credential", "credential_id", identifier, "operation", "disable_by_plugin")
 	}
 	return nil
 }
@@ -651,16 +651,16 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
-			s.log().Debug("Credential enable misses", "cred_id", identifier, "operation", "enable_by_plugin")
+			s.log().Debug("Credential enable misses", "credential_id", identifier, "operation", "enable_by_plugin")
 		} else {
-			s.log().Debug("Credential enable fails", "cred_id", identifier, "operation", "enable_by_plugin", "error", err)
+			s.log().Debug("Credential enable fails", "credential_id", identifier, "operation", "enable_by_plugin", "error", err)
 		}
 		return err
 	}
 	if cleared {
-		s.log().Info("Credential enables by plugin", "cred_id", identifier)
+		s.log().Info("Credential enables by plugin", "credential_id", identifier)
 	} else {
-		s.log().Debug("Credential enable skips clearing", "cred_id", identifier, "reason", noopReason)
+		s.log().Debug("Credential enable skips clearing", "credential_id", identifier, "reason", noopReason)
 	}
 	return nil
 }
@@ -672,11 +672,11 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 // transaction, so the upsert targets the cache handle only.
 func (s *GormService) Park(ctx context.Context, identifier, scope string, ttl time.Duration, reason string) error {
 	if ttl <= 0 {
-		s.log().Warn("Credential park rejects invalid TTL", "cred_id", identifier, "wait", ttl, "reason", "non_positive_ttl")
+		s.log().Warn("Credential park rejects invalid TTL", "credential_id", identifier, "wait", ttl, "reason", "non_positive_ttl")
 		return fmt.Errorf("park ttl must be positive")
 	}
 	if ttl > maxParkTTL {
-		s.log().Warn("Credential park rejects invalid TTL", "cred_id", identifier, "wait", ttl, "reason", "ttl_exceeds_limit")
+		s.log().Warn("Credential park rejects invalid TTL", "credential_id", identifier, "wait", ttl, "reason", "ttl_exceeds_limit")
 		return fmt.Errorf("park ttl exceeds 90 days")
 	}
 	if _, err := s.requireHandle(); err != nil {
@@ -700,7 +700,7 @@ func (s *GormService) Park(ctx context.Context, identifier, scope string, ttl ti
 		}
 		return nil
 	}); err != nil {
-		s.log().Debug("Credential park fails", "cred_id", identifier, "operation", "park", "error", err)
+		s.log().Debug("Credential park fails", "credential_id", identifier, "operation", "park", "error", err)
 		return err
 	}
 	s.log().Info("Credential park succeeds", "credential_id", identifier, "reason", reason, "scope", scope, "until", entry.Until.UTC().Format(time.RFC3339))
@@ -722,13 +722,13 @@ func (s *GormService) Unpark(ctx context.Context, identifier, scope string) erro
 		removed = affected
 		return nil
 	}); err != nil {
-		s.log().Debug("Credential unpark fails", "cred_id", identifier, "operation", "unpark", "error", err)
+		s.log().Debug("Credential unpark fails", "credential_id", identifier, "operation", "unpark", "error", err)
 		return err
 	}
 	if removed == 0 {
-		s.log().Debug("Credential unpark misses", "cred_id", identifier)
+		s.log().Debug("Credential unpark misses", "credential_id", identifier)
 	}
-	s.log().Info("Credential unpark succeeds", "cred_id", identifier, "count", removed)
+	s.log().Info("Credential unpark succeeds", "credential_id", identifier, "count", removed)
 	return nil
 }
 
@@ -775,18 +775,18 @@ func (s *GormService) Parked(ctx context.Context, identifier string) (*models.Pa
 		result = entry
 		return nil
 	}); err != nil {
-		s.log().Debug("Credential park lookup fails", "cred_id", identifier, "operation", "parked", "error", err)
+		s.log().Debug("Credential park lookup fails", "credential_id", identifier, "operation", "parked", "error", err)
 		return nil, err
 	}
 	if expired {
-		s.log().Debug("Credential park expires", "cred_id", identifier)
+		s.log().Debug("Credential park expires", "credential_id", identifier)
 		return nil, nil
 	}
 	if result == nil {
-		s.log().Debug("Credential park lookup misses", "cred_id", identifier)
+		s.log().Debug("Credential park lookup misses", "credential_id", identifier)
 		return nil, nil
 	}
-	s.log().Debug("Credential park lookup succeeds", "cred_id", identifier, "reason", result.Reason)
+	s.log().Debug("Credential park lookup succeeds", "credential_id", identifier, "reason", result.Reason)
 	return result, nil
 }
 
@@ -836,9 +836,9 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
-			s.log().Debug("Credential deletion misses", "cred_id", identifier)
+			s.log().Debug("Credential deletion misses", "credential_id", identifier)
 		} else {
-			s.log().Debug("Credential deletion fails", "cred_id", identifier, "operation", "delete", "error", err)
+			s.log().Debug("Credential deletion fails", "credential_id", identifier, "operation", "delete", "error", err)
 		}
 		return err
 	}

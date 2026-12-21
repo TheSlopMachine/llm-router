@@ -72,9 +72,9 @@ type CompletionRequest struct {
 	Prompt         []string        `json:"-"`
 	RawPrompt      json.RawMessage `json:"-"`
 	Suffix         string          `json:"suffix,omitempty"`
-	MaxTokens      int             `json:"max_tokens,omitempty"`
-	Temperature    float64         `json:"temperature,omitempty"`
-	TopP           float64         `json:"top_p,omitempty"`
+	MaxTokens      *int            `json:"max_tokens,omitempty"`
+	Temperature    *float64        `json:"temperature,omitempty"`
+	TopP           *float64        `json:"top_p,omitempty"`
 	N              *int            `json:"n,omitempty"`
 	BestOf         *int            `json:"best_of,omitempty"`
 	Echo           *bool           `json:"echo,omitempty"`
@@ -151,14 +151,14 @@ func (r *CompletionRequest) NormalizeAliases() {
 		}
 		return 0, false
 	}
-	if r.Temperature == 0 {
+	if r.Temperature == nil {
 		if v, ok := num("temperature"); ok {
-			r.Temperature = v
+			r.Temperature = &v
 		}
 	}
-	if r.TopP == 0 {
+	if r.TopP == nil {
 		if v, ok := num("top_p"); ok {
-			r.TopP = v
+			r.TopP = &v
 		}
 	}
 	if r.Seed == nil {
@@ -172,9 +172,10 @@ func (r *CompletionRequest) NormalizeAliases() {
 			r.Stop = v
 		}
 	}
-	if r.MaxTokens == 0 {
+	if r.MaxTokens == nil {
 		if v, ok := num("num_predict"); ok && v > 0 {
-			r.MaxTokens = int(v)
+			maxTokens := int(v)
+			r.MaxTokens = &maxTokens
 		}
 	}
 }
@@ -192,7 +193,7 @@ func (r *CompletionRequest) ToChat() *ChatCompletionRequest {
 		Stop:        r.Stop,
 		User:        r.User,
 	}
-	if r.MaxTokens > 0 {
+	if r.MaxTokens != nil {
 		out.MaxTokens = r.MaxTokens
 	}
 	if r.System != "" {
@@ -440,7 +441,7 @@ func (r *ResponseRequest) ToChat() (*ChatCompletionRequest, error) {
 		out.ReasoningEffort = &e
 	}
 	if r.MaxOutputTokens != nil {
-		out.MaxTokens = *r.MaxOutputTokens
+		out.MaxTokens = r.MaxOutputTokens
 	}
 	if strings.TrimSpace(r.Instructions) != "" {
 		out.Messages = append(out.Messages, ChatMessage{Role: "system", Content: r.Instructions})

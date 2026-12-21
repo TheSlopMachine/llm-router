@@ -65,20 +65,20 @@ func (s *Service) TestCredential(ctx context.Context, providerID, credentialID s
 	resolved, err := provider.Resolve(s.providerService, ctx, providerID)
 	if err != nil {
 		s.debug("Probing credential fails for unknown provider",
-			"provider_id", providerID, "cred_id", credentialID,
+			"provider_id", providerID, "credential_id", credentialID,
 			"reason", "provider_not_found", "error", err)
 		return TestResult{Error: err.Error(), Code: apierrors.ToAPIError(err).Code}
 	}
 	credential, err := s.credentialService.Get(ctx, credentialID)
 	if err != nil {
 		s.debug("Probing credential fails for missing credential",
-			"provider_id", providerID, "cred_id", credentialID,
+			"provider_id", providerID, "credential_id", credentialID,
 			"reason", "credential_not_found", "error", err)
 		return TestResult{Error: "credential not found", Code: "not_found"}
 	}
 	if credential.ProviderID != providerID {
 		s.debug("Probing credential fails for mismatched provider",
-			"provider_id", providerID, "cred_id", credentialID,
+			"provider_id", providerID, "credential_id", credentialID,
 			"reason", "credential_provider_mismatch", "detail", credential.ProviderID)
 		return TestResult{Error: "credential does not belong to this provider", Code: "invalid_request_error"}
 	}

@@ -13,6 +13,8 @@
 - **Plugin view buttons in the footer.** The closing buttons of a sign-in or plugin page sit in the window footer next to Cancel, and at the right edge of plugin settings.
 - **Native Responses API.** Plugins that implement `/v1/responses` themselves get those requests directly instead of through chat.
 - **Metrics time range.** The Overview tab opens on the shortest range that shows requests. Before, requests the chart leaves out, such as virtual model requests no member answered, could make it open on an empty range.
+- **Zero sampling values.** A request that sends `temperature: 0`, `top_p: 0` or `max_tokens: 0` now keeps the zero. Before, the router dropped it and the provider used its default.
+- **Credential log key.** Log events now name the credential `credential_id`. The old key `cred_id` is gone, so update saved log filters.
 
 ## Done (2026-12-19, v3.3.1)
 

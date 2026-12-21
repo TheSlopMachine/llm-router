@@ -826,7 +826,7 @@ export const ru: TranslationRecord = {
   'metrics.logs.key_code.label': 'Код',
   'metrics.logs.key_status.label': 'Статус',
   'metrics.logs.key_operation.label': 'Операция',
-  'metrics.logs.key_cred_id.label': 'Учётные данные',
+  'metrics.logs.key_credential_id.label': 'Учётные данные',
   'metrics.logs.key_plugin.label': 'Плагин',
   'metrics.logs.key_event.label': 'Событие',
   'metrics.logs.key_source.label': 'Источник',

@@ -34,7 +34,10 @@ func TestGoogleToChat_BasicAndSystemInstruction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chat.Model != "google/gemini-2.5-flash" || chat.MaxTokens != 512 || chat.Temperature != 0.4 || chat.TopP != 0.9 {
+	if chat.Model != "google/gemini-2.5-flash" ||
+		chat.MaxTokens == nil || *chat.MaxTokens != 512 ||
+		chat.Temperature == nil || *chat.Temperature != 0.4 ||
+		chat.TopP == nil || *chat.TopP != 0.9 {
 		t.Fatalf("unexpected scalars: %+v", chat)
 	}
 	if chat.N == nil || *chat.N != 2 || chat.Seed == nil || *chat.Seed != 42 {

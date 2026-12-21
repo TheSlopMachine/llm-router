@@ -825,7 +825,7 @@ export type TranslationKey =
   | 'metrics.logs.key_code.label'
   | 'metrics.logs.key_status.label'
   | 'metrics.logs.key_operation.label'
-  | 'metrics.logs.key_cred_id.label'
+  | 'metrics.logs.key_credential_id.label'
   | 'metrics.logs.key_plugin.label'
   | 'metrics.logs.key_event.label'
   | 'metrics.logs.key_source.label'

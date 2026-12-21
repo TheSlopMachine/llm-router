@@ -29,7 +29,7 @@ func TestAnthropicToOpenAI_Basic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chat.Model != "google/gemini-2.5-flash" || chat.MaxTokens != 1024 {
+	if chat.Model != "google/gemini-2.5-flash" || chat.MaxTokens == nil || *chat.MaxTokens != 1024 {
 		t.Fatalf("scalars: %+v", chat)
 	}
 	if len(chat.Messages) != 4 {
@@ -47,7 +47,7 @@ func TestAnthropicToOpenAI_Basic(t *testing.T) {
 	if chat.Messages[3].Content != "How are you?" {
 		t.Fatalf("blocks user: %+v", chat.Messages[3])
 	}
-	if chat.Temperature != 0.5 {
+	if chat.Temperature == nil || *chat.Temperature != 0.5 {
 		t.Fatalf("temperature: %v", chat.Temperature)
 	}
 	stops, ok := chat.Stop.([]string)
