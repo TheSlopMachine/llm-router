@@ -25,6 +25,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
 	"github.com/TheSlopMachine/llm-router/internal/embedded"
 	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 //go:embed payload/*
@@ -37,7 +38,7 @@ const (
 	// imageFailureHold keeps a failed task's error before a retry.
 	imageFailureHold = time.Minute
 	// maximumBuildContextBytes caps a downloaded build context archive.
-	maximumBuildContextBytes = 512 << 20
+	maximumBuildContextBytes = pluginspec.DockerBuildContextBytes
 	// maximumExtractedBuildContextBytes caps total decompressed bytes written by rewriteContext.
 	maximumExtractedBuildContextBytes int64 = 2 << 30
 	// maximumTrackedLayers caps distinct layer IDs retained in an imageTask.

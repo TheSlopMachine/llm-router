@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // DockerHost is the Docker surface the plugin runtime calls.
@@ -126,9 +128,9 @@ func (inv *invocation) dockerFailure(L *lua.LState, caller string, err error) {
 // readContainerSpec reads a contract container spec. Its image names a
 // manifest docker.images entry and becomes that pinned reference.
 func (inv *invocation) readContainerSpec(L *lua.LState, value lua.LValue, caller string, compose bool) dockerhost.ContainerSpec {
-	fields := []string{"image", "build", "command", "entrypoint", "environment", "working_directory", "user", "ports", "volumes", "files", "health", "restart", "memory", "cpu", "gpus", "shm", "read_only", "proxy_provider"}
-	if compose {
-		fields = append(fields, "depends_on")
+	fields := pluginspec.ContainerSpec.Names()
+	if !compose {
+		fields = slices.DeleteFunc(fields, func(name string) bool { return name == "depends_on" })
 	}
 	options := luavalue.CheckOptions(L, value, caller, fields...)
 	spec := dockerhost.ContainerSpec{
@@ -175,7 +177,7 @@ func (inv *invocation) readContainerSpec(L *lua.LState, value lua.LValue, caller
 		spec.ShmSizeMB = int(options.Size("shm", 0, 1<<20, 64<<30) >> 20)
 	}
 	if health := options.TableField("health"); health != nil {
-		healthOptions := luavalue.CheckOptions(L, health, caller+": health", "command", "interval", "timeout", "start_period", "retries")
+		healthOptions := luavalue.CheckOptions(L, health, caller+": health", pluginspec.ContainerHealth.Names()...)
 		spec.Health = &dockerhost.HealthSpec{
 			Command:            healthOptions.StringList("command"),
 			IntervalSeconds:    healthOptions.Duration("interval", 10*time.Second, time.Second, time.Hour).Seconds(),
@@ -275,7 +277,7 @@ func (inv *invocation) dockerValue() lua.LValue {
 }
 
 func (inv *invocation) readProject(L *lua.LState, value lua.LValue, caller string) dockerhost.ProjectSpec {
-	options := luavalue.CheckOptions(L, value, caller, "services", "yaml", "variables")
+	options := luavalue.CheckOptions(L, value, caller, pluginspec.Compose.Names()...)
 	if options.Has("yaml") {
 		if options.Has("services") {
 			L.RaiseError("%s: pass services or yaml, not both", caller)

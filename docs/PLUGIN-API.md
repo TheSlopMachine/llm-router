@@ -1701,6 +1701,7 @@ local device_login = ui.view("device_login", {
 | `actions` | Name to `function(view, ctx, args, event)`. |
 | `data` | Name to `function(view, ctx, query)`. See [Tables and data](#tables-and-data). |
 | `close(view, ctx)` | Optional. Runs when the session ends. |
+| `secrets` | Optional. Array of bound state paths that hold secrets. |
 
 ### The view object
 
@@ -2370,6 +2371,7 @@ Building blocks:
 | `openai.responses_body(request, options)` | The upstream Responses body from a request. |
 | `openai.read_responses(response, reply)` | Writes a streamed or unary Responses answer to `reply`. |
 | `openai.observe_rate_limits(response, try, names)` | Records the `x-ratelimit-*` headers as meter readings. |
+| `openai.headers(authentication, credential)` | The authentication headers of a credential. `authentication` takes the same values as the `openai.provider` option. |
 | `openai.cards(listing)` | Model cards from a `/models` body, reading OpenRouter-style fields when present. |
 | `openai.embeddings_result(body)` | The canonical embeddings result from an OpenAI body. |
 | `openai.wait(response)` | Seconds from `Retry-After`, `x-ratelimit-reset-*` and "try again in" bodies. |
@@ -2393,6 +2395,7 @@ The Anthropic Messages API, in the same shape as `openai`.
 |---|---|
 | `anthropic.body(request, options)` | A Messages body from an OpenAI request. It moves system messages into `system`, turns tool calls and results into blocks, converts image and file parts, and sets `thinking` from `reasoning_effort`. `options.cache` adds cache breakpoints (`"auto"` or `false`). |
 | `anthropic.read(response, reply)` | Writes a Messages response to `reply`, streamed (`message_start` to `message_stop`) or unary. It covers text, thinking, tool use and usage, cached tokens included. |
+| `anthropic.chat(ctx, request, reply, options)` | The kit chat handler, for custom wrappers. |
 | `anthropic.cards(listing)` | Model cards from a `/v1/models` body. |
 | `anthropic.policy` | The attempt policy for Messages errors: `overloaded_error` (529) gives `upstream_fault`, and `rate_limit_error` gives `cool` with `retry-after`. |
 
@@ -2413,6 +2416,7 @@ The Gemini `generateContent` API.
 |---|---|
 | `gemini.body(request, options)` | A `generateContent` body: `contents`, `systemInstruction`, `tools` and `toolConfig`, `generationConfig` with `thinkingConfig` from `reasoning_effort`, and inline data for image, audio and file parts. |
 | `gemini.read(response, reply)` | Writes a streamed (`streamGenerateContent?alt=sse`) or unary response to `reply`: text, thoughts, function calls and usage. |
+| `gemini.chat(ctx, request, reply, options)` | The kit chat handler, for custom wrappers. |
 | `gemini.cards(listing)` | Model cards from a `models` listing, with `serves`, token limits and modalities. |
 | `gemini.policy` | The attempt policy for Gemini errors: `RESOURCE_EXHAUSTED` gives `cool` with the `RetryInfo` delay. |
 
@@ -2675,9 +2679,9 @@ the other.
 | `jwt` | `decode`, `sign`, `verify`, `expires_in` | [`jwt`](#jwt) |
 | `oauth` | `pkce`, `authorization_url`, `token`, `refresh`, `device_start`, `device_poll` | [`oauth`](#oauth) |
 | `aws` | `sign_v4`, `event_stream.decode`, `event_stream.encode` | [`aws`](#aws) |
-| `openai` | `provider`, `body`, `chat`, `responses`, `responses_body`, `read_responses`, `observe_rate_limits`, `cards`, `wait`, `embeddings_result` | [`openai`](#openai) |
-| `anthropic` | `provider`, `body`, `read`, `cards`, `policy` | [`anthropic`](#anthropic) |
-| `gemini` | `provider`, `body`, `read`, `cards`, `policy` | [`gemini`](#gemini) |
+| `openai` | `provider`, `headers`, `body`, `chat`, `responses`, `responses_body`, `read_responses`, `observe_rate_limits`, `cards`, `wait`, `embeddings_result` | [`openai`](#openai) |
+| `anthropic` | `provider`, `body`, `chat`, `read`, `cards`, `policy` | [`anthropic`](#anthropic) |
+| `gemini` | `provider`, `body`, `chat`, `read`, `cards`, `policy` | [`gemini`](#gemini) |
 | `test` | `case` (in `.test.lua` files only) | [Testing plugins](#testing-plugins) |
 
 ### Objects
@@ -2724,7 +2728,7 @@ the other.
 | Proxy source | `icon`, `every`, `fetch` | [Proxy sources](#proxy-sources) |
 | Job | `every`, `on_start`, `timeout`, `run` | [Jobs](#jobs) |
 | Lifecycle | `install`, `update`, `uninstall`, `start`, `stop` | [Lifecycle](#lifecycle) |
-| View | `init`, `render`, `actions`, `data`, `close` | [A view](#a-view) |
+| View | `init`, `render`, `actions`, `data`, `close`, `secrets` | [A view](#a-view) |
 | Model card | `name`, `display_name`, `description`, `serves`, `context_window`, `max_output_tokens`, `limits`, `input_modalities`, `output_modalities`, `parameters`, `reasoning`, `stream`, `max_messages`, `rank`, `pricing`, `meter_group` | [Models](#models) |
 | Docker manifest | `images`, `builds`, `limits` | [Docker](#docker) |
 | Container spec | `image`, `build`, `command`, `entrypoint`, `environment`, `working_directory`, `user`, `ports`, `volumes`, `files`, `health`, `restart`, `memory`, `cpu`, `gpus`, `shm`, `read_only`, `proxy_provider`, `depends_on` | [Containers](#containers) |

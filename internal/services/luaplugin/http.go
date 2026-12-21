@@ -23,6 +23,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/stdlib"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
@@ -31,13 +32,13 @@ import (
 // HTTP limits.
 const (
 	defaultHTTPTimeout = 60 * time.Second
-	minHTTPTimeout     = time.Second
-	maxHTTPTimeout     = 15 * time.Minute
-	defaultMaxBody     = 32 << 20
-	maxMaxBody         = 64 << 20
-	maxLineBytes       = 1 << 20
-	maxParallel        = 8
-	defaultRedirects   = 10
+	minHTTPTimeout     = pluginspec.HTTPTimeoutMinimum
+	maxHTTPTimeout     = pluginspec.HTTPTimeoutMaximum
+	defaultMaxBody     = pluginspec.HTTPBodyDefault
+	maxMaxBody         = pluginspec.HTTPBodyMaximum
+	maxLineBytes       = pluginspec.HTTPLineBytes
+	maxParallel        = pluginspec.HTTPParallel
+	defaultRedirects   = pluginspec.HTTPRedirects
 	directIdleTimeout  = 30 * time.Second
 	stickyExitTTL      = 15 * time.Minute
 	defaultProxyPark   = 5 * time.Minute

@@ -15,11 +15,12 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/lualib"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/stdlib"
 )
 
 // topLevelTimeout bounds the top-level run of a new state and a dry-run.
-const topLevelTimeout = 5 * time.Second
+const topLevelTimeout = pluginspec.TopLevelTimeout
 
 // loadMode says why a state runs the top level.
 type loadMode int

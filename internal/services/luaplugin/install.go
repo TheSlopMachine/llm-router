@@ -19,6 +19,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/lualib"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/statepool"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/stdlib"
 	"github.com/TheSlopMachine/llm-router/internal/util"
@@ -29,8 +30,8 @@ import (
 // Install and migration bounds.
 const (
 	eventsRetentionDays  = 3
-	migrationObjectLimit = 30 * time.Second
-	migrationStepLimit   = 10 * time.Minute
+	migrationObjectLimit = pluginspec.MigrationObjectTimeout
+	migrationStepLimit   = pluginspec.MigrationStepTimeout
 	poolSweepInterval    = 30 * time.Second
 )
 

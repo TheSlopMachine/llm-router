@@ -9,10 +9,12 @@ import (
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
+
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // maximumComposeBytes caps one compose YAML document.
-const maximumComposeBytes = 256 << 10
+const maximumComposeBytes = pluginspec.DockerComposeBytes
 
 // ParseCompose reads a compose YAML subset into a project. ${VAR} and
 // ${VAR:-default} resolve from variables only. Keys outside the subset

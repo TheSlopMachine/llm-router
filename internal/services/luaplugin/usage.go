@@ -9,6 +9,7 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // exhaustedWithoutReset is how long a scope stays out when an exhausted
@@ -24,7 +25,7 @@ type observationScope struct {
 
 // readObservation reads an observation table.
 func (inv *invocation) readObservation(L *lua.LState, value lua.LValue, caller string) (MeterObservation, observationScope) {
-	options := luavalue.CheckOptions(L, value, caller, "used", "limit", "remaining", "fraction", "resets_at", "resets_in", "model", "group", "exit", "exhausted")
+	options := luavalue.CheckOptions(L, value, caller, spec.MeterObservation.Names()...)
 	observation := MeterObservation{Exhausted: options.Bool("exhausted", false)}
 	number := func(field string) *float64 {
 		raw := options.Get(field)

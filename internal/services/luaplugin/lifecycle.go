@@ -15,6 +15,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -41,7 +42,7 @@ const (
 const (
 	outboxFirstDelay = time.Minute
 	outboxMaxDelay   = 6 * time.Hour
-	outboxLifetime   = 7 * 24 * time.Hour
+	outboxLifetime   = pluginspec.DeleteHookLifetime
 	outboxTick       = time.Minute
 	dockerCleanup    = 2 * time.Minute
 )

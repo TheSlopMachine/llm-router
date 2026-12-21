@@ -5,6 +5,7 @@ import (
 
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 //go:embed lua/ui.lua
@@ -12,17 +13,9 @@ var uiPrelude []byte
 
 // Widget kinds of the catalog.
 var (
-	containerWidgets = []string{"vstack", "hstack", "grid", "section", "card", "tabs", "tab", "scroll"}
-	leafWidgets      = []string{
-		"divider", "spacer", "text", "badge", "status", "icon", "image", "code", "banner", "progress",
-		"meter", "stat", "time", "link", "qr", "markdown",
-		"button", "menu", "copy", "table", "list",
-		"interval", "timeout", "subscribe",
-	}
-	inputWidgets = []string{
-		"input", "number", "secret", "select", "multiselect", "switch", "checkbox",
-		"segmented", "radio", "slider", "date", "file", "search",
-	}
+	containerWidgets = spec.WidgetNames(spec.ContainerWidget)
+	leafWidgets      = spec.WidgetNames(spec.LeafWidget)
+	inputWidgets     = spec.WidgetNames(spec.InputWidget)
 )
 
 // message is the value of ui.t: a key translated at render.
@@ -297,7 +290,7 @@ func (sb *sandbox) openUI() lua.LValue {
 		if _, exists := sb.declared.views[id]; exists {
 			L.RaiseError("ui.view: view %q is declared twice", id)
 		}
-		options := luavalue.CheckOptions(L, L.Get(2), "ui.view("+id+")", "init", "render", "actions", "data", "close", "secrets")
+		options := luavalue.CheckOptions(L, L.Get(2), "ui.view("+id+")", spec.View.Names()...)
 		definition := &viewDefinition{
 			id:      id,
 			init:    options.Function("init"),

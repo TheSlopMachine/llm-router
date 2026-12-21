@@ -23,10 +23,11 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/lualib"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // MaxDecompressed caps decompressed output.
-const MaxDecompressed = 64 << 20
+const MaxDecompressed = pluginspec.DecompressedBytes
 
 // ErrDecompressedTooLarge marks output over MaxDecompressed.
 var ErrDecompressedTooLarge = errors.New("decompressed output is larger than 64 MiB")

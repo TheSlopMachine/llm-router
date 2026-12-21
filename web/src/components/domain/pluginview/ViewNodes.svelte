@@ -216,7 +216,7 @@
         <Text text={node.text} />
       </HStack>
     {:else if node.type === 'icon'}
-      <Icon name={node.icon as IconName} />
+      <Icon name={node.text as IconName} tint={node.tint ? tintOf(node.tint) : undefined} />
     {:else if node.type === 'image' && node.src}
       <Image src={node.src} alt={node.alt} width={node.width} height={node.height} />
     {:else if node.type === 'code'}

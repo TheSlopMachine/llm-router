@@ -17,16 +17,17 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // View limits.
 const (
-	maxViewState       = 256 << 10
-	maxViewNodes       = 2000
-	maxViewDepth       = 16
-	maxViewTimers      = 8
-	maxSessionsByLogin = 32
-	maxLoaderWindow    = 200
+	maxViewState       = pluginspec.ViewStateBytes
+	maxViewNodes       = pluginspec.ViewNodes
+	maxViewDepth       = pluginspec.ViewDepth
+	maxViewTimers      = pluginspec.ViewTimers
+	maxSessionsByLogin = pluginspec.ViewSessionsPerLogin
+	maxLoaderWindow    = pluginspec.ViewLoaderRows
 	maxBoundText       = 4096
 	maxBoundFile       = 1 << 20
 	streamGracePeriod  = 30 * time.Second

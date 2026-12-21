@@ -10,11 +10,12 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // Cache and lock limits.
 const (
-	maxCacheBytes    = 64 << 20
+	maxCacheBytes    = pluginspec.CacheBytes
 	maxCacheTTL      = 90 * 24 * time.Hour
 	maxLockTimeout   = 15 * time.Minute
 	maxLockNameBytes = 256

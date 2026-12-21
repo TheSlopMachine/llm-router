@@ -12,12 +12,13 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // WebSocket limits.
 const (
-	maxSocketsPerCall     = 4
-	maxSocketMessage      = 16 << 20
+	maxSocketsPerCall     = pluginspec.WebSocketsPerCall
+	maxSocketMessage      = pluginspec.WebSocketMessageBytes
 	defaultSocketTimeout  = 5 * time.Minute
 	defaultReceiveTimeout = 60 * time.Second
 )

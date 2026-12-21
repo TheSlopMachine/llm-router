@@ -6,6 +6,7 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // Event limits.
@@ -123,7 +124,7 @@ func (inv *invocation) eventsValue() lua.LValue {
 
 var statusTints = map[string]bool{"neutral": true, "info": true, "success": true, "warning": true, "danger": true}
 
-const maxStatusText = 200
+const maxStatusText = pluginspec.StatusTextBytes
 
 // readStatus reads a { text, tint, detail } table, or nil to clear.
 func (sb *sandbox) readStatus(L *lua.LState, value lua.LValue, caller string) *Status {

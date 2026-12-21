@@ -12,15 +12,16 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // Credential limits.
 const (
-	maxParkDuration    = 90 * 24 * time.Hour
+	maxParkDuration    = pluginspec.CredentialPark
 	rejectParkDuration = time.Hour
 	stickyTTL          = time.Hour
 	busyRetryAfter     = 5 * time.Second
-	credentialHookTime = 60 * time.Second
+	credentialHookTime = pluginspec.CredentialHookTimeout
 )
 
 // Credential states of credentials:all().

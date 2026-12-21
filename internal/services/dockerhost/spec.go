@@ -6,11 +6,13 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // Spec bounds.
 const (
-	maximumFilesBytes    = 1 << 20
+	maximumFilesBytes    = pluginspec.DockerFilesBytes
 	maximumPorts         = 16
 	maximumEnvironment   = 256
 	maximumArguments     = 256

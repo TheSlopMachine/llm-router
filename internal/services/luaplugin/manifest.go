@@ -15,6 +15,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // idPartPattern is one part of an "<owner>/<name>" id.
@@ -120,10 +121,10 @@ func validateIcon(value string) error {
 // that names the field.
 func readManifest(L *lua.LState, value lua.LValue, library bool) *Manifest {
 	caller := "plugin.manifest"
-	allowed := []string{"id", "name", "version", "api", "hosts", "description", "license", "homepage", "icon", "docker", "libraries"}
+	allowed := spec.Manifest.Names()
 	if library {
 		caller = "library.manifest"
-		allowed = []string{"id", "version", "api", "description", "license", "homepage", "libraries"}
+		allowed = spec.LibraryManifest.Names()
 	}
 	table, ok := value.(*lua.LTable)
 	if !ok {
@@ -208,7 +209,7 @@ func readManifest(L *lua.LState, value lua.LValue, library bool) *Manifest {
 }
 
 func readDockerManifest(L *lua.LState, table *lua.LTable) *DockerManifest {
-	options := luavalue.CheckOptions(L, table, "plugin.manifest: docker", "images", "builds", "limits")
+	options := luavalue.CheckOptions(L, table, "plugin.manifest: docker", spec.DockerManifest.Names()...)
 	docker := &DockerManifest{Images: map[string]string{}, Builds: map[string]dockerhost.BuildSource{}}
 	for name, reference := range options.StringMap("images") {
 		if !dockerNamePattern.MatchString(name) {
@@ -228,7 +229,7 @@ func readDockerManifest(L *lua.LState, table *lua.LTable) *DockerManifest {
 			if !ok || !dockerNamePattern.MatchString(string(name)) {
 				options.Fail("builds", "name %q must match %s", key.String(), dockerNamePattern.String())
 			}
-			build := luavalue.CheckOptions(L, value, "plugin.manifest: docker.builds."+string(name), "url", "dockerfile")
+			build := luavalue.CheckOptions(L, value, "plugin.manifest: docker.builds."+string(name), spec.DockerBuild.Names()...)
 			source := dockerhost.BuildSource{URL: build.String("url", ""), Dockerfile: build.String("dockerfile", "Dockerfile")}
 			parsed, err := url.Parse(source.URL)
 			if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
@@ -243,7 +244,7 @@ func readDockerManifest(L *lua.LState, table *lua.LTable) *DockerManifest {
 	if len(docker.Images) == 0 && len(docker.Builds) == 0 {
 		options.Fail("images", "or builds must declare at least one image")
 	}
-	limits := luavalue.CheckOptions(L, options.Get("limits"), "plugin.manifest: docker.limits", "memory", "cpu", "pids", "containers", "gpus", "shm")
+	limits := luavalue.CheckOptions(L, options.Get("limits"), "plugin.manifest: docker.limits", spec.DockerLimits.Names()...)
 	if !limits.Has("memory") {
 		limits.Fail("memory", "is required")
 	}

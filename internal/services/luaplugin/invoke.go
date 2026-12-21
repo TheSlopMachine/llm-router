@@ -16,6 +16,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // callKind is ctx.kind.
@@ -32,11 +33,11 @@ const (
 
 // Call timeouts per kind.
 const (
-	requestTimeout    = 15 * time.Minute
-	testTimeout       = 2 * time.Minute
-	lifecycleTimeout  = 30 * time.Second
-	viewTimeout       = 30 * time.Second
-	proxyFetchTimeout = 2 * time.Minute
+	requestTimeout    = pluginspec.RequestTimeout
+	testTimeout       = pluginspec.TestTimeout
+	lifecycleTimeout  = pluginspec.LifecycleTimeout
+	viewTimeout       = pluginspec.ViewTimeout
+	proxyFetchTimeout = pluginspec.ProxyFetchTimeout
 	hookTimeout       = 60 * time.Second
 )
 

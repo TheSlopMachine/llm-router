@@ -9,12 +9,13 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/lualib"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // Log field limits.
 const (
-	maxLogFields     = 32
-	maxLogValueBytes = 2048
+	maxLogFields     = pluginspec.LogFields
+	maxLogValueBytes = pluginspec.LogValueBytes
 	maxLogBodyBytes  = 1000
 )
 

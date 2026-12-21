@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
 	"github.com/TheSlopMachine/llm-router/internal/dockergateway"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // Container states the router reports besides Docker's own.
@@ -986,10 +987,10 @@ func (service *Service) Logs(ctx context.Context, policy Policy, text string, ta
 }
 
 // maximumLogBytes caps one logs answer.
-const maximumLogBytes = 64 << 10
+const maximumLogBytes = pluginspec.DockerLogBytes
 
 // Maximum output of one exec stream.
-const maximumExecOutput = 1 << 20
+const maximumExecOutput = pluginspec.DockerExecBytes
 
 // CommandOptions configures one exec.
 type CommandOptions struct {

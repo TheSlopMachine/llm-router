@@ -39,6 +39,7 @@ import (
 
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // hashConstructors are the algorithms of crypto.hash and crypto.hmac.
@@ -606,7 +607,7 @@ func OpenCrypto(L *lua.LState) *lua.LTable {
 	})
 	function(L, module, "random", func(L *lua.LState) int {
 		length := L.CheckInt(1)
-		if length < 1 || length > 4096 {
+		if length < 1 || length > pluginspec.RandomBytes {
 			L.ArgError(1, "length must be from 1 to 4096")
 		}
 		data := make([]byte, length)
@@ -643,7 +644,7 @@ func OpenCrypto(L *lua.LState) *lua.LTable {
 	function(L, module, "pbkdf2", func(L *lua.LState) int {
 		options := luavalue.CheckOptions(L, L.CheckTable(1), "crypto.pbkdf2", "password", "salt", "iterations", "length", "hash", "output")
 		key, err := pbkdf2.Key(hashFor(L, options.String("hash", "sha256"), false), options.String("password", ""),
-			[]byte(options.String("salt", "")), options.Integer("iterations", 100000, 1, 10000000), options.Integer("length", 32, 1, 1024))
+			[]byte(options.String("salt", "")), options.Integer("iterations", 100000, 1, pluginspec.PBKDF2Iterations), options.Integer("length", 32, 1, 1024))
 		if err != nil {
 			L.RaiseError("crypto.pbkdf2: %s", err.Error())
 		}
@@ -662,7 +663,7 @@ func OpenCrypto(L *lua.LState) *lua.LTable {
 	})
 	function(L, module, "scrypt", func(L *lua.LState) int {
 		options := luavalue.CheckOptions(L, L.CheckTable(1), "crypto.scrypt", "password", "salt", "n", "r", "p", "length", "output")
-		n := options.Integer("n", 32768, 2, 1<<20)
+		n := options.Integer("n", 32768, 2, pluginspec.ScryptCost)
 		if n&(n-1) != 0 {
 			options.Fail("n", "must be a power of two")
 		}

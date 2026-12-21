@@ -13,6 +13,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/statepool"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/stdlib"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -21,9 +22,9 @@ import (
 
 // Size limits of plugin files.
 const (
-	maxPluginSource  = 1 << 20
-	maxLibrarySource = 1 << 20
-	maxBundleSource  = 4 << 20
+	maxPluginSource  = pluginspec.PluginSourceBytes
+	maxLibrarySource = pluginspec.PluginSourceBytes
+	maxBundleSource  = pluginspec.BundleSourceBytes
 )
 
 // PluginOrigin describes where a plugin was installed from.

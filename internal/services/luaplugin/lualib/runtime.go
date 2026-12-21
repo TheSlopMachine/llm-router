@@ -10,13 +10,15 @@ import (
 	"sync"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
+
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // MaxValues is the most values the value stack holds.
-const MaxValues = 262144
+const MaxValues = pluginspec.StackValues
 
 // CallFrames is the most Lua call frames of a state.
-const CallFrames = 1000
+const CallFrames = pluginspec.CallFrames
 
 // StateOptions are the gopher-lua options every sandbox state uses.
 func StateOptions(memoryLimit int64) lua.Options {

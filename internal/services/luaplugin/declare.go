@@ -11,6 +11,7 @@ import (
 
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 var (
@@ -19,15 +20,15 @@ var (
 	meterKeyPattern  = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 	countryPattern   = regexp.MustCompile(`^[A-Z]{2}$`)
 	currencyPattern  = regexp.MustCompile(`^[A-Z]{3}$`)
-	localeKeyMaximum = 128
+	localeKeyMaximum = spec.LocaleKeyBytes
 )
 
 // Limits of declarations.
 const (
-	maxJobsPerProvider     = 8
-	maxMetersPerProvider   = 32
-	maxLocaleEntries       = 2000
-	maxLocaleValueBytes    = 1000
+	maxJobsPerProvider     = spec.JobsPerProvider
+	maxMetersPerProvider   = spec.MetersPerProvider
+	maxLocaleEntries       = spec.LocaleEntries
+	maxLocaleValueBytes    = spec.LocaleValueBytes
 	defaultTestCooldown    = 5 * time.Minute
 	defaultJobTimeout      = time.Minute
 	defaultProxySourceTick = time.Hour
@@ -281,7 +282,7 @@ func (sb *sandbox) openPlugin() lua.LValue {
 			L.RaiseError("plugin.proxy_source: key %q is declared twice", key)
 		}
 		caller := "plugin.proxy_source(" + key + ")"
-		options := luavalue.CheckOptions(L, L.Get(2), caller, "icon", "every", "fetch")
+		options := luavalue.CheckOptions(L, L.Get(2), caller, spec.ProxySource.Names()...)
 		fetch := options.Function("fetch")
 		if fetch == nil {
 			options.Fail("fetch", "is required")
@@ -329,7 +330,7 @@ func (sb *sandbox) openPlugin() lua.LValue {
 		own, _ := ParseSemVer(d.manifest.Version)
 		for i := 1; i <= steps.Len(); i++ {
 			caller := fmt.Sprintf("plugin.migrations[%d]", i)
-			options := luavalue.CheckOptions(L, steps.RawGetInt(i), caller, "version", "description", "credentials", "settings", "storage", "run")
+			options := luavalue.CheckOptions(L, steps.RawGetInt(i), caller, spec.Migration.Names()...)
 			version, err := ParseSemVer(options.String("version", ""))
 			if err != nil {
 				options.Fail("version", "%s", err.Error())
@@ -445,7 +446,7 @@ func readLocales(L *lua.LState, value lua.LValue, caller, prefix string, target 
 }
 
 func (sb *sandbox) readPage(L *lua.LState, value lua.LValue, caller, id string) PageDescriptor {
-	options := luavalue.CheckOptions(L, value, caller, "id", "title", "icon", "view")
+	options := luavalue.CheckOptions(L, value, caller, spec.Page.Names()...)
 	page := PageDescriptor{ID: id, Icon: options.String("icon", "")}
 	if options.Has("id") {
 		page.ID = options.String("id", "")
@@ -460,12 +461,7 @@ func (sb *sandbox) readPage(L *lua.LState, value lua.LValue, caller, id string) 
 
 func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *providerDeclaration {
 	caller := "plugin.provider(" + key + ")"
-	allowed := append([]string{
-		"icon", "credentials", "settings", "proxy", "pages", "models", "models_per_credential",
-		"model_overrides", "meters", "test_credential", "test_model", "test_cooldown",
-		"jobs", "lifecycle", "billing", "responses_state",
-	}, RequestHandlers...)
-	options := luavalue.CheckOptions(L, value, caller, allowed...)
+	options := luavalue.CheckOptions(L, value, caller, spec.Provider.Names()...)
 	descriptor := &ProviderDescriptor{Key: key, Icon: options.String("icon", ""), ResponsesState: "router"}
 	functions := &providerFunctions{
 		handlers:  map[string]*lua.LFunction{},
@@ -488,8 +484,8 @@ func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *pr
 		}
 	}
 	if videos := options.Get(HandlerVideos); videos != lua.LNil {
-		videoOptions := luavalue.CheckOptions(L, videos, caller+": videos", "create", "poll", "content")
-		for _, name := range []string{"create", "poll", "content"} {
+		videoOptions := luavalue.CheckOptions(L, videos, caller+": videos", spec.Videos.Names()...)
+		for _, name := range spec.Videos.Names() {
 			function := videoOptions.Function(name)
 			if function == nil {
 				videoOptions.Fail(name, "is required")
@@ -508,7 +504,7 @@ func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *pr
 		descriptor.Settings = sb.readSettings(L, settings, caller+": settings", functions)
 	}
 	if proxy := options.Get("proxy"); proxy != lua.LNil {
-		proxyOptions := luavalue.CheckOptions(L, proxy, caller+": proxy", "countries", "direct_fallback", "auto_pool", "view")
+		proxyOptions := luavalue.CheckOptions(L, proxy, caller+": proxy", spec.ProxySurface.Names()...)
 		surface := &ProxyDescriptor{
 			Countries:      proxyOptions.StringList("countries"),
 			DirectFallback: proxyOptions.Bool("direct_fallback", true),
@@ -588,7 +584,7 @@ func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *pr
 			if !ok || !jobNamePattern.MatchString(string(jobName)) {
 				options.Fail("jobs", "names must match %s, got %q", jobNamePattern.String(), name.String())
 			}
-			jobOptions := luavalue.CheckOptions(L, job, caller+": jobs."+string(jobName), "every", "on_start", "timeout", "run")
+			jobOptions := luavalue.CheckOptions(L, job, caller+": jobs."+string(jobName), spec.Job.Names()...)
 			if !jobOptions.Has("every") {
 				jobOptions.Fail("every", "is required")
 			}
@@ -597,7 +593,7 @@ func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *pr
 				jobOptions.Fail("run", "is required")
 			}
 			descriptor.Jobs[string(jobName)] = JobDescriptor{
-				Every:   jobOptions.Duration("every", 0, time.Minute, 24*time.Hour),
+				Every:   jobOptions.Duration("every", 0, spec.JobIntervalMinimum, spec.JobIntervalMaximum),
 				OnStart: jobOptions.Bool("on_start", false),
 				Timeout: jobOptions.Duration("timeout", defaultJobTimeout, time.Second, 15*time.Minute),
 			}
@@ -608,7 +604,7 @@ func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *pr
 		}
 	}
 	if lifecycle := options.Get("lifecycle"); lifecycle != lua.LNil {
-		hookOptions := luavalue.CheckOptions(L, lifecycle, caller+": lifecycle", LifecycleHooks...)
+		hookOptions := luavalue.CheckOptions(L, lifecycle, caller+": lifecycle", spec.Lifecycle.Names()...)
 		for _, hook := range LifecycleHooks {
 			if function := hookOptions.Function(hook); function != nil {
 				functions.lifecycle[hook] = function
@@ -639,17 +635,14 @@ func (sb *sandbox) readCredentials(L *lua.LState, value lua.LValue, caller strin
 		L.RaiseError("%s: expected a table", caller)
 	}
 	descriptor := &CredentialsDescriptor{Billing: BillingMetered}
-	allowed := map[string]bool{
-		"validate": true, "refresh": true, "label": true, "concurrency": true, "queue": true,
-		"billing": true, "on_create": true, "on_update": true, "on_delete": true,
-	}
+	allowed := spec.Credentials.Names()
 	hash := L.NewTable()
 	table.ForEach(func(key, item lua.LValue) {
 		if _, ok := key.(lua.LNumber); ok {
 			return
 		}
 		name, ok := key.(lua.LString)
-		if !ok || !allowed[string(name)] {
+		if !ok || !slices.Contains(allowed, string(name)) {
 			L.RaiseError("%s: unknown option %q", caller, key.String())
 		}
 		hash.RawSetString(string(name), item)
@@ -723,7 +716,7 @@ func optionalFunction(L *lua.LState, options *luavalue.Options, caller, field st
 }
 
 func (sb *sandbox) readMethod(L *lua.LState, value lua.LValue, caller string) CredentialMethod {
-	options := luavalue.CheckOptions(L, value, caller, "id", "label", "view", "reauth")
+	options := luavalue.CheckOptions(L, value, caller, spec.CredentialMethod.Names()...)
 	method := CredentialMethod{ID: options.String("id", ""), Reauth: options.Bool("reauth", false)}
 	if !declarationKeyPattern.MatchString(method.ID) {
 		options.Fail("id", "must match %s", declarationKeyPattern.String())
@@ -734,7 +727,7 @@ func (sb *sandbox) readMethod(L *lua.LState, value lua.LValue, caller string) Cr
 }
 
 func (sb *sandbox) readSettings(L *lua.LState, value lua.LValue, caller string, functions *providerFunctions) *SettingsDescriptor {
-	options := luavalue.CheckOptions(L, value, caller, "view", "defaults", "validate", "on_change")
+	options := luavalue.CheckOptions(L, value, caller, spec.Settings.Names()...)
 	descriptor := &SettingsDescriptor{Defaults: map[string]any{}}
 	if view := options.Get("view"); view != lua.LNil {
 		descriptor.View = sb.viewReference(L, view, caller+": view")
@@ -761,7 +754,7 @@ func (sb *sandbox) readMeters(L *lua.LState, table *lua.LTable, caller string) [
 			L.RaiseError("%s: keys must match %s, got %q", caller, meterKeyPattern.String(), key.String())
 		}
 		label := caller + "." + string(name)
-		options := luavalue.CheckOptions(L, value, label, "title", "description", "unit", "unit_title", "scope", "window", "hidden", "exhaust", "overage")
+		options := luavalue.CheckOptions(L, value, label, spec.Meter.Names()...)
 		meter := MeterDescriptor{
 			Key:         string(name),
 			Title:       sb.readText(L, options.Get("title"), label+": title", true),
@@ -786,7 +779,7 @@ func (sb *sandbox) readMeters(L *lua.LState, table *lua.LTable, caller string) [
 			options.Fail("exhaust", "must be \"skip\" or \"report\"")
 		}
 		if overage := options.Get("overage"); overage != lua.LNil {
-			overageOptions := luavalue.CheckOptions(L, overage, label+": overage", "amount", "currency")
+			overageOptions := luavalue.CheckOptions(L, overage, label+": overage", spec.Overage.Names()...)
 			meter.Overage = &Overage{
 				Amount:   overageOptions.Number("amount", 0, 0, 1e9),
 				Currency: strings.ToUpper(overageOptions.String("currency", "USD")),

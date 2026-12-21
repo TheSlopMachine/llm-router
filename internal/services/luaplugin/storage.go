@@ -15,6 +15,7 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -22,9 +23,9 @@ import (
 
 // Storage limits.
 const (
-	maxStorageTTL      = 90 * 24 * time.Hour
-	maxStorageName     = 256
-	maxStorageValue    = 1 << 20
+	maxStorageTTL      = pluginspec.StorageTTL
+	maxStorageName     = pluginspec.StorageNameBytes
+	maxStorageValue    = pluginspec.StorageValueBytes
 	maxStorageListPage = 1000
 )
 

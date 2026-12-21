@@ -8,6 +8,7 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
 // Families are the endpoint families a card serves.
@@ -94,12 +95,6 @@ type Card struct {
 	MeterGroup       string         `json:"meter_group,omitempty"`
 }
 
-var cardFields = []string{
-	"name", "display_name", "description", "serves", "context_window", "max_output_tokens",
-	"limits", "input_modalities", "output_modalities", "parameters", "reasoning", "stream",
-	"max_messages", "rank", "pricing", "meter_group",
-}
-
 func enumList(options *luavalue.Options, field string, allowed []string) []string {
 	values := options.StringList(field)
 	for _, value := range values {
@@ -123,8 +118,7 @@ func optionalPrice(options *luavalue.Options, field string) *float64 {
 }
 
 func readPricing(L *lua.LState, value lua.LValue, label string) *Pricing {
-	options := luavalue.CheckOptions(L, value, label+": pricing", "currency", "input", "output", "cached_input",
-		"cache_write", "audio_input", "audio_output", "request", "image_output", "second", "tiers")
+	options := luavalue.CheckOptions(L, value, label+": pricing", spec.Pricing.Names()...)
 	pricing := &Pricing{
 		Currency:    strings.ToUpper(options.String("currency", "USD")),
 		Input:       optionalPrice(options, "input"),
@@ -142,7 +136,7 @@ func readPricing(L *lua.LState, value lua.LValue, label string) *Pricing {
 	}
 	if tiers := options.TableField("tiers"); tiers != nil {
 		for i := 1; i <= tiers.Len(); i++ {
-			tier := luavalue.CheckOptions(L, tiers.RawGetInt(i), fmt.Sprintf("%s: pricing.tiers[%d]", label, i), "above", "input", "output", "cached_input", "cache_write")
+			tier := luavalue.CheckOptions(L, tiers.RawGetInt(i), fmt.Sprintf("%s: pricing.tiers[%d]", label, i), spec.PriceTier.Names()...)
 			pricing.Tiers = append(pricing.Tiers, PriceTier{
 				Above:       int64(tier.Integer("above", 0, 1, 1<<40)),
 				Input:       optionalPrice(tier, "input"),
@@ -157,7 +151,7 @@ func readPricing(L *lua.LState, value lua.LValue, label string) *Pricing {
 }
 
 func readRank(L *lua.LState, value lua.LValue, label string) *RankAnchor {
-	options := luavalue.CheckOptions(L, value, label+": rank", "like", "before", "after")
+	options := luavalue.CheckOptions(L, value, label+": rank", spec.CardRank.Names()...)
 	anchor := &RankAnchor{Like: options.String("like", ""), Before: options.String("before", ""), After: options.String("after", "")}
 	set := 0
 	for _, name := range []string{anchor.Like, anchor.Before, anchor.After} {
@@ -174,7 +168,7 @@ func readRank(L *lua.LState, value lua.LValue, label string) *RankAnchor {
 // readCard validates one card table. partial allows a missing name, for
 // model_overrides.
 func readCard(L *lua.LState, value lua.LValue, label string, partial bool) *Card {
-	options := luavalue.CheckOptions(L, value, label, cardFields...)
+	options := luavalue.CheckOptions(L, value, label, spec.ModelCard.Names()...)
 	card := &Card{
 		Name:             options.String("name", ""),
 		DisplayName:      options.String("display_name", ""),
@@ -199,11 +193,11 @@ func readCard(L *lua.LState, value lua.LValue, label string, partial bool) *Card
 		card.Stream = &stream
 	}
 	if limits := options.Get("limits"); limits != lua.LNil {
-		limitOptions := luavalue.CheckOptions(L, limits, label+": limits", "rpm", "tpm", "rpd")
+		limitOptions := luavalue.CheckOptions(L, limits, label+": limits", spec.CardLimits.Names()...)
 		card.Limits = &CardLimits{RPM: wholeNumber(limitOptions, "rpm"), TPM: wholeNumber(limitOptions, "tpm"), RPD: wholeNumber(limitOptions, "rpd")}
 	}
 	if reasoning := options.Get("reasoning"); reasoning != lua.LNil {
-		reasoningOptions := luavalue.CheckOptions(L, reasoning, label+": reasoning", "efforts", "default_effort", "enabled_by_default", "mandatory", "budget_tokens")
+		reasoningOptions := luavalue.CheckOptions(L, reasoning, label+": reasoning", spec.CardReasoning.Names()...)
 		card.Reasoning = &CardReasoning{
 			Efforts:          reasoningOptions.StringList("efforts"),
 			DefaultEffort:    reasoningOptions.String("default_effort", ""),
