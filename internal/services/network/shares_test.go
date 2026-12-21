@@ -192,8 +192,8 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read share: %v", err)
 	}
-	if usable, err := service.usableKeys(ctx, instance, storedShare); err != nil || usable != 1 {
-		t.Fatalf("usable keys = %d, err=%v, want 1", usable, err)
+	if usable, err := service.usableKeys(ctx, instance, storedShare); err != nil || len(usable) != 1 {
+		t.Fatalf("usable keys = %v, err=%v, want 1", usable, err)
 	}
 
 	updatedShare, err := service.UpdateShare(ctx, created.ID, createdShare.ID, models.NetworkShareInput{

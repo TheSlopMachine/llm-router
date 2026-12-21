@@ -27,8 +27,8 @@ func newCatalogIndex() *catalogIndex {
 	return &catalogIndex{served: map[string]map[string]map[string]bool{}, groups: map[string]map[string]string{}}
 }
 
-// meterGroup returns the meter group of a model, or "".
-func (s *Service) meterGroup(providerID, model string) string {
+// ModelGroup returns the meter group of a model, or "".
+func (s *Service) ModelGroup(providerID, model string) string {
 	s.catalogs.mutex.RLock()
 	defer s.catalogs.mutex.RUnlock()
 	return s.catalogs.groups[providerID][model]

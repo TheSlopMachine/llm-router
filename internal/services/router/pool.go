@@ -22,8 +22,8 @@ type PeerCapacity interface {
 	Run(ctx context.Context, providerID, modelName string, local *network.LocalLeg, attempt network.AttemptFunc) error
 	// RunOn runs a request on one pinned peer offer.
 	RunOn(ctx context.Context, pin network.Pin, attempt network.AttemptFunc) error
-	// UsableKeys counts the keys that can take a request now.
-	UsableKeys(ctx context.Context, credentials []*models.Credential) (int, error)
+	// UsableKeys lists the ids of the keys that can take a request now.
+	UsableKeys(ctx context.Context, credentials []*models.Credential) ([]string, error)
 }
 
 // SetNetwork wires the peers that add capacity to every provider id they
@@ -72,6 +72,7 @@ type peerLeg[Response any] func(ctx context.Context, target network.Target) (Res
 // first failure.
 func pooled[Response any](s *Service, ctx context.Context, resolution resolvedRequest, model models.ModelId, grant *models.Grant, committed func() bool, local localLeg[Response], peer peerLeg[Response]) (Response, error) {
 	var zero Response
+	ctx = withRequester(ctx, grant)
 	instance := resolution.resolved.Instance
 	networkBacked := instance.TypeKey == provider.TypeNetwork
 	runLocal := func(ctx context.Context, attempt BackendAttempt) (Response, error) {
@@ -108,14 +109,14 @@ func pooled[Response any](s *Service, ctx context.Context, resolution resolvedRe
 				"provider_id", resolution.providerID, "model", model.String(),
 				"reason", "local_gate_failed", grant.LogAttribute(), "error", err)
 		} else {
-			weight := 1
+			leg = &network.LocalLeg{Weight: 1}
 			if allowed != nil {
-				weight, err = s.network.UsableKeys(ctx, credentials)
+				keys, err := s.network.UsableKeys(ctx, credentials)
 				if err != nil {
 					return zero, err
 				}
+				leg.Weight, leg.Credentials = len(keys), keys
 			}
-			leg = &network.LocalLeg{Weight: weight}
 			attempt = BackendAttempt{Resolved: resolution.resolved, Creds: credentials, Allowed: allowed}
 		}
 	}

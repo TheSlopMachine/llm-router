@@ -63,8 +63,10 @@ type AttemptFunc func(ctx context.Context, target Target) (Next, error)
 
 // LocalLeg is this router's own capacity for a pooled request. Weight is
 // the count of usable keys the request may use, 1 for keyless providers.
+// Credentials are the ids of those keys.
 type LocalLeg struct {
-	Weight int
+	Weight      int
+	Credentials []string
 }
 
 type candidate struct {
@@ -73,7 +75,11 @@ type candidate struct {
 	nodeID  string
 	version int64
 	offer   Offer
-	score   float64
+	// capacity is what the candidate has left for the requested model, nil
+	// without a known limit.
+	capacity *Capacity
+	weight   float64
+	score    float64
 }
 
 func offerKey(nodeID, shareID string) string {
@@ -81,7 +87,7 @@ func offerKey(nodeID, shareID string) string {
 }
 
 // Offered reports whether a peer offers a model of a provider: one that
-// can run it now, or one muted after a rate limit.
+// can run it now, or one that is muted or exhausted until a known time.
 func (s *Service) Offered(providerID, modelName string) bool {
 	for _, rt := range s.runtimeList() {
 		usable, mutedUntil := rt.candidates(providerID, modelName)
@@ -157,8 +163,17 @@ func (s *Service) Run(ctx context.Context, providerID, modelName string, local *
 			soonest = mutedUntil
 		}
 	}
-	if local != nil && local.Weight > 0 && (len(pool) == 0 || !s.localMuted(providerID)) {
-		pool = append(pool, candidate{offer: Offer{ProviderID: providerID, Weight: local.Weight}})
+	if local != nil && local.Weight > 0 {
+		capacities, err := s.capacity(ctx, providerID, local.Credentials, []string{modelName})
+		if err != nil {
+			return err
+		}
+		capacity := capacityOf(capacities, modelName)
+		// Without a usable peer the local leg runs anyway: its own failure
+		// says more than a pool answer.
+		if len(pool) == 0 || (!s.localMuted(providerID) && capacity.exhaustedUntil(time.Now()).IsZero()) {
+			pool = append(pool, candidate{offer: Offer{ProviderID: providerID, Weight: local.Weight}, capacity: capacity})
+		}
 	}
 	ranked := s.orderStickyCandidates(ctx, s.rank(pool))
 	if len(ranked) == 0 {
@@ -322,8 +337,8 @@ func (rt *runtime) peerStates() map[string]NodeState {
 }
 
 // candidates lists the usable peer offers of a model in this network after
-// the upstream identity check, and the soonest end of a rate-limit mute
-// among the others (zero when none is muted).
+// the upstream identity check, and the soonest time one of the muted or
+// exhausted others serves again (zero when there is none).
 func (rt *runtime) candidates(providerID, modelName string) ([]candidate, time.Time) {
 	states := rt.peerStates()
 	chosenUpstream := rt.chooseUpstreams(states)[providerID]
@@ -348,13 +363,17 @@ func (rt *runtime) candidates(providerID, modelName string) ([]candidate, time.T
 			rt.mutex.RLock()
 			mutedUntil := rt.mutes[offerKey(nodeID, offer.ShareID)]
 			rt.mutex.RUnlock()
+			capacity := capacityOf(offer.Capacity, modelName)
+			if until := capacity.exhaustedUntil(now); until.After(mutedUntil) {
+				mutedUntil = until
+			}
 			if now.Before(mutedUntil) {
 				if soonest.IsZero() || mutedUntil.Before(soonest) {
 					soonest = mutedUntil
 				}
 				continue
 			}
-			output = append(output, candidate{runtime: rt, nodeID: nodeID, version: state.Version, offer: offer})
+			output = append(output, candidate{runtime: rt, nodeID: nodeID, version: state.Version, offer: offer, capacity: capacity})
 		}
 	}
 	return output, soonest
@@ -405,7 +424,8 @@ func (s *Service) installedUpstream(providerID string) (string, bool) {
 	return s.upstreamOf(instance)
 }
 
-// rank orders candidates. Load per capacity unit is the score. Two
+// rank orders candidates. A candidate weighs its keys times what they have
+// left, and load per weight is the score. Two
 // candidates drawn at random by weight lead, the lower score first; the
 // rest follow by score. Random draws keep many origins from all picking the
 // same idle offer while gossiped load is still a little old.
@@ -413,8 +433,10 @@ func (s *Service) rank(candidates []candidate) []candidate {
 	if len(candidates) == 0 {
 		return candidates
 	}
+	now := time.Now()
 	for i := range candidates {
-		candidates[i].score = float64(s.estimateOpen(candidates[i])+1) / float64(candidates[i].offer.Weight)
+		candidates[i].weight = float64(candidates[i].offer.Weight) * candidates[i].capacity.share(now)
+		candidates[i].score = float64(s.estimateOpen(candidates[i])+1) / candidates[i].weight
 	}
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score < candidates[j].score })
 	if len(candidates) < 2 {
@@ -475,25 +497,27 @@ func (s *Service) sharedLoad(providerID string) int {
 	return total
 }
 
-// weightedPick draws one index by offer weight, skipping one index.
+// weightedPick draws one index by weight, skipping one index.
 func weightedPick(candidates []candidate, skip int) int {
-	total := 0
+	total := 0.0
 	for i, current := range candidates {
 		if i != skip {
-			total += current.offer.Weight
+			total += current.weight
 		}
 	}
-	draw := rand.IntN(total)
+	draw := rand.Float64() * total
+	last := 0
 	for i, current := range candidates {
 		if i == skip {
 			continue
 		}
-		if draw < current.offer.Weight {
+		if draw < current.weight {
 			return i
 		}
-		draw -= current.offer.Weight
+		draw -= current.weight
+		last = i
 	}
-	return len(candidates) - 1
+	return last
 }
 
 func containsString(values []string, wanted string) bool {

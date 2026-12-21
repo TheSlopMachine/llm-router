@@ -139,7 +139,7 @@ func (s *Service) CreateResponse(
 	if native {
 		response, err = pooled(s, resolvedCtx, resolvedRequest, request.Model, grant, nil,
 			func(ctx context.Context, attempt BackendAttempt) (*models.ChatCompletionResponse, error) {
-				return s.providerService.LuaService().Respond(ctx, s.handlerMetadata(attempt.Resolved, request.Model, attempt.Allowed), request, nil)
+				return s.providerService.LuaService().Respond(ctx, s.handlerMetadata(ctx, attempt.Resolved, request.Model, attempt.Allowed), request, nil)
 			},
 			func(ctx context.Context, target network.Target) (*models.ChatCompletionResponse, network.Next, error) {
 				return network.RemoteComplete(ctx, target, chatRequest)

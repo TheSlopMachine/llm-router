@@ -58,16 +58,24 @@ func (rt *runtime) buildOffers(ctx context.Context) ([]Offer, Catalog, error) {
 			return nil, Catalog{}, err
 		}
 		weight := 1
+		var keys []string
 		if rt.service.providers.CredentialsEnabled(instance.TypeKey) {
-			usable, err := rt.service.usableKeys(ctx, instance, stored)
+			keys, err = rt.service.usableKeys(ctx, instance, stored)
 			if err != nil {
 				return nil, Catalog{}, err
 			}
-			weight = usable
+			weight = len(keys)
 		}
 		names := make([]string, 0, len(infos))
 		for _, info := range infos {
 			names = append(names, info.Name)
+		}
+		var capacity map[string]Capacity
+		if weight > 0 {
+			capacity, err = rt.service.capacity(ctx, instance.ID, keys, names)
+			if err != nil {
+				return nil, Catalog{}, err
+			}
 		}
 		// Peers rank the offer by the load on its keys: the requests this
 		// node runs for the network and for its own clients.
@@ -83,6 +91,7 @@ func (rt *runtime) buildOffers(ctx context.Context) ([]Offer, Catalog, error) {
 			Models:       names,
 			Weight:       weight,
 			InFlight:     inFlight,
+			Capacity:     capacity,
 		})
 		catalog.Shares[stored.ID] = infos
 	}

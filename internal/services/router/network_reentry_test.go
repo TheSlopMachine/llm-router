@@ -41,8 +41,12 @@ func (peers *fakePeers) RunOn(context.Context, network.Pin, network.AttemptFunc)
 	return errors.New("no pinned offers")
 }
 
-func (peers *fakePeers) UsableKeys(_ context.Context, credentials []*models.Credential) (int, error) {
-	return len(credentials), nil
+func (peers *fakePeers) UsableKeys(_ context.Context, credentials []*models.Credential) ([]string, error) {
+	output := []string{}
+	for _, credential := range credentials {
+		output = append(output, credential.ID)
+	}
+	return output, nil
 }
 
 // With a peer offering the same provider id, the local keys join the pool
@@ -59,7 +63,7 @@ func TestPoolAddsLocalKeysAsOneLeg(t *testing.T) {
 	if _, err := routerService.Complete(context.Background(), chatRequest("mock/test-model"), nil); err != nil {
 		t.Fatalf("pooled request: %v", err)
 	}
-	if peers.runs != 1 || peers.local == nil || peers.local.Weight != 2 {
+	if peers.runs != 1 || peers.local == nil || peers.local.Weight != 2 || len(peers.local.Credentials) != 2 {
 		t.Fatalf("runs=%d local=%+v, want one pooled run with a local leg of weight 2", peers.runs, peers.local)
 	}
 }

@@ -25,6 +25,10 @@ type Offer struct {
 	Models   []string `json:"models"`
 	Weight   int      `json:"weight"`
 	InFlight int      `json:"in_flight"`
+	// Capacity is what the keys have left per model name, or under
+	// allModels when it is equal for every model. Models without an entry
+	// have no known limit. Older nodes send none and ignore it.
+	Capacity map[string]Capacity `json:"capacity,omitempty"`
 }
 
 // OpenInvite is an invite a node issued and still honors.

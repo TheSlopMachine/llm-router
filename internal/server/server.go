@@ -207,22 +207,6 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	providerService.RegisterGoAdapter(virtualAdapter)
 	healthService := healthcheck.NewGormService(sqliteDatabase, luaService, credentialService)
 	healthService.SetLogger(logger)
-	networkService := network.New(network.Dependencies{
-		Database:      sqliteDatabase,
-		Providers:     providerService,
-		Credentials:   credentialService,
-		Health:        healthService,
-		ModelInfo:     modelInfoService,
-		RouterVersion: applicationConfig.Version,
-		Logger:        logger,
-	})
-	providerService.RegisterGoAdapter(networkadapter.New())
-	providerService.SetNetworkOffers(networkService.OffersProvider)
-	modelInfoService.SetPeerCatalog(networkService.PeerModels)
-	routerService.SetNetwork(networkService)
-	luaService.SetHealthTrigger(healthService)
-	luaService.SetMarkDead(proxyService.MarkDead)
-	luaService.SetProxyService(proxyService)
 	meterService := meters.New(sqliteDatabase, func(ctx context.Context, providerID string) ([]luaplugin.MeterDescriptor, error) {
 		instance, err := providerService.Get(ctx, providerID)
 		if err != nil {
@@ -237,6 +221,23 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	if err := meterService.Load(context.Background()); err != nil {
 		return nil, fmt.Errorf("load meter states: %w", err)
 	}
+	networkService := network.New(network.Dependencies{
+		Database:      sqliteDatabase,
+		Providers:     providerService,
+		Credentials:   credentialService,
+		Health:        healthService,
+		ModelInfo:     modelInfoService,
+		Meters:        meterService,
+		RouterVersion: applicationConfig.Version,
+		Logger:        logger,
+	})
+	providerService.RegisterGoAdapter(networkadapter.New())
+	providerService.SetNetworkOffers(networkService.OffersProvider)
+	modelInfoService.SetPeerCatalog(networkService.PeerModels)
+	routerService.SetNetwork(networkService)
+	luaService.SetHealthTrigger(healthService)
+	luaService.SetMarkDead(proxyService.MarkDead)
+	luaService.SetProxyService(proxyService)
 	luaService.SetUsageRecorder(meterService)
 	luaService.SetModelMissing(func(providerID, model string) {
 		if _, err := modelInfoService.RemoveModel(context.Background(), providerID, model); err != nil {

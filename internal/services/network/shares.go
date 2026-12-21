@@ -316,11 +316,12 @@ func (s *Service) providerKeyCount(ctx context.Context, providerID string) (int,
 	return len(all), nil
 }
 
-// usableKeys counts the usable keys a share covers. It weighs the offer.
-func (s *Service) usableKeys(ctx context.Context, instance *models.ProviderInstance, stored share) (int, error) {
+// usableKeys lists the usable keys a share covers. Their count weighs the
+// offer.
+func (s *Service) usableKeys(ctx context.Context, instance *models.ProviderInstance, stored share) ([]string, error) {
 	all, err := s.credentials.ListByProvider(ctx, instance.ID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	picked := map[string]bool{}
 	for _, credentialID := range stored.credentials {
@@ -335,11 +336,11 @@ func (s *Service) usableKeys(ctx context.Context, instance *models.ProviderInsta
 	return s.UsableKeys(ctx, covered)
 }
 
-// UsableKeys counts the keys that can take a request now: enabled, not
+// UsableKeys lists the ids of the keys that can take a request now: enabled, not
 // expired, not parked and not reported unhealthy. It weighs offers and the
 // local leg of a pool alike.
-func (s *Service) UsableKeys(ctx context.Context, credentials []*models.Credential) (int, error) {
-	usable := 0
+func (s *Service) UsableKeys(ctx context.Context, credentials []*models.Credential) ([]string, error) {
+	usable := []string{}
 	now := time.Now()
 	for _, credential := range credentials {
 		if credential.Disabled || credential.IsExpired() {
@@ -347,7 +348,7 @@ func (s *Service) UsableKeys(ctx context.Context, credentials []*models.Credenti
 		}
 		park, err := s.credentials.Parked(ctx, credential.ID)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		if park != nil && park.Until.After(now) {
 			continue
@@ -355,13 +356,13 @@ func (s *Service) UsableKeys(ctx context.Context, credentials []*models.Credenti
 		if s.health != nil {
 			verdict, err := s.health.Get(ctx, credential.ID)
 			if err != nil && !errors.Is(err, apierrors.ErrNotFound) {
-				return 0, err
+				return nil, err
 			}
 			if verdict != nil && verdict.LastStatus == healthUnhealthy {
 				continue
 			}
 		}
-		usable++
+		usable = append(usable, credential.ID)
 	}
 	return usable, nil
 }

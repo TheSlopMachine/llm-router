@@ -165,6 +165,7 @@ func TestCandidatesRankAndUpstreams(t *testing.T) {
 	}
 
 	const upstream = "plugin:a/openai#openai"
+	exhaustedUntil := time.Now().Add(time.Hour)
 	networkRuntime.mutex.Lock()
 	networkRuntime.members[peerA.NodeID] = &Member{NodeID: peerA.NodeID, PublicKey: peerA.Public, Name: "peerA"}
 	networkRuntime.members[peerB.NodeID] = &Member{NodeID: peerB.NodeID, PublicKey: peerB.Public, Name: "peerB"}
@@ -183,6 +184,7 @@ func TestCandidatesRankAndUpstreams(t *testing.T) {
 		Offers: []Offer{
 			{ShareID: "s2", ProviderID: "openai", Upstream: upstream, Models: []string{"gpt-4o"}, Weight: 1, InFlight: 2},
 			{ShareID: "s-muted", ProviderID: "openai", Upstream: upstream, Models: []string{"gpt-4o"}, Weight: 5},
+			{ShareID: "s-exhausted", ProviderID: "openai", Upstream: upstream, Models: []string{"gpt-4o"}, Weight: 5, Capacity: map[string]Capacity{allModels: {Exhausted: true, ResetsAt: &exhaustedUntil}}},
 		},
 	}}
 	networkRuntime.states[peerRemoved.NodeID] = &stateEntry{state: NodeState{

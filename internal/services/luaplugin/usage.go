@@ -151,7 +151,7 @@ func (inv *invocation) recordObservation(L *lua.LState, caller, meterName string
 		scope.CredentialID = credentialID
 		scope.Group = keys.group
 		if scope.Group == "" {
-			scope.Group = inv.service.meterGroup(inv.providerID(), model)
+			scope.Group = inv.service.ModelGroup(inv.providerID(), model)
 		}
 		if scope.Group == "" {
 			L.RaiseError("%s: meter %q has scope group: pass group, or a model whose card sets meter_group", caller, meterName)
@@ -217,7 +217,7 @@ func (inv *invocation) usageValue() lua.LValue {
 		case "group":
 			scope.CredentialID, scope.Group = options.String("credential", ""), options.String("group", "")
 			if scope.Group == "" {
-				scope.Group = inv.service.meterGroup(inv.providerID(), options.String("model", ""))
+				scope.Group = inv.service.ModelGroup(inv.providerID(), options.String("model", ""))
 			}
 		case "exit":
 			scope.Exit = options.String("exit", "direct")

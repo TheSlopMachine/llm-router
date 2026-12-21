@@ -15,7 +15,7 @@ import (
 // internally; Go adapters receive the gated pool.
 func (s *Service) moderateOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.ModerationRequest) (*models.ModerationResponse, error) {
 	if resolved.IsLua() {
-		return s.providerService.LuaService().Moderate(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
+		return s.providerService.LuaService().Moderate(ctx, s.handlerMetadata(ctx, resolved, request.Model, allowed), request)
 	}
 	moderator, ok := resolved.Go.(provider.Moderator)
 	if !ok {

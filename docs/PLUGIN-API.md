@@ -1452,7 +1452,7 @@ the answer back to B.
 - **Nothing private crosses.** Credential data, settings, storage, cookies and container data never leave the router that owns them. B sees only the offer: provider type, model cards, prices and remaining capacity.
 - **Each router has its own state.** Each router keeps its own storage, cache, locks, cooldowns, meters and state pools. A plugin never coordinates with its copy on another router.
 - **Plugins do not care.** A request from a peer reaches the handler like a local one. `ctx.route.origin` is `"local"` or `"network"`, for logs. The token gates of the offering router apply.
-- **Capacity in offers.** An offer carries the projected state of the offering router's non-hidden meters for each offered model: remaining fraction and next reset. Peers prefer offers with capacity and skip exhausted ones. This is the only usage data that crosses, and it holds no credential identity.
+- **Capacity in offers.** An offer carries the projected state of the offering router's non-hidden meters for each offered model: remaining fraction and next reset. With several keys, the key with the most left counts. A model is exhausted when every key is out, hidden meters included. Peers prefer offers with capacity and skip exhausted ones. This is the only usage data that crosses, and it holds no credential identity.
 - **Cost.** The receiving router records the request with the offer's value and a zero charge. The offering router records the real charge on its own key. This assumes network members do not bill each other, which matches how shares work today. Billing between routers would add a charge to offers, and is not part of this API.
 
 ## Storage, cache and locks

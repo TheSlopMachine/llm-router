@@ -18,6 +18,7 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/requestsource"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
@@ -170,6 +171,19 @@ func effectiveGrant(ctx context.Context, grant *models.Grant) *models.Grant {
 	return nil
 }
 
+// requesterCtxKey carries the id of the token behind a request.
+type requesterCtxKey struct{}
+
+// withRequester notes the token behind a request, for the plugin's
+// ctx.route. Calls without a token keep what ctx already carries.
+func withRequester(ctx context.Context, grant *models.Grant) context.Context {
+	tokenID := effectiveGrant(ctx, grant).TokenID()
+	if tokenID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, requesterCtxKey{}, tokenID)
+}
+
 // filterCredentials filters the credential list according to grant rules.
 // A nil grant means no restriction (admin probes and other internal calls
 // running outside any request snapshot). Provider-scoped rules evaluate
@@ -205,7 +219,7 @@ func (s *Service) completeOne(ctx context.Context, attempt BackendAttempt, reque
 	allowed := attempt.Allowed
 	credentials := attempt.Creds
 	if resolved.IsLua() {
-		return s.providerService.LuaService().Complete(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
+		return s.providerService.LuaService().Complete(ctx, s.handlerMetadata(ctx, resolved, request.Model, allowed), request)
 	}
 	s.logBuiltInBackend(resolved, request.Model, len(credentials), allowed == nil)
 	return resolved.Go.Complete(ctx, credentials, request, resolved.Instance.Config)
@@ -214,7 +228,7 @@ func (s *Service) completeOne(ctx context.Context, attempt BackendAttempt, reque
 func (s *Service) completeStreamOne(ctx context.Context, attempt BackendAttempt, request *models.ChatCompletionRequest, w io.Writer) error {
 	resolved := attempt.Resolved
 	if resolved.IsLua() {
-		return s.providerService.LuaService().CompleteStream(ctx, s.handlerMetadata(resolved, request.Model, attempt.Allowed), request, w)
+		return s.providerService.LuaService().CompleteStream(ctx, s.handlerMetadata(ctx, resolved, request.Model, attempt.Allowed), request, w)
 	}
 	s.logBuiltInBackend(resolved, request.Model, len(attempt.Creds), attempt.Allowed == nil)
 	return resolved.Go.CompleteStream(ctx, attempt.Creds, request, w, resolved.Instance.Config)
@@ -224,10 +238,15 @@ func (s *Service) completeStreamOne(ctx context.Context, attempt BackendAttempt,
 // instance and type serving it, the requested model, the provider config,
 // and the token allow-list of credential IDs the plugin may use.
 // A nil allow-list means unrestricted (admin probes).
-func (s *Service) handlerMetadata(resolved *provider.Resolved, model models.ModelId, allowed []string) luaplugin.HandlerMeta {
+func (s *Service) handlerMetadata(ctx context.Context, resolved *provider.Resolved, model models.ModelId, allowed []string) luaplugin.HandlerMeta {
 	if resolved == nil || resolved.Instance == nil {
 		return luaplugin.HandlerMeta{Model: model, AllowedCredentials: allowed}
 	}
+	origin := "local"
+	if requestsource.RunsForNetwork(ctx) {
+		origin = "network"
+	}
+	tokenID, _ := ctx.Value(requesterCtxKey{}).(string)
 	metadata := luaplugin.HandlerMeta{
 		ProviderID:         resolved.Instance.ID,
 		TypeKey:            resolved.Instance.TypeKey,
@@ -235,6 +254,8 @@ func (s *Service) handlerMetadata(resolved *provider.Resolved, model models.Mode
 		ProviderConfig:     resolved.Instance.Config,
 		AllowedCredentials: allowed,
 		Traffic:            true,
+		TokenID:            tokenID,
+		Origin:             origin,
 	}
 	arguments := []any{
 		"provider_id", resolved.Instance.ID,
@@ -618,7 +639,7 @@ func (s *Service) CompleteStream(
 // credentials and proxies internally; Go adapters receive the gated pool.
 func (s *Service) transcribeOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.TranscriptionRequest) (*models.TranscriptionResponse, error) {
 	if resolved.IsLua() {
-		return s.providerService.LuaService().Transcribe(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
+		return s.providerService.LuaService().Transcribe(ctx, s.handlerMetadata(ctx, resolved, request.Model, allowed), request)
 	}
 	transcriber, ok := resolved.Go.(provider.Transcriber)
 	if !ok {
@@ -701,7 +722,7 @@ func (s *Service) transcribe(
 // Go adapters receive the gated pool.
 func (s *Service) speechOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.SpeechRequest) (*models.SpeechResponse, error) {
 	if resolved.IsLua() {
-		return s.providerService.LuaService().Speech(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
+		return s.providerService.LuaService().Speech(ctx, s.handlerMetadata(ctx, resolved, request.Model, allowed), request)
 	}
 	speaker, ok := resolved.Go.(provider.Speaker)
 	if !ok {
@@ -772,7 +793,7 @@ func (s *Service) speech(
 // internally; Go adapters receive the gated pool.
 func (s *Service) generateImageOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.ImageGenerationRequest) (*models.ImageGenerationResponse, error) {
 	if resolved.IsLua() {
-		return s.providerService.LuaService().GenerateImage(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
+		return s.providerService.LuaService().GenerateImage(ctx, s.handlerMetadata(ctx, resolved, request.Model, allowed), request)
 	}
 	imageGenerator, ok := resolved.Go.(provider.ImageGenerator)
 	if !ok {
@@ -843,7 +864,7 @@ func (s *Service) generateImage(
 // Go adapters receive the gated pool.
 func (s *Service) embedOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, request *models.EmbeddingsRequest) (*models.EmbeddingsResponse, error) {
 	if resolved.IsLua() {
-		return s.providerService.LuaService().Embed(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
+		return s.providerService.LuaService().Embed(ctx, s.handlerMetadata(ctx, resolved, request.Model, allowed), request)
 	}
 	embedder, ok := resolved.Go.(provider.Embedder)
 	if !ok {

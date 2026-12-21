@@ -90,7 +90,7 @@ func (s *Service) submitVideoOne(ctx context.Context, resolved *provider.Resolve
 		return response, "", err
 	}
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().SubmitVideo(ctx, s.handlerMetadata(resolved, request.Model, allowed), request)
+		response, err := s.providerService.LuaService().SubmitVideo(ctx, s.handlerMetadata(ctx, resolved, request.Model, allowed), request)
 		return response, "", err
 	}
 	generator, ok := resolved.Go.(provider.VideoGenerator)
@@ -197,6 +197,7 @@ func (s *Service) submitVideo(
 	case previous != nil:
 		var allowed []string
 		var credentials []*models.Credential
+		ctx = withRequester(ctx, grant)
 		allowed, credentials, err = s.gateCredentials(ctx, resolved, request.Model, grant)
 		if err != nil {
 			return nil, err
@@ -256,7 +257,7 @@ func (s *Service) submitVideo(
 // internally; Go adapters receive the gated pool.
 func (s *Service) pollVideoOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, backendModel models.ModelId, upstreamJobID string) (*models.VideoGenerationResponse, string, error) {
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().PollVideo(ctx, s.handlerMetadata(resolved, backendModel, allowed), backendModel, upstreamJobID)
+		response, err := s.providerService.LuaService().PollVideo(ctx, s.handlerMetadata(ctx, resolved, backendModel, allowed), backendModel, upstreamJobID)
 		return response, "", err
 	}
 	generator, ok := resolved.Go.(provider.VideoGenerator)
@@ -311,6 +312,7 @@ func (s *Service) PollVideo(
 			return network.RemotePollVideo(ctx, target, job.UpstreamJobID)
 		})
 	} else {
+		ctx = withRequester(ctx, grant)
 		allowed, credentials, gateErr := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
 		if gateErr != nil {
 			return nil, gateErr
@@ -342,7 +344,7 @@ func (s *Service) PollVideo(
 // internally; Go adapters receive the gated pool.
 func (s *Service) videoContentOne(ctx context.Context, resolved *provider.Resolved, credentials []*models.Credential, allowed []string, backendModel models.ModelId, upstreamJobID string, index int) (*models.VideoContentResponse, string, error) {
 	if resolved.IsLua() {
-		response, err := s.providerService.LuaService().VideoContent(ctx, s.handlerMetadata(resolved, backendModel, allowed), backendModel, upstreamJobID, index)
+		response, err := s.providerService.LuaService().VideoContent(ctx, s.handlerMetadata(ctx, resolved, backendModel, allowed), backendModel, upstreamJobID, index)
 		return response, "", err
 	}
 	generator, ok := resolved.Go.(provider.VideoGenerator)
@@ -396,6 +398,7 @@ func (s *Service) VideoContent(
 			return network.RemoteVideoContent(ctx, target, job.UpstreamJobID, index)
 		})
 	} else {
+		ctx = withRequester(ctx, grant)
 		allowed, credentials, gateErr := s.gateCredentials(ctx, resolved, job.BackendModel, grant)
 		if gateErr != nil {
 			return nil, gateErr

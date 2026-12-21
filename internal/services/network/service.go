@@ -31,11 +31,13 @@ const healthUnhealthy = luaplugin.TestUnhealthy
 
 // Dependencies are the services the network service reads.
 type Dependencies struct {
-	Database      *db.Database
-	Providers     *provider.GormService
-	Credentials   *credential.GormService
-	Health        *healthcheck.GormService
-	ModelInfo     *modelinfo.GormService
+	Database    *db.Database
+	Providers   *provider.GormService
+	Credentials *credential.GormService
+	Health      *healthcheck.GormService
+	ModelInfo   *modelinfo.GormService
+	// Meters reads the remaining capacity of keys. Nil offers none.
+	Meters        MeterReader
 	RouterVersion string
 	// NodeName names this router in the networks it creates or joins;
 	// empty takes the host name.
@@ -50,6 +52,7 @@ type Service struct {
 	credentials   *credential.GormService
 	health        *healthcheck.GormService
 	modelInfo     *modelinfo.GormService
+	meters        MeterReader
 	routerVersion string
 	nodeName      string
 	logger        *slog.Logger
@@ -86,6 +89,7 @@ func New(dependencies Dependencies) *Service {
 		credentials:    dependencies.Credentials,
 		health:         dependencies.Health,
 		modelInfo:      dependencies.ModelInfo,
+		meters:         dependencies.Meters,
 		routerVersion:  dependencies.RouterVersion,
 		nodeName:       nodeName,
 		logger:         logger,

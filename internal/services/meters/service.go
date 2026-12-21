@@ -91,10 +91,31 @@ func (s *Service) Load(ctx context.Context) error {
 }
 
 func exhaustionOf(row record.MeterState) exhaustion {
-	return exhaustion{
+	entry := exhaustion{
 		scope: row.Scope, meter: row.Meter, title: row.Title,
-		credentialID: row.CredentialID, model: row.Model, group: row.Group, until: *row.ExhaustedUntil,
+		credentialID: row.CredentialID, model: row.Model, group: row.Group,
 	}
+	if row.ExhaustedUntil != nil {
+		entry.until = *row.ExhaustedUntil
+	}
+	return entry
+}
+
+// covers reports whether the scope applies to a credential for a model.
+func (entry exhaustion) covers(credentialID, model, group string) bool {
+	switch entry.scope {
+	case "provider":
+		return true
+	case "credential":
+		return entry.credentialID == credentialID
+	case "model":
+		return entry.model == model
+	case "credential_model":
+		return entry.credentialID == credentialID && entry.model == model
+	case "group":
+		return entry.credentialID == credentialID && group != "" && entry.group == group
+	}
+	return false
 }
 
 func (s *Service) definition(ctx context.Context, providerID, meter string) (luaplugin.MeterDescriptor, error) {
@@ -211,20 +232,7 @@ func (s *Service) Exhausted(providerID, credentialID, model, group string) *luap
 		if !entry.until.After(now) {
 			continue
 		}
-		covers := false
-		switch entry.scope {
-		case "provider":
-			covers = true
-		case "credential":
-			covers = entry.credentialID == credentialID
-		case "model":
-			covers = entry.model == model
-		case "credential_model":
-			covers = entry.credentialID == credentialID && entry.model == model
-		case "group":
-			covers = entry.credentialID == credentialID && group != "" && entry.group == group
-		}
-		if covers {
+		if entry.covers(credentialID, model, group) {
 			return &luaplugin.Exhaustion{Meter: entry.meter, Title: entry.title, ResetsAt: entry.until}
 		}
 	}

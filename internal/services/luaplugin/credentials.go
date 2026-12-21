@@ -243,7 +243,7 @@ func (inv *invocation) usableCredentials(query usableQuery) ([]*models.Credentia
 	}
 	now := inv.sb.clock.Now()
 	refresh := inv.provider.Credentials != nil && inv.provider.Credentials.Refresh
-	group := inv.service.meterGroup(inv.instance.ID, query.model)
+	group := inv.service.ModelGroup(inv.instance.ID, query.model)
 	var usable []*models.Credential
 	for _, credential := range listed {
 		if credential.Disabled || !inv.credentialAllowed(credential.ID) {
@@ -314,7 +314,7 @@ func (inv *invocation) exhaustionError(model string) *luaerror.Error {
 		return luaerror.New(luaerror.CodeUnavailable, "no usable credential")
 	}
 	now := inv.sb.clock.Now()
-	group := inv.service.meterGroup(inv.instance.ID, model)
+	group := inv.service.ModelGroup(inv.instance.ID, model)
 	var soonestPark, soonestReset time.Time
 	var meterTitle string
 	parked, exhausted, considered := 0, 0, 0
