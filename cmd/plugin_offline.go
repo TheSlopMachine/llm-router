@@ -1,17 +1,22 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/i18n"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
+	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/plugintest"
 )
 
@@ -28,6 +33,30 @@ func localLibraries(files []libraryFile) []luaplugin.Library {
 	return libraries
 }
 
+// cachedLibraryResolver resolves the libraries a plugin's directory lacks
+// from the store repositories the router has cached. The cache is read once,
+// on first use.
+func cachedLibraryResolver(cachePath string) luaplugin.LibraryResolver {
+	load := sync.OnceValues(func() ([]luaplugin.Library, error) {
+		database, err := db.OpenCacheReadOnly(cachePath)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer database.Release()
+		return pluginrepo.CachedLibraries(context.Background(), database.Cache)
+	})
+	return func(_ context.Context, _ luaplugin.PluginOrigin, id string, versionRange luaplugin.VersionRange) (luaplugin.Library, error) {
+		libraries, err := load()
+		if err != nil {
+			return luaplugin.Library{}, err
+		}
+		return pluginrepo.BestLibrary(libraries, id, versionRange)
+	}
+}
+
 // runPluginCheck runs the dry-run of each plugin offline, with the
 // libraries an install would send.
 func runPluginCheck(command *cobra.Command, arguments []string) error {
@@ -38,6 +67,11 @@ func runPluginCheck(command *cobra.Command, arguments []string) error {
 	output := command.OutOrStdout()
 	finder := &libraryFinder{byDirectory: map[string][]libraryFile{}}
 	service := luaplugin.NewOffline(nil, nil)
+	applicationConfig, err := routerConfig(command)
+	if err != nil {
+		return err
+	}
+	service.SetLibraryResolver(cachedLibraryResolver(applicationConfig.CachePath))
 	failed := 0
 	for _, file := range files {
 		source, err := os.ReadFile(file)
@@ -125,5 +159,21 @@ func runPluginTest(command *cobra.Command, arguments []string) error {
 	if failed > 0 {
 		return errors.New(i18n.T("plugin.test.failed", failed))
 	}
+	return nil
+}
+
+// runPluginStubs writes the LuaLS definition files of the plugin API.
+func runPluginStubs(command *cobra.Command, arguments []string) error {
+	directory := arguments[0]
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	files := spec.Stubs()
+	for name, source := range files {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(source), 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(command.OutOrStdout(), i18n.T("plugin.stubs.written", len(files), directory))
 	return nil
 }

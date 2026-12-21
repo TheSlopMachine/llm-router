@@ -157,7 +157,7 @@ The `llm-router plugin` command covers the whole loop.
 |---|---|---|
 | `llm-router plugin check <file>` | no | Runs the dry-run offline and prints every contract error with its file and line. Resolves libraries from the file's directory and the local store cache. |
 | `llm-router plugin test <file>` | no | Runs `<name>.test.lua` next to the file. See [Testing plugins](#testing-plugins). |
-| `llm-router plugin stubs` | no | Prints LuaLS type stubs for the served API. Point the editor at them. |
+| `llm-router plugin stubs <directory>` | no | Writes LuaLS type stubs for the served API: one file per module, plus `types.lua`. Add the directory to `workspace.library` of the Lua language server. |
 | `llm-router plugin index <repository directory>` | no | Writes the repository's `llm-router-plugins/index.json` from its plugins and libraries. See [Repository layout](#repository-layout). |
 | `llm-router plugin install <file or directory>` | yes | Installs a plugin, with the libraries it needs from its directory and from `llm-router-libraries/` beside it (the [repository layout](#repository-layout)). Prints the hosts, Docker table and libraries to approve and asks for confirmation (`--yes` skips the question). Replaces an installed plugin with the same id. |
 | `llm-router plugin list` | yes | Lists installed plugins: id, version, API, providers, libraries, state. `--json` for scripts. |
@@ -2655,7 +2655,7 @@ dashboard keeps saying so.
 ## API index
 
 Every name the API offers, with the section that documents it. The LuaLS
-stubs (`llm-router plugin stubs`) list the same names with their types, and
+stubs (`llm-router plugin stubs <directory>`) list the same names with their types, and
 both come from one spec in the router, so a name cannot exist in one and not
 the other.
 

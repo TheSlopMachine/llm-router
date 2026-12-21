@@ -22,8 +22,8 @@ type Widget struct {
 // InputProps are the props every input widget takes besides its own.
 var InputProps = []Field{
 	{Name: "bind", Type: "string"},
-	{Name: "label", Type: "string"},
-	{Name: "hint", Type: "string"},
+	{Name: "label", Type: "Text"},
+	{Name: "hint", Type: "Text"},
 	{Name: "required", Type: "boolean"},
 	{Name: "on_change", Type: "any"},
 	{Name: "disabled", Type: "boolean"},
@@ -51,20 +51,20 @@ var Widgets = []Widget{
 		{Name: "gap", Type: "string"},
 	}},
 	{Name: "section", Kind: ContainerWidget, Props: []Field{
-		{Name: "title", Type: "string"},
-		{Name: "subtitle", Type: "string"},
+		{Name: "title", Type: "Text"},
+		{Name: "subtitle", Type: "Text"},
 		{Name: "actions", Type: "Node[]"},
 	}},
 	{Name: "card", Kind: ContainerWidget, Props: []Field{
-		{Name: "title", Type: "string"},
-		{Name: "subtitle", Type: "string"},
+		{Name: "title", Type: "Text"},
+		{Name: "subtitle", Type: "Text"},
 		{Name: "tint", Type: "string"},
 	}},
 	{Name: "tabs", Kind: ContainerWidget, Props: []Field{
 		{Name: "bind", Type: "string"},
 	}},
 	{Name: "tab", Kind: ContainerWidget, Props: []Field{
-		{Name: "title", Type: "string"},
+		{Name: "title", Type: "Text"},
 		{Name: "icon", Type: "string"},
 		{Name: "badge", Type: "string|number"},
 	}},
@@ -99,12 +99,12 @@ var Widgets = []Widget{
 	{Name: "code", Kind: LeafWidget, Props: []Field{
 		{Name: "language", Type: "string"},
 		{Name: "copy", Type: "boolean"},
-		{Name: "label", Type: "string"},
+		{Name: "label", Type: "Text"},
 		{Name: "wrap", Type: "boolean"},
 	}},
 	{Name: "banner", Kind: LeafWidget, Props: []Field{
 		{Name: "tint", Type: "string"},
-		{Name: "title", Type: "string"},
+		{Name: "title", Type: "Text"},
 	}},
 	{Name: "progress", Kind: LeafWidget, Props: []Field{
 		{Name: "value", Type: "number"},
@@ -113,11 +113,11 @@ var Widgets = []Widget{
 	{Name: "meter", Kind: LeafWidget, Props: []Field{
 		{Name: "value", Type: "number"},
 		{Name: "max", Type: "number"},
-		{Name: "label", Type: "string"},
+		{Name: "label", Type: "Text"},
 		{Name: "tint", Type: "string"},
 	}},
 	{Name: "stat", Kind: LeafWidget, Props: []Field{
-		{Name: "label", Type: "string"},
+		{Name: "label", Type: "Text"},
 		{Name: "value", Type: "any"},
 		{Name: "unit", Type: "string"},
 		{Name: "trend", Type: "string"},
@@ -146,7 +146,7 @@ var Widgets = []Widget{
 	}},
 	{Name: "menu", Kind: LeafWidget, Props: []Field{
 		{Name: "icon", Type: "string"},
-		{Name: "text", Type: "string"},
+		{Name: "text", Type: "Text"},
 	}},
 	{Name: "copy", Kind: LeafWidget, Props: []Field{
 		{Name: "value", Type: "string"},
@@ -179,7 +179,7 @@ var Widgets = []Widget{
 		{Name: "on_event", Type: "any"},
 	}},
 	{Name: "input", Kind: InputWidget, Props: []Field{
-		{Name: "placeholder", Type: "string"},
+		{Name: "placeholder", Type: "Text"},
 		{Name: "multiline", Type: "boolean"},
 		{Name: "rows", Type: "integer"},
 		{Name: "max_length", Type: "integer"},
@@ -193,12 +193,12 @@ var Widgets = []Widget{
 		{Name: "unit", Type: "string"},
 	}},
 	{Name: "secret", Kind: InputWidget, Props: []Field{
-		{Name: "placeholder", Type: "string"},
+		{Name: "placeholder", Type: "Text"},
 	}},
 	{Name: "select", Kind: InputWidget, Props: []Field{
 		{Name: "options", Type: "table"},
 		{Name: "searchable", Type: "boolean"},
-		{Name: "placeholder", Type: "string"},
+		{Name: "placeholder", Type: "Text"},
 	}},
 	{Name: "multiselect", Kind: InputWidget, Props: []Field{
 		{Name: "options", Type: "table"},
@@ -227,7 +227,7 @@ var Widgets = []Widget{
 		{Name: "max_size", Type: "integer|string"},
 	}},
 	{Name: "search", Kind: InputWidget, Props: []Field{
-		{Name: "placeholder", Type: "string"},
+		{Name: "placeholder", Type: "Text"},
 	}},
 }
 

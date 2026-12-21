@@ -40,13 +40,14 @@ events that carry the key. Both repeat. Keys are listed in docs/EVENT-KEYS.md.
 	"logs.noDatabase":     "no events database at %s: the server has not run yet",
 
 	"plugin.short": "Manage plugins",
-	"plugin.long": `Manage plugins. install and list talk to the running router through its
-loopback admin listener (LLM_ROUTER_ADMIN_PORT). check, test and index work
-on files only.`,
+	"plugin.long": `Manage plugins. install, list, remove and dev talk to the running
+router through its loopback admin listener (LLM_ROUTER_ADMIN_PORT). check,
+test, stubs and index need no running router.`,
 	"plugin.check.short": "Check plugin files offline",
 	"plugin.check.long": `Run the install dry-run of each plugin file without a router: the manifest,
 the declarations and the libraries it locks. Libraries come from the
-plugin's directory and from llm-router-libraries/ beside it.`,
+plugin's directory, from llm-router-libraries/ beside it and from the
+repositories the router has cached.`,
 	"plugin.check.pass":   "ok   %s: %s %s",
 	"plugin.check.fail":   "FAIL %s: %s",
 	"plugin.check.failed": "%d plugins failed the check",
@@ -62,7 +63,12 @@ beside it. A directory tests every plugin in it that has a test file.`,
 	"plugin.test.summary": "%d passed, %d failed, %d plugins without tests",
 	"plugin.test.failed":  "%d cases failed",
 	"plugin.flag.run":     "run only the cases whose name contains this text",
-	"plugin.index.short":  "Write the index.json of a plugin repository",
+	"plugin.stubs.short":  "Write LuaLS type stubs of the plugin API",
+	"plugin.stubs.long": `Write one definition file per module, plus types.lua, into the directory.
+Add the directory to workspace.library of the Lua language server, and the
+editor completes and checks plugin code. Run it again after a router update.`,
+	"plugin.stubs.written": "%d files written to %s",
+	"plugin.index.short":   "Write the index.json of a plugin repository",
 	"plugin.index.long": `Write llm-router-plugins/index.json of a repository checkout from the
 plugins in llm-router-plugins/ and the libraries in llm-router-libraries/.
 Every file must have a valid manifest, and every library range a plugin
@@ -81,6 +87,21 @@ already is skipped.
 Each install shows the hosts, Docker images and libraries to approve and
 asks for confirmation. --yes approves without asking. A version older than
 the installed one needs --force.`,
+	"plugin.remove.short": "Remove an installed plugin",
+	"plugin.remove.long": `Remove a plugin with its providers, credentials, storage and containers.
+The command asks for confirmation first.`,
+	"plugin.remove.effect":  "%s %s: this removes its providers (%s), their credentials, storage and containers",
+	"plugin.remove.confirm": "Remove? [y/N] ",
+	"plugin.removed":        "%s removed",
+	"plugin.notInstalled":   "plugin %s is not installed",
+	"plugin.dev.short":      "Reinstall a plugin on every save",
+	"plugin.dev.long": `Install a plugin file, reinstall it whenever the file or one of its local
+libraries is saved, and show the plugin's logs. When a check fails, the
+router keeps the last good version. Approval is needed the first time and
+when the permissions change.`,
+	"plugin.dev.watching":       "watching %s, press Ctrl+C to stop",
+	"plugin.dev.failed":         "FAIL %s: %s",
+	"plugin.dev.directory":      "%s is a directory: name one plugin file",
 	"plugin.list.short":         "List installed plugins",
 	"plugin.flag.yes":           "approve permissions without asking",
 	"plugin.flag.force":         "allow installing an older version",

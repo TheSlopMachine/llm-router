@@ -7,9 +7,9 @@ package spec
 // Member is one function or value of a module or an object.
 type Member struct {
 	Name string
-	// Signature is the call form shown to authors. Empty for plain values.
-	Signature string
-	Doc       string
+	// Type uses LuaLS notation. Methods take self first.
+	Type string
+	Doc  string
 }
 
 // Module is one value that require returns.
@@ -18,9 +18,11 @@ type Module struct {
 	Members []Member
 }
 
-// Object is one value the router hands to plugin code.
+// Object is one value the router hands to plugin code. Class is its
+// type name in the stubs.
 type Object struct {
 	Name    string
+	Class   string
 	Members []Member
 }
 
@@ -37,6 +39,8 @@ type Declaration struct {
 	Name   string
 	Parent string
 	Fields []Field
+	// Items is the type of the array part, empty when there is none.
+	Items string
 }
 
 // Names returns the field names in declaration order.

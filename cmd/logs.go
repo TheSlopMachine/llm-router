@@ -74,23 +74,11 @@ func runLogs(command *cobra.Command, _ []string) error {
 	if logsOptions.follow && command.Flags().Changed("id") {
 		return errors.New(i18n.T("logs.followID"))
 	}
-	applicationConfig, err := routerConfig(command)
+	service, closeEvents, err := openEvents(command)
 	if err != nil {
 		return err
 	}
-	database, err := db.OpenEventsReadOnly(applicationConfig.EventsPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return errors.New(i18n.T("logs.noDatabase", applicationConfig.EventsPath))
-		}
-		return err
-	}
-	defer database.Release()
-	service, err := events.New(database, applicationConfig.EventsRetentionDays)
-	if err != nil {
-		return i18n.Wrap(err, "logs.openEvents")
-	}
-	fmt.Fprintln(os.Stderr, i18n.T("logs.reading", applicationConfig.EventsPath))
+	defer closeEvents()
 
 	ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt)
 	defer stop()
@@ -123,6 +111,28 @@ func runLogs(command *cobra.Command, _ []string) error {
 			lastID = newest
 		}
 	}
+}
+
+// openEvents opens the events database next to a running server.
+func openEvents(command *cobra.Command) (*events.Service, func(), error) {
+	applicationConfig, err := routerConfig(command)
+	if err != nil {
+		return nil, nil, err
+	}
+	database, err := db.OpenEventsReadOnly(applicationConfig.EventsPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, errors.New(i18n.T("logs.noDatabase", applicationConfig.EventsPath))
+		}
+		return nil, nil, err
+	}
+	service, err := events.New(database, applicationConfig.EventsRetentionDays)
+	if err != nil {
+		_ = database.Release()
+		return nil, nil, i18n.Wrap(err, "logs.openEvents")
+	}
+	fmt.Fprintln(os.Stderr, i18n.T("logs.reading", applicationConfig.EventsPath))
+	return service, func() { _ = database.Release() }, nil
 }
 
 func buildEventsQuery(command *cobra.Command) (events.Query, error) {

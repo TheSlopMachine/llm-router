@@ -563,15 +563,14 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 	}
 	now := time.Now().UTC()
 	libraries := []luaplugin.Library{}
-	for _, name := range idx.Libraries {
-		name = strings.TrimSpace(name)
-		if name == "" || strings.Contains(name, "/") || !strings.HasSuffix(name, ".lua") {
-			continue
-		}
-		path := libraryDirectory + name
+	for _, path := range libraryPaths(idx.Libraries) {
 		source, err := s.index.FetchFile(ctx, ref, path)
 		if err != nil {
-			return fmt.Errorf("library %s: %w", name, err)
+			return fmt.Errorf("library %s: %w", path, err)
+		}
+		blobRow := record.PluginRepoBlob{RepoID: rec.ID, Path: path, Source: source, FetchedAt: now}
+		if err := query.Create(ctx, cache, &blobRow, clause.OnConflict{UpdateAll: true}); err != nil {
+			return err
 		}
 		libraries = append(libraries, luaplugin.Library{Source: source, Origin: idx.Title + ": " + path})
 	}
@@ -750,15 +749,10 @@ func (s *Service) Libraries(ctx context.Context, id string) ([]luaplugin.Library
 		return nil, fmt.Errorf("decode cached index: %w", err)
 	}
 	libraries := []luaplugin.Library{}
-	for _, name := range index.Libraries {
-		name = strings.TrimSpace(name)
-		if name == "" || strings.Contains(name, "/") || !strings.HasSuffix(name, ".lua") {
-			continue
-		}
-		path := libraryDirectory + name
+	for _, path := range libraryPaths(index.Libraries) {
 		source, err := s.FetchFile(ctx, id, path)
 		if err != nil {
-			return nil, fmt.Errorf("library %s: %w", name, err)
+			return nil, fmt.Errorf("library %s: %w", path, err)
 		}
 		libraries = append(libraries, luaplugin.Library{Source: source, Origin: rec.Title + ": " + path})
 	}
@@ -775,6 +769,61 @@ func (s *Service) ResolveLibrary(ctx context.Context, origin luaplugin.PluginOri
 	if err != nil {
 		return luaplugin.Library{}, err
 	}
+	return BestLibrary(libraries, id, versionRange)
+}
+
+// libraryPaths maps the library names of an index to repository paths and
+// drops invalid names.
+func libraryPaths(names []string) []string {
+	paths := []string{}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || strings.Contains(name, "/") || !strings.HasSuffix(name, ".lua") {
+			continue
+		}
+		paths = append(paths, libraryDirectory+name)
+	}
+	return paths
+}
+
+// CachedLibraries reads the libraries of every synced repository from the
+// cache file alone. It never syncs or downloads, so it works offline and on
+// a read-only handle. A library the cache does not hold is left out.
+func CachedLibraries(ctx context.Context, cache *gorm.DB) ([]luaplugin.Library, error) {
+	states, err := query.Find[record.PluginRepoSyncState](ctx, cache)
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	libraries := []luaplugin.Library{}
+	for _, state := range states {
+		if len(state.IndexJSON) == 0 {
+			continue
+		}
+		var index repositoryIndex
+		if err := json.Unmarshal(state.IndexJSON, &index); err != nil {
+			return nil, fmt.Errorf("decode cached index of %s: %w", state.RepoID, err)
+		}
+		for _, path := range libraryPaths(index.Libraries) {
+			source, err := readGitBlob(ctx, cache, state.RepoID, path, "")
+			if err != nil {
+				blob, blobErr := query.First[record.PluginRepoBlob](
+					ctx, cache,
+					clause.Eq{Column: "repo_id", Value: state.RepoID},
+					clause.Eq{Column: "path", Value: path},
+				)
+				if blobErr != nil {
+					continue
+				}
+				source = blob.Source
+			}
+			libraries = append(libraries, luaplugin.Library{Source: source, Origin: index.Title + ": " + path})
+		}
+	}
+	return libraries, nil
+}
+
+// BestLibrary picks the newest version of a library that satisfies a range.
+func BestLibrary(libraries []luaplugin.Library, id string, versionRange luaplugin.VersionRange) (luaplugin.Library, error) {
 	var best *luaplugin.Library
 	var bestVersion luaplugin.SemVer
 	found := []string{}

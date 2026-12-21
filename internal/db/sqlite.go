@@ -145,22 +145,41 @@ func (database *Database) Release() error {
 // never creates, migrates or vacuums, so it is safe next to a running
 // server. The returned Database carries the Events handle only.
 func OpenEventsReadOnly(path string) (*Database, error) {
+	handle, err := openReadOnly("events", path)
+	if err != nil {
+		return nil, err
+	}
+	return &Database{Events: handle}, nil
+}
+
+// OpenCacheReadOnly opens only the cache file in read-only mode, under the
+// same rules as OpenEventsReadOnly. The returned Database carries the Cache
+// handle only.
+func OpenCacheReadOnly(path string) (*Database, error) {
+	handle, err := openReadOnly("cache", path)
+	if err != nil {
+		return nil, err
+	}
+	return &Database{Cache: handle}, nil
+}
+
+func openReadOnly(name, path string) (*gorm.DB, error) {
 	if strings.TrimSpace(path) == "" {
-		return nil, fmt.Errorf("events path is required")
+		return nil, fmt.Errorf("%s path is required", name)
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("events database %s: %w", path, err)
+		return nil, fmt.Errorf("%s database %s: %w", name, path, err)
 	}
-	handle, err := gorm.Open(openSQLiteDialector(BuildEventsReadOnlyDSN(path)), NewGormConfiguration())
+	handle, err := gorm.Open(openSQLiteDialector(BuildReadOnlyDSN(path)), NewGormConfiguration())
 	if err != nil {
-		return nil, fmt.Errorf("open events sqlite at %q: %w", path, err)
+		return nil, fmt.Errorf("open %s sqlite at %q: %w", name, path, err)
 	}
 	sqlDatabase, err := handle.DB()
 	if err != nil {
 		return nil, fmt.Errorf("resolve sql handle: %w", err)
 	}
 	sqlDatabase.SetMaxOpenConns(2)
-	return &Database{Events: handle}, nil
+	return handle, nil
 }
 
 // openOne prepares the file, connects the GORM SQLite handle, configures

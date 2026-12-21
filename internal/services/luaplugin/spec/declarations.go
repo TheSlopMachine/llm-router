@@ -30,20 +30,20 @@ var (
 		{Name: "settings", Type: "Settings", Doc: "Settings of one provider."},
 		{Name: "proxy", Type: "ProxySurface", Doc: "What the provider needs from proxies."},
 		{Name: "pages", Type: "Page[]", Doc: "Dashboard pages of the provider."},
-		{Name: "models", Type: "ModelCard[]|fun(ctx: Context): ModelCard[]", Doc: "Model cards, or a function that lists them."},
+		{Name: "models", Type: "ModelCard[]|fun(ctx: Context, credential?: Credential): ModelCard[]", Doc: "Model cards, or a function that lists them."},
 		{Name: "models_per_credential", Type: "boolean", Doc: "Lists models once per credential. Needs credentials and a models function."},
 		{Name: "model_overrides", Type: "table<string, ModelCard>", Doc: "Changes to listed model cards."},
 		{Name: "meters", Type: "table<string, Meter>", Doc: "Quotas and balances the provider reports."},
 		{Name: "chat", Type: "fun(ctx: Context, request: table, reply: Reply)", Doc: "Serves chat requests."},
 		{Name: "responses", Type: "fun(ctx: Context, request: table, reply: Reply)", Doc: "Serves Responses API requests."},
-		{Name: "embeddings", Type: "fun(ctx: Context, request: table, reply: Reply)", Doc: "Serves embedding requests."},
-		{Name: "images", Type: "fun(ctx: Context, request: table, reply: Reply)", Doc: "Serves image generation requests."},
-		{Name: "speech", Type: "fun(ctx: Context, request: table, reply: Reply)", Doc: "Serves text to speech requests."},
-		{Name: "transcriptions", Type: "fun(ctx: Context, request: table, reply: Reply)", Doc: "Serves transcription requests."},
-		{Name: "moderations", Type: "fun(ctx: Context, request: table, reply: Reply)", Doc: "Serves moderation requests."},
+		{Name: "embeddings", Type: "fun(ctx: Context, request: table): table", Doc: "Serves embedding requests."},
+		{Name: "images", Type: "fun(ctx: Context, request: table): table", Doc: "Serves image generation requests."},
+		{Name: "speech", Type: "fun(ctx: Context, request: table): table", Doc: "Serves text to speech requests."},
+		{Name: "transcriptions", Type: "fun(ctx: Context, request: table): table", Doc: "Serves transcription requests."},
+		{Name: "moderations", Type: "fun(ctx: Context, request: table): table", Doc: "Serves moderation requests."},
 		{Name: "videos", Type: "Videos", Doc: "Serves video generation. All three functions are required."},
 		{Name: "test_credential", Type: "fun(ctx: Context, credential: Credential): string, string?, any", Doc: "Checks one credential. Returns status, message and retry_after."},
-		{Name: "test_model", Type: "fun(ctx: Context, model: string): string, string?, any", Doc: "Checks one model. Returns status, message and sample."},
+		{Name: "test_model", Type: "fun(ctx: Context, model: ModelCard): string, string?, any", Doc: "Checks one model. Returns status, message and sample."},
 		{Name: "test_cooldown", Type: "string", Doc: "Pause between checks, from 1m to 24h."},
 		{Name: "jobs", Type: "table<string, Job>", Doc: "Background jobs by name."},
 		{Name: "lifecycle", Type: "Lifecycle", Doc: "Hooks for install, update, uninstall, start and stop."},
@@ -57,11 +57,11 @@ var (
 	}}
 	Page = Declaration{Name: "Page", Parent: "Provider", Fields: []Field{
 		{Name: "id", Type: "string", Doc: "Page id, unique in the plugin."},
-		{Name: "title", Type: "string", Doc: "Page title."},
+		{Name: "title", Type: "Text", Doc: "Page title."},
 		{Name: "icon", Type: "string", Doc: "Page icon."},
 		{Name: "view", Type: "View", Doc: "View shown on the page."},
 	}}
-	Credentials = Declaration{Name: "Credentials", Parent: "", Fields: []Field{
+	Credentials = Declaration{Name: "Credentials", Parent: "", Items: "CredentialMethod", Fields: []Field{
 		{Name: "validate", Type: "fun(ctx: Context, values: table): table?", Doc: "Checks submitted values before they are saved."},
 		{Name: "refresh", Type: "fun(ctx: Context, credential: Credential): table?", Doc: "Renews a credential that expires."},
 		{Name: "label", Type: "fun(data: table): string?", Doc: "Names a credential in the dashboard."},
@@ -74,7 +74,7 @@ var (
 	}}
 	CredentialMethod = Declaration{Name: "Credential method", Parent: "Credentials", Fields: []Field{
 		{Name: "id", Type: "string", Doc: "Method id, unique in the provider."},
-		{Name: "label", Type: "string", Doc: "Name of the method in the dashboard."},
+		{Name: "label", Type: "Text", Doc: "Name of the method in the dashboard."},
 		{Name: "view", Type: "View", Doc: "View that collects the credential."},
 		{Name: "reauth", Type: "boolean", Doc: "The method can sign in an existing credential again."},
 	}}
@@ -85,10 +85,10 @@ var (
 		{Name: "on_change", Type: "fun(ctx: Context, values: table, previous: table)", Doc: "Optional. Runs after a save, for example to restart a container with new options."},
 	}}
 	Meter = Declaration{Name: "Meter", Parent: "", Fields: []Field{
-		{Name: "title", Type: "string", Doc: "Dashboard text."},
-		{Name: "description", Type: "string", Doc: "Dashboard text."},
+		{Name: "title", Type: "Text", Doc: "Dashboard text."},
+		{Name: "description", Type: "Text", Doc: "Dashboard text."},
 		{Name: "unit", Type: "string", Doc: "`\"requests\"`, `\"tokens\"`, `\"input_tokens\"`, `\"output_tokens\"`, `\"credits\"`, `\"percent\"`, or a currency code (`\"USD\"`, `\"CNY\"`, ...) for balances. `unit_title` names a custom unit, for example `t\"kiro.unit.credits\"`."},
-		{Name: "unit_title", Type: "string", Doc: "Name of the unit in the dashboard."},
+		{Name: "unit_title", Type: "Text", Doc: "Name of the unit in the dashboard."},
 		{Name: "scope", Type: "string", Doc: "What one reading belongs to: `\"provider\"` (one shared limit), `\"credential\"`, `\"model\"` (per model, all credentials), `\"credential_model\"`, `\"group\"` (per credential and the card's `meter_group`), or `\"exit\"` (per proxy exit or direct address, for keyless upstreams that limit by IP)."},
 		{Name: "window", Type: "string", Doc: "`\"none\"` (a balance or lifetime allowance), a rolling duration (`\"1m\"`, `\"5h\"`, `\"1d\"`, `\"7d\"`), or `\"day\"`, `\"week\"`, `\"month\"` (calendar windows the upstream resets). Readings may carry the exact reset time."},
 		{Name: "hidden", Type: "boolean", Doc: "Tracked and enforced, but not charted. For fast rate limits. Default false."},

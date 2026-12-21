@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +28,8 @@ import (
 // pluginClientTimeout bounds one admin listener call. An install runs the
 // plugin's dry-run, migrations and start hooks.
 const pluginClientTimeout = 2 * time.Minute
+
+const pluginsPath = "/api/llm-router/dashboard/plugins"
 
 var pluginOptions struct {
 	yes         bool
@@ -88,7 +92,34 @@ func newPluginCommand() *cobra.Command {
 		Args:    cobra.MinimumNArgs(1),
 		RunE:    runPluginCheck,
 	}
-	command.AddCommand(install, list, check, test, index)
+	stubs := &cobra.Command{
+		Use:     "stubs <directory>",
+		Short:   i18n.T("plugin.stubs.short"),
+		Long:    i18n.T("plugin.stubs.long"),
+		Example: `  llm-router plugin stubs .luals`,
+		Args:    cobra.ExactArgs(1),
+		RunE:    runPluginStubs,
+	}
+	remove := &cobra.Command{
+		Use:     "remove <id>",
+		Short:   i18n.T("plugin.remove.short"),
+		Long:    i18n.T("plugin.remove.long"),
+		Example: `  llm-router plugin remove example/groq`,
+		Args:    cobra.ExactArgs(1),
+		RunE:    runPluginRemove,
+	}
+	remove.Flags().BoolVarP(&pluginOptions.yes, "yes", "y", false, i18n.T("plugin.flag.yes"))
+	dev := &cobra.Command{
+		Use:     "dev <file>",
+		Short:   i18n.T("plugin.dev.short"),
+		Long:    i18n.T("plugin.dev.long"),
+		Example: `  llm-router plugin dev groq.lua`,
+		Args:    cobra.ExactArgs(1),
+		RunE:    runPluginDev,
+	}
+	dev.Flags().BoolVarP(&pluginOptions.yes, "yes", "y", false, i18n.T("plugin.flag.yes"))
+	dev.Flags().BoolVar(&pluginOptions.force, "force", false, i18n.T("plugin.flag.force"))
+	command.AddCommand(install, list, remove, dev, check, test, index, stubs)
 	return command
 }
 
@@ -179,6 +210,12 @@ func (client *adminClient) send(method, path string, body []byte, contentType st
 	return response.StatusCode, nil
 }
 
+func (client *adminClient) plugins() ([]installedPluginView, error) {
+	var installed []installedPluginView
+	_, err := client.call(http.MethodGet, pluginsPath, nil, &installed)
+	return installed, err
+}
+
 // pluginPreviewView is what the router reads from a source.
 type pluginPreviewView struct {
 	ID          string            `json:"id"`
@@ -214,25 +251,29 @@ type installedPluginView struct {
 		Compatible bool   `json:"compatible"`
 		Reason     string `json:"reason"`
 	} `json:"compatibility"`
+
+	// approvedDigest is set for a plugin this command installed.
+	approvedDigest string
 }
 
 // libraryLockView is one locked library: an install with the same plugin
 // source and the same locks changes nothing.
 type libraryLockView struct {
-	ID     string `json:"id"`
-	SHA256 string `json:"sha256"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
 }
 
 func sameLibraries(installed, previewed []libraryLockView) bool {
 	if len(installed) != len(previewed) {
 		return false
 	}
-	locked := map[libraryLockView]bool{}
+	locked := map[[2]string]bool{}
 	for _, lock := range installed {
-		locked[lock] = true
+		locked[[2]string{lock.ID, lock.SHA256}] = true
 	}
 	for _, lock := range previewed {
-		if !locked[lock] {
+		if !locked[[2]string{lock.ID, lock.SHA256}] {
 			return false
 		}
 	}
@@ -389,15 +430,10 @@ func runPluginInstall(command *cobra.Command, arguments []string) error {
 	if err != nil {
 		return err
 	}
-	var installed []installedPluginView
-	if _, err := client.call(http.MethodGet, "/api/llm-router/dashboard/plugins", nil, &installed); err != nil {
+	installer, err := newPluginInstaller(client, command.OutOrStdout())
+	if err != nil {
 		return err
 	}
-	current := map[string]installedPluginView{}
-	for _, plugin := range installed {
-		current[plugin.ID] = plugin
-	}
-	reader := bufio.NewReader(os.Stdin)
 	finder := &libraryFinder{byDirectory: map[string][]libraryFile{}}
 	installedCount, currentCount := 0, 0
 	for _, file := range files {
@@ -409,58 +445,173 @@ func runPluginInstall(command *cobra.Command, arguments []string) error {
 		if err != nil {
 			return err
 		}
-		body, contentType, err := uploadBody(source, libraries)
+		_, outcome, err := installer.install(command.Context(), source, libraries)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		switch outcome {
+		case pluginInstalled:
+			installedCount++
+		case pluginCurrent:
+			currentCount++
+		}
+	}
+	fmt.Fprintln(installer.output, i18n.T("plugin.summary", installedCount, currentCount))
+	return nil
+}
+
+type installOutcome int
+
+const (
+	pluginInstalled installOutcome = iota
+	pluginCurrent
+	pluginSkipped
+)
+
+// pluginInstaller installs plugin sources and knows what the router runs,
+// so an unchanged plugin is not installed again.
+type pluginInstaller struct {
+	client  *adminClient
+	output  io.Writer
+	input   *bufio.Reader
+	current map[string]installedPluginView
+}
+
+func newPluginInstaller(client *adminClient, output io.Writer) (*pluginInstaller, error) {
+	installed, err := client.plugins()
+	if err != nil {
+		return nil, err
+	}
+	installer := &pluginInstaller{client: client, output: output, input: bufio.NewReader(os.Stdin), current: map[string]installedPluginView{}}
+	for _, plugin := range installed {
+		installer.current[plugin.ID] = plugin
+	}
+	return installer, nil
+}
+
+// install previews one source, asks for approval unless --yes is set, and
+// installs it. The preview is set as soon as the source passes the check.
+func (installer *pluginInstaller) install(ctx context.Context, source []byte, libraries []libraryFile) (pluginPreviewView, installOutcome, error) {
+	var preview pluginPreviewView
+	body, contentType, err := uploadBody(source, libraries)
+	if err != nil {
+		return preview, pluginSkipped, err
+	}
+	if _, err := installer.client.send(http.MethodPost, pluginsPath+"/preview-file", body, contentType, &preview); err != nil {
+		return preview, pluginSkipped, err
+	}
+	existing, exists := installer.current[preview.ID]
+	digest := luaplugin.SourceDigest(source)
+	if exists && existing.SourceDigest == digest && sameLibraries(existing.Libraries, preview.Libraries) {
+		fmt.Fprintln(installer.output, i18n.T("plugin.current", preview.ID, preview.Version))
+		return preview, pluginCurrent, nil
+	}
+	if preview.Downgrade && !pluginOptions.force {
+		return preview, pluginSkipped, errors.New(i18n.T("plugin.downgrade", preview.ID, existing.Version, preview.Version))
+	}
+	if !pluginOptions.yes && installer.needsApproval(preview) {
+		printApproval(installer.output, preview)
+		approved, err := confirm(ctx, installer.input, installer.output, i18n.T("plugin.confirm"))
+		if err != nil {
+			return preview, pluginSkipped, err
+		}
+		if !approved {
+			fmt.Fprintln(installer.output, i18n.T("plugin.skipped", preview.ID))
+			return preview, pluginSkipped, nil
+		}
+	}
+	query := url.Values{"permissions_digest": {preview.Permissions.Digest}}
+	if pluginOptions.force {
+		query.Set("force", "true")
+	}
+	if _, err := installer.client.send(http.MethodPost, pluginsPath+"/install-file?"+query.Encode(), body, contentType, nil); err != nil {
+		return preview, pluginSkipped, err
+	}
+	installer.current[preview.ID] = installedPluginView{
+		ID: preview.ID, Version: preview.Version, SourceDigest: digest, Libraries: preview.Libraries,
+		approvedDigest: preview.Permissions.Digest,
+	}
+	fmt.Fprintln(installer.output, i18n.T("plugin.installed", preview.ID, preview.Version))
+	return preview, pluginInstalled, nil
+}
+
+// needsApproval is false when this command already installed the plugin
+// with the same permissions, as plugin dev does on every save.
+func (installer *pluginInstaller) needsApproval(preview pluginPreviewView) bool {
+	approved := installer.current[preview.ID].approvedDigest
+	return approved == "" || approved != preview.Permissions.Digest
+}
+
+// confirm asks a yes or no question. It returns early when ctx ends.
+func confirm(ctx context.Context, input *bufio.Reader, output io.Writer, question string) (bool, error) {
+	if !isTerminal() {
+		return false, errors.New(i18n.T("plugin.needsYes"))
+	}
+	fmt.Fprint(output, question)
+	type reply struct {
+		text string
+		err  error
+	}
+	answered := make(chan reply, 1)
+	go func() {
+		text, err := input.ReadString('\n')
+		answered <- reply{text, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case answer := <-answered:
+		if answer.err != nil && !errors.Is(answer.err, io.EOF) {
+			return false, answer.err
+		}
+		text := strings.TrimSpace(answer.text)
+		return strings.EqualFold(text, "y") || strings.EqualFold(text, "yes"), nil
+	}
+}
+
+func runPluginRemove(command *cobra.Command, arguments []string) error {
+	client, err := newAdminClient(command)
+	if err != nil {
+		return err
+	}
+	return removePlugin(command.Context(), client, bufio.NewReader(os.Stdin), command.OutOrStdout(), arguments[0])
+}
+
+func removePlugin(ctx context.Context, client *adminClient, input *bufio.Reader, output io.Writer, id string) error {
+	installed, err := client.plugins()
+	if err != nil {
+		return err
+	}
+	position := slices.IndexFunc(installed, func(plugin installedPluginView) bool { return plugin.ID == id })
+	if position < 0 {
+		return errors.New(i18n.T("plugin.notInstalled", id))
+	}
+	if !pluginOptions.yes {
+		plugin := installed[position]
+		fmt.Fprintln(output, i18n.T("plugin.remove.effect", plugin.ID, plugin.Version, strings.Join(plugin.TypeKeys, ", ")))
+		approved, err := confirm(ctx, input, output, i18n.T("plugin.remove.confirm"))
 		if err != nil {
 			return err
 		}
-		var preview pluginPreviewView
-		if _, err := client.send(http.MethodPost, "/api/llm-router/dashboard/plugins/preview-file", body, contentType, &preview); err != nil {
-			return fmt.Errorf("%s: %w", file, err)
+		if !approved {
+			fmt.Fprintln(output, i18n.T("plugin.skipped", id))
+			return nil
 		}
-		if existing, ok := current[preview.ID]; ok && existing.SourceDigest == luaplugin.SourceDigest(source) && sameLibraries(existing.Libraries, preview.Libraries) {
-			currentCount++
-			fmt.Println(i18n.T("plugin.current", preview.ID, preview.Version))
-			continue
-		}
-		if preview.Downgrade && !pluginOptions.force {
-			return errors.New(i18n.T("plugin.downgrade", preview.ID, current[preview.ID].Version, preview.Version))
-		}
-		if !pluginOptions.yes {
-			printApproval(preview)
-			if !isTerminal() {
-				return errors.New(i18n.T("plugin.needsYes"))
-			}
-			fmt.Print(i18n.T("plugin.confirm"))
-			answer, err := reader.ReadString('\n')
-			if err != nil && !errors.Is(err, io.EOF) {
-				return err
-			}
-			if !strings.EqualFold(strings.TrimSpace(answer), "y") && !strings.EqualFold(strings.TrimSpace(answer), "yes") {
-				fmt.Println(i18n.T("plugin.skipped", preview.ID))
-				continue
-			}
-		}
-		query := url.Values{"permissions_digest": {preview.Permissions.Digest}}
-		if pluginOptions.force {
-			query.Set("force", "true")
-		}
-		if _, err := client.send(http.MethodPost, "/api/llm-router/dashboard/plugins/install-file?"+query.Encode(), body, contentType, nil); err != nil {
-			return fmt.Errorf("%s: %w", file, err)
-		}
-		installedCount++
-		fmt.Println(i18n.T("plugin.installed", preview.ID, preview.Version))
 	}
-	fmt.Println(i18n.T("plugin.summary", installedCount, currentCount))
+	if _, err := client.call(http.MethodDelete, pluginsPath+"/"+url.PathEscape(id), nil, nil); err != nil {
+		return err
+	}
+	fmt.Fprintln(output, i18n.T("plugin.removed", id))
 	return nil
 }
 
 // printApproval shows what the operator approves: hosts, Docker images and
 // libraries.
-func printApproval(preview pluginPreviewView) {
-	fmt.Println(i18n.T("plugin.approval", preview.ID, preview.Version, preview.PluginAPI))
-	fmt.Println("  " + i18n.T("plugin.hosts", strings.Join(preview.Permissions.Hosts, ", ")))
+func printApproval(output io.Writer, preview pluginPreviewView) {
+	fmt.Fprintln(output, i18n.T("plugin.approval", preview.ID, preview.Version, preview.PluginAPI))
+	fmt.Fprintln(output, "  "+i18n.T("plugin.hosts", strings.Join(preview.Permissions.Hosts, ", ")))
 	if preview.Permissions.Unsafe {
-		fmt.Println("  " + i18n.T("plugin.unsafe"))
+		fmt.Fprintln(output, "  "+i18n.T("plugin.unsafe"))
 	}
 	if preview.Permissions.Docker != nil {
 		images := make([]string, 0, len(preview.Permissions.Docker.Images))
@@ -468,7 +619,7 @@ func printApproval(preview pluginPreviewView) {
 			images = append(images, name+"="+image)
 		}
 		sort.Strings(images)
-		fmt.Println("  " + i18n.T("plugin.docker", strings.Join(images, ", ")))
+		fmt.Fprintln(output, "  "+i18n.T("plugin.docker", strings.Join(images, ", ")))
 	}
 	if len(preview.Permissions.Libraries) > 0 {
 		libraries := make([]string, 0, len(preview.Permissions.Libraries))
@@ -476,10 +627,10 @@ func printApproval(preview pluginPreviewView) {
 			libraries = append(libraries, id+"@"+version)
 		}
 		sort.Strings(libraries)
-		fmt.Println("  " + i18n.T("plugin.libraries", strings.Join(libraries, ", ")))
+		fmt.Fprintln(output, "  "+i18n.T("plugin.libraries", strings.Join(libraries, ", ")))
 	}
 	if preview.Widens {
-		fmt.Println("  " + i18n.T("plugin.widens"))
+		fmt.Fprintln(output, "  "+i18n.T("plugin.widens"))
 	}
 }
 
@@ -488,8 +639,8 @@ func runPluginList(command *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	var installed []installedPluginView
-	if _, err := client.call(http.MethodGet, "/api/llm-router/dashboard/plugins", nil, &installed); err != nil {
+	installed, err := client.plugins()
+	if err != nil {
 		return err
 	}
 	if pluginOptions.asJSON {
@@ -509,7 +660,15 @@ func runPluginList(command *cobra.Command, _ []string) error {
 		case !plugin.Compatibility.Compatible:
 			state = i18n.T("plugin.state.incompatible")
 		}
-		fmt.Printf("%-44s %-8s api %-6s %-12s %s\n", plugin.ID, plugin.Version, plugin.PluginAPI, state, strings.Join(plugin.TypeKeys, ","))
+		line := fmt.Sprintf("%-44s %-8s api %-6s %-12s %s", plugin.ID, plugin.Version, plugin.PluginAPI, state, strings.Join(plugin.TypeKeys, ","))
+		if len(plugin.Libraries) > 0 {
+			libraries := make([]string, 0, len(plugin.Libraries))
+			for _, library := range plugin.Libraries {
+				libraries = append(libraries, library.ID+"@"+library.Version)
+			}
+			line += "  " + i18n.T("plugin.libraries", strings.Join(libraries, ", "))
+		}
+		fmt.Println(line)
 	}
 	return nil
 }
