@@ -1,15 +1,23 @@
 package harnessmock
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
-	lua "github.com/TheSlopMachine/gopher-lua"
+	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
 // pluginSource is the harness mock plugin under test, relative to this package.
@@ -21,227 +29,153 @@ type logEntry struct {
 	keys     map[string]string
 }
 
-// pluginRuntime loads the plugin into a gopher-lua state, the same VM the router
-// embeds, with the llm_router surface stubbed: registration, logging, storage, json.
+// logCapture keeps the plugin's own log entries. Every harness-mock entry has a
+// run key. The router's own entries have none and are skipped.
+type logCapture struct {
+	mu      *sync.Mutex
+	entries *[]logEntry
+	attrs   []slog.Attr
+}
+
+func (capture logCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (capture logCapture) Handle(_ context.Context, record slog.Record) error {
+	keys := map[string]string{}
+	for _, attr := range capture.attrs {
+		keys[attr.Key] = attr.Value.String()
+	}
+	record.Attrs(func(attr slog.Attr) bool {
+		keys[attr.Key] = attr.Value.String()
+		return true
+	})
+	if _, ok := keys["run"]; !ok {
+		return nil
+	}
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	*capture.entries = append(*capture.entries, logEntry{
+		severity: strings.ToLower(record.Level.String()),
+		message:  record.Message,
+		keys:     keys,
+	})
+	return nil
+}
+
+func (capture logCapture) WithAttrs(attrs []slog.Attr) slog.Handler {
+	capture.attrs = append(append([]slog.Attr{}, capture.attrs...), attrs...)
+	return capture
+}
+
+func (capture logCapture) WithGroup(string) slog.Handler { return capture }
+
+// pluginRuntime runs the plugin in the real plugin service.
 type pluginRuntime struct {
-	state    *lua.LState
-	handlers map[string]*lua.LFunction
-	logs     []logEntry
-	storage  map[string]any
+	service *luaplugin.Service
+	logs    []logEntry
 }
 
 func newPluginRuntime(t *testing.T) *pluginRuntime {
 	t.Helper()
-	state := lua.NewState()
-	t.Cleanup(state.Close)
-	runtime := &pluginRuntime{
-		state:    state,
-		handlers: map[string]*lua.LFunction{},
-		storage:  map[string]any{},
+	source, err := os.ReadFile(pluginSource)
+	if err != nil {
+		t.Fatalf("read the plugin: %v", err)
 	}
-
-	module := state.NewTable()
-	state.SetField(module, "register", state.NewFunction(func(L *lua.LState) int {
-		L.CheckString(1)
-		plugin := L.CheckTable(2)
-		for _, name := range []string{"complete", "complete_stream", "get_model_infos"} {
-			if handler, ok := plugin.RawGetString(name).(*lua.LFunction); ok {
-				runtime.handlers[name] = handler
-			}
-		}
-		return 0
-	}))
-	state.SetField(module, "log", state.NewFunction(func(L *lua.LState) int {
-		entry := logEntry{severity: L.CheckString(1), message: L.CheckString(2), keys: map[string]string{}}
-		if keys, ok := L.Get(3).(*lua.LTable); ok {
-			keys.ForEach(func(key, value lua.LValue) {
-				entry.keys[key.String()] = value.String()
-			})
-		}
-		runtime.logs = append(runtime.logs, entry)
-		return 0
-	}))
-
-	storage := state.NewTable()
-	state.SetField(storage, "get", state.NewFunction(func(L *lua.LState) int {
-		key := L.CheckString(1) + "/" + L.CheckString(2)
-		stored, found := runtime.storage[key]
-		if !found {
-			L.Push(lua.LNil)
-			return 1
-		}
-		L.Push(goToLua(L, stored))
-		return 1
-	}))
-	state.SetField(storage, "set", state.NewFunction(func(L *lua.LState) int {
-		key := L.CheckString(1) + "/" + L.CheckString(2)
-		runtime.storage[key] = luaToGo(L.Get(3))
-		L.Push(lua.LTrue)
-		return 1
-	}))
-	state.SetField(module, "storage", storage)
-	state.SetGlobal("llm_router", module)
-
-	jsonModule := state.NewTable()
-	state.SetField(jsonModule, "encode", state.NewFunction(func(L *lua.LState) int {
-		encoded, err := json.Marshal(luaToGo(L.Get(1)))
-		if err != nil {
-			L.RaiseError("json.encode: %v", err)
-			return 0
-		}
-		L.Push(lua.LString(encoded))
-		return 1
-	}))
-	state.SetGlobal("json", jsonModule)
-
-	if err := state.DoFile(pluginSource); err != nil {
-		t.Fatalf("load plugin: %v", err)
+	runtime := &pluginRuntime{}
+	logger := slog.New(logCapture{mu: &sync.Mutex{}, entries: &runtime.logs})
+	service, err := luaplugin.New(testutil.SetupTestSQLite(t), logger)
+	if err != nil {
+		t.Fatalf("start the plugin service: %v", err)
+	}
+	runtime.service = service
+	if _, err := service.Install(context.Background(), luaplugin.InstallRequest{Source: source}); err != nil {
+		t.Fatalf("install the plugin: %v", err)
 	}
 	return runtime
 }
 
-// complete calls the unary handler and returns the completion or the terminal error.
-func (runtime *pluginRuntime) complete(t *testing.T, request map[string]any) (map[string]any, map[string]any) {
+// decodeRequest turns a request map into the router's request and its call meta.
+func decodeRequest(t *testing.T, request map[string]any) (luaplugin.HandlerMeta, *models.ChatCompletionRequest) {
 	t.Helper()
-	state := runtime.state
-	err := state.CallByParam(lua.P{Fn: runtime.handlers["complete"], NRet: 2, Protect: true},
-		state.NewTable(), goToLua(state, request))
+	encoded, err := json.Marshal(request)
 	if err != nil {
-		t.Fatalf("complete raised: %v", err)
+		t.Fatalf("encode the request: %v", err)
 	}
-	completion := asObject(state.Get(-2))
-	failure := asObject(state.Get(-1))
-	state.Pop(2)
-	return completion, failure
+	var decoded models.ChatCompletionRequest
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode the request: %v", err)
+	}
+	return luaplugin.HandlerMeta{TypeKey: "harness-mock", Model: decoded.Model}, &decoded
 }
 
-// stream calls the streaming handler and returns every emitted chunk in order.
+// complete runs one chat call. It returns the completion or the failure.
+func (runtime *pluginRuntime) complete(t *testing.T, request map[string]any) (map[string]any, map[string]any) {
+	t.Helper()
+	meta, decoded := decodeRequest(t, request)
+	response, err := runtime.service.Complete(context.Background(), meta, decoded)
+	if err != nil {
+		var failure *models.ProviderError
+		if !errors.As(err, &failure) {
+			t.Fatalf("complete: %v", err)
+		}
+		return nil, map[string]any{"message": failure.Message, "code": failure.Code}
+	}
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		t.Fatalf("encode the completion: %v", err)
+	}
+	var completion map[string]any
+	if err := json.Unmarshal(encoded, &completion); err != nil {
+		t.Fatalf("decode the completion: %v", err)
+	}
+	return completion, nil
+}
+
+// stream runs one streamed chat call and returns its chunks.
 func (runtime *pluginRuntime) stream(t *testing.T, request map[string]any) []map[string]any {
 	t.Helper()
-	state := runtime.state
+	meta, decoded := decodeRequest(t, request)
+	decoded.Stream = true
+	var output bytes.Buffer
+	if err := runtime.service.CompleteStream(context.Background(), meta, decoded, &output); err != nil {
+		t.Fatalf("stream: %v", err)
+	}
 	var chunks []map[string]any
-	emit := state.NewFunction(func(L *lua.LState) int {
-		chunk, ok := tableToGo(L.CheckTable(1)).(map[string]any)
+	for _, line := range strings.Split(output.String(), "\n") {
+		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
 		if !ok {
-			L.RaiseError("chunk must be an object")
-			return 0
+			continue
+		}
+		data = strings.TrimSpace(data)
+		if data == "[DONE]" {
+			break
+		}
+		var chunk map[string]any
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			t.Fatalf("decode the chunk %q: %v", data, err)
 		}
 		chunks = append(chunks, chunk)
-		return 0
-	})
-	err := state.CallByParam(lua.P{Fn: runtime.handlers["complete_stream"], NRet: 0, Protect: true},
-		state.NewTable(), goToLua(state, request), emit)
-	if err != nil {
-		t.Fatalf("complete_stream raised: %v", err)
 	}
 	return chunks
 }
 
-// modelNames returns the model names the plugin declares, sorted.
 func (runtime *pluginRuntime) modelNames(t *testing.T) []string {
 	t.Helper()
-	state := runtime.state
-	if err := state.CallByParam(lua.P{Fn: runtime.handlers["get_model_infos"], NRet: 1, Protect: true}, state.NewTable()); err != nil {
-		t.Fatalf("get_model_infos raised: %v", err)
-	}
-	list, ok := tableToGo(state.Get(-1).(*lua.LTable)).([]any)
-	state.Pop(1)
-	if !ok {
-		t.Fatalf("get_model_infos must return a list")
+	_, descriptor, err := runtime.service.ProviderDescriptor("harness-mock")
+	if err != nil {
+		t.Fatalf("read the provider: %v", err)
 	}
 	var names []string
-	for _, entry := range list {
-		names = append(names, entry.(map[string]any)["name"].(string))
+	for _, raw := range descriptor.StaticModels {
+		var model struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &model); err != nil {
+			t.Fatalf("decode the model %s: %v", raw, err)
+		}
+		names = append(names, model.Name)
 	}
 	sort.Strings(names)
 	return names
-}
-
-func asObject(value lua.LValue) map[string]any {
-	table, ok := value.(*lua.LTable)
-	if !ok {
-		return nil
-	}
-	object, _ := tableToGo(table).(map[string]any)
-	return object
-}
-
-func goToLua(state *lua.LState, value any) lua.LValue {
-	switch typed := value.(type) {
-	case nil:
-		return lua.LNil
-	case string:
-		return lua.LString(typed)
-	case int:
-		return lua.LNumber(typed)
-	case float64:
-		return lua.LNumber(typed)
-	case bool:
-		return lua.LBool(typed)
-	case []any:
-		table := state.NewTable()
-		for index, item := range typed {
-			table.RawSetInt(index+1, goToLua(state, item))
-		}
-		return table
-	case map[string]any:
-		table := state.NewTable()
-		for key, item := range typed {
-			table.RawSetString(key, goToLua(state, item))
-		}
-		return table
-	}
-	panic(fmt.Sprintf("goToLua: unsupported %T", value))
-}
-
-func luaToGo(value lua.LValue) any {
-	switch typed := value.(type) {
-	case lua.LString:
-		return string(typed)
-	case lua.LNumber:
-		return float64(typed)
-	case lua.LBool:
-		return bool(typed)
-	case *lua.LTable:
-		return tableToGo(typed)
-	}
-	return nil
-}
-
-// tableToGo maps a Lua table to a list when its keys are 1..n, else to an object.
-func tableToGo(table *lua.LTable) any {
-	var numericKeys []int
-	allNumeric := true
-	table.ForEach(func(key, _ lua.LValue) {
-		number, ok := key.(lua.LNumber)
-		if !ok {
-			allNumeric = false
-			return
-		}
-		numericKeys = append(numericKeys, int(number))
-	})
-	if allNumeric && len(numericKeys) > 0 {
-		sort.Ints(numericKeys)
-		contiguous := true
-		for index, key := range numericKeys {
-			if key != index+1 {
-				contiguous = false
-				break
-			}
-		}
-		if contiguous {
-			values := make([]any, len(numericKeys))
-			for index := range numericKeys {
-				values[index] = luaToGo(table.RawGetInt(index + 1))
-			}
-			return values
-		}
-	}
-	object := map[string]any{}
-	table.ForEach(func(key, value lua.LValue) {
-		object[key.String()] = luaToGo(value)
-	})
-	return object
 }
 
 func chatRequest(modelName string, toolNames []string, messages []any) map[string]any {
@@ -253,11 +187,9 @@ func chatRequest(modelName string, toolNames []string, messages []any) map[strin
 		})
 	}
 	return map[string]any{
-		"model":      "harness/" + modelName,
-		"model_name": modelName,
-		"cache_key":  "pck-test",
-		"messages":   messages,
-		"tools":      tools,
+		"model":    "harness-mock/" + modelName,
+		"messages": messages,
+		"tools":    tools,
 	}
 }
 
@@ -556,7 +488,7 @@ func TestStreamEmitsToolCallChunksInOrder(t *testing.T) {
 	runtime := newPluginRuntime(t)
 	chunks := runtime.stream(t, chatRequest("codex-harness", []string{"exec_command"},
 		[]any{userTurn("PHASE 1 run=ci-1: start")}))
-	if len(chunks) != 2 {
+	if len(chunks) != 3 {
 		t.Fatalf("chunk count: %d", len(chunks))
 	}
 	opening := chunks[0]["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)
@@ -567,8 +499,8 @@ func TestStreamEmitsToolCallChunksInOrder(t *testing.T) {
 		t.Fatalf("argument chunk: %s", opening["function"])
 	}
 	finish := chunks[1]["choices"].([]any)[0].(map[string]any)
-	if finish["finish_reason"] != "tool_calls" || chunks[1]["usage"] == nil {
-		t.Fatalf("finish chunk: %+v", chunks[1])
+	if finish["finish_reason"] != "tool_calls" || chunks[2]["usage"] == nil {
+		t.Fatalf("finish and usage chunks: %+v", chunks[1:])
 	}
 }
 
@@ -580,7 +512,7 @@ func TestStreamEmitsTextChunks(t *testing.T) {
 		toolTurn("harness_p1_m1", "phase-1 ok\n"),
 	}
 	chunks := runtime.stream(t, chatRequest("claude-sonnet-4-5", []string{"Bash"}, history))
-	if len(chunks) != 2 {
+	if len(chunks) != 3 {
 		t.Fatalf("chunk count: %d", len(chunks))
 	}
 	delta := chunks[0]["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)
@@ -671,11 +603,11 @@ func TestThreePhaseScenarioPerHarness(t *testing.T) {
 }
 
 func TestExtendedHarnessScenarios(t *testing.T) {
-	t.Run("limited model returns 429 quota_exceeded", func(t *testing.T) {
+	t.Run("limited model returns 429 insufficient_quota", func(t *testing.T) {
 		runtime := newPluginRuntime(t)
 		_, failure := runtime.complete(t, chatRequest("limited", []string{"Bash"}, []any{userTurn("PHASE 1 run=ci-10: start")}))
-		if failure == nil || failure["code"] != "quota_exceeded" {
-			t.Fatalf("expected quota_exceeded, got %+v", failure)
+		if failure == nil || failure["code"] != "insufficient_quota" {
+			t.Fatalf("expected insufficient_quota, got %+v", failure)
 		}
 	})
 
@@ -738,8 +670,8 @@ func TestExtendedHarnessScenarios(t *testing.T) {
 	t.Run("thinking-stream fragments tool arguments", func(t *testing.T) {
 		runtime := newPluginRuntime(t)
 		chunks := runtime.stream(t, chatRequest("codex-harness", []string{"exec_command"}, []any{userTurn("PHASE 1 run=ci-14 SCENARIO=thinking-stream: go")}))
-		if len(chunks) != 4 {
-			t.Fatalf("expected 4 chunks (reasoning, arg part 1, arg part 2, finish), got %d", len(chunks))
+		if len(chunks) != 5 {
+			t.Fatalf("expected 5 chunks (reasoning, arg part 1, arg part 2, finish, usage), got %d", len(chunks))
 		}
 	})
 }

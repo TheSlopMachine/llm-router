@@ -32,14 +32,14 @@ internal/services/
   maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL + credential parks), hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
   videojobs/             router-side video job rows (local id → upstream job)
-  healthcheck/           failure-triggered credential verification (check_health, cooldown, singleflight, disable on unhealthy only with automation on)
+  healthcheck/           failure-triggered credential verification (test_credential, cooldown, singleflight, disable on unhealthy only with automation on)
   admin/                 dashboard password (one hash, no accounts) + sessions; "password set" cached once true
   config/                instance-wide router configuration
   datamanagement/        backups (zip export, import preview, import; "Backups" below), section counts and clears, provider purge
   proxypool/             free-pool hosting, Lua feed bridge, SQLite cache, custom pools (built-in auto row seeded), lane scheduler adapter, in-process proxy router
   dockerhost/            plugin containers on the configured Docker host: connection settings, registry logins, directives and spec rules, compose YAML subset, naming and ownership labels, egress gateway, image pulls and builds, reconcile, container dials, cleanup
 internal/httpkit/        shared transport helpers (SSE headers, StreamWriter: 200 + headers on the first byte, flush per write; SSEFrameSplitter: frames on lines, CR-tolerant, capped at MaxSSEFrame)
-internal/netguard/       outbound-address policy: public-only destinations, pinned-IP dial, guarded HTTP client, @allow_host matcher
+internal/netguard/       outbound-address policy: public-only destinations, pinned-IP dial, guarded HTTP client, manifest hosts matcher
 internal/dockerengine/   minimal Docker Engine API client: unix, tcp (TLS outside loopback) and ssh transports, exec hijack, stream demultiplexing; no Docker CLI
 internal/dockergateway/  gateway program of plugin containers (yamux uplink, nftables + Fake-IP DNS netns sidecar, allow-list proxy, port relay, Docker host counters); `make init` cross-compiles it into dockerhost/payload
 internal/credentialcipher/ AES-256-GCM sealing of credentials.data (credential_cipher GORM serializer, key from CREDENTIALS_KEY or CREDENTIALS_KEY_FILE)
@@ -245,13 +245,15 @@ the kiro keys peers share, pooled under that id. No id names a network.
   (`internal/services/provider/gorm_convert.go`). It owns the defaults:
   the model automation switches (`provider.ModelAutomationKeys`) read on
   until a value is stored. Readers never apply their own default.
-- Request handlers run `(ctx, request)` (`complete_stream` adds `emit`).
-  `check_health` keeps `(ctx, credential)` with the credential's
-  `provider_config` inside; `check_model` takes
-  `(ctx, model_ref)` with `provider_config` inside; `validate_credentials`
-  keeps `(data)`; `get_model_infos` takes `(ctx)` with `provider_config` inside.
+- Request handlers run `(ctx, request, reply)`. `chat` answers streaming and
+  non-streaming calls through the same `reply`.
+- `test_credential(ctx, credential)` returns `status`, `message` and
+  `retry_after`. `test_model(ctx, model)` returns `status`, `message` and
+  `sample`. Statuses: `healthy`, `limited`, `unhealthy`, `unknown`.
+- `credentials.validate(ctx, data)` and `settings.validate(ctx, values)` check
+  form input before it is stored.
 - Dashboard model test (`POST /dashboard/models/test`) delegates to
-  `check_model`: resolve, `HasHandler` gate (`unsupported` with no live
+  `test_model`: resolve, `HasHandler` gate (`unsupported` with no live
   request, including Go backends), bounded invoke, verdict mapping
   (`healthy`/`quota_exceeded`/`unhealthy`/`unknown`; `unhealthy` surfaces as
   `model_unavailable` for explicit dashboard disables). Probes never mutate.
@@ -275,19 +277,14 @@ the kiro keys peers share, pooled under that id. No id names a network.
   model_name)` for `+24h` (skipping disabled models and image/video);
   `runDueModelRechecks` probes due rows on the maintenance tick and
   clears or reschedules them without a retry cap.
-- Static schema tables (`credential_schema`, `config_schema`,
-  `settings_schema`, `proxy_schema`) validate at install via `parseUINodes`
-  and persist in the record; `Service.Schema` serves them without invoking
-  Lua. Presence drives credential capability (credentials iff
-  `credential_schema` or `auth_initiate` exists); every registered provider
-  type serves proxy settings, while `proxy_schema` gates `llm_router.proxies`
-  and extra proxy form fields.
-- Colocated jobs validate at install (`parseJobSpecifications`: name pattern,
-  `interval_seconds` 60..86400, `timeout_ms` clamped to 1000..900000,
-  required `run`) and run via `Service.RunJob` with `run_reason`
-  tick/startup/manual. Overlap skips; `credentials.update` works in job
-  contexts only (elsewhere it raises).
-- Proxy source keys qualify per plugin (`<recordID>/<name>`). The Lua feed
+- Credential, settings and proxy forms are views. The declaration is checked at
+  install, and unknown fields fail.
+- `proxy = { countries, direct_fallback, auto_pool, view }` declares the proxy
+  hints of a provider and its extra proxy form fields.
+- `jobs.<name> = { every, on_start, timeout, run }` validates at install.
+  `every` is 1m to 24h, `timeout` is 1s to 15m. `run` gets `{ job, reason }`.
+  Runs of one job never overlap. `ctx.jobs:trigger(name)` starts a job early.
+- Proxy source keys qualify per plugin (`<plugin id>:<key>`). The Lua feed
   bridge accepts http, https, socks4 and socks5 entries on public hosts
   (optional `user[:pass]@` credentials) into the free pool. The
   external proxypool library owns candidate ingestion, health checks,
@@ -303,21 +300,26 @@ the kiro keys peers share, pooled under that id. No id names a network.
 
 ## Docker
 
-- `@require_api docker` installs `llm_router.docker` (`luaplugin/docker.go`). The manifest owns the policy: `@docker.*` directives plus `@allow_host`, parsed by `dockerhost.Directives` and memoized per source revision.
-- Installing is the consent. `Manifest.Permissions` holds the hosts and directives with a digest. Dashboard installs pass the digest the operator reviewed, `luaplugin.CheckApproval` refuses a source that requests other permissions. API installs pass none.
-- A Docker plugin stays disabled while no Docker host is configured: install and update store it disabled, enabling fails with `ErrDockerUnconfigured`. Removing the host disables these plugins through the connection removed hook. Initialize of an enabled Docker plugin runs `dockerhost.Refresh`: it prepares the declared images, pulls tag-only references again on update, and once every image is ready removes the containers on an outdated image (`retireOutdated`).
-- Provider gate (`luaplugin.pluginIdle` over `provider.AnyEnabled`): while a plugin serves provider types and none of their providers is enabled, Lua `ensure`, `compose` and `start` fail with `provider_disabled`. The last provider disable or delete stops the plugin's containers after its `deinitialize` hook.
+- The manifest table `docker = { images, builds, limits }` enables `ctx.docker`
+  (`luaplugin/docker.go`) and owns the policy. `DockerManifest.Directives()`
+  turns it into `dockerhost.Directives`. Without the table every `ctx.docker`
+  call fails.
+- The user approves the permissions of a plugin at install.
+  `InstallRequest.ApprovedDigest` must match them. A mismatch returns
+  `ErrPermissionsChanged` (409).
+- A Docker plugin stays disabled while no Docker host is configured: install and update store it disabled, enabling fails with `ErrDockerUnconfigured`. Removing the host disables these plugins through the connection removed hook. Installing or updating an enabled Docker plugin runs `dockerhost.Refresh`: it prepares the declared images, pulls tag-only references again on update, and once every image is ready removes the containers on an outdated image (`retireOutdated`).
+- Provider gate (`luaplugin.pluginIdle` over `provider.AnyEnabled`): while a plugin serves provider types and none of their providers is enabled, container create and start calls fail with `provider_disabled`. The last provider disable or delete stops the plugin's containers after its `stop` hook.
 - Platform split: `connection_kinds_windows.go`, `connection_kinds_freebsd.go` and `connection_kinds_local.go` (Linux, macOS) own the ways a router reaches Docker. `ConnectionSettings.connection_kinds` hands them to the wizard, and `validateEndpoint` refuses the rest. Each platform registers its own routes through `registerDockerPlatformRoutes`: WSL on Windows (`dockerhost/wsl_windows.go`, `dashboard/docker_wsl_windows.go`), local sockets on Linux and macOS (`dockerhost/local_docker.go`, `dashboard/docker_local.go`), none on FreeBSD, which has no native Docker.
 - Local Docker (`dockerhost/local_docker.go`) finds sockets in `DOCKER_HOST`, the Docker CLI contexts of the router user, and the system, rootless and Podman paths. It pings each one and names what blocks it: no access, daemon stopped, no answer. The router never escalates. It shows the command for the operator to run. A failed local socket dial is the `local_socket` stage, the socket behind SSH stays `socket`.
 - WSL setup (`dockerhost/wsl_windows.go`) runs `wsl.exe`. It lists distros, probes Docker as root and adds a `docker.socket` drop-in that listens on `127.0.0.1:2375`. `dockerd -H fd://` serves every socket systemd passes. It turns systemd on in `/etc/wsl.conf` and terminates the distro first when systemd is off.
-- WSL keeper (`dockerhost/wsl_keeper_windows.go`): WSL stops an idle distro, and systemd services do not count as activity. While `docker_connections.wsl_distribution` is set, the router holds `wsl.exe --exec sleep infinity` in that distro and restarts it with backoff. `ResumeConnection` starts it before plugin initializers, `PutConnection` switches it, `Close` ends it.
+- WSL keeper (`dockerhost/wsl_keeper_windows.go`): WSL stops an idle distro, and systemd services do not count as activity. While `docker_connections.wsl_distribution` is set, the router holds `wsl.exe --exec sleep infinity` in that distro and restarts it with backoff. `ResumeConnection` starts it before plugin `start` hooks, `PutConnection` switches it, `Close` ends it.
 - One live session per settings revision (`dockerhost/service.go`): connector, Engine client, daemon info, resolved dial mode. Saving the connection drops it. Failed calls keep it: the connector redials a lost SSH connection.
 - Leaving a host (`PutConnection` with a new endpoint or namespace, removal included) first runs `clearNamespace` on the stored session: it holds the lock of every owning or installed plugin and removes every object of the namespace. A failure returns `ErrHostCleanup` (dashboard code `docker_cleanup_failed`) and keeps the stored connection. `LeaveHostObjects` (`?leave_host_objects=true`) skips the removal.
 - Objects carry `io.llm-router.*` labels (namespace, plugin, key, service, role, spec hash). Names `<namespace>.<author>.<plugin>.<key>[.<service>]-<hash8>` make creation atomic. A name match without our labels is an ownership conflict.
 - Containers join an internal network per plugin (standalone) or per compose project. One gateway container per plugin joins those networks and the `<namespace>.egress` bridge. Its proxy applies `netguard.HostAllowList` and public-address dials; containers get proxy variables with a per-gateway token.
 - Reconcile renders the engine config, hashes it with the files into the spec label and recreates on change. A container whose image ID differs from the one its reference resolves to is recreated too. Images prepare in background tasks keyed by reference; builds download the context through `httpclient.New`. The gateway image is imported from the embedded payload.
 - `open_http` clients dial per new connection: `route` dials the container address on the host or through SSH `direct-tcpip`, `relay` runs `gateway relay` by exec. Transports are cached per plugin, target and port.
-- Cleanup: plugin delete waits for `deinitialize`, then removes every plugin object. A failed removal fails the delete and keeps the plugin row. Plugin disable stops its containers, shutdown stops every namespace container after the hooks, an hourly sweep removes objects of plugins no longer declaring Docker. Every 30 s the router polls gateway logs for blocked egress and stops the running containers of inactive plugins (`StopInactive`, `Policy.Active`): the daemon starts on-failure containers again after its own restart.
+- Cleanup: plugin delete waits for the `uninstall` hook, then removes every plugin object. A failed removal fails the delete and keeps the plugin row. Plugin disable stops its containers, shutdown stops every namespace container after the hooks, an hourly sweep removes objects of plugins no longer declaring Docker. Every 30 s the router polls gateway logs for blocked egress and stops the running containers of inactive plugins (`StopInactive`, `Policy.Active`): the daemon starts on-failure containers again after its own restart.
 - Locks (`dockerhost/service.go`): target operations hold the plugin lock shared plus a per-target mutex. Plugin-wide teardown (`RemovePlugin`, `StopPlugin`, each swept owner) holds the plugin lock exclusively, so no target operation overlaps a removal. The sweep checks an owner again under that lock.
 - A stopped container keeps the endpoint of a network removed under it and then fails to start. `ensureGateway` and `reconcile` replace a stopped container that holds an endpoint of a network that no longer exists (`holdsRemovedNetwork`). The gateway keeps its proxy token.
 
@@ -370,12 +372,12 @@ the kiro keys peers share, pooled under that id. No id names a network.
   (due plugin jobs with overlap-skip and 4-worker bound, model sync and import).
 - Startup (`server.runStartup`) runs in the background once the listeners
   serve, so the dashboard never waits for Docker or plugins: Docker resume,
-  then `RunStartupRefresh` (`run_on_startup` jobs) and the startup
-  initializers under one 30s gate, then `maintenance.Start` and the Docker
+  then `RunStartupRefresh` (`on_start` jobs) and the `start` hooks under one 30s gate, then `maintenance.Start` and the Docker
   sweep. Failures log, never fail startup. Shutdown waits for it to stop.
-- `luaplugin` lifecycle hooks (`lifecycle.go`): optional `initialize` /
-  `deinitialize` slots fan out concurrently (4 workers, 30s per call,
-  failures log, never block). Install/update/delete dispatch
+- `luaplugin` lifecycle hooks (`lifecycle.go`): `install`, `update` and
+  `uninstall` run once per plugin, `start` and `stop` once per enabled
+  provider. Plugins run in parallel, the providers of one plugin in order.
+  Each call has 30s. Failures log and never block. Install/update/delete dispatch
   detached after commit; startup runs in the startup gate, one lifecycle
   step per plugin; shutdown runs before metrics stop; provider disable
   transitions dispatch from the provider service only
@@ -390,8 +392,8 @@ the kiro keys peers share, pooled under that id. No id names a network.
   type has no Go adapter and no plugin row (`startupCleanup`,
   `provider.DeleteWithoutBackend`). A disabled plugin keeps its providers.
 - Detached lifecycle steps run one at a time per plugin ID, in launch order
-  (`lifecycleOrder` in `luaplugin/lifecycle.go`). A disable deinitialize
-  step is the hook plus stopping its containers. A delete waits for its
+  (`lifecycleOrder` in `luaplugin/lifecycle.go`). A disable step is the `stop` hook plus
+  stopping the containers. A delete waits for its
   hook and the Docker removal before it returns, so a following install
   starts after the old teardown. Docker calls outside lifecycle
   hooks wait for the plugin's pending steps (`dockerBridge.settle`), so a
@@ -481,7 +483,10 @@ One owner logs a failure at its real level: the layer that handles it. A service
 - A failure the caller caused (bad input, a rate limit, an exhausted quota, a disabled provider) never logs at Error.
 - Messages are one stable sentence per call site: `Subject verb-phrase`, sentence case, present tense, no values. Failures read `X fails`, beside `X succeeds` and `X misses`. Values go into keys.
 - Every message starts with a capital letter. `TestLogMessagesUsePresentFailureForm` enforces the case and the failure form for Go code.
-- A plugin `llm_router.log` call goes through the router logger once, with `plugin` and `type` keys and its first letter capitalised. The events handler displays and persists it. Severity `fatal` maps to `logging.LevelFatal`.
+- `ctx.log` writes one line through the router logger (`luaplugin/logging.go`)
+  at `debug`, `info`, `warn` or `error`. The router attaches `plugin`,
+  `operation`, `type`, `provider_id`, `model` and `token_id`, and ignores plugin
+  fields with these names. The events handler displays and persists the line.
 - Keys use `snake_case` full words from `docs/EVENT-KEYS.md`. `operation` and `code` carry bounded values. `error` carries variable text and is never a filter.
 
 ## E2E suite
@@ -501,9 +506,9 @@ One owner logs a failure at its real level: the layer that handles it. A service
 | Table or column | numbered migration in `internal/db/migrations` (registry in `0001_initial_schema.go`), row shape in `internal/db/record`, table list in `internal/db/sqlite_test.go`, the owning service, "Storage" below |
 | Provider setting | the owning service: provider config keys (`provider/gorm_convert.go`, seeded-provider allow-list in `dashboard/providers.go`) or a table of that service (`provider_virtual_settings`) |
 | Backup section | `Section` and `sectionOrder` in `datamanagement/backup.go`, collect in `backup_export.go`, a plan builder in `backup_import.go`, a `Restore` in the owning service, its count in `Stats`, its title in `web/src/pages/settings/backup.ts` |
-| Plugin API function or handler | `luaplugin` (`sandbox.go`, `handler_names.go`), `luaplugin.PluginAPIVersion`, `docs/PLUGIN-API.md` |
-| Docker rule, directive or Lua function | rules in `dockerhost`, Lua argument mapping in `luaplugin/docker.go`, Engine calls in `dockerengine`, `docs/PLUGIN-API.md` |
-| Manifest tag | `luaplugin/manifest.go`; a new `@require_api` value joins `knownAPIs` |
+| Plugin API function or handler | `luaplugin` (`descriptor.go`, `declare.go`), `luaplugin.PluginAPIVersion`, `docs/PLUGIN-API.md` |
+| Docker rule or Lua function | rules in `dockerhost`, Lua argument mapping in `luaplugin/docker.go`, Engine calls in `dockerengine`, `docs/PLUGIN-API.md` |
+| Manifest field | `luaplugin/manifest.go` |
 | Event key | the log call, a row in `docs/EVENT-KEYS.md` |
 | Make target or variable | `scripts/`, `Makefile`, `scripts/help.txt`, `scripts/README.md` |
 | CLI command or text | `cmd/` (a `lifecycle.Command` in `Program`), `internal/i18n/messages_en.go` and `messages_ru.go`; the framework commands change in the lifecycle repository |
@@ -513,8 +518,8 @@ One owner logs a failure at its real level: the layer that handles it. A service
 
 1. `models`: `Endpoint*` constant + `SupportsEndpoint` coverage.
 2. `provider`: capability interface (`Transcriber` / `Speaker` / `ImageGenerator` / `Embedder` / `Moderator` / `VideoGenerator`) for Go backends.
-3. `luaplugin`: `Handler*` constant in `handler_names.go` (+ sandbox
-   registration validation).
+3. `luaplugin`: `Handler*` constant and `RequestHandlers` in `descriptor.go`,
+   validated in `declare.go`.
 4. `router`: resolve + capability + gate + single call (see `route.go`).
 5. `api/v1`: handler + `authorizeModel` + `recordRouteMetric`.
 6. Plugin contract: extend `docs/PLUGIN-API.md` in the same change.
@@ -525,14 +530,14 @@ one request table.
 
 | Edge routes | Router pipeline | Plugin handler |
 |---|---|---|
-| `chat/completions`, `completions` (`ToChat`), `messages` (`ToChat`), `complete` (wraps as messages), `/v1beta/models/...` & `/v1/models/...` (`:generateContent`, `:streamGenerateContent`), `/v1internal:` (`generateContent`, `streamGenerateContent`) | `Complete` / `CompleteStream` | `complete` / `complete_stream` |
-| `responses` family, `threads` runs, `messages/batches` entries | chat pipeline + `responses` / `message_batches` rows | `complete` (`CreateResponse`, `CreateRun`, `CreateBatch` convert first) |
-| `audio/transcriptions`, `audio/translations` | `Transcribe` | `transcribe` (edge marks the translation response) |
-| `images/generations`, `images/edits`, `images/variations` | `GenerateImage` | `generate_image` (`image_b64` / `mask_b64`) |
+| `chat/completions`, `completions` (`ToChat`), `messages` (`ToChat`), `complete` (wraps as messages), `/v1beta/models/...` & `/v1/models/...` (`:generateContent`, `:streamGenerateContent`), `/v1internal:` (`generateContent`, `streamGenerateContent`) | `Complete` / `CompleteStream` | `chat` |
+| `responses` family, `threads` runs, `messages/batches` entries | chat pipeline + `responses` / `message_batches` rows | `chat` or `responses`, whichever the provider serves (`CreateResponse`, `CreateRun`, `CreateBatch` convert first) |
+| `audio/transcriptions`, `audio/translations` | `Transcribe` | `transcriptions` (edge marks the translation response) |
+| `images/generations`, `images/edits`, `images/variations` | `GenerateImage` | `images` (`image_b64` / `mask_b64`) |
 | `audio/speech` | `Speech` | `speech` (edge serves the native `format` bytes, no transcoding) |
-| `embeddings`, Google `:embedContent` / `:batchEmbedContents` | `Embed` | `embed` (edge renders `base64` from float vectors) |
-| `moderations` | `Moderate` | `moderate` (request gate keys on `chat/completions`) |
-| `videos` submit/poll/content | `SubmitVideo` / `PollVideo` / `VideoContent` | `generate_video` / `poll_video` / `video_content` (`videojobs` maps local ids to upstream ids) |
+| `embeddings`, Google `:embedContent` / `:batchEmbedContents` | `Embed` | `embeddings` (edge renders `base64` from float vectors) |
+| `moderations` | `Moderate` | `moderations` (request gate keys on `chat/completions`) |
+| `videos` submit/poll/content | `SubmitVideo` / `PollVideo` / `VideoContent` | `videos.create` / `videos.poll` / `videos.content` (`videojobs` maps local ids to upstream ids) |
 
 `messages/count_tokens`, `responses/input_tokens`, and Google `:countTokens` run a local heuristic,
 no upstream call. `models` list/retrieve read the cached catalog and

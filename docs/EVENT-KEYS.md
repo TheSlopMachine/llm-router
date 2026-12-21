@@ -126,7 +126,7 @@ fails`). Every line carries `subsystem=docker` except the lifecycle line.
 | `plugin_id` | Plugin owning the container, image or gateway | `EVENT_FILTERS="subsystem=docker plugin_id=<id>"` |
 | `container_key` | Plugin target: a key or `project/service` | `EVENT_FILTERS="container_key=nginx"` |
 | `image` | Image reference pulled, built or run | `EVENT_FILTERS="image=node:20-alpine"` |
-| `url` | Build context URL of `@docker.build` | read, do not filter |
+| `url` | Build context URL of a manifest `docker.builds` entry | read, do not filter |
 | `host` | Destination the gateway refused | `EVENT_FILTERS="code=docker_egress_blocked"` |
 | `code` | `docker_egress_blocked` on refused container egress | `EVENT_FILTERS="code=docker_egress_blocked"` |
 | `reason` | Refusal cause (`not_allowed`, `not_public`, `resolve_failed`) or lifecycle reason (`delete`, `disable`) | `EVENT_FILTERS="reason=not_allowed"` |
@@ -171,11 +171,9 @@ stats`, `Proxy check`) and `pool.go`/`source.go` (`Querying proxies`,
 
 ## Plugin bridge
 
-Each Lua `llm_router.log` call is one event. It carries the Lua-supplied keys
-plus `plugin` and `type`, added by the router
-(`internal/services/luaplugin/sandbox.go`). Router-side plugin-service lines
-(terminal errors, lifecycle) carry the same two keys. `plugin` and `type`
-are reserved and rejected in Lua keys.
+Each Lua `ctx.log` call is one event. It carries the Lua-supplied fields plus
+`plugin` and `operation`, and `type`, `provider_id`, `model` and `token_id`
+when they are known. Plugin fields with these names are ignored.
 
 | Key | Meaning | Example filter |
 |---|---|---|

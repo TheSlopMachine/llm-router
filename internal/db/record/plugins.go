@@ -65,7 +65,7 @@ func (PluginAllowHost) TableName() string {
 	return "plugin_allow_hosts"
 }
 
-// PluginStorage is one llm_router.storage entry. The composite primary key
+// PluginStorage is one ctx.storage entry. The composite primary key
 // replaces the NUL-separated bucket string. Value stays JSON because the
 // shape is plugin-owned; expiry is an indexed column.
 type PluginStorage struct {

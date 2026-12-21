@@ -59,7 +59,6 @@ export interface Provider {
   auth_type: string
   base_url: string
   icon_url: string
-  supports_auth_flow: boolean
   is_ui_readonly: boolean
   is_ui_hidden: boolean
   disabled: boolean

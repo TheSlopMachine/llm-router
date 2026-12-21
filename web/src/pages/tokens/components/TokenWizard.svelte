@@ -71,7 +71,6 @@
             auth_type: '',
             base_url: '',
             icon_url: '',
-            supports_auth_flow: false,
             is_ui_readonly: true,
             is_ui_hidden: true,
             disabled: false

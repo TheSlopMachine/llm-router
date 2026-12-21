@@ -1,10 +1,17 @@
---- @plugin Harness Mock
---- @author llm-router
---- @version 2.0.0
---- @plugin_api 2.0.0
---- @allow_host example.com
---- @description Deterministic multi-scenario mock plugin for CI harness validation. No network use.
---
+local plugin = require("plugin")
+local ui = require("ui")
+local errors = require("errors")
+local json = require("json")
+
+plugin.manifest {
+  id = "llm-router/harness-mock",
+  name = "Harness Mock",
+  version = "3.0.0",
+  api = "3.0",
+  description = "Deterministic multi-scenario mock plugin for CI harness validation. No network use.",
+  hosts = { "example.com" },
+}
+
 -- Every harness selects one model of this plugin. Prompts carry:
 --   PHASE <n> run=<nonce> [SCENARIO=<name>]
 -- Default scenario runs the three-phase resumed shell flow. Additional scenarios
@@ -18,7 +25,6 @@ local PROTOCOL_PREFIX = "harness_p"
 local STORAGE_SCOPE = "harness-mock"
 local CALL_COUNTER_TTL_SECONDS = 3600
 local MAX_CALLS_PER_PHASE = 2
-local CREATED_AT = 1700000000
 
 local SHELL_PROFILES = {
   ["claude-sonnet-4-5"] = {
@@ -71,10 +77,6 @@ local PHASES = {
     reply = "HARNESS-MOCK-OK",
   },
 }
-
-local function usage_block()
-  return { prompt_tokens = 1, completion_tokens = 1, total_tokens = 2 }
-end
 
 local function text_of(message)
   if type(message.content) == "string" then
@@ -156,22 +158,21 @@ local function latest_prompt_meta(messages)
   return nil, nil, "default"
 end
 
-local function failure(run, phase_number, reason, request)
+local function failure(ctx, run, phase_number, reason, request)
   local messages = request.messages or {}
-  llm_router.log("error", "Harness phase validation fails", {
+  ctx.log:error("Harness phase validation fails", {
     run = run,
     phase = tostring(phase_number),
     reason = reason,
     messages = tostring(#messages),
-    model = request.model,
   })
-  return nil, { message = "harness-mock phase " .. tostring(phase_number) .. " failed: " .. reason, code = "server_error", status = 500 }
+  return nil, errors.upstream("harness-mock phase " .. tostring(phase_number) .. " failed: " .. reason, { status = 500 })
 end
 
-local function register_call(request, phase_number)
-  local counter_key = "calls-" .. tostring(request.cache_key) .. "-" .. tostring(phase_number)
-  local count = (llm_router.storage.get(STORAGE_SCOPE, counter_key) or 0) + 1
-  llm_router.storage.set(STORAGE_SCOPE, counter_key, count, { ttl = CALL_COUNTER_TTL_SECONDS })
+local function register_call(ctx, request, phase_number)
+  local counter_key = "calls-" .. tostring(ctx.session.cache_key) .. "-" .. tostring(phase_number)
+  local count = (ctx.storage(STORAGE_SCOPE):get(counter_key) or 0) + 1
+  ctx.storage(STORAGE_SCOPE):set(counter_key, count, CALL_COUNTER_TTL_SECONDS)
   return count
 end
 
@@ -210,27 +211,27 @@ local function collect_tool_results(messages, prefix)
   return results
 end
 
-local function decide_scenario(request, scenario, phase_number, run, profile, tool_name)
+local function decide_scenario(ctx, request, scenario, phase_number, run, profile, tool_name)
   local messages = request.messages or {}
   local last = messages[#messages]
 
   if scenario == "fatal-error" then
-    return nil, { message = "context length exceeded", code = "context_length_exceeded", status = 400 }
+    return nil, errors.context_length("context length exceeded")
   end
 
   if scenario == "retry-429" then
     local retry_key = "retry429-" .. tostring(run)
-    local attempts = (llm_router.storage.get(STORAGE_SCOPE, retry_key) or 0) + 1
-    llm_router.storage.set(STORAGE_SCOPE, retry_key, attempts, { ttl = CALL_COUNTER_TTL_SECONDS })
+    local attempts = (ctx.storage(STORAGE_SCOPE):get(retry_key) or 0) + 1
+    ctx.storage(STORAGE_SCOPE):set(retry_key, attempts, CALL_COUNTER_TTL_SECONDS)
     if attempts == 1 then
-      return nil, { message = "rate limited", code = "rate_limit", status = 429, headers = { ["Retry-After"] = "1" } }
+      return nil, errors.rate_limit("rate limited", { retry_after = "1s" })
     end
     return { kind = "text", text = "RETRY-429-OK" }, nil
   end
 
   if scenario == "image-input" then
     if not has_image_part(messages) then
-      return failure(run, phase_number, "image_missing", request)
+      return failure(ctx, run, phase_number, "image_missing", request)
     end
     return { kind = "text", text = "IMAGE-INPUT-OK" }, nil
   end
@@ -242,17 +243,17 @@ local function decide_scenario(request, scenario, phase_number, run, profile, to
     local out_b = results[prefix .. "b"]
     if out_a ~= nil and out_b ~= nil then
       if string.find(out_a, "par-a", 1, true) ~= nil and string.find(out_b, "par-b", 1, true) ~= nil then
-        llm_router.log("info", "Harness phase completes", {
+        ctx.log:info("Harness phase completes", {
           run = run, phase = tostring(phase_number), step = "complete",
-          messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+          messages = tostring(#messages), tools = tostring(#request.tools),
         })
         return { kind = "text", text = "PARALLEL-TOOLS-OK" }, nil
       end
-      return failure(run, phase_number, "parallel_output_missing", request)
+      return failure(ctx, run, phase_number, "parallel_output_missing", request)
     end
-    llm_router.log("info", "Harness phase issues tool call", {
+    ctx.log:info("Harness phase issues tool call", {
       run = run, phase = tostring(phase_number), step = "call",
-      messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+      messages = tostring(#messages), tools = tostring(#request.tools),
     })
     return {
       kind = "multi_tool",
@@ -269,18 +270,18 @@ local function decide_scenario(request, scenario, phase_number, run, profile, to
     local out_2 = results[prefix .. "2"]
     if out_2 ~= nil then
       if string.find(out_2, "chain-2", 1, true) ~= nil then
-        llm_router.log("info", "Harness phase completes", {
+        ctx.log:info("Harness phase completes", {
           run = run, phase = tostring(phase_number), step = "complete",
-          messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+          messages = tostring(#messages), tools = tostring(#request.tools),
         })
         return { kind = "text", text = "CHAINED-TOOLS-OK" }, nil
       end
-      return failure(run, phase_number, "chained_output_missing", request)
+      return failure(ctx, run, phase_number, "chained_output_missing", request)
     end
     local out_1 = results[prefix .. "1"]
     if out_1 ~= nil then
       if string.find(out_1, "chain-1", 1, true) == nil then
-        return failure(run, phase_number, "chained_step1_missing", request)
+        return failure(ctx, run, phase_number, "chained_step1_missing", request)
       end
       return {
         kind = "tool",
@@ -289,9 +290,9 @@ local function decide_scenario(request, scenario, phase_number, run, profile, to
         arguments = json.encode(profile.arguments(tool_name, "cat chain-1.txt && printf 'chain-2\\n' > chain-2.txt && cat chain-2.txt")),
       }, nil
     end
-    llm_router.log("info", "Harness phase issues tool call", {
+    ctx.log:info("Harness phase issues tool call", {
       run = run, phase = tostring(phase_number), step = "call",
-      messages = tostring(#messages), tools = tostring(#request.tools), model = request.model,
+      messages = tostring(#messages), tools = tostring(#request.tools),
     })
     return {
       kind = "tool",
@@ -308,7 +309,7 @@ local function decide_scenario(request, scenario, phase_number, run, profile, to
       if string.find(results[prefix .. "recover"], "recovered", 1, true) ~= nil then
         return { kind = "text", text = "TOOL-ERROR-OK" }, nil
       end
-      return failure(run, phase_number, "recovery_output_missing", request)
+      return failure(ctx, run, phase_number, "recovery_output_missing", request)
     end
     if results[prefix .. "fail"] ~= nil then
       return {
@@ -333,7 +334,7 @@ local function decide_scenario(request, scenario, phase_number, run, profile, to
       if string.find(results[prefix .. "1"], "think-ok", 1, true) ~= nil then
         return { kind = "text", text = "THINKING-STREAM-OK", reasoning = "Verification complete." }, nil
       end
-      return failure(run, phase_number, "thinking_output_missing", request)
+      return failure(ctx, run, phase_number, "thinking_output_missing", request)
     end
     return {
       kind = "tool",
@@ -348,9 +349,9 @@ local function decide_scenario(request, scenario, phase_number, run, profile, to
   return nil, nil
 end
 
-local function decide(request)
-  if request.model_name == "limited" then
-    return nil, { message = "quota exceeded on limited model", code = "quota_exceeded", status = 429 }
+local function decide(ctx, request)
+  if request.model == "limited" then
+    return nil, errors.quota("quota exceeded on limited model")
   end
   local messages = request.messages or {}
   if #(request.tools or {}) == 0 then
@@ -360,21 +361,21 @@ local function decide(request)
   if phase_number == nil then
     return { kind = "text", text = "harness-mock auxiliary" }
   end
-  local profile = SHELL_PROFILES[request.model_name]
+  local profile = SHELL_PROFILES[request.model]
   if profile == nil then
-    return failure(run, phase_number, "unknown_model", request)
+    return failure(ctx, run, phase_number, "unknown_model", request)
   end
   local tool_name = advertised_tool(request, profile.tool_candidates)
   if tool_name == nil then
-    return failure(run, phase_number, "shell_tool_missing", request)
+    return failure(ctx, run, phase_number, "shell_tool_missing", request)
   end
   local last = messages[#messages]
   if last == nil then
-    return failure(run, phase_number, "empty_history", request)
+    return failure(ctx, run, phase_number, "empty_history", request)
   end
 
   if scenario ~= "default" then
-    local turn, terminal = decide_scenario(request, scenario, phase_number, run, profile, tool_name)
+    local turn, terminal = decide_scenario(ctx, request, scenario, phase_number, run, profile, tool_name)
     if turn ~= nil or terminal ~= nil then
       return turn, terminal
     end
@@ -382,33 +383,31 @@ local function decide(request)
 
   local phase = PHASES[phase_number]
   if phase == nil then
-    return failure(run, phase_number, "unknown_phase", request)
+    return failure(ctx, run, phase_number, "unknown_phase", request)
   end
 
   if last.role == "user" then
     local reply = completed_reply(messages, phase_number, phase)
     if reply ~= nil then
-      llm_router.log("info", "Harness phase completes", {
+      ctx.log:info("Harness phase completes", {
         run = run,
         phase = tostring(phase_number),
         step = "complete",
         messages = tostring(#messages),
         tools = tostring(#request.tools),
-        model = request.model,
       })
       return { kind = "text", text = reply }
     end
-    local count = register_call(request, phase_number)
+    local count = register_call(ctx, request, phase_number)
     if count > MAX_CALLS_PER_PHASE then
-      return failure(run, phase_number, "tool_call_repeated", request)
+      return failure(ctx, run, phase_number, "tool_call_repeated", request)
     end
-    llm_router.log("info", "Harness phase issues tool call", {
+    ctx.log:info("Harness phase issues tool call", {
       run = run,
       phase = tostring(phase_number),
       step = "call",
       messages = tostring(#messages),
       tools = tostring(#request.tools),
-      model = request.model,
     })
     return {
       kind = "tool",
@@ -422,144 +421,88 @@ local function decide(request)
     local prefix = PROTOCOL_PREFIX .. tostring(phase_number) .. "_"
     local call_id = last.tool_call_id or ""
     if string.sub(call_id, 1, #prefix) ~= prefix then
-      return failure(run, phase_number, "tool_result_phase_mismatch", request)
+      return failure(ctx, run, phase_number, "tool_result_phase_mismatch", request)
     end
     local output = text_of(last)
     if not phase_output_valid(output, phase) then
-      return failure(run, phase_number, "expected_output_missing", request)
+      return failure(ctx, run, phase_number, "expected_output_missing", request)
     end
-    llm_router.log("info", "Harness phase completes", {
+    ctx.log:info("Harness phase completes", {
       run = run,
       phase = tostring(phase_number),
       step = "complete",
       messages = tostring(#messages),
       tools = tostring(#request.tools),
-      model = request.model,
     })
     return { kind = "text", text = phase.reply }
   end
 
-  return failure(run, phase_number, "unexpected_last_role", request)
+  return failure(ctx, run, phase_number, "unexpected_last_role", request)
 end
 
-local function tool_call_of(turn)
-  return {
-    id = turn.id,
-    type = "function",
-    ["function"] = { name = turn.name, arguments = turn.arguments },
-  }
+local function emit_tool_call(reply, turn)
+  if not turn.fragmented then
+    reply:tool_call { id = turn.id, name = turn.name, arguments = turn.arguments }
+    return
+  end
+  local half = math.floor(#turn.arguments / 2)
+  local index = reply:tool_call { id = turn.id, name = turn.name, arguments = string.sub(turn.arguments, 1, half) }
+  reply:tool_arguments(index, string.sub(turn.arguments, half + 1))
 end
 
-local function completion_of(request, turn)
-  local base = {
-    id = "chatcmpl-harness-mock",
-    object = "chat.completion",
-    created = CREATED_AT,
-    model = request.model,
-    usage = usage_block(),
-  }
-  if turn.kind == "multi_tool" then
-    local calls = {}
+local function chat(ctx, request, reply)
+  local turn, terminal = decide(ctx, request)
+  if terminal ~= nil then
+    error(terminal)
+  end
+
+  if turn.reasoning then
+    reply:reasoning(turn.reasoning)
+  end
+  if turn.kind == "text" then
+    reply:text(turn.text)
+  elseif turn.kind == "multi_tool" then
     for _, call in ipairs(turn.calls) do
-      table.insert(calls, tool_call_of(call))
+      emit_tool_call(reply, call)
     end
-    base.choices = {
-      { index = 0, message = { role = "assistant", tool_calls = calls }, finish_reason = "tool_calls" },
-    }
-    return base
+  else
+    emit_tool_call(reply, turn)
   end
-  if turn.kind == "tool" then
-    local msg = { role = "assistant", tool_calls = { tool_call_of(turn) } }
-    if turn.reasoning ~= nil then
-      msg.reasoning_content = turn.reasoning
-    end
-    base.choices = {
-      { index = 0, message = msg, finish_reason = "tool_calls" },
-    }
-    return base
-  end
-  local msg = { role = "assistant", content = turn.text }
-  if turn.reasoning ~= nil then
-    msg.reasoning_content = turn.reasoning
-  end
-  base.choices = {
-    { index = 0, message = msg, finish_reason = "stop" },
-  }
-  return base
+  reply:usage { input_tokens = 1, output_tokens = 1 }
+  reply:finish(turn.kind == "text" and "stop" or "tool_calls")
 end
 
-local function chunk_of(request, delta, finish_reason)
-  local body = {
-    id = "chatcmpl-harness-mock",
-    object = "chat.completion.chunk",
-    created = CREATED_AT,
-    model = request.model,
-    choices = { { index = 0, delta = delta, finish_reason = finish_reason } },
+local function harness_model(name, display_name)
+  return {
+    name = name,
+    display_name = display_name,
+    parameters = { "tools" },
+    reasoning = { efforts = { "high", "low" } },
+    input_modalities = { "text", "image" },
   }
-  if finish_reason ~= nil then
-    body.usage = usage_block()
-  end
-  return body
 end
 
-llm_router.register("harness-mock", {
-  complete = function(ctx, request)
-    local turn, terminal = decide(request)
-    if terminal ~= nil then
-      return nil, terminal
-    end
-    return completion_of(request, turn)
+plugin.provider("harness-mock", {
+  credentials = { ui.raw_json_form },
+
+  models = {
+    harness_model("claude-sonnet-4-5", "Harness Mock Claude"),
+    harness_model("codex-harness", "Harness Mock Codex"),
+    harness_model("opencode-harness", "Harness Mock OpenCode"),
+    harness_model("antigravity-harness", "Harness Mock Antigravity"),
+    { name = "limited", display_name = "Harness Mock Limited", parameters = { "tools" } },
+  },
+
+  chat = chat,
+
+  test_credential = function(ctx, credential)
+    return "healthy"
   end,
 
-  complete_stream = function(ctx, request, emit)
-    local turn, terminal = decide(request)
-    if terminal ~= nil then
-      return nil, terminal
+  test_model = function(ctx, model)
+    if model.name == "limited" then
+      return "limited", "quota exceeded on limited model"
     end
-    if turn.reasoning ~= nil then
-      emit(chunk_of(request, { role = "assistant", reasoning_content = turn.reasoning }, nil))
-    end
-    if turn.kind == "multi_tool" then
-      local deltas = {}
-      for index, call in ipairs(turn.calls) do
-        table.insert(deltas, { index = index - 1, id = call.id, type = "function", ["function"] = { name = call.name, arguments = call.arguments } })
-      end
-      emit(chunk_of(request, { role = "assistant", tool_calls = deltas }, nil))
-      emit(chunk_of(request, {}, "tool_calls"))
-      return
-    end
-    if turn.kind == "tool" then
-      if turn.fragmented then
-        local split_at = math.floor(#turn.arguments / 2)
-        local part_one = string.sub(turn.arguments, 1, split_at)
-        local part_two = string.sub(turn.arguments, split_at + 1)
-        emit(chunk_of(request, {
-          role = "assistant",
-          tool_calls = { { index = 0, id = turn.id, type = "function", ["function"] = { name = turn.name, arguments = part_one } } },
-        }, nil))
-        emit(chunk_of(request, {
-          tool_calls = { { index = 0, ["function"] = { arguments = part_two } } },
-        }, nil))
-      else
-        emit(chunk_of(request, {
-          role = "assistant",
-          tool_calls = { { id = turn.id, type = "function", ["function"] = { name = turn.name, arguments = turn.arguments } } },
-        }, nil))
-      end
-      emit(chunk_of(request, {}, "tool_calls"))
-      return
-    end
-    emit(chunk_of(request, { role = "assistant", content = turn.text }, nil))
-    emit(chunk_of(request, {}, "stop"))
-  end,
-
-  get_model_infos = function(ctx)
-    return {
-      { name = "claude-sonnet-4-5", display_name = "Harness Mock Claude", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
-      { name = "codex-harness", display_name = "Harness Mock Codex", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
-      { name = "opencode-harness", display_name = "Harness Mock OpenCode", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
-      { name = "antigravity-harness", display_name = "Harness Mock Antigravity", endpoints = { "chat/completions" }, capabilities = { "tools", "vision", "reasoning" } },
-      { name = "limited", display_name = "Harness Mock Limited", endpoints = { "chat/completions" }, capabilities = { "tools" } },
-    }
+    return "healthy"
   end,
 })

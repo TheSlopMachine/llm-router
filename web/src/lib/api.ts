@@ -25,7 +25,6 @@ function toProvider(raw: Record<string, unknown>): Provider {
     auth_type: (r.auth_type as string) ?? '',
     base_url: (r.base_url as string) ?? '',
     icon_url: (r.icon_url as string) ?? '',
-    supports_auth_flow: (r.supports_auth_flow as boolean) ?? false,
     is_ui_readonly: (r.is_ui_readonly as boolean) ?? false,
     is_ui_hidden: (r.is_ui_hidden as boolean) ?? false,
     disabled: (r.disabled as boolean) ?? false,

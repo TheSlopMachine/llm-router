@@ -16,65 +16,6 @@ import (
 	"time"
 )
 
-// Plugin API history lives with luaplugin.PluginAPIVersion.
-// Past router contract notes:
-//
-// 0.0.5 adds the transcribe handler and llm_router.multipart.
-// 0.0.6 adds the speech and generate_image handlers.
-// 0.0.7 replaces the proxy pool: multi @proxy_location whitelist,
-// @proxy_default_option, per-pair rate limits and blocks.
-// 0.1.1 replaces per-pair proxy limits and credential quota marks with the
-// unified exhausted store: joint limit keys with a scope field on the error
-// contract. Old plugins are rejected by the manifest gate.
-// 0.1.2 adds the payment_required error type for upstream paywalls.
-// 0.2.0 adds DynamicForm Step gaps (flow/grid gap and spacer size accept
-// Step int 0..8 alongside the legacy sm|md|lg enum), input_type=secret,
-// around/evenly justify values, and strict link URL schemes.
-// 0.3.0 reworks the provider error contract: timeout merges into upstream,
-// content_policy/model_unavailable/structural_fault added, rate_limit and
-// quota_exceeded require plugin-supplied retry_after, geo becomes an
-// indefinite per-provider proxy ban with same-key retry on another region,
-// auth/payment_required disable the credential, structural_fault disables
-// the provider (DisabledBy/Reason/At on both).
-// 0.3.1 restricts proxy-source candidates to unauthenticated HTTP URLs;
-// the proxypool library owns proxy health and cache lifecycle.
-// 0.3.4 permits proxy scope for quota_exceeded and retries proxy-scoped
-// rate/quota failures on another proxy with the same credential.
-// 0.3.5 adds the transport error type for connectivity failures and retries
-// it with the same credential on another proxy.
-// 0.3.6 adds the plugin model_specs table: pinned per-model rows merged
-// over discovered catalog rows in GetModelInfos.
-// 0.3.7 adds the overloaded error type for congested backends: distinct
-// code, same-credential proxy retry, no marks or cooldown.
-// 0.3.8 adds manual proxy exclusion: structural proxy faults mark the
-// proxy dead on an escalating schedule without touching probe scoring.
-// 0.3.9 adds the request cache_key: a stable cross-turn prefix-cache
-// partition (model, first message, sorted tool names). Old routers serve
-// no cache_key and plugins fall back to their own hash.
-// 0.4.0 adds the video generation endpoint (POST /v1/videos, GET
-// /v1/videos/{jobId}, GET /v1/videos/{jobId}/content, GET /v1/videos/models)
-// with generate_video/poll_video/video_content plugin handlers.
-// 0.5.0 adds the moderate handler serving POST /v1/moderations and the
-// image_b64/image_name/mask_b64 generate_image request fields serving
-// POST /v1/images/edits and POST /v1/images/variations.
-// 0.5.1 removes traffic-driven disables: auth/payment_required fail over
-// without disabling the credential, structural_fault fails the pool without
-// disabling the provider; only admin actions and doctor fix disable.
-// 0.5.2 adds the check_health handler plus per-type healthcheck_cooldown:
-// failure-triggered detached credential verification, disable on explicit
-// unhealthy only.
-// 0.5.3 unifies same-credential proxy retries under provider proxy_retry
-// policy (legacy geo sections migrate at startup) and refreshes known
-// model rows from fresh discovery.
-// 0.7.0 decentralizes orchestration to plugins: credential selection,
-// proxy selection, retry loops and rate-limit handling move into Lua.
-// Provider proxy mode/retry sections, the exhausted joint-key store and
-// geo bans are removed. Plugins query proxies read-only, assign proxy_url
-// per request, and return OpenAI-shaped errors only on terminal failure.
-// 0.8.0 adds proxies.require: demand-driven proxy acquisition with country
-// filters, exclusion lists, a request-wide wait deadline and an explicit
-// direct/fail fallback policy chosen by the plugin.
-
 // RouterVersion is obsolete: router identity ships via main.RouterVersion,
 // plugin compatibility via luaplugin.PluginAPIVersion.
 
@@ -1957,55 +1898,6 @@ func (c *Credential) DataString(key string) string {
 }
 
 // ─────────────────────────────────────────────
-// Lua-driven UI tree
-// ─────────────────────────────────────────────
-
-// UINode is a single node of the lua-driven UI tree shared by
-// config_schema, credential_schema and auth wizards.
-type UINode struct {
-	Type         string            `json:"type"`
-	Text         string            `json:"text,omitempty"`
-	Name         string            `json:"name,omitempty"`
-	Label        string            `json:"label,omitempty"`
-	InputType    string            `json:"input_type,omitempty"`
-	Required     bool              `json:"required,omitempty"`
-	Options      []string          `json:"options,omitempty"`
-	OptionLabels map[string]string `json:"option_labels,omitempty"`
-	URL          string            `json:"url,omitempty"`
-	Variant      string            `json:"variant,omitempty"`
-	FormAction   string            `json:"form_action,omitempty"`
-	Content      []*UINode         `json:"content,omitempty"`
-	Placeholder  string            `json:"placeholder,omitempty"`
-	Value        any               `json:"value,omitempty"`
-	Direction    string            `json:"direction,omitempty"`
-	Align        string            `json:"align,omitempty"`
-	Justify      string            `json:"justify,omitempty"`
-	Gap          int               `json:"gap,omitempty"`
-	Columns      int               `json:"columns,omitempty"`
-	Title        string            `json:"title,omitempty"`
-	Subtitle     string            `json:"subtitle,omitempty"`
-	Wrap         bool              `json:"wrap,omitempty"`
-	Grow         bool              `json:"grow,omitempty"`
-	Size         int               `json:"size,omitempty"`
-	Extra        map[string]any    `json:"-"`
-}
-
-// AuthStepInput is the submit payload for auth_step.
-type AuthStepInput struct {
-	Action string         `json:"action"`
-	Values map[string]any `json:"values"`
-	FlowID string         `json:"flow_id,omitempty"`
-}
-
-// AuthFlowResult is one of the three auth_step/auth_initiate outcomes,
-// discriminated by which field is set.
-type AuthFlowResult struct {
-	Render      []*UINode      `json:"render,omitempty"`
-	RedirectURL string         `json:"redirect_url,omitempty"`
-	Credentials map[string]any `json:"credentials,omitempty"`
-}
-
-// ─────────────────────────────────────────────
 // OpenAI-compatible wire errors
 // ─────────────────────────────────────────────
 
@@ -2134,7 +2026,7 @@ type ProviderProxyConfig struct {
 }
 
 // ProviderProxyHints holds static proxy routing preferences declared by a
-// plugin type in llm_router.register(type_key, { proxy = { ... } }).
+// provider type in its plugin.provider declaration.
 type ProviderProxyHints struct {
 	DefaultCountries    []string `json:"default_countries,omitempty"`
 	AllowDirectFallback *bool    `json:"allow_direct_fallback,omitempty"`
