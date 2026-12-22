@@ -42,7 +42,7 @@ export interface RunOutcome {
   cancelled: boolean
 }
 
-export type BatchRetestMode = 'failed' | 'outdated'
+export type BatchRetestMode = 'new_or_failed' | 'outdated'
 
 export interface BatchPlan {
   mode: BatchRetestMode
@@ -155,23 +155,23 @@ export class ModelChecks {
   }
 
   /**
-   * Plans the next batch re-test: eligible failed models take priority regardless of age,
-   * followed by outdated (never-checked or passing >= 15m old) models.
+   * Plans the next batch test: never checked and failed models come first, whatever their age.
+   * Without any, it takes the outdated ones: passing, but checked before the cooldown.
    */
   batchPlan(targets: CheckTarget[]): BatchPlan {
     this.#subscribeNow()
     const now = Date.now()
-    const failed: CheckTarget[] = []
+    const newOrFailed: CheckTarget[] = []
     const outdated: CheckTarget[] = []
     let hasEligible = false
     for (const target of targets) {
       if (!isBatchCheckEligible(target)) continue
       hasEligible = true
       const record = this.record(target.providerId, target.name)
-      if (record && !record.result.ok) failed.push(target)
+      if (!record || !record.result.ok) newOrFailed.push(target)
       else if (!this.#isFreshPassing(target, now)) outdated.push(target)
     }
-    if (failed.length > 0) return { mode: 'failed', targets: failed, hasEligible }
+    if (newOrFailed.length > 0) return { mode: 'new_or_failed', targets: newOrFailed, hasEligible }
     return { mode: 'outdated', targets: outdated, hasEligible }
   }
 
