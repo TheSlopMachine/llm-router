@@ -59,6 +59,12 @@ type CredentialMethod struct {
 	Reauth bool   `json:"reauth,omitempty"`
 }
 
+// Who keeps the conversation state of the Responses API.
+const (
+	ResponsesStateRouter   = "router"
+	ResponsesStateUpstream = "upstream"
+)
+
 // CredentialsDescriptor is the static part of a credentials declaration.
 type CredentialsDescriptor struct {
 	Methods     []CredentialMethod `json:"methods"`

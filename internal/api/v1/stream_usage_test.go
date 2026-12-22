@@ -41,13 +41,8 @@ func TestStreamUsageTapKeepsLastUsageAcrossSplitFrames(t *testing.T) {
 	}
 }
 
-func TestBuildStreamMetricEventRecordsUsageAndClassifiedStatus(t *testing.T) {
-	usage := &models.ChatCompletionUsage{PromptTokens: 5, CompletionTokens: 2, TotalTokens: 7}
-	event := BuildStreamMetricEvent(timeZero, "p/m", "p", "t", 0, nil, usage)
-	if event.TokensInput != 5 || event.TokensOutput != 2 {
-		t.Fatalf("tokens: %+v", event)
-	}
-	failed := BuildStreamMetricEvent(timeZero, "p/m", "p", "t", 0, &models.ProviderError{StatusCode: 429, Code: "rate_limit", Message: "slow down"}, nil)
+func TestBuildMetricEventClassifiesFailures(t *testing.T) {
+	failed := BuildMetricEvent(timeZero, "p/m", "p", "t", 0, &models.ProviderError{StatusCode: 429, Code: "rate_limit", Message: "slow down"})
 	if failed.StatusCode != 429 || failed.ErrorType != "rate_limit" {
 		t.Fatalf("failure classification: %+v", failed)
 	}

@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -25,7 +26,7 @@ func parsePeriod(r *http.Request) (calendar.Period, int, error) {
 	if raw := r.URL.Query().Get("offset"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil {
-			return "", 0, fmt.Errorf("offset %q is not a whole number", raw)
+			return "", 0, fmt.Errorf("offset %q is not a whole number: %w", raw, apierrors.ErrInvalidInput)
 		}
 		offset = parsed
 	}
@@ -114,19 +115,9 @@ func (h *Handler) apiMetricsLastActivity(w http.ResponseWriter, r *http.Request)
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/metrics/period [get]
 func (h *Handler) apiMetricsPeriod(w http.ResponseWriter, r *http.Request) {
-	period, offset, err := parsePeriod(r)
+	described, _, err := h.requestSpan(r)
 	if err != nil {
-		h.jsonErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	described, err := h.metricsService.DescribePeriod(r.Context(), period, offset)
-	if errors.Is(err, calendar.ErrOffsetInvalid) {
-		h.jsonErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err != nil {
-		h.logError("Metrics period query fails", "error", err)
-		h.jsonErr(w, http.StatusInternalServerError, err.Error())
+		h.failMetrics(w, "period", err)
 		return
 	}
 	h.json(w, http.StatusOK, described)

@@ -31,6 +31,7 @@ var validTargets = map[string]bool{
 	"virtual":    true,
 	"dashboard":  true,
 	"media":      true,
+	"usage":      true,
 }
 
 var defaultLiveTargets = []string{

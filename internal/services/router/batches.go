@@ -9,6 +9,7 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
 )
 
@@ -50,14 +51,21 @@ func (s *Service) mustBatchStore(operation string) error {
 	return nil
 }
 
+// BatchEntryRecorder receives the outcome of one batch entry. Response is nil
+// when err is set.
+type BatchEntryRecorder func(ctx context.Context, start time.Time, model models.ModelId, response *models.ChatCompletionResponse, err error)
+
 // CreateBatch validates the entries, executes each through the chat
 // pipeline in order, and persists the ended batch. Execution is
 // synchronous: the batch returns ended (or partially errored lines), never
-// a deferred worker. Custom IDs must be unique within the batch.
+// a deferred worker. Custom IDs must be unique within the batch. recordEntry,
+// when set, receives the outcome of every entry that ran, each with a context that
+// carries its own accounting report.
 func (s *Service) CreateBatch(
 	ctx context.Context,
 	request *models.BatchCreateRequest,
 	grant *models.Grant,
+	recordEntry BatchEntryRecorder,
 ) (*models.BatchInfo, error) {
 	if err := s.mustBatchStore("create_batch"); err != nil {
 		return nil, err
@@ -106,7 +114,11 @@ func (s *Service) CreateBatch(
 			record.Results = append(record.Results, batchErrorResult(item.entry.CustomID, err))
 			continue
 		}
-		response, err := s.complete(ctx, chatRequest, grant, false)
+		start, entryCtx := time.Now(), accounting.WithReport(ctx)
+		response, err := s.complete(entryCtx, chatRequest, grant, false)
+		if recordEntry != nil {
+			recordEntry(entryCtx, start, chatRequest.Model, response, err)
+		}
 		if err != nil {
 			record.Results = append(record.Results, batchErrorResult(item.entry.CustomID, err))
 			continue

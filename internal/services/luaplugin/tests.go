@@ -100,7 +100,7 @@ func (s *Service) TestCredential(ctx context.Context, providerID, typeKey string
 		}
 		switch result.Status {
 		case TestLimited:
-			if !inv.observed {
+			if len(inv.observed) == 0 {
 				wait := result.RetryAfter
 				if wait <= 0 {
 					wait = limitedParkDuration

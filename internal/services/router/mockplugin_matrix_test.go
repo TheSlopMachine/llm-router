@@ -14,6 +14,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
+	"github.com/TheSlopMachine/llm-router/internal/services/responses"
 	"github.com/TheSlopMachine/llm-router/internal/services/videojobs"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 	"github.com/TheSlopMachine/llm-router/internal/testutil/mockplugin"
@@ -50,7 +51,7 @@ func setupLuaRouter(t *testing.T, fixture mockplugin.Fixture) (*Service, *creden
 		t.Fatalf("add credential: %v", err)
 	}
 	modelInfoService := modelinfo.NewGorm(database, providerService, credentialService, 1*time.Hour)
-	routerService := New(providerService, credentialService, modelInfoService, videojobs.New(database), nil, nil, slog.Default())
+	routerService := New(providerService, credentialService, modelInfoService, videojobs.New(database), responses.NewGormService(database.Cache), nil, slog.Default())
 
 	return routerService, credentialService, modelInfoService, instance.ID
 }

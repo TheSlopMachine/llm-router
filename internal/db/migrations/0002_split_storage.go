@@ -41,6 +41,7 @@ var RegistryCache = []migrate.Migration{
 	{Version: 14, Name: "calendar_metric_buckets", Up: upCacheCalendarMetricBuckets},
 	{Version: 15, Name: "datasets", Up: upCacheDatasets},
 	{Version: 16, Name: "usage_amounts", Up: upCacheUsageAmounts},
+	{Version: 17, Name: "meter_history", Up: upCacheMeterHistory},
 }
 
 type cacheSession struct {

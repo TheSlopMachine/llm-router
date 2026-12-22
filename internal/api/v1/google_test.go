@@ -61,7 +61,7 @@ func setupGoogleHandlerWithToken(t *testing.T, fixture mockplugin.Fixture, rules
 	handler := &Handler{
 		tokens:       tokenService,
 		router:       routerService,
-		metrics:      metricsService,
+		accounting:   testAccounting(modelInfoService, metricsService, logger),
 		providerSvc:  providerService,
 		modelInfoSvc: modelInfoService,
 		logger:       logger,

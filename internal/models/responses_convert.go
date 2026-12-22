@@ -45,14 +45,19 @@ func responseInputMessages(raw json.RawMessage) ([]ChatMessage, error) {
 			if callID == "" {
 				callID = item.ID
 			}
-			messages = append(messages, ChatMessage{
-				Role: "assistant",
-				ToolCalls: []ChatToolCall{{
-					ID:       callID,
-					Type:     "function",
-					Function: ChatToolFunction{Name: item.Name, Arguments: item.Arguments},
-				}},
-			})
+			call := ChatToolCall{
+				ID:       callID,
+				Type:     "function",
+				Function: ChatToolFunction{Name: item.Name, Arguments: item.Arguments},
+			}
+			// Text and calls of one assistant turn are separate items here
+			// and one message in chat: a chat upstream wants every call of a
+			// turn before the first tool result.
+			if last := len(messages) - 1; last >= 0 && messages[last].Role == "assistant" {
+				messages[last].ToolCalls = append(messages[last].ToolCalls, call)
+				continue
+			}
+			messages = append(messages, ChatMessage{Role: "assistant", ToolCalls: []ChatToolCall{call}})
 		case "function_call_output":
 			messages = append(messages, ChatMessage{
 				Role:       "tool",

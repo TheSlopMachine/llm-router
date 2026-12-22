@@ -9,6 +9,7 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -17,6 +18,20 @@ import (
 // videoPin is the peer offer that holds a video job.
 func videoPin(job *models.VideoJob) network.Pin {
 	return network.Pin{NetworkID: job.NetworkID, NodeID: job.NodeID, ShareID: job.ShareID}
+}
+
+// videoServer names who runs a video job, for the accounting.
+func videoServer(job *models.VideoJob) accounting.Server {
+	return accounting.Server{ProviderID: job.ProviderID, Model: job.BackendModel, Peer: job.NodeID != ""}
+}
+
+// reportCompletedVideo hands the amounts of a finished job to the accounting.
+func reportCompletedVideo(ctx context.Context, job *models.VideoJob, response *models.VideoGenerationResponse) {
+	completion := accounting.VideoCompletion{Server: videoServer(job), Seconds: job.Seconds}
+	if response.Usage != nil {
+		completion.CostUSD = response.Usage.Cost
+	}
+	accounting.ReportFrom(ctx).CompleteVideo(completion)
 }
 
 // runPinned runs one request on the peer offer that holds its state.
@@ -239,13 +254,18 @@ func (s *Service) submitVideo(
 		NetworkID:     pin.NetworkID,
 		NodeID:        pin.NodeID,
 		ShareID:       pin.ShareID,
+		Seconds:       request.Duration,
 	}
+	accounting.ReportFrom(ctx).ServedBy(videoServer(job))
 	if err := s.videoJobsService.Create(ctx, job); err != nil {
 		s.debugFailure("Persisting video job fails",
 			"provider_id", resolvedRequest.providerID, "type", resolved.Instance.TypeKey,
 			"model", request.Model.String(), "endpoint", models.EndpointVideos,
 			"operation", "submit_video", "job", job.ID, "detail", response.ID, "error", err)
 		return nil, err
+	}
+	if response.Status == models.VideoStatusCompleted {
+		reportCompletedVideo(ctx, job, response)
 	}
 	output := *response
 	output.ID = job.ID
@@ -328,10 +348,14 @@ func (s *Service) PollVideo(
 		return nil, err
 	}
 	if response.Status != job.Status {
-		if statusError := s.videoJobsService.SetStatus(ctx, job.ID, response.Status); statusError != nil {
+		changed, statusError := s.videoJobsService.SetStatus(ctx, job.ID, response.Status)
+		if statusError != nil {
 			s.debugFailure("Persisting video job status fails",
 				"endpoint", models.EndpointVideos, "operation", "poll_video",
 				"model", job.BackendModel.String(), "job", job.ID, "error", statusError)
+		}
+		if changed && response.Status == models.VideoStatusCompleted {
+			reportCompletedVideo(ctx, job, response)
 		}
 	}
 	output := *response

@@ -2,6 +2,8 @@ package record
 
 import (
 	"time"
+
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 )
 
 // UsageCounters are the sums every metric row holds. Amounts are millionths
@@ -55,8 +57,8 @@ func (counters *UsageCounters) Add(other UsageCounters) {
 // those rows: deleting the parent bucket cascades, deleting a provider
 // never erases history.
 type MetricBucket struct {
-	Granularity string    `gorm:"primaryKey"`
-	Timestamp   time.Time `gorm:"primaryKey;index:idx_metric_buckets_timestamp"`
+	Granularity calendar.Tier `gorm:"primaryKey"`
+	Timestamp   time.Time     `gorm:"primaryKey;index:idx_metric_buckets_timestamp"`
 	UsageCounters
 	DurationSumMicroseconds int64 `gorm:"not null"`
 	DurationCount           int64 `gorm:"not null"`
@@ -71,11 +73,11 @@ func (MetricBucket) TableName() string {
 // MetricBucketProvider is one provider dimension row. Dimension reads
 // provider_id or provider_type; both share this table.
 type MetricBucketProvider struct {
-	Granularity string       `gorm:"primaryKey"`
-	Timestamp   time.Time    `gorm:"primaryKey"`
-	Bucket      MetricBucket `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
-	Dimension   string       `gorm:"primaryKey;check:dimension IN ('provider_id','provider_type')"`
-	Key         string       `gorm:"primaryKey"`
+	Granularity calendar.Tier `gorm:"primaryKey"`
+	Timestamp   time.Time     `gorm:"primaryKey"`
+	Bucket      MetricBucket  `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
+	Dimension   string        `gorm:"primaryKey;check:dimension IN ('provider_id','provider_type')"`
+	Key         string        `gorm:"primaryKey"`
 	UsageCounters
 }
 
@@ -86,10 +88,10 @@ func (MetricBucketProvider) TableName() string {
 
 // MetricBucketModel is one model dimension row.
 type MetricBucketModel struct {
-	Granularity string       `gorm:"primaryKey"`
-	Timestamp   time.Time    `gorm:"primaryKey"`
-	Bucket      MetricBucket `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
-	ModelID     string       `gorm:"primaryKey"`
+	Granularity calendar.Tier `gorm:"primaryKey"`
+	Timestamp   time.Time     `gorm:"primaryKey"`
+	Bucket      MetricBucket  `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
+	ModelID     string        `gorm:"primaryKey"`
 	UsageCounters
 }
 
@@ -100,10 +102,10 @@ func (MetricBucketModel) TableName() string {
 
 // MetricBucketToken is one token dimension row.
 type MetricBucketToken struct {
-	Granularity string       `gorm:"primaryKey"`
-	Timestamp   time.Time    `gorm:"primaryKey"`
-	Bucket      MetricBucket `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
-	TokenID     string       `gorm:"primaryKey"`
+	Granularity calendar.Tier `gorm:"primaryKey"`
+	Timestamp   time.Time     `gorm:"primaryKey"`
+	Bucket      MetricBucket  `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
+	TokenID     string        `gorm:"primaryKey"`
 	UsageCounters
 	LastUsed *time.Time `gorm:""`
 }
@@ -115,11 +117,11 @@ func (MetricBucketToken) TableName() string {
 
 // MetricBucketErrorType is one error-type dimension row.
 type MetricBucketErrorType struct {
-	Granularity string       `gorm:"primaryKey"`
-	Timestamp   time.Time    `gorm:"primaryKey"`
-	Bucket      MetricBucket `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
-	ErrorType   string       `gorm:"primaryKey"`
-	Count       int64        `gorm:"not null"`
+	Granularity calendar.Tier `gorm:"primaryKey"`
+	Timestamp   time.Time     `gorm:"primaryKey"`
+	Bucket      MetricBucket  `gorm:"foreignKey:Granularity,Timestamp;references:Granularity,Timestamp;belongsTo;constraint:OnDelete:CASCADE"`
+	ErrorType   string        `gorm:"primaryKey"`
+	Count       int64         `gorm:"not null"`
 }
 
 // TableName pins the metric bucket error types table name.

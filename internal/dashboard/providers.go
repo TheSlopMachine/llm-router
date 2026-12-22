@@ -382,6 +382,13 @@ type surfaceMeter struct {
 	Hidden      bool   `json:"hidden"`
 }
 
+func newSurfaceMeter(plugin *luaplugin.Descriptor, meter luaplugin.MeterDescriptor, locale string) surfaceMeter {
+	return surfaceMeter{
+		Key: meter.Key, Title: plugin.Translate(meter.Title, locale), Description: plugin.Translate(meter.Description, locale),
+		Unit: meter.Unit, UnitTitle: plugin.Translate(meter.UnitTitle, locale), Scope: meter.Scope, Window: meter.Window, Hidden: meter.Hidden,
+	}
+}
+
 // statusView is the status line a plugin set for a provider or a credential.
 type statusView struct {
 	Text   string `json:"text"`
@@ -481,10 +488,7 @@ func (h *Handler) apiProviderSurface(w http.ResponseWriter, r *http.Request) {
 		surface.Pages = append(surface.Pages, surfacePage{ID: page.ID, Title: translate(page.Title), Icon: page.Icon, View: page.View})
 	}
 	for _, meter := range descriptor.Meters {
-		surface.Meters = append(surface.Meters, surfaceMeter{
-			Key: meter.Key, Title: translate(meter.Title), Description: translate(meter.Description),
-			Unit: meter.Unit, UnitTitle: translate(meter.UnitTitle), Scope: meter.Scope, Window: meter.Window, Hidden: meter.Hidden,
-		})
+		surface.Meters = append(surface.Meters, newSurfaceMeter(pluginRecord.Descriptor, meter, locale))
 	}
 	pending, err := h.luaService.PendingDeleteHooks(r.Context(), instance.ID)
 	if err != nil {

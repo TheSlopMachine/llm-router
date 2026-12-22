@@ -11,6 +11,7 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
@@ -249,15 +250,24 @@ func TestRouter_Moderate(t *testing.T) {
 func TestRouter_Batch(t *testing.T) {
 	service := setupCompatRouter(t, nil)
 	ctx := context.Background()
-	if _, err := service.CreateBatch(ctx, &models.BatchCreateRequest{}, nil); err == nil {
+	if _, err := service.CreateBatch(ctx, &models.BatchCreateRequest{}, nil, nil); err == nil {
 		t.Fatal("empty batch must fail")
 	}
+	recorded := 0
 	batchInfo, err := service.CreateBatch(ctx, &models.BatchCreateRequest{Requests: []models.BatchEntry{
 		{CustomID: "one", Params: json.RawMessage(`{"model":"mock/m","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`)},
 		{CustomID: "two", Params: json.RawMessage(`{"model":"mock/m","max_tokens":8,"messages":[{"role":"user","content":[]}]}`)},
-	}}, nil)
+	}}, nil, func(entryCtx context.Context, _ time.Time, model models.ModelId, response *models.ChatCompletionResponse, err error) {
+		recorded++
+		if accounting.ReportFrom(entryCtx) == nil || model != "mock/m" || response == nil || err != nil {
+			t.Errorf("entry = %s, %+v, %v", model, response, err)
+		}
+	})
 	if err != nil {
 		t.Fatalf("create batch: %v", err)
+	}
+	if recorded != 1 {
+		t.Fatalf("recorded %d entries, want the one that ran", recorded)
 	}
 	if !strings.HasPrefix(batchInfo.ID, "batch_") || batchInfo.ProcessingStatus != "ended" {
 		t.Fatalf("batch: %+v", batchInfo)

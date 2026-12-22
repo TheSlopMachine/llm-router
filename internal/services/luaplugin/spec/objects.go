@@ -223,7 +223,7 @@ var Objects = []Object{
 		{Name: "responses", Type: "fun(self: TestCase, provider: string, request: table, options?: table): any", Doc: "Calls `responses`, or `chat` through the router's conversion. A stream returns `{ event, data }` items."},
 		{Name: "migrate", Type: "fun(self: TestCase, from_version: string)", Doc: "Marks the providers and credentials as migrated to `from_version` and runs the data migrations up to the plugin's version."},
 		{Name: "meter", Type: "fun(self: TestCase, meter: string, scope?: table): MeterState?", Doc: "The projected meter state, as `ctx.usage:meter` returns it, or nil. `scope` is `{ provider, credential, model, group, exit }`."},
-		{Name: "request_record", Type: "fun(self: TestCase): table", Doc: "What the last text call reported besides the answer: usage, reported cost and meter consumption."},
+		{Name: "request_record", Type: "fun(self: TestCase): table", Doc: "What the last request reported besides the answer: usage, reported cost and meter consumption."},
 		{Name: "embeddings", Type: "fun(self: TestCase, provider: string, request: table): table", Doc: "Runs the embeddings handler."},
 		{Name: "images", Type: "fun(self: TestCase, provider: string, request: table): table", Doc: "Runs the images handler."},
 		{Name: "speech", Type: "fun(self: TestCase, provider: string, request: table): any", Doc: "Runs the speech handler."},

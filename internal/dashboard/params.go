@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/admin"
+	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	configsvc "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/datamanagement"
@@ -13,6 +15,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
+	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
@@ -55,6 +58,12 @@ type Params struct {
 	PricingSvc *pricing.Service
 	// ExchangeRatesSvc reports the exchange rates. Nil answers them with 503.
 	ExchangeRatesSvc *exchangerates.Service
+	// AccountingSvc records the requests of the Chat tab.
+	AccountingSvc *accounting.Service
+	// MetersSvc serves the provider limits. Nil answers them with 503.
+	MetersSvc *meters.Service
+	// BudgetsSvc serves the budgets and the spend. Nil answers them with 503.
+	BudgetsSvc *budgets.Service
 	// NetworkSvc serves the router network routes. Nil answers them with 503.
 	NetworkSvc *network.Service
 	// Updater serves the update routes. Nil answers them with 503.
@@ -138,6 +147,9 @@ func New(parameters Params) (*Handler, error) {
 		rankingService:        parameters.RankingSvc,
 		pricingService:        parameters.PricingSvc,
 		exchangeRatesService:  parameters.ExchangeRatesSvc,
+		accountingService:     parameters.AccountingSvc,
+		metersService:         parameters.MetersSvc,
+		budgetsService:        parameters.BudgetsSvc,
 		networkService:        parameters.NetworkSvc,
 		updater:               parameters.Updater,
 		dataGormService:       dataGormService,

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -25,7 +26,8 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
-	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
+	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/router"
@@ -37,7 +39,8 @@ import (
 type Handler struct {
 	tokens       *token.GormService
 	router       *router.Service
-	metrics      *metrics.Service
+	accounting   *accounting.Service
+	budgets      *budgets.Service
 	providerSvc  *provider.GormService
 	modelInfoSvc *modelinfo.GormService
 	virtualSvc   *virtual.GormService
@@ -578,7 +581,7 @@ func (h *Handler) embeddings(w http.ResponseWriter, r *http.Request, grant *mode
 	response, err := h.router.Embed(r.Context(), &request, grant)
 	duration := time.Since(start)
 
-	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, nil)
+	h.recordRouteMetric(r.Context(), start, request.Model, grant, duration, err, embeddingsUsage(response))
 
 	if err != nil {
 		h.logRouterFailure(r, request.Model, err)
@@ -782,8 +785,7 @@ func (h *Handler) logStreamFailure(r *http.Request, model models.ModelId, err er
 // recordStreamMetric records one committed stream with the usage it carried.
 func (h *Handler) recordStreamMetric(r *http.Request, start time.Time, model models.ModelId, grant *models.Grant, err error, usage *models.ChatCompletionUsage) {
 	providerID, _ := h.router.GetProviderIDForModel(r.Context(), model)
-	tokenID := grant.TokenID()
-	h.metrics.RecordRequest(BuildStreamMetricEvent(start, model, providerID, tokenID, time.Since(start), err, usage))
+	h.accounting.Record(r.Context(), BuildMetricEvent(start, model, providerID, grant.TokenID(), time.Since(start), err), usage)
 }
 
 type visibleModelRecord struct {
@@ -1351,8 +1353,10 @@ type authenticatedHandler func(w http.ResponseWriter, r *http.Request, grant *mo
 // route. Requests from the admin listener skip validation and route with a
 // nil grant. Peer requests run under the network grant their link resolved
 // and never read a bearer header. Every public request needs a valid token.
+// It also attaches the report the router fills for the accounting.
 func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(accounting.WithReport(r.Context()))
 		if sessionHeader := strings.TrimSpace(r.Header.Get("X-Session-ID")); sessionHeader != "" {
 			r = r.WithContext(dialogue.WithClientSessionID(r.Context(), sessionHeader))
 		}
@@ -1401,8 +1405,35 @@ func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 			return
 		}
 
+		if !h.withinBudget(w, r, token.ID) {
+			return
+		}
 		next(w, r, token.Grant())
 	}
+}
+
+// withinBudget rejects new work of a router token whose enforced budget is
+// spent. Reading models and stored objects stays possible.
+func (h *Handler) withinBudget(w http.ResponseWriter, r *http.Request, tokenID string) bool {
+	if h.budgets == nil || r.Method != http.MethodPost {
+		return true
+	}
+	exceeded := h.budgets.Exceeded(tokenID)
+	if exceeded == nil {
+		return true
+	}
+	message := fmt.Sprintf("The budget %q of this router token is spent.", exceeded.Name)
+	if !exceeded.RetryAt.IsZero() {
+		message = fmt.Sprintf("The budget %q of this router token is spent until %s.", exceeded.Name, exceeded.RetryAt.UTC().Format(time.RFC3339))
+		seconds := max(int(math.Ceil(time.Until(exceeded.RetryAt).Seconds())), 1)
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	}
+	if h.logger != nil {
+		h.logger.Warn("Budget blocks request", "endpoint", endpointFromRequest(r),
+			"code", apierrors.CodeInsufficientQuota, "token_id", tokenID, "budget", exceeded.Name)
+	}
+	h.writeCompatError(w, r, http.StatusTooManyRequests, apierrors.CodeInsufficientQuota, message, nil)
+	return false
 }
 
 // ─────────────────────────────────────────────

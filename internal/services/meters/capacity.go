@@ -2,13 +2,8 @@ package meters
 
 import (
 	"context"
-	"fmt"
 	"time"
 
-	"gorm.io/gorm/clause"
-
-	"github.com/TheSlopMachine/llm-router/internal/db"
-	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 )
 
@@ -28,10 +23,14 @@ type Capacity struct {
 // meters count only when they are exhausted. Models without a limiting
 // reading are left out. Keyless providers pass no credentials.
 func (s *Service) Capacity(ctx context.Context, providerID string, credentialIDs []string, modelGroups map[string]string) (map[string]Capacity, error) {
-	rows, err := query.Find[record.MeterState](ctx, s.database.Cache, clause.Eq{Column: "provider_id", Value: providerID})
-	if err != nil {
-		return nil, fmt.Errorf("read meter states: %w", db.Translate(err))
+	var rows []record.MeterState
+	s.mutex.RLock()
+	for scope, state := range s.states {
+		if scope.ProviderID == providerID {
+			rows = append(rows, state.row)
+		}
 	}
+	s.mutex.RUnlock()
 	if len(rows) == 0 {
 		return nil, nil
 	}
@@ -73,7 +72,7 @@ func capacityOf(rows []record.MeterState, shown map[string]bool, credentialID, m
 	var output *Capacity
 	for _, row := range rows {
 		visible, declared := shown[row.Meter]
-		if !declared || !exhaustionOf(row).covers(credentialID, model, group) {
+		if !declared || !covers(row.Scope, scopeOf(row), credentialID, model, group) {
 			continue
 		}
 		if row.ExhaustedUntil != nil && row.ExhaustedUntil.After(now) {

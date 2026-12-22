@@ -619,11 +619,11 @@ func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *pr
 	if descriptor.Billing != "" && descriptor.Credentials != nil {
 		options.Fail("billing", "is for keyless providers: set credentials.billing instead")
 	}
-	descriptor.ResponsesState = options.String("responses_state", "router")
-	if descriptor.ResponsesState != "router" && descriptor.ResponsesState != "upstream" {
+	descriptor.ResponsesState = options.String("responses_state", ResponsesStateRouter)
+	if descriptor.ResponsesState != ResponsesStateRouter && descriptor.ResponsesState != ResponsesStateUpstream {
 		options.Fail("responses_state", "must be \"router\" or \"upstream\"")
 	}
-	if descriptor.ResponsesState == "upstream" && !descriptor.Serves(HandlerResponses) {
+	if descriptor.ResponsesState == ResponsesStateUpstream && !descriptor.Serves(HandlerResponses) {
 		options.Fail("responses_state", "\"upstream\" needs a responses handler")
 	}
 	return &providerDeclaration{descriptor: descriptor, functions: functions}

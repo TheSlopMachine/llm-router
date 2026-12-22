@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
@@ -12,7 +13,7 @@ import (
 
 // deleteBucketsOlderThan deletes the buckets of one tier that start before
 // the cutoff. The foreign key cascade removes their dimension rows.
-func (s *Service) deleteBucketsOlderThan(granularity string, cutoff time.Time) error {
+func (s *Service) deleteBucketsOlderThan(granularity calendar.Tier, cutoff time.Time) error {
 	if s.bucketRepository == nil {
 		return nil
 	}
@@ -35,7 +36,7 @@ func (s *Service) loadTokenUsageFromDB() (map[string]*TokenUsageInfo, error) {
 	if s.sqliteDatabase == nil {
 		return usage, nil
 	}
-	rows, err := query.Find[record.MetricBucketToken](context.Background(), s.sqliteDatabase, clause.Eq{Column: "granularity", Value: tierDay})
+	rows, err := query.Find[record.MetricBucketToken](context.Background(), s.sqliteDatabase, clause.Eq{Column: "granularity", Value: calendar.TierDay})
 	if err != nil {
 		return nil, db.Translate(err)
 	}
@@ -60,7 +61,7 @@ func (s *Service) loadDistinctModelsFromDB() ([]string, error) {
 	if s.sqliteDatabase == nil {
 		return nil, nil
 	}
-	rows, err := query.Find[record.MetricBucketModel](context.Background(), s.sqliteDatabase, clause.Eq{Column: "granularity", Value: tierDay})
+	rows, err := query.Find[record.MetricBucketModel](context.Background(), s.sqliteDatabase, clause.Eq{Column: "granularity", Value: calendar.TierDay})
 	if err != nil {
 		return nil, db.Translate(err)
 	}

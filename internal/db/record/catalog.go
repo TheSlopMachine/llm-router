@@ -4,6 +4,21 @@ import (
 	"time"
 )
 
+// PluginCatalog keeps what the last catalog fetch of a provider said beyond
+// the model cards. Credentials is JSON: the ids of the credentials that list
+// each model, absent when the provider lists models once for all credentials.
+// Groups is JSON: the meter group of each model that has one.
+type PluginCatalog struct {
+	ProviderID  string `gorm:"primaryKey"`
+	Credentials []byte `gorm:""`
+	Groups      []byte `gorm:"not null"`
+}
+
+// TableName pins the plugin catalogs table name.
+func (PluginCatalog) TableName() string {
+	return "plugin_catalogs"
+}
+
 // ModelOverride is the per-provider admin override for one model: disabled
 // from routing, registered as custom, or display-adjusted. Lists normalize
 // into child rows because the router filters on them.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
@@ -33,7 +34,7 @@ func toMetricBucket(row record.MetricBucket) *MetricBucket {
 }
 
 // writeBucket replaces one stored bucket and its dimension rows.
-func (s *Service) writeBucket(ctx context.Context, transaction *gorm.DB, bucket *MetricBucket, granularity string) error {
+func (s *Service) writeBucket(ctx context.Context, transaction *gorm.DB, bucket *MetricBucket, granularity calendar.Tier) error {
 	timestamp := bucket.Timestamp.UTC()
 	row := record.MetricBucket{
 		Granularity: granularity, Timestamp: timestamp, UsageCounters: bucket.UsageCounters,
@@ -78,7 +79,7 @@ func (s *Service) writeBucket(ctx context.Context, transaction *gorm.DB, bucket 
 }
 
 // replaceDimension replaces the rows of one dimension table in one bucket.
-func replaceDimension[Row any](ctx context.Context, transaction *gorm.DB, granularity string, timestamp time.Time, rows []Row) error {
+func replaceDimension[Row any](ctx context.Context, transaction *gorm.DB, granularity calendar.Tier, timestamp time.Time, rows []Row) error {
 	if _, err := query.Delete[Row](ctx, transaction,
 		clause.Eq{Column: "granularity", Value: granularity},
 		clause.Eq{Column: "timestamp", Value: timestamp}); err != nil {
@@ -92,7 +93,7 @@ func replaceDimension[Row any](ctx context.Context, transaction *gorm.DB, granul
 
 // loadTierBuckets loads the buckets of one tier that start in [start, end),
 // with their dimension rows.
-func (s *Service) loadTierBuckets(ctx context.Context, granularity string, start, end time.Time) ([]*MetricBucket, error) {
+func (s *Service) loadTierBuckets(ctx context.Context, granularity calendar.Tier, start, end time.Time) ([]*MetricBucket, error) {
 	if s.sqliteDatabase == nil {
 		return nil, nil
 	}

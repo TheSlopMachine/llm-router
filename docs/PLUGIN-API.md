@@ -525,8 +525,10 @@ aliases are folded, and router data lives in `ctx`.
   `previous_response_id` and `conversation` into the full `input` before the
   call, so the plugin always gets the whole history. A provider whose
   upstream keeps state itself sets `responses_state = "upstream"`. The router
-  then passes `previous_response_id` through and stores the upstream
-  response ids it gets back.
+  then stores the upstream response ids it gets back, and passes the one a
+  request continues as `previous_response_id`, with only the credential that
+  created it. When that credential is gone or not allowed, the plugin gets
+  the whole history and no `previous_response_id`.
 - **Built-in tools.** Hosted tools such as `web_search` or `file_search`
   reach the plugin only when the model card lists them in `parameters`.
   Otherwise the router answers `400 invalid_request_error`.
@@ -1205,7 +1207,7 @@ policy = {
 - **Exhaustion.** A meter that reaches zero, or a reading with `exhausted = true`, takes its scope out of `ctx.credentials:usable` and `ctx:attempt` until the reset, when `exhaust = "skip"`. Without a known reset, the scope stays out for one hour, and the next reading decides.
 - **Exhaustion errors.** When every credential is out on a meter, the attempt raises `errors.quota` with `retry_after` set to the soonest reset. The message names the meter.
 - **History.** A sampled history of every non-hidden meter feeds the dashboard usage charts.
-- **Attribution.** The drop between two readings is shared among the requests in between, in proportion to their tokens, unless `reply:consume` gave exact amounts. Each drop then shows on the chart in the colors of the models that caused it.
+- **Attribution.** Amounts from `reply:consume`, and requests, tokens or money the router counts itself, belong to the request they came from. What else a reading lost since the last one is shared among the models used in between, in proportion to their tokens. Each drop then shows on the chart in the colors of the models that caused it.
 
 The dashboard shows meters on each credential (a bar, the remaining amount
 and the reset time), on the provider page (`provider`, `model` and `exit`
@@ -2595,7 +2597,7 @@ plugin's only provider is meant. Providers are created on first use.
 | `t:run_job(provider, job, reason)`, `t:lifecycle(provider, hook, detail)` | Runs a job (reason defaults to `"manual"`) or a lifecycle hook. `detail` is the version updated from for `update`, and the reason for `start` and `stop`. |
 | `t:migrate(from_version)` | Marks the providers and credentials as migrated to `from_version` and runs the [data migrations](#data-migrations) up to the plugin's version. |
 | `t:meter(meter, scope)` | The projected meter state, as `ctx.usage:meter` returns it, or nil. `scope` is `{ provider, credential, model, group, exit }`. |
-| `t:request_record()` | What the last text call reported besides the answer: usage, reported cost and meter consumption. |
+| `t:request_record()` | What the last request reported besides the answer: usage, reported cost and meter consumption. |
 | `t:open_view(provider, view, props)` | Opens a view where the provider shows it: a credential method, the settings, the proxy section or a page. `props` takes `credential` (a reauth) and `locale`. The driver has `:click(text_or_action)`, `:set(bind, value)` (fires `on_change`), `:text()`, `:tree()`, `:rows(table_key)`, and the fields `saved_credential`, `toasts`, `effects`, `error` and `closed`. |
 | `t:advance(duration)` | Moves the frozen clock and fires the view timers that come due on the way. |
 | `t:equal(actual, expected, message)`, `t:contains(haystack, needle, message)`, `t:truthy(value, message)` | Assertions. Tables compare by content. `contains` takes a string and a substring, or a table and a value. |

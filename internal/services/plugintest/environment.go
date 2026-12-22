@@ -124,18 +124,9 @@ func newEnvironment(ctx context.Context, directory string, template *databaseTem
 	env.credentials = credential.NewGorm(database, env.providers)
 	env.credentials.SetLogger(logger)
 	env.store = env.credentials.RuntimeStore()
-	env.meters = meters.New(database, func(ctx context.Context, providerID string) ([]luaplugin.MeterDescriptor, error) {
-		instance, err := env.providers.Get(ctx, providerID)
-		if err != nil {
-			return nil, err
-		}
-		_, descriptor, err := runtime.ProviderDescriptor(instance.TypeKey)
-		if err != nil {
-			return nil, err
-		}
-		return descriptor.Meters, nil
-		// Never loaded: rates of the day would change test results.
-	}, exchangerates.New(database), logger)
+	// The exchange rates are never loaded: rates of the day would change test
+	// results.
+	env.meters = meters.New(database, env.providers.Meters, exchangerates.New(database), logger)
 	env.meters.SetClock(clock.Now)
 	if err := env.meters.Load(ctx); err != nil {
 		env.close()

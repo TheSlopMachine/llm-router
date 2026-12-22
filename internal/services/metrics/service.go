@@ -188,6 +188,9 @@ func eventCounters(event models.MetricEvent) record.UsageCounters {
 		TokensCacheWrite:  event.TokensCacheWrite,
 		TokensReasoning:   event.TokensReasoning,
 	}
+	if event.Continuation {
+		counters.Requests = 0
+	}
 	if event.ErrorType != "" {
 		counters.Errors = 1
 	}

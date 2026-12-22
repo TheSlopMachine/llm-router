@@ -12,21 +12,6 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
-// spanTier picks the tier that serves a span: the finest one that is not
-// finer than needed and still holds the whole span. Coarse reports that its
-// buckets are wider than the bins, so usage lands in the bin where the
-// bucket starts.
-func spanTier(span calendar.Span, now time.Time) (granularity string, coarse bool) {
-	switch {
-	case span.BinWidth == calendar.BinMinute && !span.From.Before(now.Add(-minuteRetention)):
-		return tierMinute, false
-	case span.Period != calendar.Year && !span.From.Before(now.Add(-hourRetention)):
-		return tierHour, span.BinWidth == calendar.BinMinute
-	default:
-		return tierDay, span.BinWidth != calendar.BinDay
-	}
-}
-
 // QueryUsage returns the usage of each model matching the filters, split into
 // the bins of one calendar period. An unknown period or an invalid offset
 // matches calendar.ErrPeriodUnknown or calendar.ErrOffsetInvalid.
@@ -41,7 +26,7 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 	if err != nil {
 		return nil, err
 	}
-	granularity, coarse := spanTier(span, now)
+	granularity, coarse := span.Tier(now)
 	buckets, err := s.fetchBuckets(ctx, granularity, span.From, span.To)
 	if err != nil {
 		s.logger.Error("Metrics query fails", "operation", "usage", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
@@ -53,9 +38,7 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 	binModels := make([]map[string]*record.UsageCounters, count)
 	var total record.UsageCounters
 	for _, bucket := range buckets {
-		// The bin before the first one that starts later. Every bucket
-		// starts at or after From, where the first bin starts.
-		index := sort.Search(count, func(i int) bool { return span.Bins[i].After(bucket.Timestamp) }) - 1
+		index := span.BinIndex(bucket.Timestamp)
 		for name, counters := range bucket.ByModel {
 			if !usageMatches(models.ModelId(name), filters) {
 				continue
@@ -130,20 +113,19 @@ func isVirtualModel(model string) bool {
 	return err == nil && providerID == provider.TypeVirtual
 }
 
-// DescribePeriod returns the bounds of a calendar period. Its errors match
-// those of QueryUsage.
-func (s *Service) DescribePeriod(ctx context.Context, period calendar.Period, offset int) (*models.MetricsPeriod, error) {
+// Span returns a calendar period with its bins and its wire description. Its
+// errors match those of QueryUsage.
+func (s *Service) Span(ctx context.Context, period calendar.Period, offset int) (models.MetricsPeriod, calendar.Span, error) {
 	zone, err := s.calendar(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read calendar: %w", err)
+		return models.MetricsPeriod{}, calendar.Span{}, fmt.Errorf("read calendar: %w", err)
 	}
 	now := s.now()
 	span, err := zone.Span(period, offset, now)
 	if err != nil {
-		return nil, err
+		return models.MetricsPeriod{}, calendar.Span{}, err
 	}
-	described := models.NewMetricsPeriod(zone, span, offset, now)
-	return &described, nil
+	return models.NewMetricsPeriod(zone, span, offset, now), span, nil
 }
 
 // QueryLastActivity returns the newest requests that QueryUsage would show
@@ -185,11 +167,8 @@ func (s *Service) lastActivity(filters models.MetricsFilters) (*time.Time, error
 	now := s.now()
 	// Finest tier first: the newest requests are in all of them, and the
 	// finest one knows their time best.
-	for _, tier := range []struct {
-		granularity string
-		retention   time.Duration
-	}{{tierMinute, minuteRetention}, {tierHour, hourRetention}, {tierDay, s.retention}} {
-		buckets, err := s.fetchBuckets(context.Background(), tier.granularity, now.Add(-tier.retention), now.Add(time.Minute))
+	for _, tier := range calendar.Tiers {
+		buckets, err := s.fetchBuckets(context.Background(), tier, now.Add(-tier.Retention(s.retention)), now.Add(time.Minute))
 		if err != nil {
 			s.logger.Error("Metrics query fails", "operation", "last_activity", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
 			return nil, fmt.Errorf("fetch buckets: %w", err)
@@ -246,7 +225,7 @@ func (s *Service) GetDistinctModels() ([]string, error) {
 
 // fetchBuckets returns the buckets of one stored tier that start in
 // [start, end), plus the minutes still in memory, in time order.
-func (s *Service) fetchBuckets(ctx context.Context, granularity string, start, end time.Time) ([]*MetricBucket, error) {
+func (s *Service) fetchBuckets(ctx context.Context, granularity calendar.Tier, start, end time.Time) ([]*MetricBucket, error) {
 	var buckets []*MetricBucket
 	s.flushMutex.RLock()
 	defer s.flushMutex.RUnlock()

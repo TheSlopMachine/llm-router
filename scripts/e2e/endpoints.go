@@ -295,6 +295,9 @@ func runPluginEndpoints(client *httpClient, testConfiguration configuration, rep
 		pool.runStream("openai-responses-stream", "openai-responses", "chat/completions", func(model string) error {
 			return checkResponsesLifecycle(client, testConfiguration, model, true)
 		})
+		pool.run("openai-responses-continue", "chat/completions", func(model string) error {
+			return checkResponsesContinue(client, testConfiguration, model)
+		})
 		pool.run("openai-conversations", "chat/completions", func(model string) error {
 			return checkConversationsLifecycle(client, testConfiguration, model)
 		})
@@ -538,6 +541,33 @@ func checkResponsesLifecycle(client *httpClient, cfg configuration, model string
 		return err
 	}
 	return requireOK(protocolOpenAI, compactResp, nil)
+}
+
+// checkResponsesContinue continues a stored response. The mock echoes how many
+// messages reached it: the first question, its answer and the next question.
+func checkResponsesContinue(client *httpClient, cfg configuration, model string) error {
+	previous := ""
+	for _, input := range []string{"Reply with: ok", "Reply with: ok again"} {
+		body := map[string]any{"model": model, "input": input, "max_output_tokens": 64}
+		if previous != "" {
+			body["previous_response_id"] = previous
+		}
+		response, err := client.doJSON(http.MethodPost, cfg.adminURL+"/v1/responses", nil, body)
+		if err != nil {
+			return err
+		}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := requireOK(protocolOpenAI, response, &created); err != nil {
+			return err
+		}
+		if cfg.mode == modeMock && previous != "" && !strings.Contains(string(response.body), "count=3") {
+			return fmt.Errorf("the previous response did not reach the model: %s", string(response.body))
+		}
+		previous = created.ID
+	}
+	return nil
 }
 
 func checkConversationsLifecycle(client *httpClient, cfg configuration, _ string) error {

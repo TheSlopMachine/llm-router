@@ -158,7 +158,7 @@ type invocation struct {
 	view        *viewSession
 	closers     []func()
 	secrets     map[string]bool
-	used        map[string]bool
+	used        map[string]*models.Credential
 	started     time.Time
 	// ctxValueCache, clientCache and attempts belong to the call.
 	ctxValueCache lua.LValue
@@ -174,8 +174,12 @@ type invocation struct {
 	cancel       context.CancelFunc
 	keepContext  bool
 	passThroughs []io.Closer
-	// observed marks a call that recorded a meter reading.
-	observed bool
+	// observed lists the meter scopes the call recorded a reading for.
+	observed []MeterScope
+	// billing holds the billing kinds the call set, by credential.
+	billing map[string]string
+	// media counts what a media handler produced.
+	media RequestRecord
 }
 
 func (inv *invocation) onClose(closer func()) {
@@ -330,7 +334,8 @@ func (s *Service) run(spec callSpec, body func(inv *invocation) error) (resultEr
 		reply:       spec.reply,
 		view:        spec.view,
 		secrets:     map[string]bool{},
-		used:        map[string]bool{},
+		used:        map[string]*models.Credential{},
+		billing:     map[string]string{},
 		started:     time.Now(),
 		exits:       map[string]*proxyExit{},
 		heldLocks:   map[string]bool{},

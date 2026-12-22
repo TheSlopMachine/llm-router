@@ -7,6 +7,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
@@ -71,12 +72,33 @@ func startupCleanup(logger *slog.Logger, credentialService *credential.GormServi
 	}
 }
 
-// wireInvalidation refreshes cached model lists when providers or plugins
-// change. Credential changes never invalidate: discovery uses the first
-// answering key, so the upstream list does not depend on the pool.
-func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service, proxyService *proxypool.Service, dockerService *dockerhost.Service) {
+// wireInvalidation refreshes cached model lists and meter states when
+// providers or plugins change. Credential changes never invalidate a model
+// list: discovery uses the first answering key, so the upstream list does not
+// depend on the pool.
+func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, credentialService *credential.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service, proxyService *proxypool.Service, dockerService *dockerhost.Service, meterService *meters.Service) {
 	ctx := context.Background()
+	reevaluateMeters := func(providerID string) {
+		if err := meterService.Reevaluate(ctx, providerID); err != nil {
+			logger.Warn("Meter update fails", "subsystem", "meters", "provider_id", providerID, "error", err)
+		}
+	}
+	credentialService.SetOnDeleted(func(credentialIDs []string) {
+		if err := meterService.ForgetCredentials(ctx, credentialIDs); err != nil {
+			logger.Warn("Meter cleanup fails", "subsystem", "meters", "count", len(credentialIDs), "error", err)
+		}
+	})
 	invalidate := func(change provider.Change) {
+		if change.Deleted {
+			if err := meterService.ForgetProvider(ctx, change.ProviderID); err != nil {
+				logger.Warn("Meter cleanup fails", "subsystem", "meters", "provider_id", change.ProviderID, "error", err)
+			}
+			if err := luaService.ForgetProvider(ctx, change.ProviderID); err != nil {
+				logger.Warn("Plugin catalog cleanup fails", "subsystem", "plugins", "provider_id", change.ProviderID, "error", err)
+			}
+		} else {
+			reevaluateMeters(change.ProviderID)
+		}
 		if change.DiscoveryChanged {
 			_ = modelInfoService.InvalidateProvider(ctx, change.ProviderID)
 		}
@@ -105,6 +127,7 @@ func wireInvalidation(logger *slog.Logger, providerService *provider.GormService
 			return
 		}
 		for _, providerInstance := range providers {
+			reevaluateMeters(providerInstance.ID)
 			if autoSync, _ := providerInstance.Config[provider.ModelsAutoSyncKey].(bool); autoSync {
 				_ = modelInfoService.InvalidateProvider(ctx, providerInstance.ID)
 			}

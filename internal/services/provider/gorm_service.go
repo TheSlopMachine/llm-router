@@ -25,10 +25,13 @@ import (
 
 // Change describes a provider mutation for downstream cache invalidation.
 // DiscoveryChanged is true when the provider was deleted or its upstream
-// discovery target (base_url or non-automation settings) changed.
+// discovery target (base_url or non-automation settings) changed. Deleted is
+// true when the provider and its keys are gone, also when a network peer
+// keeps offering its id.
 type Change struct {
 	ProviderID       string
 	DiscoveryChanged bool
+	Deleted          bool
 }
 
 // GormService manages provider instances on the SQLite handle. It owns the
@@ -677,7 +680,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 			s.logger.Info("Provider deleted", "provider_id", trimmed)
 		}
 	}
-	s.notifyChanged(Change{ProviderID: trimmed, DiscoveryChanged: true})
+	s.notifyChanged(Change{ProviderID: trimmed, DiscoveryChanged: true, Deleted: true})
 	if deletedSnapshot != nil {
 		s.notifyProviderDisabled(deletedSnapshot)
 	}

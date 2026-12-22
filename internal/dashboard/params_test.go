@@ -8,11 +8,14 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/adapters/generic"
 	"github.com/TheSlopMachine/llm-router/internal/services/admin"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
+	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	configservice "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
+	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
+	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
@@ -77,8 +80,10 @@ func buildWiredParams(test *testing.T) Params {
 		TokenSvc: tokenService, ModelInfoSvc: modelInfoService, MetricsSvc: metricsService,
 		VirtualSvc: virtualService, RouterSvc: routerService, ConfigSvc: configService,
 		LuaSvc: luaService, RepoSvc: repositoryService, ProxySvc: proxyService, MaintSvc: maintenanceService,
-		EventsSvc: eventsService,
-		Logger:    logger,
+		EventsSvc:  eventsService,
+		MetersSvc:  meters.New(sqliteDatabase, providerService.Meters, exchangerates.New(sqliteDatabase), logger),
+		BudgetsSvc: budgets.New(sqliteDatabase, metricsService, logger),
+		Logger:     logger,
 	}
 }
 

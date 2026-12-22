@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -92,9 +93,20 @@ func (h *Handler) createBatch(w http.ResponseWriter, r *http.Request, grant *mod
 			return
 		}
 	}
-	batch, err := h.router.CreateBatch(r.Context(), &request, grant)
-	duration := time.Since(start)
-	h.recordRouteMetric(r.Context(), start, batchModel(&request), grant, duration, err, nil)
+	// Every entry is a request of its own. The batch itself counts only when
+	// it fails before the first one runs.
+	entries := 0
+	batch, err := h.router.CreateBatch(r.Context(), &request, grant, func(ctx context.Context, entryStart time.Time, model models.ModelId, response *models.ChatCompletionResponse, entryError error) {
+		entries++
+		var usage *models.ChatCompletionUsage
+		if entryError == nil && response != nil {
+			usage = &response.Usage
+		}
+		h.recordRouteMetric(ctx, entryStart, answeredModel(model, response), grant, time.Since(entryStart), entryError, usage)
+	})
+	if err != nil && entries == 0 {
+		h.recordRouteMetric(r.Context(), start, batchModel(&request), grant, time.Since(start), err, nil)
+	}
 	if err != nil {
 		h.logRouterFailure(r, batchModel(&request), err)
 		h.handleCompatRouterError(w, r, err)

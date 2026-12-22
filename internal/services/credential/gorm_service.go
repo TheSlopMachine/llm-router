@@ -30,7 +30,12 @@ type GormService struct {
 	database        *db.Database
 	providerService *provider.GormService
 	logger          *slog.Logger
+	onDeleted       func(credentialIDs []string)
 }
+
+// SetOnDeleted registers a callback fired after credentials are deleted here.
+// Credentials that go with their provider report through the provider.
+func (s *GormService) SetOnDeleted(function func(credentialIDs []string)) { s.onDeleted = function }
 
 // NewGorm constructs a GORM-backed credential service on the SQLite handle.
 // providerService serves backend validation through provider.Resolve; it
@@ -904,5 +909,8 @@ func (s *GormService) clearCachedCredentialRows(ctx context.Context, credentialI
 	}
 	if _, err := query.Delete[record.CredentialHealth](ctx, s.database.Cache, condition); err != nil {
 		s.log().Warn("Credential cache health cleanup fails", "count", len(credentialIDs), "error", err)
+	}
+	if s.onDeleted != nil {
+		s.onDeleted(credentialIDs)
 	}
 }

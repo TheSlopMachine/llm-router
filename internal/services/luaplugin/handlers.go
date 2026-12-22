@@ -36,8 +36,8 @@ type HandlerMeta struct {
 	TokenID string
 	// Origin is "local" or "network".
 	Origin string
-	// Record receives what a text handler reported besides the answer.
-	Record func(ReplyRecord)
+	// Record receives what a served request used.
+	Record func(RequestRecord)
 }
 
 // ErrEndpointNotSupported answers a handler the provider does not declare.
@@ -277,8 +277,9 @@ func (s *Service) textCall(ctx context.Context, meta HandlerMeta, request *model
 	writer := newReplyWriter(handler, "chatcmpl-"+randomID("")[:24], meta.Model.String(), out, time.Now())
 	spec.reply = writer
 	var used []string
+	var record RequestRecord
 	err = s.run(spec, func(inv *invocation) error {
-		defer func() { used = usedCredentials(inv) }()
+		defer func() { used, record = usedCredentials(inv), inv.requestRecord(writer.record()) }()
 		_, _, _, recorder := inv.service.wiring()
 		if recorder != nil {
 			writer.convert = func(amount float64, from string) (float64, bool) {
@@ -301,7 +302,7 @@ func (s *Service) textCall(ctx context.Context, meta HandlerMeta, request *model
 		return nil, err
 	}
 	if meta.Record != nil {
-		meta.Record(writer.record())
+		meta.Record(record)
 	}
 	if out != nil {
 		return nil, nil
@@ -501,9 +502,7 @@ func (s *Service) mediaCall(ctx context.Context, meta HandlerMeta, handler, fami
 	if err != nil {
 		return err
 	}
-	var used []string
-	err = s.run(spec, func(inv *invocation) error {
-		defer func() { used = usedCredentials(inv) }()
+	return s.recordedCall(meta, spec, func(inv *invocation) error {
 		results, err := inv.callFunction(inv.functions.handlers[handler], 1, inv.ctxValue(), inv.push(body))
 		if err != nil {
 			return err
@@ -513,7 +512,20 @@ func (s *Service) mediaCall(ctx context.Context, meta HandlerMeta, handler, fami
 		}
 		return nil
 	})
+}
+
+// recordedCall runs a call without a reply writer and reports what it used.
+func (s *Service) recordedCall(meta HandlerMeta, spec callSpec, call func(inv *invocation) error) error {
+	var used []string
+	var record RequestRecord
+	err := s.run(spec, func(inv *invocation) error {
+		defer func() { used, record = usedCredentials(inv), inv.requestRecord(inv.media.ReplyRecord) }()
+		return call(inv)
+	})
 	s.afterRequest(meta, used, false, err)
+	if err == nil && meta.Record != nil {
+		meta.Record(record)
+	}
 	return err
 }
 
@@ -549,6 +561,7 @@ func (s *Service) Embed(ctx context.Context, meta HandlerMeta, request *models.E
 		}
 		if decoded.Usage != nil {
 			response.Usage = &models.EmbeddingsUsage{PromptTokens: decoded.Usage.InputTokens, TotalTokens: decoded.Usage.InputTokens}
+			inv.media.Usage = &models.ChatCompletionUsage{PromptTokens: decoded.Usage.InputTokens, TotalTokens: decoded.Usage.InputTokens}
 		}
 		return nil
 	})
@@ -592,6 +605,7 @@ func (s *Service) Transcribe(ctx context.Context, meta HandlerMeta, request *mod
 			decoded.Task = &task
 		}
 		response = &decoded
+		inv.media.Seconds = decoded.Duration
 		return nil
 	})
 	return response, err
@@ -733,6 +747,7 @@ func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *
 			}
 			response.Data = append(response.Data, entry)
 		}
+		inv.media.Images = len(response.Data)
 		return nil
 	})
 	return response, err
@@ -773,9 +788,7 @@ func (s *Service) videoCall(ctx context.Context, meta HandlerMeta, function stri
 	if err != nil {
 		return err
 	}
-	var used []string
-	err = s.run(spec, func(inv *invocation) error {
-		defer func() { used = usedCredentials(inv) }()
+	return s.recordedCall(meta, spec, func(inv *invocation) error {
 		results, err := inv.callFunction(inv.functions.videos[function], 1, inv.ctxValue(), inv.push(body))
 		if err != nil {
 			return err
@@ -785,8 +798,6 @@ func (s *Service) videoCall(ctx context.Context, meta HandlerMeta, function stri
 		}
 		return nil
 	})
-	s.afterRequest(meta, used, false, err)
-	return err
 }
 
 func videoJob(result lua.LValue) (*models.VideoGenerationResponse, error) {

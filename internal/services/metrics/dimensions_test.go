@@ -39,7 +39,7 @@ func storeBuckets(t *testing.T, service *Service, buckets ...*MetricBucket) {
 }
 
 // storedBuckets loads every stored bucket of a tier.
-func storedBuckets(t *testing.T, service *Service, granularity string) []*MetricBucket {
+func storedBuckets(t *testing.T, service *Service, granularity calendar.Tier) []*MetricBucket {
 	t.Helper()
 	buckets, err := service.loadTierBuckets(context.Background(), granularity, testNow.AddDate(-10, 0, 0), testNow.AddDate(1, 0, 0))
 	if err != nil {
@@ -74,7 +74,7 @@ func TestDimensionsRoundTripThroughSQLite(t *testing.T) {
 	service := newTestService(t)
 	storeBuckets(t, service, buildDimensionBucket(testNow))
 
-	for _, granularity := range []string{tierMinute, tierHour, tierDay} {
+	for _, granularity := range calendar.Tiers {
 		stored := storedBuckets(t, service, granularity)
 		if len(stored) != 1 {
 			t.Fatalf("%s tier: got %d buckets, want 1", granularity, len(stored))

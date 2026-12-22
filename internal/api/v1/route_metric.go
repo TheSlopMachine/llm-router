@@ -14,41 +14,27 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
-// recordRouteMetric builds and records the shared MetricEvent for one routed
-// non-streaming request. Chat usage attaches only when provided.
+// recordRouteMetric records one routed request with the usage its answer
+// states, nil when it states none.
 // Metrics only: no logs emit here; callers log validation, deny and router
 // outcomes at the edge with endpoint, code, model, provider_id and error.
 func (h *Handler) recordRouteMetric(ctx context.Context, start time.Time, model models.ModelId, grant *models.Grant, duration time.Duration, err error, usage *models.ChatCompletionUsage) {
-	providerType, _, _ := model.Parse()
 	providerID, _ := h.router.GetProviderIDForModel(ctx, model)
-	tokenID := grant.TokenID()
-	event := models.MetricEvent{
-		Timestamp:    start,
-		ProviderID:   providerID,
-		ProviderType: providerType,
-		Model:        model,
-		TokenID:      tokenID,
-		Duration:     duration,
-		StatusCode:   http.StatusOK,
-	}
-	if err == nil && usage != nil && usage.TotalTokens > 0 {
-		event.TokensInput = int64(usage.PromptTokens)
-		event.TokensOutput = int64(usage.CompletionTokens)
-	}
-	if err != nil {
-		routerError := h.classifyError(err)
-		event.StatusCode = routerError.status
-		event.ErrorType = routerError.code
-	}
-	h.metrics.RecordRequest(event)
+	h.accounting.Record(ctx, BuildMetricEvent(start, model, providerID, grant.TokenID(), duration, err), usage)
 }
 
-// BuildStreamMetricEvent builds the shared MetricEvent for one streaming
-// request that committed (status 200 already sent). A mid-stream failure
-// records the classified status and code, the same mapping as unary
-// requests. usage carries the token counts seen in the stream (nil when the
-// upstream sent none).
-func BuildStreamMetricEvent(start time.Time, model models.ModelId, providerID, tokenID string, duration time.Duration, streamErr error, usage *models.ChatCompletionUsage) models.MetricEvent {
+// embeddingsUsage returns the usage of an embeddings answer, or nil.
+func embeddingsUsage(response *models.EmbeddingsResponse) *models.ChatCompletionUsage {
+	if response == nil || response.Usage == nil {
+		return nil
+	}
+	return &models.ChatCompletionUsage{PromptTokens: response.Usage.PromptTokens, TotalTokens: response.Usage.TotalTokens}
+}
+
+// BuildMetricEvent builds the MetricEvent of one request. A stream that
+// fails after it sent status 200 records the classified status and code, the
+// same mapping as other requests.
+func BuildMetricEvent(start time.Time, model models.ModelId, providerID, tokenID string, duration time.Duration, err error) models.MetricEvent {
 	providerType, _, _ := model.Parse()
 	event := models.MetricEvent{
 		Timestamp:    start,
@@ -59,12 +45,8 @@ func BuildStreamMetricEvent(start time.Time, model models.ModelId, providerID, t
 		Duration:     duration,
 		StatusCode:   http.StatusOK,
 	}
-	if usage != nil {
-		event.TokensInput = int64(usage.PromptTokens)
-		event.TokensOutput = int64(usage.CompletionTokens)
-	}
-	if streamErr != nil {
-		apiError := apierrors.ToAPIError(streamErr)
+	if err != nil {
+		apiError := apierrors.ToAPIError(err)
 		event.StatusCode = apiError.Status
 		event.ErrorType = apiError.Code
 	}

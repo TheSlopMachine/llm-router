@@ -9,6 +9,7 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 )
 
 // apiChatCompletions proxies a dashboard-authenticated chat request to the router.
@@ -50,36 +51,22 @@ func (h *Handler) apiChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response, err := h.routerService.Complete(r.Context(), &request, nil)
+	ctx := accounting.WithReport(r.Context())
+	response, err := h.routerService.Complete(ctx, &request, nil)
 	duration := time.Since(start)
 
 	// Metrics use "dashboard" as token id and the answering model: a
 	// virtual request counts against the member that answered.
 	answered := request.Model
-	if err == nil && response != nil && response.Model != "" {
-		answered = models.ModelId(response.Model)
+	var usage *models.ChatCompletionUsage
+	if err == nil && response != nil {
+		usage = &response.Usage
+		if response.Model != "" {
+			answered = models.ModelId(response.Model)
+		}
 	}
-	providerType, _, _ := answered.Parse()
-	providerID, _ := h.routerService.GetProviderIDForModel(r.Context(), answered)
-	event := models.MetricEvent{
-		Timestamp:    start,
-		ProviderID:   providerID,
-		ProviderType: providerType,
-		Model:        answered,
-		TokenID:      "dashboard",
-		Duration:     duration,
-		StatusCode:   http.StatusOK,
-	}
-	if err == nil && response != nil && response.Usage.TotalTokens > 0 {
-		event.TokensInput = int64(response.Usage.PromptTokens)
-		event.TokensOutput = int64(response.Usage.CompletionTokens)
-	}
-	if err != nil {
-		routerError := classifyChatError(err)
-		event.StatusCode = routerError.status
-		event.ErrorType = routerError.code
-	}
-	h.metricsService.RecordRequest(event)
+	providerID, _ := h.routerService.GetProviderIDForModel(ctx, answered)
+	h.accountingService.Record(ctx, v1.BuildMetricEvent(start, answered, providerID, "dashboard", duration, err), usage)
 
 	if err != nil {
 		h.logAt(apierrors.ToAPIError(err).LogLevel(), "Chat completion fails", "model", string(request.Model), "provider_id", providerID, "error", err)
@@ -98,15 +85,15 @@ func (h *Handler) handleChatStream(w http.ResponseWriter, r *http.Request, reque
 		return
 	}
 	tap := v1.NewStreamMetricsTap(stream, stream)
-	err := h.routerService.CompleteStream(r.Context(), request, tap, nil)
+	ctx := accounting.WithReport(r.Context())
+	err := h.routerService.CompleteStream(ctx, request, tap, nil)
 	duration := time.Since(start)
-	providerID, _ := h.routerService.GetProviderIDForModel(r.Context(), request.Model)
+	providerID, _ := h.routerService.GetProviderIDForModel(ctx, request.Model)
 	if err != nil {
 		h.logAt(apierrors.ToAPIError(err).LogLevel(), "Chat stream fails", "model", string(request.Model), "provider_id", providerID, "error", err)
 	}
 	if err != nil && !stream.Started() {
-		event := v1.BuildStreamMetricEvent(start, request.Model, providerID, "dashboard", duration, err, nil)
-		h.metricsService.RecordRequest(event)
+		h.accountingService.Record(ctx, v1.BuildMetricEvent(start, request.Model, providerID, "dashboard", duration, err), nil)
 		handleChatRouterError(w, err, h)
 		return
 	}
@@ -114,8 +101,8 @@ func (h *Handler) handleChatStream(w http.ResponseWriter, r *http.Request, reque
 		v1.WriteOpenAIStreamError(stream, stream, err)
 	}
 	answered := tap.Model(request.Model)
-	answeredProviderID, _ := h.routerService.GetProviderIDForModel(r.Context(), answered)
-	h.metricsService.RecordRequest(v1.BuildStreamMetricEvent(start, answered, answeredProviderID, "dashboard", duration, err, tap.Usage()))
+	answeredProviderID, _ := h.routerService.GetProviderIDForModel(ctx, answered)
+	h.accountingService.Record(ctx, v1.BuildMetricEvent(start, answered, answeredProviderID, "dashboard", duration, err), tap.Usage())
 }
 
 func handleChatRouterError(w http.ResponseWriter, err error, h *Handler) {

@@ -47,7 +47,9 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/admin"
+	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	configsvc "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/datamanagement"
@@ -56,6 +58,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
+	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
@@ -101,6 +104,9 @@ type Handler struct {
 	rankingService        *ranking.Service
 	pricingService        *pricing.Service
 	exchangeRatesService  *exchangerates.Service
+	accountingService     *accounting.Service
+	metersService         *meters.Service
+	budgetsService        *budgets.Service
 	networkService        *network.Service
 	// updater is nil without a lifecycle server: the update routes answer 503.
 	updater Updater
@@ -235,6 +241,13 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/models", h.requireAuth(h.apiMetricsModels))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/last-activity", h.requireAuth(h.apiMetricsLastActivity))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/performance", h.requireAuth(h.apiMetricsPerformance))
+	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/meters", h.requireAuth(h.apiMetricsMeters))
+	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/spend", h.requireAuth(h.apiMetricsSpend))
+	mux.HandleFunc("GET /api/llm-router/dashboard/meters", h.requireAuth(h.apiMetersList))
+	mux.HandleFunc("GET /api/llm-router/dashboard/budgets", h.requireAuth(h.apiBudgetsList))
+	mux.HandleFunc("POST /api/llm-router/dashboard/budgets", h.requireAuth(h.apiBudgetsCreate))
+	mux.HandleFunc("PUT /api/llm-router/dashboard/budgets/{id}", h.requireAuth(h.apiBudgetsUpdate))
+	mux.HandleFunc("DELETE /api/llm-router/dashboard/budgets/{id}", h.requireAuth(h.apiBudgetsDelete))
 	mux.HandleFunc("GET /api/llm-router/dashboard/ranking", h.requireAuth(h.apiRanking))
 	mux.HandleFunc("GET /api/llm-router/dashboard/pricing/status", h.requireAuth(h.apiPricingStatus))
 	mux.HandleFunc("GET /api/llm-router/dashboard/exchange-rates/status", h.requireAuth(h.apiExchangeRatesStatus))

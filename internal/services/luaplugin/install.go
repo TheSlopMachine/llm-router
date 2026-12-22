@@ -65,6 +65,9 @@ func New(database *db.Database, logger *slog.Logger) (*Service, error) {
 	if err := service.rebuild(context.Background()); err != nil {
 		return nil, err
 	}
+	if err := service.loadCatalogs(context.Background()); err != nil {
+		return nil, err
+	}
 	service.startPoolSweeper()
 	return service, nil
 }

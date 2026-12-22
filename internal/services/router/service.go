@@ -19,6 +19,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
@@ -256,6 +257,9 @@ func (s *Service) handlerMetadata(ctx context.Context, resolved *provider.Resolv
 		Traffic:            true,
 		TokenID:            tokenID,
 		Origin:             origin,
+		Record: func(used luaplugin.RequestRecord) {
+			accounting.ReportFrom(ctx).Use(resolved.Instance.ID, model, used)
+		},
 	}
 	arguments := []any{
 		"provider_id", resolved.Instance.ID,

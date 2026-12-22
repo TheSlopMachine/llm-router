@@ -19,6 +19,7 @@ type VideoJob struct {
 	NetworkID     string    `gorm:"not null;default:''"`
 	NodeID        string    `gorm:"not null;default:''"`
 	ShareID       string    `gorm:"not null;default:''"`
+	Seconds       int       `gorm:"not null;default:0"`
 	Status        string    `gorm:"not null;index"`
 	CreatedAt     time.Time `gorm:"not null"`
 	UpdatedAt     time.Time `gorm:"not null"`
@@ -33,16 +34,21 @@ func (VideoJob) TableName() string {
 // assistant, thread, message, or run. Payload and Input stay raw JSON
 // because the bodies are client-owned. ParentID is a soft self-reference.
 type ResponseRecord struct {
-	ID        string    `gorm:"primaryKey"`
-	Kind      string    `gorm:"not null;index"`
-	Model     string    `gorm:"not null"`
-	Status    string    `gorm:"not null"`
-	ParentID  *string   `gorm:"index"`
-	RefID     string    `gorm:"not null"`
-	Payload   []byte    `gorm:"not null"`
-	Input     []byte    `gorm:"not null"`
-	CreatedAt time.Time `gorm:"not null"`
-	UpdatedAt time.Time `gorm:"not null"`
+	ID       string  `gorm:"primaryKey"`
+	Kind     string  `gorm:"not null;index"`
+	Model    string  `gorm:"not null"`
+	Status   string  `gorm:"not null"`
+	ParentID *string `gorm:"index"`
+	RefID    string  `gorm:"not null"`
+	Payload  []byte  `gorm:"not null"`
+	Input    []byte  `gorm:"not null"`
+	// UpstreamID is the id of a response the upstream stores. The provider
+	// and the credential name the account that holds it.
+	UpstreamID           string    `gorm:"not null;default:''"`
+	UpstreamProviderID   string    `gorm:"not null;default:''"`
+	UpstreamCredentialID string    `gorm:"not null;default:''"`
+	CreatedAt            time.Time `gorm:"not null"`
+	UpdatedAt            time.Time `gorm:"not null"`
 }
 
 // TableName pins the response records table name.

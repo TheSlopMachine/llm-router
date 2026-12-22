@@ -100,6 +100,7 @@ func main() {
 			pool := newModelPool(item.pluginType, item.providerID, item.models, pluginReport, pluginClient, testConfiguration.timeout)
 			runPluginEndpoints(pluginClient, pluginConfiguration, pluginReport, pool, item.pluginType, item.providerID, item.credentials, item.models)
 			runPluginScenarios(pluginClient, pluginConfiguration, pool)
+			runUsageSuite(pluginClient, pluginConfiguration, pluginReport, item.pluginType, item.providerID)
 			pluginReports[index] = pluginReport
 			shared.Stepf("%s finished in %s", item.pluginType, time.Since(started).Round(time.Second))
 		}()

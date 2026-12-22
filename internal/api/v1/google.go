@@ -216,7 +216,7 @@ func (h *Handler) googleEmbedContent(w http.ResponseWriter, r *http.Request, gra
 		Dimensions: request.OutputDimensionality,
 	}
 	response, err := h.router.Embed(r.Context(), embedRequest, grant)
-	h.recordRouteMetric(r.Context(), start, modelID, grant, time.Since(start), err, nil)
+	h.recordRouteMetric(r.Context(), start, modelID, grant, time.Since(start), err, embeddingsUsage(response))
 	if err != nil {
 		h.logRouterFailure(r, modelID, err)
 		h.handleCompatRouterError(w, r, err)
@@ -276,7 +276,7 @@ func (h *Handler) googleBatchEmbedContents(w http.ResponseWriter, r *http.Reques
 		Dimensions: dimensions,
 	}
 	response, err := h.router.Embed(r.Context(), embedRequest, grant)
-	h.recordRouteMetric(r.Context(), start, modelID, grant, time.Since(start), err, nil)
+	h.recordRouteMetric(r.Context(), start, modelID, grant, time.Since(start), err, embeddingsUsage(response))
 	if err != nil {
 		h.logRouterFailure(r, modelID, err)
 		h.handleCompatRouterError(w, r, err)

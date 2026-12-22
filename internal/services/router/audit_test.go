@@ -98,7 +98,7 @@ func TestBatchesAndResponsesEnforceAllGrants(t *testing.T) {
 	batchInfo, err := service.CreateBatch(ctx, &models.BatchCreateRequest{Requests: []models.BatchEntry{
 		{CustomID: "first", Params: json.RawMessage(`{"model":"mock/allowed","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`)},
 		{CustomID: "second", Params: json.RawMessage(`{"model":"mock/secret","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`)},
-	}}, nil)
+	}}, nil, nil)
 	if err != nil {
 		t.Fatalf("create batch: %v", err)
 	}

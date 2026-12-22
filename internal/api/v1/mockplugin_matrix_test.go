@@ -59,7 +59,7 @@ func setupLuaHandler(t *testing.T, fixture mockplugin.Fixture) (*Handler, string
 
 	return &Handler{
 		router:       routerService,
-		metrics:      metricsService,
+		accounting:   testAccounting(modelInfoService, metricsService, logger),
 		providerSvc:  providerService,
 		modelInfoSvc: modelInfoService,
 		logger:       logger,
@@ -482,7 +482,7 @@ plugin.provider("autosync-test", {
 	routerService := router.New(providerService, credentialService, modelInfoService, videojobs.New(database), nil, nil, logger)
 	handler := &Handler{
 		router:       routerService,
-		metrics:      metrics.New(database, logger),
+		accounting:   testAccounting(modelInfoService, metrics.New(database, logger), logger),
 		providerSvc:  providerService,
 		modelInfoSvc: modelInfoService,
 		logger:       logger,

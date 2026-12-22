@@ -65,6 +65,7 @@ func toRecord(job *models.VideoJob) record.VideoJob {
 		NetworkID:     job.NetworkID,
 		NodeID:        job.NodeID,
 		ShareID:       job.ShareID,
+		Seconds:       job.Seconds,
 		Status:        job.Status,
 		CreatedAt:     job.CreatedAt,
 		UpdatedAt:     job.UpdatedAt,
@@ -83,6 +84,7 @@ func fromRecord(row record.VideoJob) *models.VideoJob {
 		NetworkID:     row.NetworkID,
 		NodeID:        row.NodeID,
 		ShareID:       row.ShareID,
+		Seconds:       row.Seconds,
 		Status:        row.Status,
 		CreatedAt:     row.CreatedAt,
 		UpdatedAt:     row.UpdatedAt,
@@ -156,11 +158,14 @@ func (s *Service) Get(ctx context.Context, id string) (*models.VideoJob, error) 
 }
 
 // SetStatus records a new upstream status: one public method, one
-// transaction holding the read-modify-write.
-func (s *Service) SetStatus(ctx context.Context, id, status string) error {
+// transaction holding the read-modify-write. It reports whether this call
+// changed the status, so of two polls that see a job finish only one counts
+// its cost. A completed job stays completed.
+func (s *Service) SetStatus(ctx context.Context, id, status string) (bool, error) {
 	if err := s.requireStore(); err != nil {
-		return err
+		return false, err
 	}
+	changed := false
 	err := s.sqlite.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txStore := repository.NewGormRepository[record.VideoJob](tx, "id")
 		row, err := txStore.Get(ctx, clause.Eq{Column: "id", Value: id})
@@ -172,20 +177,27 @@ func (s *Service) SetStatus(ctx context.Context, id, status string) error {
 			s.log().Debug("Video job status update fails", "job_id", id, "status", status, "error", err)
 			return err
 		}
+		if row.Status == status || row.Status == models.VideoStatusCompleted {
+			return nil
+		}
 		row.Status = status
 		row.UpdatedAt = time.Now().UTC()
 		if err := txStore.Upsert(ctx, row); err != nil {
 			s.log().Debug("Video job status update fails", "job_id", id, "status", status, "error", err)
 			return err
 		}
+		changed = true
 		return nil
 	})
 	if err != nil {
-		return err
+		return false, err
+	}
+	if !changed {
+		return false, nil
 	}
 	if !models.ValidVideoStatus(status) {
 		s.log().Warn("Video job status unknown", "job_id", id, "status", status)
 	}
 	s.log().Info("Video job status updated", "job_id", id, "status", status)
-	return nil
+	return true, nil
 }

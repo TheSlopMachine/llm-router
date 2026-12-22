@@ -481,7 +481,7 @@ func checkCredential(L *lua.LState) *credentialHandle {
 func (inv *invocation) credentialValue(credential *models.Credential, state string) lua.LValue {
 	L := inv.sb.L
 	inv.rememberSecrets(credential.Data)
-	inv.used[credential.ID] = true
+	inv.used[credential.ID] = credential
 	handle := &credentialHandle{inv: inv, credential: credential, state: state}
 	userdata := L.NewUserData()
 	userdata.Value = handle
@@ -668,6 +668,7 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 		if err := handle.inv.store(L, "credential:billing").SetBilling(handle.inv.ctx, handle.credential.ID, kind); err != nil {
 			handle.inv.fail(L, "credential:billing", err)
 		}
+		handle.inv.billing[handle.credential.ID] = kind
 		return 0
 	})
 	return methods

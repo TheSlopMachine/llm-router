@@ -33,7 +33,7 @@ func TestFlushAddsLateRequestsToStoredRows(t *testing.T) {
 	recordRequests(service, testNow.Add(time.Minute), 4)
 	flush()
 
-	for _, granularity := range []string{tierHour, tierDay} {
+	for _, granularity := range []calendar.Tier{calendar.TierHour, calendar.TierDay} {
 		stored := storedBuckets(t, service, granularity)
 		if len(stored) != 1 {
 			t.Fatalf("%s tier: got %d buckets, want 1", granularity, len(stored))
@@ -50,7 +50,7 @@ func TestFlushAddsLateRequestsToStoredRows(t *testing.T) {
 			t.Fatalf("%s dimension peaks differ from 5", granularity)
 		}
 	}
-	if minutes := storedBuckets(t, service, tierMinute); len(minutes) != 2 || minutes[0].Requests != 5 {
+	if minutes := storedBuckets(t, service, calendar.TierMinute); len(minutes) != 2 || minutes[0].Requests != 5 {
 		t.Fatalf("minute tier: %+v", minutes)
 	}
 }
@@ -76,7 +76,7 @@ func TestFailedFlushKeepsBuckets(t *testing.T) {
 	if err := service.flush(); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	for _, granularity := range []string{tierMinute, tierHour, tierDay} {
+	for _, granularity := range calendar.Tiers {
 		stored := storedBuckets(t, service, granularity)
 		if len(stored) != 1 || stored[0].Requests != 5 || stored[0].PeakRequests != 5 {
 			t.Fatalf("%s tier: %+v, want 5 requests once", granularity, stored)
@@ -113,7 +113,7 @@ func TestCleanupKeepsEachTierForItsRetention(t *testing.T) {
 		t.Fatalf("cleanup: %v", err)
 	}
 	// The day tier holds today, two days of the hour tier's edge and day 399.
-	for granularity, want := range map[string]int{tierMinute: 1, tierHour: 3, tierDay: 4} {
+	for granularity, want := range map[calendar.Tier]int{calendar.TierMinute: 1, calendar.TierHour: 3, calendar.TierDay: 4} {
 		if got := len(storedBuckets(t, service, granularity)); got != want {
 			t.Errorf("%s tier: got %d buckets, want %d", granularity, got, want)
 		}
@@ -135,7 +135,7 @@ func TestTiersFollowTheRouterZone(t *testing.T) {
 	if err := service.flush(); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	days := storedBuckets(t, service, tierDay)
+	days := storedBuckets(t, service, calendar.TierDay)
 	if len(days) != 2 || days[0].Requests != 1 || days[1].Requests != 2 {
 		t.Fatalf("day tier: %+v", days)
 	}

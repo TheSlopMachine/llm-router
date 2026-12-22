@@ -73,6 +73,9 @@ func TestNewReadingClearsExhaustionAndIndexReloads(t *testing.T) {
 		t.Fatalf("an empty reading without reset must skip one hour: %+v", exhaustion)
 	}
 
+	if err := service.Flush(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
 	reloaded := New(service.database, service.definitions, service.rates, nil)
 	reloaded.now = service.now
 	if err := reloaded.Load(ctx); err != nil {

@@ -91,8 +91,13 @@ func TestSetStatusUpdates(t *testing.T) {
 	if err := service.Create(ctx, buildJob("job-status")); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := service.SetStatus(ctx, "job-status", "completed"); err != nil {
-		t.Fatalf("set status: %v", err)
+	if changed, err := service.SetStatus(ctx, "job-status", "completed"); err != nil || !changed {
+		t.Fatalf("set status: %v, %v", changed, err)
+	}
+	for _, status := range []string{"completed", "in_progress"} {
+		if changed, err := service.SetStatus(ctx, "job-status", status); err != nil || changed {
+			t.Fatalf("a completed job must stay completed: %v, %v", changed, err)
+		}
 	}
 	got, err := service.Get(ctx, "job-status")
 	if err != nil {
@@ -105,7 +110,7 @@ func TestSetStatusUpdates(t *testing.T) {
 
 func TestSetStatusMissReturnsNotFound(t *testing.T) {
 	service, ctx := openSQLiteService(t)
-	err := service.SetStatus(ctx, "job-missing", "completed")
+	_, err := service.SetStatus(ctx, "job-missing", "completed")
 	if !errors.Is(err, apierrors.ErrNotFound) {
 		t.Errorf("error is %v, want not found sentinel", err)
 	}
@@ -136,7 +141,7 @@ func TestMethodsFailClosedWithoutHandle(t *testing.T) {
 	if _, err := service.Get(ctx, "job-nowhere"); err == nil {
 		t.Errorf("get without sqlite succeeded, want wired error")
 	}
-	if err := service.SetStatus(ctx, "job-nowhere", "completed"); err == nil {
+	if _, err := service.SetStatus(ctx, "job-nowhere", "completed"); err == nil {
 		t.Errorf("set status without sqlite succeeded, want wired error")
 	}
 }

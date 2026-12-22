@@ -190,7 +190,7 @@ func (object *caseObject) meta(key, model string) (luaplugin.HandlerMeta, *model
 	return luaplugin.HandlerMeta{
 		ProviderID: instance.ID, TypeKey: instance.TypeKey, Model: models.ModelId(instance.ID + "/" + model),
 		ProviderConfig: instance.Config, Traffic: true,
-		Record: func(record luaplugin.ReplyRecord) { object.env.record = &record },
+		Record: func(record luaplugin.RequestRecord) { object.env.record = &record.ReplyRecord },
 	}, instance
 }
 

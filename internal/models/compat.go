@@ -698,16 +698,21 @@ const (
 // produced the object (response input items, conversation items, pending
 // run chat turns) for input_items listings and tool-output continuations.
 type ResponseRecord struct {
-	ID        string             `json:"id"`
-	Kind      ResponseRecordKind `json:"kind"`
-	Model     ModelId            `json:"model"`
-	Status    string             `json:"status,omitempty"`
-	ParentID  string             `json:"parent_id,omitempty"`
-	RefID     string             `json:"ref_id,omitempty"`
-	Payload   json.RawMessage    `json:"payload,omitempty"`
-	Input     json.RawMessage    `json:"input,omitempty"`
-	CreatedAt time.Time          `json:"created_at"`
-	UpdatedAt time.Time          `json:"updated_at"`
+	ID       string             `json:"id"`
+	Kind     ResponseRecordKind `json:"kind"`
+	Model    ModelId            `json:"model"`
+	Status   string             `json:"status,omitempty"`
+	ParentID string             `json:"parent_id,omitempty"`
+	RefID    string             `json:"ref_id,omitempty"`
+	Payload  json.RawMessage    `json:"payload,omitempty"`
+	Input    json.RawMessage    `json:"input,omitempty"`
+	// UpstreamID is the id of a response the upstream stores. The provider
+	// and the credential name the account that holds it.
+	UpstreamID           string    `json:"upstream_id,omitempty"`
+	UpstreamProviderID   string    `json:"upstream_provider_id,omitempty"`
+	UpstreamCredentialID string    `json:"upstream_credential_id,omitempty"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 // ─────────────────────────────────────────────

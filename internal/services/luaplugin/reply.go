@@ -35,6 +35,54 @@ type ReplyRecord struct {
 	UpstreamResponseID string `json:"upstream_response_id,omitempty"`
 }
 
+// RequestRecord is what the router accounts for one served request.
+type RequestRecord struct {
+	ReplyRecord
+	// CredentialID is the credential that served the request, or "".
+	CredentialID string
+	// Billing is the billing kind of that credential, or of a keyless
+	// provider. Empty reads as metered.
+	Billing string
+	// Exit is the scope key of the address the request left from.
+	Exit string
+	// Group is the meter group of the model.
+	Group string
+	// Images and Seconds count generated images and seconds of audio.
+	Images  int
+	Seconds float64
+	// Observed lists the meter scopes read while the request ran.
+	Observed []MeterScope
+}
+
+// requestRecord completes a reply record with what the call used.
+func (inv *invocation) requestRecord(reply ReplyRecord) RequestRecord {
+	result := inv.media
+	result.ReplyRecord = reply
+	result.Observed = inv.observed
+	result.Exit = directExit
+	if inv.provider != nil {
+		result.Billing = inv.provider.Billing
+	}
+	if count := len(inv.attempts); count > 0 {
+		last := inv.attempts[count-1]
+		if last.credential != nil {
+			result.CredentialID, result.Billing = last.credential.ID, last.credential.Billing
+		}
+		if last.exitURL != "" {
+			result.Exit = exitID(last.exitURL)
+		}
+	} else if len(inv.used) == 1 {
+		for id, credential := range inv.used {
+			result.CredentialID, result.Billing = id, credential.Billing
+		}
+	}
+	if kind, ok := inv.billing[result.CredentialID]; ok {
+		result.Billing = kind
+	}
+	result.Group = inv.service.ModelGroup(inv.providerID(), inv.requestModel())
+	return result
+}
+
 // replyChoice accumulates one choice of the answer.
 type replyChoice struct {
 	index       int

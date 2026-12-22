@@ -48,11 +48,12 @@ func (s *GormService) log() *slog.Logger {
 // and input columns reject NULL, and callers treat zero length as absent.
 func toStoredRecord(current *models.ResponseRecord) record.ResponseRecord {
 	row := record.ResponseRecord{
-		ID:        current.ID,
-		Kind:      string(current.Kind),
-		Model:     string(current.Model),
-		Status:    current.Status,
-		RefID:     current.RefID,
+		ID:         current.ID,
+		Kind:       string(current.Kind),
+		Model:      string(current.Model),
+		Status:     current.Status,
+		RefID:      current.RefID,
+		UpstreamID: current.UpstreamID, UpstreamProviderID: current.UpstreamProviderID, UpstreamCredentialID: current.UpstreamCredentialID,
 		CreatedAt: current.CreatedAt,
 		UpdatedAt: current.UpdatedAt,
 	}
@@ -69,11 +70,12 @@ func toStoredRecord(current *models.ResponseRecord) record.ResponseRecord {
 // NULL parents and empty bodies return as absent values.
 func fromStoredRecord(row record.ResponseRecord) *models.ResponseRecord {
 	current := &models.ResponseRecord{
-		ID:        row.ID,
-		Kind:      models.ResponseRecordKind(row.Kind),
-		Model:     models.ModelId(row.Model),
-		Status:    row.Status,
-		RefID:     row.RefID,
+		ID:         row.ID,
+		Kind:       models.ResponseRecordKind(row.Kind),
+		Model:      models.ModelId(row.Model),
+		Status:     row.Status,
+		RefID:      row.RefID,
+		UpstreamID: row.UpstreamID, UpstreamProviderID: row.UpstreamProviderID, UpstreamCredentialID: row.UpstreamCredentialID,
 		CreatedAt: row.CreatedAt,
 		UpdatedAt: row.UpdatedAt,
 	}

@@ -25,8 +25,10 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/logging"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/admin"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
+	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	configservice "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
@@ -66,6 +68,8 @@ type Server struct {
 	adminServer        *http.Server
 	maintenanceService *maintenance.GormService
 	metricsService     *metrics.Service
+	meterService       *meters.Service
+	budgetsService     *budgets.Service
 	performanceService *performance.Service
 	proxyService       *proxypool.Service
 	luaService         *luaplugin.Service
@@ -102,9 +106,13 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	cleanupOnError := true
 	var metricsService *metrics.Service
 	var performanceService *performance.Service
+	var meterService *meters.Service
 	defer func() {
 		if !cleanupOnError {
 			return
+		}
+		if meterService != nil {
+			meterService.Stop()
 		}
 		if performanceService != nil {
 			performanceService.Stop()
@@ -220,20 +228,13 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	if err := pricingService.Load(context.Background()); err != nil {
 		logger.Warn("Dataset load fails", "subsystem", pricing.DatasetName, "error", err)
 	}
-	meterService := meters.New(sqliteDatabase, func(ctx context.Context, providerID string) ([]luaplugin.MeterDescriptor, error) {
-		instance, err := providerService.Get(ctx, providerID)
-		if err != nil {
-			return nil, err
-		}
-		_, descriptor, err := luaService.ProviderDescriptor(instance.TypeKey)
-		if err != nil {
-			return nil, err
-		}
-		return descriptor.Meters, nil
-	}, exchangeRatesService, logger)
+	meterService = meters.New(sqliteDatabase, providerService.Meters, exchangeRatesService, logger)
+	meterService.SetCalendar(configService.Calendar)
+	meterService.SetRetention(applicationConfig.MetricsRetention)
 	if err := meterService.Load(context.Background()); err != nil {
 		return nil, fmt.Errorf("load meter states: %w", err)
 	}
+	meterService.Start()
 	networkService := network.New(network.Dependencies{
 		Database:      sqliteDatabase,
 		Providers:     providerService,
@@ -303,6 +304,15 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	metricsService.SetCalendar(configService.Calendar)
 	metricsService.SetRetention(applicationConfig.MetricsRetention)
 	metricsService.Start()
+	budgetsService := budgets.New(sqliteDatabase, metricsService, logger)
+	if err := budgetsService.Refresh(context.Background()); err != nil {
+		return nil, fmt.Errorf("load budgets: %w", err)
+	}
+	accountingService := accounting.New(accounting.Dependencies{
+		Metrics: metricsService, Cards: modelInfoService, Rates: exchangeRatesService,
+		Meters: meterService, Budgets: budgetsService, Logger: logger,
+		Catalog: func(modelName string) *models.ModelPricing { return pricingService.Current().Find(modelName) },
+	})
 
 	eventsService, err := events.New(sqliteDatabase, applicationConfig.EventsRetentionDays)
 	if err != nil {
@@ -336,7 +346,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 
 	startupCleanup(logger, credentialService, providerService)
 
-	wireInvalidation(logger, providerService, modelInfoService, luaService, proxyService, dockerService)
+	wireInvalidation(logger, providerService, credentialService, modelInfoService, luaService, proxyService, dockerService, meterService)
 
 	dashboardHandler, err := dashboard.New(dashboard.Params{
 		AdminSvc: adminService, ProviderSvc: providerService, CredSvc: credentialService,
@@ -348,6 +358,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		PerformanceSvc: performanceService,
 		RankingSvc:     rankingService,
 		PricingSvc:     pricingService, ExchangeRatesSvc: exchangeRatesService,
+		AccountingSvc: accountingService, MetersSvc: meterService, BudgetsSvc: budgetsService,
 		NetworkSvc: networkService,
 		Updater:    updater,
 		Logger:     logger,
@@ -361,7 +372,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	}
 
 	apiV1 := v1.New(v1.Params{
-		Tokens: tokenService, RouterSvc: routerService, MetricsSvc: metricsService,
+		Tokens: tokenService, RouterSvc: routerService, AccountingSvc: accountingService, BudgetsSvc: budgetsService,
 		ProviderSvc: providerService, ModelInfoSvc: modelInfoService,
 		VirtualSvc: virtualService, Logger: logger,
 	})
@@ -408,6 +419,8 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		adminServer:        adminServer,
 		maintenanceService: maintenanceService,
 		metricsService:     metricsService,
+		meterService:       meterService,
+		budgetsService:     budgetsService,
 		performanceService: performanceService,
 		proxyService:       proxyService,
 		luaService:         luaService,
@@ -575,6 +588,7 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 	defer cancelServices()
 	s.proxyService.Start(servicesCtx)
 	s.logger.Debug("Proxy service starts")
+	s.budgetsService.Start(servicesCtx)
 	for _, dataset := range s.datasets {
 		dataset.Start(servicesCtx)
 	}
@@ -654,6 +668,7 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 		s.performanceService.Stop()
 		s.stopContainers()
 		s.metricsService.Stop()
+		s.meterService.Stop()
 		shutdown()
 		if handler, ok := s.logger.Handler().(*logging.EventsHandler); ok {
 			if !handler.Drain(eventsDrainTimeout) && s.logger != nil {

@@ -9,6 +9,7 @@ import (
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
@@ -79,6 +80,9 @@ func pooled[Response any](s *Service, ctx context.Context, resolution resolvedRe
 		output, err := local(ctx, attempt)
 		s.suspectModel(ctx, resolution, err)
 		s.dropMissingModel(ctx, resolution.providerID, resolution.modelName, err)
+		if err == nil {
+			accounting.ReportFrom(ctx).ServedBy(accounting.Server{ProviderID: resolution.providerID, Model: model})
+		}
 		return output, err
 	}
 	peers := s.network != nil && !requestsource.RunsForNetwork(ctx) && s.network.Offered(resolution.providerID, resolution.modelName)
@@ -140,6 +144,7 @@ func pooled[Response any](s *Service, ctx context.Context, resolution resolvedRe
 		s.debug("Routing request to network peer",
 			"provider_id", resolution.providerID, "model", model.String(),
 			"network_id", target.NetworkID, "peer_node_id", target.NodeID, grant.LogAttribute())
+		accounting.ReportFrom(ctx).ServedBy(accounting.Server{ProviderID: resolution.providerID, Model: model, Peer: true})
 		result = output
 		return network.Next{}, nil
 	})

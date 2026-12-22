@@ -70,27 +70,28 @@ func quoteJSONString(value string) string {
 // ─────────────────────────────────────────────
 
 // resolveResponses resolves a Lua plugin that implements a native responses
-// handler. ok is false when the model's backend serves responses through chat.
-func (s *Service) resolveResponses(ctx context.Context, model models.ModelId, grant *models.Grant) (context.Context, resolvedRequest, bool, error) {
+// handler. The descriptor is nil when the model's backend serves responses
+// through chat.
+func (s *Service) resolveResponses(ctx context.Context, model models.ModelId, grant *models.Grant) (context.Context, resolvedRequest, *luaplugin.ProviderDescriptor, error) {
 	resolvedCtx, resolution, err := s.resolveRequest(ctx, model, grant, false, models.EndpointChatCompletions)
 	if err != nil {
-		return ctx, resolvedRequest{}, false, err
+		return ctx, resolvedRequest{}, nil, err
 	}
 	if !resolution.resolved.IsLua() {
-		return ctx, resolvedRequest{}, false, nil
+		return ctx, resolvedRequest{}, nil, nil
 	}
 	luaService := s.providerService.LuaService()
 	if luaService == nil {
-		return ctx, resolvedRequest{}, false, errors.New("lua runtime is not wired")
+		return ctx, resolvedRequest{}, nil, errors.New("lua runtime is not wired")
 	}
 	_, descriptor, err := luaService.ProviderDescriptor(resolution.resolved.Instance.TypeKey)
 	if err != nil {
-		return ctx, resolvedRequest{}, false, fmt.Errorf("read provider descriptor: %w", err)
+		return ctx, resolvedRequest{}, nil, fmt.Errorf("read provider descriptor: %w", err)
 	}
 	if !descriptor.Serves(luaplugin.HandlerResponses) {
-		return ctx, resolvedRequest{}, false, nil
+		return ctx, resolvedRequest{}, nil, nil
 	}
-	return resolvedCtx, resolution, true, nil
+	return resolvedCtx, resolution, descriptor, nil
 }
 
 // CreateResponse runs the request through a native responses handler when the
@@ -113,33 +114,26 @@ func (s *Service) CreateResponse(
 	if len(chatRequest.Messages) == 0 {
 		return nil, invalidRequest("input is required: provide a string or input items")
 	}
-	if request.PreviousResponseID != "" {
-		previous, err := s.responseService.Get(ctx, request.PreviousResponseID, models.ResponseRecordResponse)
-		if err != nil {
-			if errors.Is(err, apierrors.ErrNotFound) {
-				s.debug("Loading stored response misses",
-					"operation", "create_response", "detail", request.PreviousResponseID,
-					"model", request.Model.String(), grant.LogAttribute(), "error", err)
-				return nil, compatNotFound("response", request.PreviousResponseID)
-			}
-			s.debugFailure("Loading stored response fails",
-				"operation", "create_response", "detail", request.PreviousResponseID,
-				"model", request.Model.String(), grant.LogAttribute(), "error", err)
-			return nil, err
-		}
-		if deny := s.grantDenies(grant, previous.Model, ""); deny != nil {
-			return nil, deny
-		}
-	}
-	var response *models.ChatCompletionResponse
-	resolvedCtx, resolvedRequest, native, err := s.resolveResponses(ctx, request.Model, grant)
+	state, err := s.responseState(ctx, request, grant)
 	if err != nil {
 		return nil, err
 	}
-	if native {
+	if state.request != request {
+		if chatRequest, err = state.request.ToChat(); err != nil {
+			return nil, invalidRequest(err.Error())
+		}
+	}
+	var response *models.ChatCompletionResponse
+	var stored upstreamResponse
+	resolvedCtx, resolvedRequest, descriptor, err := s.resolveResponses(ctx, request.Model, grant)
+	if err != nil {
+		return nil, err
+	}
+	if descriptor != nil {
 		response, err = pooled(s, resolvedCtx, resolvedRequest, request.Model, grant, nil,
-			func(ctx context.Context, attempt BackendAttempt) (*models.ChatCompletionResponse, error) {
-				return s.providerService.LuaService().Respond(ctx, s.handlerMetadata(ctx, attempt.Resolved, request.Model, attempt.Allowed), request, nil)
+			func(ctx context.Context, attempt BackendAttempt) (response *models.ChatCompletionResponse, err error) {
+				response, stored, err = s.respond(ctx, attempt, state, descriptor)
+				return response, err
 			},
 			func(ctx context.Context, target network.Target) (*models.ChatCompletionResponse, network.Next, error) {
 				return network.RemoteComplete(ctx, target, chatRequest)
@@ -156,17 +150,23 @@ func (s *Service) CreateResponse(
 	output := responseFromChat(models.NewResponseID(), request, response)
 	if request.Store == nil || *request.Store {
 		if err := s.responseService.Create(ctx, &models.ResponseRecord{
-			ID:      output.ID,
-			Kind:    models.ResponseRecordResponse,
-			Model:   request.Model,
-			Status:  output.Status,
-			RefID:   request.PreviousResponseID,
-			Input:   request.Input,
-			Payload: mustPayload(output),
+			ID:         output.ID,
+			Kind:       models.ResponseRecordResponse,
+			Model:      request.Model,
+			Status:     output.Status,
+			RefID:      request.PreviousResponseID,
+			Input:      request.Input,
+			Payload:    mustPayload(output),
+			UpstreamID: stored.id, UpstreamProviderID: stored.providerID, UpstreamCredentialID: stored.credentialID,
 		}); err != nil {
 			s.debugFailure("Persisting response fails",
 				"operation", "create_response", "detail", output.ID,
 				"model", request.Model.String(), grant.LogAttribute(), "error", err)
+			return nil, err
+		}
+	}
+	if request.ConversationID != "" {
+		if err := s.appendResponseTurn(ctx, request, output, grant); err != nil {
 			return nil, err
 		}
 	}

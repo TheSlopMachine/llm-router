@@ -1,10 +1,10 @@
 // Package meters keeps the meter readings plugins report: the limits an
 // upstream enforces, such as a daily request count or a credit balance.
 //
-// Each scope keeps its latest reading in the cache file. Between readings
-// the state is projected: a passed reset refills the meter. Scopes that
-// read empty skip routing until their reset; an in-memory index answers
-// that check on the request path and is rebuilt from the table at start.
+// Each scope keeps its latest reading in memory and in the cache file.
+// Between readings the state is projected: what requests consume lowers it
+// and a passed reset refills it. Scopes that run empty skip routing until
+// their reset; an in-memory index answers that check on the request path.
 package meters
 
 import (
@@ -15,37 +15,44 @@ import (
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
-	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 )
 
-// exhaustedWithoutReset is how long a scope stays out when it reads empty
+// exhaustedWithoutReset is how long a scope stays out when it runs empty
 // and names no reset.
 const exhaustedWithoutReset = time.Hour
 
-// ErrMeterUnknown reports a reading for a meter the provider does not
-// declare.
+// unitPercent is the unit of meters that state only a share.
+const unitPercent = "percent"
+
+// ErrMeterUnknown reports a meter the provider does not declare.
 var ErrMeterUnknown = errors.New("the provider declares no such meter")
 
-// Definitions returns the meters a provider declares.
+// Definitions returns the meters a provider declares. A provider that may
+// not use overage gets its meters without one.
 type Definitions func(ctx context.Context, providerID string) ([]luaplugin.MeterDescriptor, error)
 
 // exhaustion is one scope out of routing.
 type exhaustion struct {
-	scope        string
-	meter        string
-	title        string
-	credentialID string
-	model        string
-	group        string
-	until        time.Time
+	key   luaplugin.MeterScope
+	scope string
+	title string
+	until time.Time
+}
+
+// scopeState is what the service holds about one meter scope.
+type scopeState struct {
+	row record.MeterState
+	// changed marks a row the next flush stores and samples.
+	changed bool
+	// hidden meters keep no history.
+	hidden bool
+	attribution
 }
 
 // Service is the usage engine the plugin runtime records readings into.
@@ -53,65 +60,83 @@ type Service struct {
 	database    *db.Database
 	definitions Definitions
 	rates       *exchangerates.Service
+	calendar    func(ctx context.Context) (calendar.Calendar, error)
+	retention   time.Duration
 	now         func() time.Time
 	logger      *slog.Logger
 
-	mutex sync.RWMutex
+	mutex  sync.RWMutex
+	states map[luaplugin.MeterScope]*scopeState
 	// exhausted holds the scopes out of routing, by provider.
 	exhausted map[string][]exhaustion
+	// consumption collects what the next flush stores.
+	consumption map[consumptionKey]consumedAmount
+
+	// flushMutex keeps flushes from overtaking each other.
+	flushMutex  sync.Mutex
+	stopChannel chan struct{}
+	stopOnce    sync.Once
+	waitGroup   sync.WaitGroup
 }
 
 var _ luaplugin.UsageRecorder = (*Service)(nil)
 
-// New builds the service. Load fills the exhaustion index.
+// New builds the service. Load reads the stored states, Start begins the
+// background work. History uses the host time zone until SetCalendar.
 func New(database *db.Database, definitions Definitions, rates *exchangerates.Service, logger *slog.Logger) *Service {
-	return &Service{database: database, definitions: definitions, rates: rates, now: time.Now, logger: logger, exhausted: map[string][]exhaustion{}}
+	return &Service{
+		database: database, definitions: definitions, rates: rates, now: time.Now, logger: logger,
+		calendar: func(context.Context) (calendar.Calendar, error) {
+			return calendar.Calendar{Location: time.Local, WeekStart: time.Monday}, nil
+		},
+		retention:   defaultRetention,
+		states:      map[luaplugin.MeterScope]*scopeState{},
+		exhausted:   map[string][]exhaustion{},
+		consumption: map[consumptionKey]consumedAmount{},
+		stopChannel: make(chan struct{}),
+	}
 }
 
 // SetClock replaces the time source, for the plugin test runner's frozen
 // clock. Call it before the first reading.
 func (s *Service) SetClock(now func() time.Time) { s.now = now }
 
-// Load rebuilds the exhaustion index from the stored readings.
+// Load reads the stored states and rebuilds the exhaustion index.
 func (s *Service) Load(ctx context.Context) error {
-	rows, err := query.Find[record.MeterState](ctx, s.database.Cache, clause.Gt{Column: "exhausted_until", Value: s.now().UTC()})
+	rows, err := query.Find[record.MeterState](ctx, s.database.Cache)
 	if err != nil {
-		return fmt.Errorf("load exhausted meters: %w", db.Translate(err))
-	}
-	index := map[string][]exhaustion{}
-	for _, row := range rows {
-		index[row.ProviderID] = append(index[row.ProviderID], exhaustionOf(row))
+		return fmt.Errorf("load meter states: %w", db.Translate(err))
 	}
 	s.mutex.Lock()
-	s.exhausted = index
-	s.mutex.Unlock()
+	defer s.mutex.Unlock()
+	for _, row := range rows {
+		s.states[scopeOf(row)] = &scopeState{row: row}
+		s.index(row)
+	}
 	return nil
 }
 
-func exhaustionOf(row record.MeterState) exhaustion {
-	entry := exhaustion{
-		scope: row.Scope, meter: row.Meter, title: row.Title,
-		credentialID: row.CredentialID, model: row.Model, group: row.Group,
+func scopeOf(row record.MeterState) luaplugin.MeterScope {
+	return luaplugin.MeterScope{
+		ProviderID: row.ProviderID, Meter: row.Meter, CredentialID: row.CredentialID,
+		Model: row.Model, Group: row.Group, Exit: row.Exit,
 	}
-	if row.ExhaustedUntil != nil {
-		entry.until = *row.ExhaustedUntil
-	}
-	return entry
 }
 
-// covers reports whether the scope applies to a credential for a model.
-func (entry exhaustion) covers(credentialID, model, group string) bool {
-	switch entry.scope {
+// covers reports whether a scope of the given kind applies to a credential
+// for a model.
+func covers(kind string, key luaplugin.MeterScope, credentialID, model, group string) bool {
+	switch kind {
 	case "provider":
 		return true
 	case "credential":
-		return entry.credentialID == credentialID
+		return key.CredentialID == credentialID
 	case "model":
-		return entry.model == model
+		return key.Model == model
 	case "credential_model":
-		return entry.credentialID == credentialID && entry.model == model
+		return key.CredentialID == credentialID && key.Model == model
 	case "group":
-		return entry.credentialID == credentialID && group != "" && entry.group == group
+		return key.CredentialID == credentialID && group != "" && key.Group == group
 	}
 	return false
 }
@@ -129,33 +154,34 @@ func (s *Service) definition(ctx context.Context, providerID, meter string) (lua
 	return luaplugin.MeterDescriptor{}, fmt.Errorf("provider %q, meter %q: %w", providerID, meter, ErrMeterUnknown)
 }
 
+func pointer(number float64) *float64 { return &number }
+
 // complete fills the third of used, limit and remaining from the other
-// two, and the fraction from remaining and limit.
-func complete(observation luaplugin.MeterObservation) luaplugin.MeterObservation {
-	value := func(number float64) *float64 { return &number }
+// two, and the fraction from remaining and limit. A percent meter that
+// states only a fraction counts from 100.
+func complete(observation luaplugin.MeterObservation, unit string) luaplugin.MeterObservation {
+	if unit == unitPercent && observation.Fraction != nil && observation.Limit == nil && observation.Remaining == nil && observation.Used == nil {
+		observation.Limit, observation.Remaining = pointer(100), pointer(100**observation.Fraction)
+	}
 	switch {
 	case observation.Used != nil && observation.Limit != nil && observation.Remaining == nil:
-		observation.Remaining = value(max(*observation.Limit-*observation.Used, 0))
+		observation.Remaining = pointer(max(*observation.Limit-*observation.Used, 0))
 	case observation.Remaining != nil && observation.Limit != nil && observation.Used == nil:
-		observation.Used = value(max(*observation.Limit-*observation.Remaining, 0))
+		observation.Used = pointer(max(*observation.Limit-*observation.Remaining, 0))
 	case observation.Used != nil && observation.Remaining != nil && observation.Limit == nil:
-		observation.Limit = value(*observation.Used + *observation.Remaining)
+		observation.Limit = pointer(*observation.Used + *observation.Remaining)
 	}
-	if observation.Fraction == nil && observation.Remaining != nil && observation.Limit != nil && *observation.Limit > 0 {
-		observation.Fraction = value(min(max(*observation.Remaining / *observation.Limit, 0), 1))
+	if observation.Fraction == nil {
+		observation.Fraction = fractionOf(observation.Remaining, observation.Limit)
 	}
 	return observation
 }
 
-// empty reports whether a reading leaves nothing of the meter.
-func empty(observation luaplugin.MeterObservation) bool {
-	if observation.Exhausted {
-		return true
+func fractionOf(remaining, limit *float64) *float64 {
+	if remaining == nil || limit == nil || *limit <= 0 {
+		return nil
 	}
-	if observation.Remaining != nil && *observation.Remaining <= 0 {
-		return true
-	}
-	return observation.Fraction != nil && *observation.Fraction <= 0
+	return pointer(min(max(*remaining / *limit, 0), 1))
 }
 
 func titleOf(definition luaplugin.MeterDescriptor) string {
@@ -165,14 +191,21 @@ func titleOf(definition luaplugin.MeterDescriptor) string {
 	return definition.Key
 }
 
-// Observe stores one reading and updates the exhaustion index.
+// exhausts reports whether running empty takes a scope out of routing. A
+// meter with overage keeps serving past zero; "report" meters only show.
+func exhausts(definition luaplugin.MeterDescriptor) bool {
+	return definition.Exhaust != "report" && definition.Overage == nil
+}
+
+// Observe records one reading and updates the exhaustion index.
 func (s *Service) Observe(ctx context.Context, scope luaplugin.MeterScope, observation luaplugin.MeterObservation) error {
 	definition, err := s.definition(ctx, scope.ProviderID, scope.Meter)
 	if err != nil {
 		return err
 	}
 	now := s.now().UTC()
-	observation = complete(observation)
+	exhausted := observation.Exhausted
+	observation = complete(observation, definition.Unit)
 	row := record.MeterState{
 		ProviderID: scope.ProviderID, Meter: scope.Meter, CredentialID: scope.CredentialID, Model: scope.Model,
 		Group: scope.Group, Exit: scope.Exit, Scope: definition.Scope, Title: titleOf(definition),
@@ -183,39 +216,52 @@ func (s *Service) Observe(ctx context.Context, scope luaplugin.MeterScope, obser
 		resetsAt := observation.ResetsAt.UTC()
 		row.ResetsAt = &resetsAt
 	}
-	// A meter with overage keeps serving past zero; "report" meters only show.
-	if empty(observation) && definition.Exhaust != "report" && definition.Overage == nil {
-		until := now.Add(exhaustedWithoutReset)
-		if row.ResetsAt != nil && row.ResetsAt.After(now) {
-			until = *row.ResetsAt
-		}
-		row.ExhaustedUntil = &until
+	if (exhausted || empty(row.Remaining, row.Fraction)) && exhausts(definition) {
+		row.ExhaustedUntil = exhaustedUntil(row.ResetsAt, now)
 	}
-	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		return db.Translate(query.Create(ctx, transaction, &row, clause.OnConflict{
-			Columns:   []clause.Column{{Name: "provider_id"}, {Name: "meter"}, {Name: "credential_id"}, {Name: "model"}, {Name: "meter_group"}, {Name: "exit"}},
-			UpdateAll: true,
-		}))
-	}); err != nil {
-		return fmt.Errorf("store meter reading: %w", err)
+
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	state := s.states[scope]
+	if state == nil {
+		state = &scopeState{}
+		s.states[scope] = state
+	} else {
+		state.read(state.row, row, now)
 	}
+	state.row, state.changed, state.hidden = row, true, definition.Hidden
 	s.index(row)
 	return nil
 }
 
-// index replaces the scope's entry in the exhaustion index.
+// empty reports whether nothing of the meter is left.
+func empty(remaining, fraction *float64) bool {
+	if remaining != nil && *remaining <= 0 {
+		return true
+	}
+	return fraction != nil && *fraction <= 0
+}
+
+func exhaustedUntil(resetsAt *time.Time, now time.Time) *time.Time {
+	until := now.Add(exhaustedWithoutReset)
+	if resetsAt != nil && resetsAt.After(now) {
+		until = *resetsAt
+	}
+	return &until
+}
+
+// index replaces the scope's entry in the exhaustion index. The caller
+// holds the mutex.
 func (s *Service) index(row record.MeterState) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
+	key := scopeOf(row)
 	entries := s.exhausted[row.ProviderID][:0:0]
 	for _, entry := range s.exhausted[row.ProviderID] {
-		if entry.meter == row.Meter && entry.credentialID == row.CredentialID && entry.model == row.Model && entry.group == row.Group {
-			continue
+		if entry.key != key {
+			entries = append(entries, entry)
 		}
-		entries = append(entries, entry)
 	}
-	if row.ExhaustedUntil != nil {
-		entries = append(entries, exhaustionOf(row))
+	if row.ExhaustedUntil != nil && row.ExhaustedUntil.After(s.now()) {
+		entries = append(entries, exhaustion{key: key, scope: row.Scope, title: row.Title, until: *row.ExhaustedUntil})
 	}
 	s.exhausted[row.ProviderID] = entries
 }
@@ -227,33 +273,61 @@ func (s *Service) Exhausted(providerID, credentialID, model, group string) *luap
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
 	for _, entry := range s.exhausted[providerID] {
-		if !entry.until.After(now) {
-			continue
-		}
-		if entry.covers(credentialID, model, group) {
-			return &luaplugin.Exhaustion{Meter: entry.meter, Title: entry.title, ResetsAt: entry.until}
+		if entry.until.After(now) && covers(entry.scope, entry.key, credentialID, model, group) {
+			return &luaplugin.Exhaustion{Meter: entry.key.Meter, Title: entry.title, ResetsAt: entry.until}
 		}
 	}
 	return nil
 }
 
-// Meter returns the projected state of one scope, or nil without readings.
-func (s *Service) Meter(ctx context.Context, scope luaplugin.MeterScope) (*luaplugin.MeterState, error) {
-	row, err := query.First[record.MeterState](ctx, s.database.Cache,
-		clause.Eq{Column: "provider_id", Value: scope.ProviderID}, clause.Eq{Column: "meter", Value: scope.Meter},
-		clause.Eq{Column: "credential_id", Value: scope.CredentialID}, clause.Eq{Column: "model", Value: scope.Model},
-		clause.Eq{Column: "meter_group", Value: scope.Group}, clause.Eq{Column: "exit", Value: scope.Exit})
+// Reevaluate applies the current definitions to the stored readings of a
+// provider, after its overage switch changed.
+func (s *Service) Reevaluate(ctx context.Context, providerID string) error {
+	definitions, err := s.definitions(ctx, providerID)
 	if err != nil {
-		translated := db.Translate(err)
-		if errors.Is(translated, apierrors.ErrNotFound) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("read meter state: %w", translated)
+		return err
 	}
-	return project(row, s.now()), nil
+	byKey := make(map[string]luaplugin.MeterDescriptor, len(definitions))
+	for _, definition := range definitions {
+		byKey[definition.Key] = definition
+	}
+	now := s.now().UTC()
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	for scope, state := range s.states {
+		definition, declared := byKey[scope.Meter]
+		if scope.ProviderID != providerID || !declared {
+			continue
+		}
+		skips := exhausts(definition)
+		current := project(state.row, now)
+		switch {
+		case !skips && state.row.ExhaustedUntil != nil:
+			state.row.ExhaustedUntil = nil
+		case skips && !current.Exhausted && empty(current.Remaining, current.Fraction):
+			state.row.ExhaustedUntil = exhaustedUntil(state.row.ResetsAt, now)
+		default:
+			continue
+		}
+		state.changed = true
+		s.index(state.row)
+	}
+	return nil
 }
 
-// project moves a reading forward to now: a passed reset refills it.
+// Meter returns the projected state of one scope, or nil without readings.
+func (s *Service) Meter(_ context.Context, scope luaplugin.MeterScope) (*luaplugin.MeterState, error) {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	state := s.states[scope]
+	if state == nil {
+		return nil, nil
+	}
+	return project(state.row, s.now()), nil
+}
+
+// project moves a reading forward to now: consumption lowers it and a
+// passed reset refills it.
 func project(row record.MeterState, now time.Time) *luaplugin.MeterState {
 	state := &luaplugin.MeterState{
 		Used: row.Used, Limit: row.Limit, Remaining: row.Remaining, Fraction: row.Fraction,
@@ -261,9 +335,21 @@ func project(row record.MeterState, now time.Time) *luaplugin.MeterState {
 		Exhausted: row.ExhaustedUntil != nil && row.ExhaustedUntil.After(now),
 	}
 	if row.ResetsAt != nil && !row.ResetsAt.After(now) {
-		zero, whole := 0.0, 1.0
-		state.Used, state.Fraction, state.Remaining, state.ResetsAt = &zero, &whole, row.Limit, nil
+		state.Used, state.Fraction, state.Remaining, state.ResetsAt = pointer(0), pointer(1), row.Limit, nil
 		state.Exhausted = false
+		return state
+	}
+	if row.Consumed == 0 {
+		return state
+	}
+	if row.Used != nil {
+		state.Used = pointer(*row.Used + row.Consumed)
+	}
+	if row.Remaining != nil {
+		state.Remaining = pointer(max(*row.Remaining-row.Consumed, 0))
+		if fraction := fractionOf(state.Remaining, row.Limit); fraction != nil {
+			state.Fraction = fraction
+		}
 	}
 	return state
 }

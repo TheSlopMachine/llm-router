@@ -11,35 +11,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Granularities of the stored tiers. Every request counts once in each tier,
-// so a query must read exactly one of them.
-const (
-	tierMinute = "1m"
-	tierHour   = "1h"
-	tierDay    = "1d"
-)
-
-// Retention of the two fine tiers. The day tier keeps Service.retention.
-const (
-	minuteRetention = 2 * time.Hour
-	hourRetention   = 62 * 24 * time.Hour
-)
-
 // maxRecentBuckets bounds in-memory retention when SQLite writes fail
 // persistently (24 hours of 1-minute buckets).
 const maxRecentBuckets = 24 * 60
-
-// tierStart is the start of the bucket that holds the moment in a tier.
-func tierStart(zone calendar.Calendar, granularity string, moment time.Time) time.Time {
-	switch granularity {
-	case tierHour:
-		return zone.HourStart(moment)
-	case tierDay:
-		return zone.DayStart(moment)
-	default:
-		return moment.Truncate(time.Minute)
-	}
-}
 
 // flush adds every in-memory bucket to the stored tiers. Requests count at
 // their start time, so a long stream reaches a minute, hour or day that was
@@ -108,14 +82,14 @@ func (s *Service) restoreBuckets(pending map[time.Time]*MetricBucket) {
 func (s *Service) addToTiers(ctx context.Context, zone calendar.Calendar, bucket *MetricBucket) error {
 	return s.sqliteDatabase.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		addition := cloneMetricBucket(bucket)
-		for _, granularity := range []string{tierMinute, tierHour, tierDay} {
-			start := tierStart(zone, granularity, bucket.Timestamp).UTC()
+		for _, granularity := range calendar.Tiers {
+			start := zone.TierStart(granularity, bucket.Timestamp).UTC()
 			stored, err := loadTierBucket(ctx, transaction, start, granularity)
 			if err != nil {
 				return err
 			}
 			mergeBucket(stored, addition)
-			if granularity == tierMinute {
+			if granularity == calendar.TierMinute {
 				// Peaks are per minute, so they follow from the whole
 				// minute, not from the part this flush adds.
 				raisePeaks(stored)
@@ -131,7 +105,7 @@ func (s *Service) addToTiers(ctx context.Context, zone calendar.Calendar, bucket
 }
 
 // loadTierBucket loads one stored bucket, or an empty one.
-func loadTierBucket(ctx context.Context, transaction *gorm.DB, start time.Time, granularity string) (*MetricBucket, error) {
+func loadTierBucket(ctx context.Context, transaction *gorm.DB, start time.Time, granularity calendar.Tier) (*MetricBucket, error) {
 	buckets, err := loadBuckets(ctx, transaction,
 		clause.Eq{Column: "granularity", Value: granularity},
 		clause.Eq{Column: "timestamp", Value: start},
@@ -148,15 +122,8 @@ func loadTierBucket(ctx context.Context, transaction *gorm.DB, start time.Time, 
 // cleanup deletes rows past the retention of their tier.
 func (s *Service) cleanup() error {
 	now := s.now()
-	for _, tier := range []struct {
-		granularity string
-		retention   time.Duration
-	}{
-		{tierMinute, minuteRetention},
-		{tierHour, min(hourRetention, s.retention)},
-		{tierDay, s.retention},
-	} {
-		if err := s.deleteBucketsOlderThan(tier.granularity, now.Add(-tier.retention)); err != nil {
+	for _, tier := range calendar.Tiers {
+		if err := s.deleteBucketsOlderThan(tier, now.Add(-tier.Retention(s.retention))); err != nil {
 			return err
 		}
 	}

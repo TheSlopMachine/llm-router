@@ -83,8 +83,8 @@ func TestChatWritesUnaryAndStreamAnswers(t *testing.T) {
 	service := newService(nil)
 	installTestRecord(t, service, echoPlugin)
 	meta := HandlerMeta{TypeKey: "echo", Model: models.ModelId("echo/echo-1")}
-	var record ReplyRecord
-	meta.Record = func(reply ReplyRecord) { record = reply }
+	var record RequestRecord
+	meta.Record = func(served RequestRecord) { record = served }
 	response, err := service.Complete(context.Background(), meta, chatRequest("hi"))
 	if err != nil {
 		t.Fatalf("complete: %v", err)

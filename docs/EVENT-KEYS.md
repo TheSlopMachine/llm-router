@@ -231,6 +231,27 @@ load fails`, and `Managed virtual model sync fails` after a changed ranking).
 | `count` | Entries of the file: models or currencies | read, do not filter |
 | `error` | Variable failure text | read, do not filter |
 
+## Costs, meters and budgets
+
+Emitted by `internal/services/accounting/service.go` (`Request accounting
+completes`, at debug), `internal/services/budgets/service.go` (`Budget runs
+low`, `Budget refresh fails`), `internal/api/v1/handler.go` (`Budget blocks
+request`), `internal/dashboard/budgets.go` (`Budget created`, `Budget
+updated`, `Budget deleted`) and `internal/services/meters` (`Meter flush
+fails`, `Meter history cleanup fails`).
+
+| Key | Meaning | Example filter |
+|---|---|---|
+| `subsystem` | `accounting`, `budgets` or `meters` | `EVENT_FILTERS="subsystem=accounting"` |
+| `cost_source` | Where the value of a request came from: `reported` by the plugin, `estimated` from prices, or `none` without a price | `EVENT_FILTERS="cost_source=none"` |
+| `billing` | Billing kind of the credential (`metered`, `prepaid`, `free`, `subscription`) | `EVENT_FILTERS="billing=prepaid"` |
+| `source` | `network` on a request a peer served | `EVENT_FILTERS="subsystem=accounting source=network"` |
+| `value_usd`, `charge_usd`, `overage_usd` | List-price value, what the operator pays, and the part beyond a plan (numbers) | read, do not filter |
+| `currency`, `amount`, `exchange_rate` | Reported cost before conversion and the rate to USD | `EVENT_FILTERS="currency=CNY"` |
+| `consumption` | Meter amounts the plugin reported for the request | read, do not filter |
+| `budget_id`, `budget` | Budget id and name | `EVENT_FILTERS="budget_id=<id>"` |
+| `spent_usd`, `amount_usd` | Spend and size of a budget that runs low (numbers) | read, do not filter |
+
 ## Worked examples
 
 One model exhausts quota; which other models failed right after, and did the

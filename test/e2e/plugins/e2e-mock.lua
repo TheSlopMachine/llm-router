@@ -62,6 +62,22 @@ local function first_tool_name(tools)
   return nil
 end
 
+-- The metered model spends its meter or reports a cost on demand. The meter
+-- refills after three seconds.
+local function meter_request(ctx, request, reply)
+  local usable = ctx.credentials:usable { model = request.model }
+  if #usable == 0 then
+    error(errors.quota("the e2e meter is spent", { retry_after = "3s" }))
+  end
+  local text = extract_text(request.messages[#request.messages])
+  if string.find(text, "E2E_SPEND_METER", 1, true) then
+    usable[1]:observe("spendable", { limit = 100, remaining = 0, resets_in = "3s" })
+  end
+  if string.find(text, "E2E_REPORT_COST", 1, true) then
+    reply:usage { input_tokens = 4, output_tokens = 4, cost = 0.25 }
+  end
+end
+
 local function chat(ctx, request, reply)
   local messages = request.messages or {}
   local user_turns = {}
@@ -76,6 +92,9 @@ local function chat(ctx, request, reply)
     end
   end
   reply:usage { input_tokens = 4, output_tokens = 4 }
+  if request.model == "e2e-metered" then
+    meter_request(ctx, request, reply)
+  end
 
   if saw_unsafe then
     reply:finish("content_filter")
@@ -112,7 +131,12 @@ local VIDEO_MP4 = encoding.base64.decode("AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t")
 plugin.provider("e2e-mock", {
   credentials = { ui.raw_json_form },
 
+  meters = {
+    spendable = { title = "E2E requests", unit = "requests", scope = "credential_model", window = "1d" },
+  },
+
   models = {
+    { name = "e2e-metered", display_name = "E2E Metered" },
     { name = "e2e-chat", display_name = "E2E Chat", parameters = { "tools" }, reasoning = { efforts = { "high", "low" } }, input_modalities = { "text", "image" } },
     { name = "e2e-transcribe", display_name = "E2E Transcribe", serves = { "transcriptions", "translations" } },
     { name = "e2e-speech", display_name = "E2E Speech", serves = { "speech" } },

@@ -41,6 +41,7 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 25, Name: "plugin_api_three_ids", Up: upPluginAPIThreeIDs},
 	{Version: 26, Name: "docker_instance_id", Up: upDockerInstanceID},
 	{Version: 27, Name: "calendar_settings", Up: upCalendarSettings},
+	{Version: 28, Name: "budgets", Up: upBudgets},
 }
 
 type instanceSettingSnapshot struct {

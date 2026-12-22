@@ -1415,9 +1415,11 @@ type VideoJob struct {
 	UpstreamJobID string  `json:"upstream_job_id"`
 	// NetworkID, NodeID and ShareID name the peer offer that runs the job.
 	// Empty for jobs this router runs itself.
-	NetworkID string    `json:"network_id,omitempty"`
-	NodeID    string    `json:"node_id,omitempty"`
-	ShareID   string    `json:"share_id,omitempty"`
+	NetworkID string `json:"network_id,omitempty"`
+	NodeID    string `json:"node_id,omitempty"`
+	ShareID   string `json:"share_id,omitempty"`
+	// Seconds is the requested length, or 0 when the client named none.
+	Seconds   int       `json:"seconds,omitempty"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -1937,6 +1939,9 @@ type MetricEvent struct {
 	TokensReasoning   int64
 	Amounts           RequestAmounts
 	ErrorType         string
+	// Continuation marks amounts that belong to a request counted before,
+	// such as a video job that finished later.
+	Continuation bool
 }
 
 // RequestAmounts is what one request is worth and what it costs the

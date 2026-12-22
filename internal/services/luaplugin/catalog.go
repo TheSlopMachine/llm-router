@@ -4,8 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
-	"sync"
+	"slices"
 	"time"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
@@ -14,38 +13,6 @@ import (
 
 // catalogTimeout bounds one catalog call.
 const catalogTimeout = 2 * time.Minute
-
-// catalogIndex remembers, per provider, which credentials list each model
-// and the meter group of each model. It fills on every catalog fetch.
-type catalogIndex struct {
-	mutex  sync.RWMutex
-	served map[string]map[string]map[string]bool
-	groups map[string]map[string]string
-}
-
-func newCatalogIndex() *catalogIndex {
-	return &catalogIndex{served: map[string]map[string]map[string]bool{}, groups: map[string]map[string]string{}}
-}
-
-// ModelGroup returns the meter group of a model, or "".
-func (s *Service) ModelGroup(providerID, model string) string {
-	s.catalogs.mutex.RLock()
-	defer s.catalogs.mutex.RUnlock()
-	return s.catalogs.groups[providerID][model]
-}
-
-// credentialListsModel reports whether a credential listed a model. Before
-// the first catalog fetch of a provider since start every credential
-// qualifies, and the request decides.
-func (s *Service) credentialListsModel(providerID, credentialID, model string) bool {
-	s.catalogs.mutex.RLock()
-	defer s.catalogs.mutex.RUnlock()
-	served, known := s.catalogs.served[providerID]
-	if !known {
-		return true
-	}
-	return served[model][credentialID]
-}
 
 // readCards validates a models result.
 func (inv *invocation) readCards(value lua.LValue) ([]*Card, error) {
@@ -129,7 +96,10 @@ func (s *Service) GetModelInfos(ctx context.Context, providerID, typeKey string,
 		return nil, err
 	}
 	var cards []*Card
-	served := map[string]map[string]bool{}
+	catalog := providerCatalog{groups: map[string]string{}}
+	if provider.ModelsPerCredential {
+		catalog.credentials = map[string][]string{}
+	}
 	switch {
 	case !provider.ModelsFunction:
 		cards, err = staticCards(provider)
@@ -155,6 +125,7 @@ func (s *Service) GetModelInfos(ctx context.Context, providerID, typeKey string,
 			cards, err = s.fetchCards(ctx, pluginRecord, instance, nil)
 			break
 		}
+		known := s.catalogs.get(providerID).credentials
 		merged := map[string]*Card{}
 		order := []string{}
 		var lastError error
@@ -163,6 +134,13 @@ func (s *Service) GetModelInfos(ctx context.Context, providerID, typeKey string,
 			if fetchError != nil {
 				lastError = fetchError
 				s.getLogger().Warn("Credential catalog fetch fails", "plugin", pluginRecord.ID, "provider_id", providerID, "credential_id", credential.ID, "error", fetchError.Error())
+				// A failed fetch says nothing about the models of the
+				// credential: it keeps the ones it listed before.
+				for name, ids := range known {
+					if slices.Contains(ids, credential.ID) {
+						catalog.credentials[name] = append(catalog.credentials[name], credential.ID)
+					}
+				}
 				continue
 			}
 			for _, card := range listed {
@@ -170,10 +148,7 @@ func (s *Service) GetModelInfos(ctx context.Context, providerID, typeKey string,
 					merged[card.Name] = card
 					order = append(order, card.Name)
 				}
-				if served[card.Name] == nil {
-					served[card.Name] = map[string]bool{}
-				}
-				served[card.Name][credential.ID] = true
+				catalog.credentials[card.Name] = append(catalog.credentials[card.Name], credential.ID)
 			}
 		}
 		if len(order) == 0 && lastError != nil {
@@ -191,24 +166,20 @@ func (s *Service) GetModelInfos(ctx context.Context, providerID, typeKey string,
 	if cards, err = applyOverrides(cards, provider); err != nil {
 		return nil, err
 	}
-	groups := map[string]string{}
 	infos := make([]models.ModelInfo, 0, len(cards))
 	for _, card := range cards {
 		info := card.ModelInfo()
 		if provider.ModelsPerCredential {
-			info.CredentialCount = len(served[card.Name])
+			info.CredentialCount = len(catalog.credentials[card.Name])
 		}
 		if card.MeterGroup != "" {
-			groups[card.Name] = card.MeterGroup
+			catalog.groups[card.Name] = card.MeterGroup
 		}
 		infos = append(infos, info)
 	}
-	s.catalogs.mutex.Lock()
-	s.catalogs.groups[providerID] = groups
-	if provider.ModelsPerCredential {
-		s.catalogs.served[providerID] = served
+	if err := s.storeCatalog(ctx, providerID, catalog); err != nil {
+		return nil, err
 	}
-	s.catalogs.mutex.Unlock()
 	s.topics.publish(topicEvent{PluginID: pluginRecord.ID, ProviderID: providerID, Topic: TopicModels, Payload: []byte("{}")})
 	return infos, nil
 }
@@ -234,16 +205,4 @@ func (s *Service) fetchCards(ctx context.Context, pluginRecord *PluginRecord, in
 		return nil
 	})
 	return cards, err
-}
-
-// ServedBy lists the credentials that listed a model, sorted.
-func (s *Service) ServedBy(providerID, model string) []string {
-	s.catalogs.mutex.RLock()
-	defer s.catalogs.mutex.RUnlock()
-	result := []string{}
-	for id := range s.catalogs.served[providerID][model] {
-		result = append(result, id)
-	}
-	sort.Strings(result)
-	return result
 }

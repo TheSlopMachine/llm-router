@@ -16,6 +16,9 @@ import (
 // reading names no reset.
 const exhaustedWithoutReset = time.Hour
 
+// directExit is the exit scope key of the router's own address.
+const directExit = "direct"
+
 // observationScope holds the scope keys an observation names.
 type observationScope struct {
 	model string
@@ -159,7 +162,7 @@ func (inv *invocation) recordObservation(L *lua.LState, caller, meterName string
 	case "exit":
 		scope.Exit = exit
 		if scope.Exit == "" {
-			scope.Exit = "direct"
+			scope.Exit = directExit
 		}
 	}
 	if (meter.Scope == "credential" || meter.Scope == "credential_model" || meter.Scope == "group") && scope.CredentialID == "" {
@@ -173,7 +176,7 @@ func (inv *invocation) recordObservation(L *lua.LState, caller, meterName string
 		observation.ResetsAt = &at
 	}
 	recorder := inv.usageRecorder(L, caller)
-	inv.observed = true
+	inv.observed = append(inv.observed, scope)
 	if err := recorder.Observe(inv.ctx, scope, observation); err != nil {
 		if inv.ctx.Err() != nil {
 			luaerror.Raise(L, luaerror.Cancelled())
@@ -220,7 +223,7 @@ func (inv *invocation) usageValue() lua.LValue {
 				scope.Group = inv.service.ModelGroup(inv.providerID(), options.String("model", ""))
 			}
 		case "exit":
-			scope.Exit = options.String("exit", "direct")
+			scope.Exit = options.String("exit", directExit)
 		}
 		state, err := inv.usageRecorder(L, "ctx.usage:meter").Meter(inv.ctx, scope)
 		if err != nil {

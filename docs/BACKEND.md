@@ -31,6 +31,9 @@ internal/services/
   pricing/               list prices of models without plugin prices: the OpenRouter model list (a dataset)
   exchangerates/         ECB reference rates of the last 90 days (a dataset); a day without rates uses the last day before it
   metrics/               minute, hour and day buckets with dimension children, queried by calendar period
+  accounting/            value and charge of every served request; hands it to metrics, meters and budgets
+  meters/                limits and balances plugins report: state per scope, consumption between readings, exhaustion, history
+  budgets/               spend budgets with alerts; an enforced router token budget blocks requests
   performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle; a read that restarts it gets the last sample marked `stale` until the new run has its first sample (a sample with a Docker fault is dropped and the read waits), and that first sample skips the disk read
   maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL + credential parks), hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
@@ -100,9 +103,26 @@ web/src/lib/<concern>.ts       one helper module per concern: format, model-sear
   short-circuit, capability pre-check
   (`HasHandler` / `Transcriber` / `Speaker` / `ImageGenerator` / `Embedder` /
   `Moderator` / `VideoGenerator` / `VideoSubmitter`), the credential gate and one backend
-  call; metrics record in `api/v1/handler.go`. Video submits persist a
+  call. Video submits persist a
   `videojobs` row mapping the local job id to the upstream one; polls and
   content downloads resolve that row first and gate fresh credentials.
+- Accounting: `api/v1` `auth` puts an `accounting.Report` into the request
+  context. The router notes in it who answered (`ServedBy`) and what the
+  plugin reported (`Use`), and the edge calls `accounting.Service.Record`
+  once at the end. The value of a request comes from the cost the plugin
+  reported, else from the prices of the model card, else from the price
+  catalog. The billing kind of the credential turns the value into a charge.
+  Peer requests have a value and no charge. A video is priced when a poll
+  first sees it completed, as a `Continuation` event that adds amounts and no
+  request. Probes and other internal calls carry no report.
+- Budgets block before routing: `auth` answers a `POST` of a router token
+  whose enforced budget is spent with 429 `insufficient_quota`.
+- Responses state (`router/response_state.go`): a stored response keeps the
+  input of its own turn, and the router expands `previous_response_id` or
+  `conversation` into the whole history. A plugin with
+  `responses_state = "upstream"` gets the upstream response id instead, with
+  the credential that owns it. When that account is out of reach, the plugin
+  gets the history.
 - `allowDisabled` probe paths bypass the disabled gate; virtual short-circuit
   runs before the credential gate.
 - Virtual models fan out through the router re-entrantly in list order, on
@@ -454,6 +474,9 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 - Metric buckets live in three tiers (`metrics/tiers.go`): minutes for 2 hours, local hours for 62 days, local days for `METRICS_RETENTION` (default `730d`). Every flush adds each request to all three, so a query reads exactly one tier (`spanTier`) plus the minutes still in memory. A request counts at its start time, so a long stream adds to rows stored earlier.
 - `internal/calendar` computes the hour, day, week, month and year periods in the router time zone (`instance_settings.time_zone`, empty follows the host) with their bins. Hours and days start on the local clock, also in zones with a 30 or 45 minute offset and on clock changes. A zone change applies to new rows only.
 - `metrics.QueryUsage` sums the model dimensions into the bins of one period. A bin is marked approximate when its tier is wider than the bin, or when the row was split from a wider bucket of an older version. It leaves out virtual models: a member that answers a virtual request records it under its own id.
+- Amounts are whole micro-USD. Meter states live in memory (`meters`) and reach `meter_states`, `meter_samples` and `meter_consumption` every minute, in the same tiers as metrics. A deleted provider or credential loses its states and keeps its history.
+- Budgets keep no spend of their own: `metrics.Sum` recounts the period every minute, and each request adds to it at once.
+- `plugin_catalogs` holds which credential lists which model and the meter group of each model, as of the last catalog fetch.
 - `proxypool.gormCache` buffers proxy states in memory. `Set` stages a state. `Flush` writes 500-row upserts, one transaction per 20000 states. The 3s `flushLoop` calls it.
 - `GET /api/events` filters the events file by `severity` (minimum), `id`, `start`/`end` (RFC3339), `filter.<key>[=<value>]` and `exclude.<key>[=<value>]`. Default limit 50.
 
