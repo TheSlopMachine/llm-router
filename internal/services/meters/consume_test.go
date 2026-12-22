@@ -161,6 +161,32 @@ func TestReevaluateFollowsTheOverageSwitch(t *testing.T) {
 	}
 }
 
+func TestReevaluateOpensKeysOfRemovedMeters(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	service := consumeService(t, &now, false)
+	resets := now.Add(48 * time.Hour)
+	observe(t, service, "credits", "", luaplugin.MeterObservation{Limit: number(10), Used: number(10), ResetsAt: &resets})
+
+	service.definitions = func(context.Context, string) ([]luaplugin.MeterDescriptor, error) { return nil, nil }
+	if err := service.Reevaluate(ctx, "groq"); err != nil {
+		t.Fatal(err)
+	}
+	if service.Closed("groq", "key-a", "llama", "") == nil {
+		t.Fatal("a disabled plugin must keep its spent limits")
+	}
+
+	service.definitions = func(context.Context, string) ([]luaplugin.MeterDescriptor, error) {
+		return []luaplugin.MeterDescriptor{{Key: "weekly", Unit: "percent", Scope: "credential"}}, nil
+	}
+	if err := service.Reevaluate(ctx, "groq"); err != nil {
+		t.Fatal(err)
+	}
+	if service.Closed("groq", "key-a", "llama", "") != nil {
+		t.Fatal("a removed meter must not keep the key closed")
+	}
+}
+
 // history returns the pooled points of a meter for one period.
 func history(t *testing.T, service *Service, meter string, period calendar.Period) []Point {
 	t.Helper()

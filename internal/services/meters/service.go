@@ -285,7 +285,9 @@ func (s *Service) index(row record.MeterState) {
 }
 
 // Reevaluate applies the current definitions to the stored readings of a
-// provider, after its overage switch changed.
+// provider, after its overage switch or its plugin changed. A meter the
+// plugin no longer declares gets no more readings, so it closes nothing. A
+// disabled plugin declares none, and its readings stay for its return.
 func (s *Service) Reevaluate(ctx context.Context, providerID string) error {
 	definitions, err := s.definitions(ctx, providerID)
 	if err != nil {
@@ -300,10 +302,10 @@ func (s *Service) Reevaluate(ctx context.Context, providerID string) error {
 	defer s.mutex.Unlock()
 	for scope, state := range s.states {
 		definition, declared := byKey[scope.Meter]
-		if scope.ProviderID != providerID || !declared {
+		if scope.ProviderID != providerID || len(definitions) == 0 {
 			continue
 		}
-		skips := exhausts(definition)
+		skips := declared && exhausts(definition)
 		current := project(state.row, now)
 		switch {
 		case !skips && state.row.ExhaustedUntil != nil:
