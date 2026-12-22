@@ -209,6 +209,7 @@ export const ru: TranslationRecord = {
   'models.status.title': 'Статус',
   'models.status.ms': 'мс',
   'models.filter.label': 'Фильтры',
+  'models.filter.testing': 'На проверке',
   'models.actions.test': 'Протестировать модель',
   'models.actions.test_new_or_failed': 'Проверить новые или с ошибкой',
   'models.actions.test_outdated': 'Проверить устаревшие',

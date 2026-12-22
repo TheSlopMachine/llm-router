@@ -39,8 +39,9 @@
     selection.clear()
   }
 
-  function selectStatus(next: ModelStatus): void {
-    statusChoice.value = next
+  function selectStatus(next: ModelStatus | 'testing'): void {
+    checks.batchShown = next === 'testing'
+    if (next !== 'testing') statusChoice.value = next
   }
 
   // replaced as a whole on load, never mutated: raw state keeps the rows out of deep proxies
@@ -52,6 +53,10 @@
   let query = $state('')
   let kind = $derived(kindChoice.value)
   let status = $derived(statusChoice.value)
+  // A running check lists its own models and sets the filters aside until it ends.
+  const batchShown = $derived(kind === 'real' && checks.batchShown)
+  const shownQuery = $derived(batchShown ? '' : query)
+  const shownFeatures = $derived(batchShown ? [] : featureFilter)
 
   let isEmptyCatalog = $derived(allModels.length + virtualModels.length === 0)
 
@@ -78,7 +83,7 @@
   const allRealRows = $derived(allModels.map(toRealRow))
 
   let realRows = $derived.by((): ModelsTableModel[] =>
-    rankModels(allModels, query)
+    rankModels(allModels, shownQuery)
       .sort((a, b) => {
         if (a.category !== b.category) return a.category - b.category
         if (a.category === 2 && a.score !== b.score) return b.score - a.score
@@ -121,8 +126,8 @@
 
   const tableModels = $derived(
     (kind === 'real' ? realRows : virtualRows)
-      .filter((row) => matchesStatus(row, status))
-      .filter((row) => featureFilter.every((key) => hasFeature(row, key))),
+      .filter((row) => (batchShown ? checks.inBatch(row.providerId ?? '', row.id) : matchesStatus(row, status)))
+      .filter((row) => shownFeatures.every((key) => hasFeature(row, key))),
   )
 
   // The pickers count what each choice lists, before the search: the status counts are the
@@ -339,7 +344,7 @@
   <Banner tint="danger" text={error} />
 {/if}
 
-<ModelFeatureFilter models={kind === 'real' ? allRealRows : allVirtualRows} bind:picked={featureFilter} />
+<ModelFeatureFilter models={kind === 'real' ? allRealRows : allVirtualRows} bind:picked={() => shownFeatures, (next) => { featureFilter = next; checks.batchShown = false }} />
 
 <Section grow>
   <HStack wrap valign="center">
@@ -355,20 +360,21 @@
     />
     <Picker
       pickerStyle="segmented"
-      value={status}
+      value={batchShown ? 'testing' : status}
       options={[
+        ...(kind === 'real' && checks.testing ? [{ value: 'testing', label: t('models.filter.testing'), badge: checks.batchSize }] : []),
         { value: 'all', label: t('common.actions.all'), badge: statusCounts.all },
         { value: 'enabled', label: t('common.labels.enabled'), badge: statusCounts.enabled },
         { value: 'disabled', label: t('common.labels.disabled'), badge: statusCounts.disabled },
       ]}
       ariaLabel={t('models.filter.visibility')}
-      onchange={(next) => selectStatus(next as ModelStatus)}
+      onchange={(next) => selectStatus(next as ModelStatus | 'testing')}
     />
     {#if kind === 'real'}
       <ModelRetestButton {checks} targets={visibleRealTargets} onrun={(targets) => void testTargets(targets, false)} />
     {/if}
   </HStack>
-  <SearchField bind:value={query} placeholder={t('models.search.placeholder')} />
+  <SearchField bind:value={() => shownQuery, (next) => { query = next; checks.batchShown = false }} placeholder={t('models.search.placeholder')} />
 
   <ModelsTable
     models={tableModels}

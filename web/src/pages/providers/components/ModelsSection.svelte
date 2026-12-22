@@ -121,7 +121,9 @@
     disabled: models.filter((m) => m.disabled).length,
   })
 
+  // A running check lists its own models and sets the filters aside until it ends.
   const filteredRows = $derived.by(() => {
+    if (checks.batchShown) return rows.filter((row) => checks.inBatch(providerId, row.id))
     let list = rows
     if (filterChoice.value === 'enabled') list = list.filter((row) => !row.disabled)
     if (filterChoice.value === 'disabled') list = list.filter((row) => row.disabled)
@@ -129,7 +131,9 @@
     return filterByFields(list, modelSearch, (row) => [row.id, row.name])
   })
 
-  async function saveModelsFilter(next: ModelFilter): Promise<void> {
+  async function saveModelsFilter(next: ModelFilter | 'testing'): Promise<void> {
+    checks.batchShown = next === 'testing'
+    if (next === 'testing') return
     filterChoice.value = next
     try {
       const routerConfig = await api.config.get()
@@ -304,14 +308,15 @@
 
     <Toolbar overflow="wrap">
       <Picker pickerStyle="segmented"
-        value={filterChoice.value}
+        value={checks.batchShown ? 'testing' : filterChoice.value}
         options={[
+          ...(checks.testing ? [{ value: 'testing', label: t('models.filter.testing'), badge: checks.batchSize }] : []),
           { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
           { value: 'enabled', label: t('common.labels.enabled'), badge: filterCounts.enabled },
           { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
         ]}
         ariaLabel={t('models.filter.visibility')}
-        onchange={(next) => void saveModelsFilter(next as ModelFilter)}
+        onchange={(next) => void saveModelsFilter(next as ModelFilter | 'testing')}
       />
       {#if !networkBacked}
         <ToolbarItem priority={2}>
@@ -344,12 +349,12 @@
     <RankingNotice active={sortModels} />
   </Section>
 
-  <ModelFeatureFilter models={rows} bind:picked={featureFilter} />
+  <ModelFeatureFilter models={rows} bind:picked={() => (checks.batchShown ? [] : featureFilter), (next) => { featureFilter = next; checks.batchShown = false }} />
 
   <!-- the search sits right over the table it narrows -->
   <Section>
     <HStack valign="center">
-      <SearchField bind:value={modelSearch} placeholder={t('models.filter.placeholder')} fill="sm" />
+      <SearchField bind:value={() => (checks.batchShown ? '' : modelSearch), (next) => { modelSearch = next; checks.batchShown = false }} placeholder={t('models.filter.placeholder')} fill="sm" />
       {#if !networkBacked}
         <Button buttonStyle="prominent" icon={{ name: 'add' }} text={t('models.actions.add_custom')} onclick={openAddCustomModel} />
       {/if}

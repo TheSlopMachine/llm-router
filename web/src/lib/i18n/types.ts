@@ -207,6 +207,7 @@ export type TranslationKey =
   | 'models.status.title'
   | 'models.status.ms'
   | 'models.filter.label'
+  | 'models.filter.testing'
   | 'models.actions.test'
   | 'models.actions.test_new_or_failed'
   | 'models.actions.test_outdated'

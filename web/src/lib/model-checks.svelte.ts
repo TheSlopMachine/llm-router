@@ -110,6 +110,10 @@ export function reportCheck(tested: number, failed: number, disabled: number): v
 export class ModelChecks {
   /** a check run is going; starting another one cancels it */
   testing = $state(false)
+  /** the list shows only the models of the running check; its own filters wait until it ends */
+  batchShown = $state(false)
+  /** "provider/model" keys of the running check */
+  #batch = $state.raw<ReadonlySet<string>>(new Set())
   #cancelled = false
   #running = $state<Record<string, true>>({})
   // one store per provider, created when first needed; the key is the one the provider page used
@@ -145,6 +149,14 @@ export class ModelChecks {
 
   isRunning(providerId: string, name: string): boolean {
     return this.#running[`${providerId}/${name}`] === true
+  }
+
+  get batchSize(): number {
+    return this.#batch.size
+  }
+
+  inBatch(providerId: string, name: string): boolean {
+    return this.#batch.has(`${providerId}/${name}`)
   }
 
   #isFreshPassing(target: CheckTarget, now: number): boolean {
@@ -254,18 +266,19 @@ export class ModelChecks {
       this.#cancelled = true
       return undefined
     }
-    this.testing = true
-    this.#cancelled = false
     const outcome: RunOutcome = { tested: 0, failedCount: 0, failing: [], cancelled: false }
     const startedAt = Date.now()
+    const batch = targets.filter((target) =>
+      options.picked ? target.local : isBatchCheckEligible(target) && !this.#isFreshPassing(target, startedAt),
+    )
+    if (batch.length === 0) return outcome
+    this.testing = true
+    this.#cancelled = false
+    this.#batch = new Set(batch.map((target) => `${target.providerId}/${target.name}`))
+    this.batchShown = true
     try {
-      for (const target of targets) {
+      for (const target of batch) {
         if (this.#cancelled) break
-        if (!target.local) continue
-        if (!options.picked) {
-          if (!isBatchCheckEligible(target)) continue
-          if (this.#isFreshPassing(target, startedAt)) continue
-        }
         const probed = await this.probe(target)
         options.onProbed?.(target, probed)
         outcome.tested++
@@ -278,6 +291,8 @@ export class ModelChecks {
     } finally {
       this.testing = false
       this.#cancelled = false
+      this.batchShown = false
+      this.#batch = new Set()
     }
     return outcome
   }

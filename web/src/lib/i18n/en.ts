@@ -209,6 +209,7 @@ export const en: TranslationRecord = {
   'models.status.title': 'Status',
   'models.status.ms': 'ms',
   'models.filter.label': 'Filters',
+  'models.filter.testing': 'In test',
   'models.actions.test': 'Test model',
   'models.actions.test_new_or_failed': 'Test new or failed',
   'models.actions.test_outdated': 'Test outdated',
