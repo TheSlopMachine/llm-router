@@ -866,7 +866,6 @@ export const ru: TranslationRecord = {
   'metrics.usage.cost.label': 'Стоимость',
   'metrics.usage.limits.label': 'Лимиты',
   'metrics.usage.errors.label': 'Ошибки',
-  'metrics.usage.error_rate.label': 'Доля ошибок',
   'metrics.usage.failed.hint': 'ошибок: {count}',
   'metrics.usage.cached_input.label': 'Вход из кэша',
   'metrics.usage.total.label': 'Всего',

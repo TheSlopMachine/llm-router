@@ -866,7 +866,6 @@ export const en: TranslationRecord = {
   'metrics.usage.cost.label': 'Cost',
   'metrics.usage.limits.label': 'Usage',
   'metrics.usage.errors.label': 'Errors',
-  'metrics.usage.error_rate.label': 'Error Rate',
   'metrics.usage.failed.hint': '{count} failed',
   'metrics.usage.cached_input.label': 'Cached Input',
   'metrics.usage.total.label': 'Total',

@@ -865,7 +865,6 @@ export type TranslationKey =
   | 'metrics.usage.cost.label'
   | 'metrics.usage.limits.label'
   | 'metrics.usage.errors.label'
-  | 'metrics.usage.error_rate.label'
   | 'metrics.usage.failed.hint'
   | 'metrics.usage.cached_input.label'
   | 'metrics.usage.total.label'

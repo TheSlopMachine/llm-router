@@ -1,13 +1,10 @@
 <script lang="ts">
-  // Requests per bin, stacked by model, over the error rate of the bin.
+  // Requests per bin, stacked by model, over the errors of the bin on the same scale.
   import { CHART_ERROR, CHART_NEUTRAL, ChartFrame, niceScale, OverlayColumns, scaleTicks, StackedBars, type Tint } from '@fuckyouryan/fui'
-  import { formatCount, formatPercent } from '$lib/format'
+  import { formatCount } from '$lib/format'
   import { t, tx } from '$lib/i18n.svelte'
   import type { MetricsModelUsage } from '$lib/types'
   import { tipSeries, type BinRange } from './usage'
-
-  // the least top of the error axis, in percent: a rare error stays a low column
-  const LEAST_ERROR_AXIS = 10
 
   let { labels, bins, tints, tintOf, selected, onselect }: {
     labels: string[]
@@ -24,22 +21,16 @@
 
   const names = $derived([...tints.keys()])
   const points = $derived(
-    bins.map((models) => {
-      const requests = sum(models, 'requests')
-      const errors = sum(models, 'errors')
-      return {
-        requests,
-        errors,
-        rate: requests === 0 ? 0 : (errors / requests) * 100,
-        values: [
-          ...names.map((name) => sum(models.filter((model) => model.model === name), 'requests')),
-          sum(models.filter((model) => !tints.has(model.model)), 'requests'),
-        ],
-      }
-    }),
+    bins.map((models) => ({
+      requests: sum(models, 'requests'),
+      errors: sum(models, 'errors'),
+      values: [
+        ...names.map((name) => sum(models.filter((model) => model.model === name), 'requests')),
+        sum(models.filter((model) => !tints.has(model.model)), 'requests'),
+      ],
+    })),
   )
   const scale = $derived(niceScale(0, Math.max(...points.map((point) => point.requests)), { intervals: 2, integer: true }))
-  const rateScale = $derived(niceScale(0, Math.max(LEAST_ERROR_AXIS, ...points.map((point) => point.rate)), { intervals: 2 }))
 
   function tip(index: number) {
     const point = points[index]
@@ -47,7 +38,7 @@
       title: labels[index],
       rows: [
         { label: t('metrics.usage.requests.label'), value: formatCount(point.requests) },
-        { label: t('metrics.usage.error_rate.label'), value: `${formatPercent(point.rate)} (${formatCount(point.errors)})`, tint: point.errors > 0 ? CHART_ERROR : undefined },
+        { label: t('metrics.usage.errors.label'), value: formatCount(point.errors), tint: point.errors > 0 ? CHART_ERROR : undefined },
       ],
       series: tipSeries(
         bins[index].map((model) => ({
@@ -65,13 +56,12 @@
   label={t('metrics.usage.requests.label')}
   {labels}
   left={{ ticks: scaleTicks(scale, formatCount), title: t('metrics.usage.requests.label') }}
-  right={{ ticks: scaleTicks(rateScale, (value) => `${value}%`), title: t('metrics.usage.error_rate.label'), tint: CHART_ERROR }}
   {tip}
   {selected}
   {onselect}
 >
   {#snippet children(plot)}
-    <OverlayColumns {plot} scale={rateScale} values={points.map((point) => point.rate)} />
+    <OverlayColumns {plot} {scale} values={points.map((point) => point.errors)} />
     <StackedBars {plot} {scale} tints={[...tints.values(), CHART_NEUTRAL]} values={points.map((point) => point.values)} />
   {/snippet}
 </ChartFrame>
