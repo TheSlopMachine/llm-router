@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import {
-    Banner, Button, Card, ContentUnavailable, HStack, Section, Table, Text, VStack, ZStack, modal, reveal,
+    Banner, Button, Card, ContentUnavailable, Section, Table, Text, VStack, ZStack, modal,
     type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
@@ -24,8 +24,8 @@
   const LIVE_PAGE_SIZE = 500
   const BUFFER_CAP = 20000
   const POLL_INTERVAL = 2000
-  // Scrolled this close to the top, the table follows new events.
-  const FOLLOW_SLACK = 4
+  // Scrolled this close to an edge (px), the table is at it.
+  const EDGE_SLACK = 4
   const VALUE_OPTIONS_LIMIT = 200
   // Events around a picked one: this many ms on each side.
   const AROUND_SPAN = 30_000
@@ -45,6 +45,8 @@
   let live = $state(true)
   // At the top: new events are shown as they arrive. Scrolled away: they wait in `pending`.
   let follow = $state(true)
+  // At the last loaded event, also when all of them fit without scrolling.
+  let atEnd = $state(false)
   let entries = $state.raw<EventEntry[]>([])
   let pending = $state.raw<EventEntry[]>([])
   let loading = $state(true)
@@ -57,7 +59,8 @@
   // When the loaded period ends, on the browser's clock.
   let periodEnd = Infinity
   let polling = false
-  // The table body; known from its first scroll event (until then it is at the top).
+  let floating: HTMLElement
+  // The table body, which scrolls.
   let scroller: HTMLElement | null = null
 
   const timeZone = $derived(bounds === null ? undefined : periodZone(bounds))
@@ -71,6 +74,7 @@
   const needle = $derived(search.trim())
   const visible = $derived(needle === '' ? entries : entries.filter((entry) => matchesSearch(entry, needle)))
   const keys = $derived(selectableKeys(entries))
+  const showOlder = $derived(olderAvailable && atEnd)
   const facets = $derived(facetGroups(entries, FACET_KEYS, 8))
 
   // Phones: range, severity, the key filter builder and the facets move into a modal; the page
@@ -123,13 +127,22 @@
     void scrollToTop()
   }
 
-  // Scroll events do not bubble: the wrapper catches the table body's in the capture phase.
-  function onTableScroll(event: Event): void {
-    if (!(event.target instanceof HTMLElement)) return
-    scroller = event.target
-    follow = scroller.scrollTop <= FOLLOW_SLACK
+  function measureEnd(): void {
+    if (scroller !== null) atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= EDGE_SLACK
+  }
+
+  function onTableScroll(): void {
+    if (scroller === null) return
+    measureEnd()
+    follow = scroller.scrollTop <= EDGE_SLACK
     if (follow && pending.length > 0) showPending()
   }
+
+  // Rows that come or go move the end without a scroll event.
+  $effect(() => {
+    void visible
+    void tick().then(measureEnd)
+  })
 
   async function reload(): Promise<void> {
     const request = ++latestRequest
@@ -293,9 +306,16 @@
   }
 
   onMount(() => {
+    scroller = floating.parentElement!.querySelector<HTMLElement>('.uit-body')
+    if (scroller === null) throw new Error('the log table has no body')
+    const observer = new ResizeObserver(measureEnd)
+    observer.observe(scroller)
     void reload()
     const timer = window.setInterval(() => void poll(), POLL_INTERVAL)
-    return () => window.clearInterval(timer)
+    return () => {
+      observer.disconnect()
+      window.clearInterval(timer)
+    }
   })
 </script>
 
@@ -357,22 +377,8 @@
     </Card>
   {/if}
 
-  {#if olderAvailable}
-    <div transition:reveal>
-      <HStack valign="center" halign="end">
-        <Button
-          buttonStyle="neutral"
-          size="sm"
-          icon={{ name: 'arrow_downward' }}
-          text={t('metrics.logs.load_older.action')}
-          loading={loadingOlder}
-          onclick={() => void loadOlder()}
-        />
-      </HStack>
-    </div>
-  {/if}
-
-  <!-- the remaining height of the page; the table body scrolls inside it -->
+  <!-- the remaining height of the page; the table body scrolls inside it. Its scroll events do not
+       bubble: the wrapper catches them in the capture phase -->
   <VStack grow onscrollcapture={onTableScroll}>
     <ZStack grow>
       <Table
@@ -391,22 +397,33 @@
           <ContentUnavailable title={t('metrics.logs.empty.title')} />
         {/snippet}
       </Table>
-      <!-- floats over the table while the view is scrolled away from the newest entries -->
-      <div class="jump-latest" class:shown={!follow} inert={follow}>
-        <Button
-          buttonStyle="prominent"
-          size="sm"
-          icon={{ name: 'keyboard_double_arrow_up' }}
-          text={t('metrics.logs.jump_latest.action')}
-          onclick={showPending}
-        />
+      <!-- floats over the table: at its end loads older events, elsewhere away from the top leads back -->
+      <div bind:this={floating} class="floating" class:shown={!follow || showOlder} inert={follow && !showOlder}>
+        {#if showOlder}
+          <Button
+            buttonStyle="prominent"
+            size="sm"
+            icon={{ name: 'arrow_downward' }}
+            text={t('metrics.logs.load_older.action')}
+            loading={loadingOlder}
+            onclick={() => void loadOlder()}
+          />
+        {:else}
+          <Button
+            buttonStyle="prominent"
+            size="sm"
+            icon={{ name: 'keyboard_double_arrow_up' }}
+            text={t('metrics.logs.jump_latest.action')}
+            onclick={showPending}
+          />
+        {/if}
       </div>
     </ZStack>
   </VStack>
 </Section>
 
 <style>
-  .jump-latest {
+  .floating {
     display: flex;
     justify-content: center;
     align-items: flex-end;
@@ -419,15 +436,15 @@
       opacity var(--fui-dur-base) ease,
       transform var(--fui-dur-base) var(--fui-ease-standard);
   }
-  .jump-latest.shown {
+  .floating.shown {
     opacity: 1;
     transform: none;
   }
-  .jump-latest.shown > :global(*) {
+  .floating.shown > :global(*) {
     pointer-events: auto;
   }
   @media (prefers-reduced-motion: reduce) {
-    .jump-latest { transition: none; }
+    .floating { transition: none; }
   }
 </style>
 
