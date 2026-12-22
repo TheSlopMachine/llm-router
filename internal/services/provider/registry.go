@@ -77,13 +77,13 @@ type VideoGenerator interface {
 
 // Built-in type keys served by Go code.
 const (
-	TypeCustom  = "custom"
-	TypeVirtual = "virtual"
+	TypeCustom  = models.ProviderTypeCustom
+	TypeVirtual = models.ProviderTypeVirtual
 	// TypeNetwork marks a network-backed row: a provider id that network
 	// peers offer and this router does not serve itself. The network
 	// service creates the rows; creating a local provider with the same id
 	// takes the row over.
-	TypeNetwork = "network"
+	TypeNetwork = models.ProviderTypeNetwork
 )
 
 // RouterManaged reports provider types every router builds for itself and

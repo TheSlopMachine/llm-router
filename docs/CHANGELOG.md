@@ -3,6 +3,7 @@
 ## Done (2026-12-21, v4.0.0)
 
 - **Plugin API 3.0.** Plugins use a new contract (`docs/PLUGIN-API.md`). Plugins written for 2.x stop serving requests: the Plugins page lists them as incompatible until a 3.0 version is installed. Every plugin of the official store has a 3.0 version. Plugin ids are lowercase now, and installed plugins move to the new ids by themselves, with their providers and keys.
+- **Reserved provider names.** A plugin that calls its provider `custom`, `virtual` or `network` is refused, because the router uses these names itself.
 - **Plugin views.** Sign-in, plugin settings, proxy fields and extra provider sections are drawn by the plugin. A view can show forms, tables, lists, tabs, menus, meters, QR codes and live progress. Plugins can also add their own pages, opened from the plugin details on the Plugins page.
 - **Provider status.** A provider and its keys show the status their plugin reports. Plugin pages are tabs on the provider page. A failed plugin migration shows its error and a retry button. Keys that support it have a "Sign in again" button that keeps the key and its history.
 - **Usage meters.** Plugins report quotas such as requests per day or token budgets. A key whose quota is spent is skipped until the reset, for one model or for all of them.

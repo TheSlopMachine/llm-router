@@ -1687,8 +1687,20 @@ const (
 	DisabledByHealthcheck = "healthcheck"
 )
 
+// Provider type keys the router serves itself. Plugins cannot declare them.
+const (
+	ProviderTypeCustom  = "custom"
+	ProviderTypeVirtual = "virtual"
+	ProviderTypeNetwork = "network"
+)
+
+// BuiltinProviderType reports whether the router owns a provider type key.
+func BuiltinProviderType(typeKey string) bool {
+	return typeKey == ProviderTypeCustom || typeKey == ProviderTypeVirtual || typeKey == ProviderTypeNetwork
+}
+
 // ProviderInstance is the single persisted provider record for every type:
-// lua-plugin type keys, built-in "custom" and "virtual".
+// lua-plugin type keys and the built-in ones.
 type ProviderInstance struct {
 	ID           string         `json:"id" example:"opencode-zen"`
 	Name         string         `json:"name" example:"OpenCode Zen"`

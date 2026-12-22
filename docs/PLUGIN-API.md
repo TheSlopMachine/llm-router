@@ -346,7 +346,8 @@ Unknown fields fail install. `plugin.manifest` must run once, before any other
 | `plugin.migrations(steps)` | Data migrations between plugin versions. See [Data migrations](#data-migrations). |
 
 Keys match `^[a-z0-9][a-z0-9_-]{0,63}$` and must be unique across installed
-plugins. At least one provider or proxy source is required.
+plugins. The provider keys `custom`, `virtual` and `network` are reserved by the
+router. At least one provider or proxy source is required.
 
 ## Providers
 

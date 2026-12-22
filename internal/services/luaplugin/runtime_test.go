@@ -79,6 +79,17 @@ func TestManifestReadsWithoutRunningTheFile(t *testing.T) {
 	}
 }
 
+func TestInstallRefusesReservedProviderKeys(t *testing.T) {
+	service := newService(nil)
+	for _, key := range []string{"custom", "virtual", "network"} {
+		source := strings.Replace(echoPlugin, `plugin.provider("echo"`, `plugin.provider("`+key+`"`, 1)
+		_, err := service.prepare(context.Background(), InstallRequest{Source: []byte(source)})
+		if err == nil || !strings.Contains(err.Error(), "is reserved by the router") {
+			t.Errorf("key %q: %v", key, err)
+		}
+	}
+}
+
 func TestChatWritesUnaryAndStreamAnswers(t *testing.T) {
 	service := newService(nil)
 	installTestRecord(t, service, echoPlugin)

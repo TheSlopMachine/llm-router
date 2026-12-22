@@ -10,6 +10,7 @@ import (
 	"time"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
+	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
@@ -258,6 +259,9 @@ func (sb *sandbox) openPlugin() lua.LValue {
 		key := L.CheckString(1)
 		if !declarationKeyPattern.MatchString(key) {
 			L.RaiseError("plugin.provider: key %q must match %s", key, declarationKeyPattern.String())
+		}
+		if models.BuiltinProviderType(key) {
+			L.RaiseError("plugin.provider: key %q is reserved by the router", key)
 		}
 		if _, exists := d.providers[key]; exists {
 			L.RaiseError("plugin.provider: key %q is declared twice", key)
