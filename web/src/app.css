@@ -15,8 +15,8 @@
   /* the same for a section below other content: a header and a few rows, so the page rarely scrolls */
   --app-section-min-h-compact: 240px;
   --app-modal-list-height: 280px;
-  /* the metrics usage chart: plot, time axis and one legend line, so loading and empty never shrink it */
-  --app-usage-chart-min-h: 223px;
+  /* a metrics usage chart with its time axis, so loading and empty never shrink the card */
+  --app-usage-chart-h: 316px;
 }
 
 /* ── Misc helpers still referenced by pages ───────────────────────────── */

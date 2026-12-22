@@ -35,6 +35,15 @@ export function formatPercent(value: number): string {
   return `${value.toFixed(1)}%`
 }
 
+/** an amount of money with two decimals: "$12.30"; a smaller one than a cent as "<$0.01" */
+export function formatMoney(value: number, currency = 'USD', decimals = 2): string {
+  const money = new Intl.NumberFormat(locale(), {
+    style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  })
+  const least = 10 ** -decimals
+  return value > 0 && value < least ? `<${money.format(least)}` : money.format(value)
+}
+
 /** byte counts as KB, MB or GB with `digits` decimals (one by default) */
 export function formatBytes(bytes: number, digits = 1): string {
   if (bytes < 1024) return `${Math.round(bytes)} B`

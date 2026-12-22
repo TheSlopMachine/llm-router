@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Checkbox, ContentUnavailable, HStack, StatusDot, Table, Text, VStack, type TableColumn, type Tint } from '@fuckyouryan/fui'
-  import { formatCount, formatPercent } from '$lib/format'
-  import { t } from '$lib/i18n.svelte'
+  import { CHART_NEUTRAL, Checkbox, ContentUnavailable, HStack, SeriesMark, Table, Text, VStack, type TableColumn, type Tint } from '@fuckyouryan/fui'
+  import { formatCount, formatMoney, formatPercent } from '$lib/format'
+  import { t, tx } from '$lib/i18n.svelte'
   import type { MetricsModelUsage } from '$lib/types'
 
   let { rows, tints, loading, picked, onpick }: {
@@ -10,77 +10,95 @@
     /** the charted models and their tints; every other model is neutral */
     tints: Map<string, Tint>
     loading: boolean
-    /** the models ticked for the chart */
+    /** the models the charts show; none: all of them */
     picked: string[]
-    onpick: (model: string, on: boolean) => void
+    onpick: (models: string[]) => void
   } = $props()
 
   const columns: TableColumn[] = [
     { key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' },
-    { key: 'tint', title: '', contentWidth: 'var(--fui-ctl-tile-sm)', align: 'center' },
     { key: 'model', title: t('metrics.usage.model.label'), width: '2fr', priority: 1 },
     { key: 'share', title: t('metrics.usage.share.label'), align: 'right', priority: 2 },
     { key: 'requests', title: t('metrics.usage.requests.label'), align: 'right', priority: 1 },
     { key: 'errors', title: t('metrics.usage.errors.label'), align: 'right', priority: 1 },
     { key: 'input', title: t('metrics.usage.input.label'), align: 'right', priority: 2 },
     { key: 'output', title: t('metrics.usage.output.label'), align: 'right', priority: 2 },
+    { key: 'cost', title: t('metrics.usage.cost.label'), align: 'right', priority: 1 },
   ]
 
   const totalRequests = $derived(rows.reduce((total, row) => total + row.requests, 0))
+  const pickedRows = $derived(rows.filter((row) => picked.includes(row.model)).length)
 
-  // An error rate from 40% on is orange, from 70% on red.
-  const ERROR_RATE_WARNING = 40
-  const ERROR_RATE_DANGER = 70
+  const share = (usage: MetricsModelUsage): string => formatPercent(totalRequests === 0 ? 0 : (usage.requests / totalRequests) * 100)
+  const errorRate = (usage: MetricsModelUsage): number => (usage.requests === 0 ? 0 : (usage.errors / usage.requests) * 100)
+  const cost = (usage: MetricsModelUsage): string => (usage.priced_requests === 0 ? '-' : formatMoney(usage.charge_usd))
 
-  /** errors per request of a row, in percent */
-  const errorRate = (row: MetricsModelUsage): number => (row.requests === 0 ? 0 : (row.errors / row.requests) * 100)
+  /** where the cost comes from; empty for a model without a price */
+  function costDetail(usage: MetricsModelUsage): string {
+    if (usage.priced_requests === 0) return ''
+    const source = usage.estimated_requests === 0
+      ? 'metrics.cost.reported.hint'
+      : usage.reported_requests === 0 ? 'metrics.cost.estimated.hint' : 'metrics.cost.mixed.hint'
+    return tx('metrics.cost.detail.hint', { value: formatMoney(usage.value_usd), source: t(source) })
+  }
 
-  function errorTint(rate: number): Tint | undefined {
-    if (rate >= ERROR_RATE_DANGER) return 'danger'
-    if (rate >= ERROR_RATE_WARNING) return 'orange'
-    return undefined
+  /** a row the picked models leave out of the charts is quieter */
+  const left = (usage: MetricsModelUsage): 'tertiary' | undefined => (picked.length > 0 && !picked.includes(usage.model) ? 'tertiary' : undefined)
+
+  function toggle(model: string): void {
+    onpick(picked.includes(model) ? picked.filter((other) => other !== model) : [...picked, model])
+  }
+
+  function toggleAll(on: boolean): void {
+    const names = rows.map((row) => row.model)
+    onpick(on ? [...new Set([...picked, ...names])] : picked.filter((model) => !names.includes(model)))
   }
 </script>
 
-<Table
-  {columns}
-  {rows}
-  rowKey={(row) => (row as MetricsModelUsage).model}
-  {loading}
-  lazy
-  grow
->
+<Table {columns} {rows} rowKey={(row) => (row as MetricsModelUsage).model} {loading} lazy grow onrowclick={(row) => toggle((row as MetricsModelUsage).model)}>
+  {#snippet headerCell({ column })}
+    {#if column.key === 'select' && rows.length > 0}
+      <Checkbox
+        checked={pickedRows === rows.length}
+        indeterminate={pickedRows > 0 && pickedRows < rows.length}
+        ariaLabel={t('common.actions.select_all')}
+        onchange={toggleAll}
+      />
+    {/if}
+  {/snippet}
   {#snippet cell({ column, row })}
     {@const usage = row as MetricsModelUsage}
     {#if column.key === 'select'}
-      <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={(next) => onpick(usage.model, next)} />
-    {:else if column.key === 'tint'}
-      <StatusDot tint={tints.get(usage.model) ?? 'neutral'} />
+      <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={() => toggle(usage.model)} />
     {:else if column.key === 'model'}
-      <Text lineLimit={1}>{usage.model}</Text>
+      <HStack valign="center">
+        <SeriesMark tint={tints.get(usage.model) ?? CHART_NEUTRAL} />
+        <Text lineLimit={1} title={usage.model} foregroundStyle={left(usage)}>{usage.model}</Text>
+      </HStack>
     {:else if column.key === 'share'}
-      <Text>{formatPercent(totalRequests === 0 ? 0 : (usage.requests / totalRequests) * 100)}</Text>
+      <Text mono foregroundStyle={left(usage) ?? 'secondary'}>{share(usage)}</Text>
     {:else if column.key === 'requests'}
-      <Text>{formatCount(usage.requests)}</Text>
+      <Text mono foregroundStyle={left(usage)}>{formatCount(usage.requests)}</Text>
     {:else if column.key === 'errors'}
-      {@const rate = errorRate(usage)}
-      <Text tint={errorTint(rate)}>{formatPercent(rate)}</Text>
+      <Text mono foregroundStyle="tertiary" tint={usage.errors > 0 ? 'danger' : undefined}>{formatPercent(errorRate(usage))}</Text>
     {:else if column.key === 'input'}
-      <Text>{formatCount(usage.tokens_input)}</Text>
+      <Text mono foregroundStyle={left(usage)}>{formatCount(usage.tokens_input)}</Text>
+    {:else if column.key === 'output'}
+      <Text mono foregroundStyle={left(usage)}>{formatCount(usage.tokens_output)}</Text>
     {:else}
-      <Text>{formatCount(usage.tokens_output)}</Text>
+      <Text mono foregroundStyle={left(usage)} title={costDetail(usage)}>{cost(usage)}</Text>
     {/if}
   {/snippet}
   {#snippet card({ row })}
     {@const usage = row as MetricsModelUsage}
-    {@const rate = errorRate(usage)}
     <HStack valign="center">
-      <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={(next) => onpick(usage.model, next)} />
-      <StatusDot tint={tints.get(usage.model) ?? 'neutral'} />
+      <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={() => toggle(usage.model)} />
+      <SeriesMark tint={tints.get(usage.model) ?? CHART_NEUTRAL} />
       <VStack spacing="tight" grow>
         <Text variant="value">{usage.model}</Text>
         <Text variant="caption">{t('metrics.usage.requests.label')}: {formatCount(usage.requests)}</Text>
-        <Text variant="caption" tint={errorTint(rate)}>{t('metrics.usage.errors.label')}: {formatPercent(rate)}</Text>
+        <Text variant="caption" tint={usage.errors > 0 ? 'danger' : undefined}>{t('metrics.usage.errors.label')}: {formatPercent(errorRate(usage))}</Text>
+        <Text variant="caption">{t('metrics.usage.cost.label')}: {cost(usage)}</Text>
       </VStack>
     </HStack>
   {/snippet}

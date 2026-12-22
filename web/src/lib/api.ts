@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsPeriod, MetricsUsage, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Budget, ProviderMeter, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -467,18 +467,32 @@ export const api = {
     period: (period: PeriodName, offset: number) =>
       apiCall('get', '/api/llm-router/dashboard/metrics/period', { query: { period, offset } }) as unknown as Promise<MetricsPeriod>,
 
-    models: () =>
-      apiCall('get', '/api/llm-router/dashboard/metrics/models') as Promise<string[]>,
-
     /** the newest request and the shortest period that holds it */
-    lastActivity: (filters: { provider_id: string; model: string }) => {
-      const query = { provider_id: filters.provider_id, model: filters.model }
-      return apiCall('get', '/api/llm-router/dashboard/metrics/last-activity', { query }) as unknown as Promise<MetricsLastActivity>
-    },
+    lastActivity: (provider_id: string) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/last-activity', { query: { provider_id } }) as unknown as Promise<MetricsLastActivity>,
+
+    /** what a budget had left over one calendar period, in bins */
+    spend: (budget_id: string, period: PeriodName, offset: number) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/spend', { query: { budget_id, period, offset } }) as unknown as Promise<MetricsSpend>,
+
+    /** what a meter had left over one calendar period, in bins */
+    meters: (query: { provider_id: string; meter: string; aggregate: 'pooled' | 'each'; period: PeriodName; offset: number }) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/meters', { query }) as unknown as Promise<MetricsMeters>,
 
     /** resource use of the router host, a remote Docker host and the router containers */
     performance: () =>
       apiCall('get', '/api/llm-router/dashboard/metrics/performance') as unknown as Promise<PerformanceSnapshot>,
+  },
+
+  // Limits and balances the providers declare, with their current state
+  meters: {
+    list: (): Promise<ProviderMeter[]> =>
+      fetch(withLocale('/api/llm-router/dashboard/meters')).then(assertOk),
+  },
+
+  // Spend budgets
+  budgets: {
+    list: () => apiCall('get', '/api/llm-router/dashboard/budgets') as unknown as Promise<Budget[]>,
   },
 
   // Router configuration (instance-wide, RouterConfiguration bucket)

@@ -1,155 +1,62 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api } from '$lib/api'
-  import { getErrorMessage } from '$lib/errors'
-  import type { MetricsFilters, MetricsPeriod, MetricsUsage, Provider } from '$lib/types'
-  import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
-  import { zoneTitle } from '$lib/period'
-  import { Banner, Button, HStack, Picker, Section, SelectionBar, Text, VStack } from '@fuckyouryan/fui'
+  import { Banner, Button, Card, CHART_NEUTRAL, ContentUnavailable, HStack, Picker, Section, Skeleton, Text, VStack, type Tint } from '@fuckyouryan/fui'
+  import { locale, t, tx, type TranslationKey } from '$lib/i18n.svelte'
+  import { binStart, zoneTitle } from '$lib/period'
+  import type { MetricsFilters } from '$lib/types'
   import LiveToggle from '../../../components/LiveToggle.svelte'
-  import MetricsFiltersCmp from './MetricsFilters.svelte'
+  import LevelView from './LevelView.svelte'
+  import MetricsFiltersRow from './MetricsFilters.svelte'
   import ModelUsageTable from './ModelUsageTable.svelte'
-  import UsageChart from './UsageChart.svelte'
-  import { modelTints, totalUsage, type UsageMetric } from './usage'
+  import { Overview, type UsageView } from './overview.svelte'
+  import RequestsChart from './RequestsChart.svelte'
+  import TokensChart from './TokensChart.svelte'
+  import { modelTints, totalUsage, type BinRange } from './usage'
 
-  let filters = $state.raw<MetricsFilters>({ provider_id: '', model: '', period: 'hour', offset: 0 })
+  const LIVE_INTERVAL = 10_000
 
-  let usage = $state.raw<MetricsUsage | null>(null)
-  // The bounds of the last loaded period; they stay while another one loads.
-  let bounds = $state.raw<MetricsPeriod | null>(null)
-  let metric = $state<UsageMetric>('requests')
-  // The picked chart slice as bin start times (ms): a refresh that shifts the bins keeps it.
-  let selection = $state<{ from: number; to: number } | null>(null)
-  let loading = $state(true)
-  let providers = $state<Provider[]>([])
-  let models = $state<string[]>([])
-  // One slot per loader: a loader that succeeds clears its own failure only.
-  type LoadSource = 'providers' | 'models' | 'activity' | 'metrics'
-  const LOAD_ERROR_KEYS: Record<LoadSource, TranslationKey> = {
-    providers: 'metrics.load_providers.error',
-    models: 'metrics.load_models.error',
-    activity: 'metrics.last_activity.error',
-    metrics: 'metrics.load_data.error',
-  }
-  let loadErrors = $state<Record<LoadSource, string>>({ providers: '', models: '', activity: '', metrics: '' })
-  function reportLoad(source: LoadSource, failure: unknown = null): void {
-    loadErrors[source] = failure === null ? '' : `${t(LOAD_ERROR_KEYS[source])}: ${getErrorMessage(failure)}`
-  }
-
-  const METRICS: { value: UsageMetric; label: TranslationKey }[] = [
+  const VIEWS: { value: UsageView; label: TranslationKey }[] = [
     { value: 'requests', label: 'metrics.usage.requests.label' },
-    { value: 'tokens_input', label: 'metrics.usage.input_tokens.label' },
-    { value: 'tokens_output', label: 'metrics.usage.output_tokens.label' },
-    { value: 'errors', label: 'metrics.usage.errors.label' },
+    { value: 'tokens', label: 'metrics.usage.tokens.label' },
+    { value: 'cost', label: 'metrics.usage.cost.label' },
+    { value: 'usage', label: 'metrics.usage.limits.label' },
   ]
 
-  // Live: a refresh every few seconds, skipped while hidden or while the previous one runs.
-  const LIVE_INTERVAL = 5000
+  const overview = new Overview()
   let live = $state(true)
   // A past period does not change.
-  const liveAvailable = $derived(filters.offset === 0)
-  let pendingRequests = 0
-  let refreshInterval: number | undefined
-  let latestMetricsRequest = 0
-
-  // A period the user picked stays; until then it follows the last activity.
-  let periodPickedByUser = false
+  const liveAvailable = $derived(overview.filters.offset === 0)
 
   onMount(() => {
-    void (async () => {
-      await loadProviders()
-      await loadModels()
-      await pickPeriodFromActivity()
-      await loadMetrics()
-    })()
-
-    refreshInterval = window.setInterval(() => {
-      if (live && liveAvailable && !document.hidden && pendingRequests === 0) void loadMetrics()
+    void overview.refresh()
+    const timer = window.setInterval(() => {
+      if (live && liveAvailable && !document.hidden) void overview.refresh({ live: true })
     }, LIVE_INTERVAL)
-
-    return () => {
-      if (refreshInterval !== undefined) clearInterval(refreshInterval)
-    }
+    return () => clearInterval(timer)
   })
 
-  async function loadProviders() {
-    try {
-      const result = await api.providers.list()
-      providers = result || []
-      reportLoad('providers')
-    } catch (err) {
-      reportLoad('providers', err)
-      providers = []
-    }
-  }
-
-  async function loadModels() {
-    try {
-      const result = await api.metrics.models()
-      models = result || []
-      reportLoad('models')
-    } catch (err) {
-      reportLoad('models', err)
-      models = []
-    }
-  }
-
-  // Selects the shortest period holding the last request.
-  async function pickPeriodFromActivity() {
-    if (periodPickedByUser) return
-    try {
-      const { period, offset } = await api.metrics.lastActivity(filters)
-      reportLoad('activity')
-      if (!periodPickedByUser) filters = { ...filters, period, offset }
-    } catch (err) {
-      reportLoad('activity', err)
-    }
-  }
-
-  async function loadMetrics() {
-    const request = ++latestMetricsRequest
-    pendingRequests++
-    try {
-      // Only the first load shows the loading state; refreshes replace data in place.
-      if (usage === null) loading = true
-      const result = await api.metrics.usage(filters)
-      if (request !== latestMetricsRequest) return
-      usage = result
-      bounds = result
-      reportLoad('metrics')
-    } catch (err) {
-      if (request !== latestMetricsRequest) return
-      reportLoad('metrics', err)
-      usage = null
-    } finally {
-      pendingRequests--
-      if (request === latestMetricsRequest) loading = false
-    }
-  }
-
+  const usage = $derived(overview.usage)
   // The period totals rank the models: their tints stay put while a slice is picked.
-  const rangeTotals = $derived(usage === null ? [] : totalUsage(usage.bins))
+  const periodTotals = $derived(usage === null ? [] : totalUsage(usage.bins))
 
-  // Ticked models narrow the chart to themselves; none ticked charts every model.
-  let pickedModels = $state<string[]>([])
+  // Picked models narrow the charts to themselves; none picked charts every model.
+  let pickedModels = $state.raw<string[]>([])
   const charted = (model: string): boolean => pickedModels.length === 0 || pickedModels.includes(model)
-  const chartUsage = $derived(
-    usage === null || pickedModels.length === 0
-      ? usage
-      : { ...usage, bins: usage.bins.map((bin) => ({ ...bin, models: bin.models.filter((model) => charted(model.model)) })) },
-  )
-  const tints = $derived(modelTints(rangeTotals.filter((total) => charted(total.model))))
+  const tints = $derived(modelTints(periodTotals, pickedModels))
+  const chartedTints = $derived(new Map([...tints].filter(([model]) => charted(model))))
+  const tintOf = (model: string): Tint => chartedTints.get(model) ?? CHART_NEUTRAL
 
-  function pickModel(model: string, on: boolean): void {
-    pickedModels = on ? [...new Set([...pickedModels, model])] : pickedModels.filter((other) => other !== model)
-  }
+  const labels = $derived.by(() => {
+    if (usage === null) return []
+    const format = binStart(usage, locale())
+    return usage.bins.map((bin) => (bin.approximate ? tx('metrics.usage.approximate.label', { start: format(bin.start) }) : format(bin.start)))
+  })
+  const chartedBins = $derived(usage === null ? [] : usage.bins.map((bin) => bin.models.filter((model) => charted(model.model))))
+  const hasRequests = $derived(chartedBins.some((models) => models.length > 0))
 
-  function togglePickAll(): void {
-    const names = tableRows.map((row) => row.model)
-    pickedModels = allRowsPicked ? pickedModels.filter((name) => !names.includes(name)) : [...new Set([...pickedModels, ...names])]
-  }
-
-  const selectedBins = $derived.by(() => {
+  // The picked chart slice as bin start times (ms): a refresh that shifts the bins keeps it.
+  let selection = $state.raw<{ from: number; to: number } | null>(null)
+  const selectedBins = $derived.by<BinRange | null>(() => {
     const picked = selection
     if (usage === null || picked === null) return null
     const starts = usage.bins.map((bin) => Date.parse(bin.start))
@@ -158,55 +65,56 @@
     return from < 0 || to < from ? null : { from, to }
   })
   const tableRows = $derived(
-    usage === null || selectedBins === null ? rangeTotals : totalUsage(usage.bins.slice(selectedBins.from, selectedBins.to + 1)),
+    usage === null || selectedBins === null ? periodTotals : totalUsage(usage.bins.slice(selectedBins.from, selectedBins.to + 1)),
   )
-  const allRowsPicked = $derived(tableRows.length > 0 && tableRows.every((row) => pickedModels.includes(row.model)))
 
-  function selectBins(range: { from: number; to: number } | null): void {
+  function selectBins(range: BinRange | null): void {
     selection = range === null || usage === null
       ? null
       : { from: Date.parse(usage.bins[range.from].start), to: Date.parse(usage.bins[range.to].start) }
   }
 
-  async function handleFilterChange(change: Partial<MetricsFilters>) {
-    filters = { ...filters, ...change }
-    usage = null
+  function changeFilters(change: Partial<MetricsFilters>): void {
     selection = null
-    if (change.period !== undefined) {
-      periodPickedByUser = true
-    } else {
-      // ticked models stay over a period change; another provider or model lists other models
-      pickedModels = []
-      await pickPeriodFromActivity()
-    }
-    await loadMetrics()
+    // picked models stay over a period change; another provider has other models
+    if (change.provider_id !== undefined) pickedModels = []
+    void overview.filter(change)
   }
+
+  const loading = $derived(usage === null && !overview.error)
 </script>
 
-{#if Object.values(loadErrors).some(Boolean)}
-  <VStack>
-    {#each Object.entries(loadErrors) as [source, message] (source)}
-      {#if message}<Banner tint="danger" text={message} />{/if}
-    {/each}
-  </VStack>
+{#if overview.error}
+  <HStack valign="center">
+    <VStack grow><Banner tint="danger" text={overview.error} /></VStack>
+    <Button text={t('metrics.load.retry.action')} icon={{ name: 'refresh' }} onclick={() => void overview.refresh()} />
+  </HStack>
 {/if}
 
 <VStack>
   <HStack spacing="group" valign="end" wrap>
     <VStack grow>
-      <MetricsFiltersCmp {filters} {bounds} {providers} {models} onchange={(change) => void handleFilterChange(change)} />
+      <MetricsFiltersRow
+        filters={overview.filters}
+        bounds={overview.bounds}
+        providers={overview.providers}
+        models={periodTotals.map((total) => total.model)}
+        {pickedModels}
+        onchange={changeFilters}
+        onpickmodels={(models) => (pickedModels = models)}
+      />
     </VStack>
     <LiveToggle
       live={live && liveAvailable}
       disabled={!liveAvailable}
       onchange={(next) => {
         live = next
-        if (live) void loadMetrics()
+        if (live) void overview.refresh()
       }}
     />
   </HStack>
-  {#if bounds !== null}
-    <Text size="sm" foregroundStyle="secondary">{tx('metrics.period.zone.hint', { zone: zoneTitle(bounds) })}</Text>
+  {#if overview.bounds !== null}
+    <Text size="sm" foregroundStyle="secondary">{tx('metrics.period.zone.hint', { zone: zoneTitle(overview.bounds) })}</Text>
   {/if}
 </VStack>
 
@@ -214,32 +122,43 @@
   {#snippet actions()}
     <Picker
       pickerStyle="segmented"
-      value={metric}
-      onchange={(next) => (metric = next as UsageMetric)}
-      options={METRICS.map((option) => ({ value: option.value, label: t(option.label) }))}
-      ariaLabel={t('metrics.usage.metric.label')}
+      value={overview.view}
+      onchange={(next) => void overview.show(next as UsageView)}
+      options={VIEWS.map((view) => ({ value: view.value, label: t(view.label) }))}
+      ariaLabel={t('metrics.usage.view.label')}
     />
   {/snippet}
-  <UsageChart usage={chartUsage} {loading} {tints} {metric} selected={selectedBins} onselect={selectBins} />
+  <Card>
+    {#if usage === null}
+      <!-- a failed load leaves the card empty: its banner says why -->
+      <VStack minHeight="var(--app-usage-chart-h)">
+        {#if loading}<Skeleton height="var(--app-usage-chart-h)" />{/if}
+      </VStack>
+    {:else if overview.view === 'cost' || overview.view === 'usage'}
+      <LevelView {overview} {usage} {labels} {tintOf} {charted} selected={selectedBins} onselect={selectBins} />
+    {:else if !hasRequests}
+      <VStack minHeight="var(--app-usage-chart-h)" valign="center">
+        <ContentUnavailable title={t('metrics.usage.empty')} />
+      </VStack>
+    {:else if overview.view === 'requests'}
+      <RequestsChart {labels} bins={chartedBins} tints={chartedTints} {tintOf} selected={selectedBins} onselect={selectBins} />
+    {:else}
+      <TokensChart {labels} bins={chartedBins} selected={selectedBins} onselect={selectBins} />
+    {/if}
+  </Card>
 </Section>
 
-<!-- the section takes the height left in the page: the windowed table scrolls inside it -->
-<Section title={t('metrics.usage.models.title')} count={loading ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h-compact)">
-  {#snippet actions()}
-    {#if selectedBins !== null}
-      <Button text={t('metrics.usage.whole_range.action')} onclick={() => (selection = null)} />
-    {/if}
-  {/snippet}
-  <ModelUsageTable rows={tableRows} {tints} {loading} picked={pickedModels} onpick={pickModel} />
-  {#if pickedModels.length > 0}
-    <SelectionBar text={`${t('models.bulk.count')}: ${pickedModels.length}`} onclear={() => (pickedModels = [])}>
-      {#snippet actions()}
-        <Button
-          icon={{ name: allRowsPicked ? 'deselect' : 'select_all' }}
-          text={allRowsPicked ? t('models.bulk.select_none') : t('common.actions.select_all')}
-          onclick={togglePickAll}
-        />
-      {/snippet}
-    </SelectionBar>
-  {/if}
-</Section>
+{#if usage !== null || loading}
+  <!-- the section takes the height left in the page: the windowed table scrolls inside it -->
+  <Section title={t('metrics.usage.models.title')} count={loading ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h-compact)">
+    {#snippet actions()}
+      {#if pickedModels.length > 0}
+        <Button text={t('metrics.usage.reset_models.action')} onclick={() => (pickedModels = [])} />
+      {/if}
+      {#if selectedBins !== null}
+        <Button text={t('metrics.usage.whole_range.action')} onclick={() => (selection = null)} />
+      {/if}
+    {/snippet}
+    <ModelUsageTable rows={tableRows} {tints} {loading} picked={pickedModels} onpick={(models) => (pickedModels = models)} />
+  </Section>
+{/if}

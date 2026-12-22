@@ -270,12 +270,30 @@ export interface EventsQuery {
   filters: EventKeyFilter[]
 }
 
-export interface MetricsModelUsage {
-  model: string
+export interface MetricsCounters {
   requests: number
   errors: number
   tokens_input: number
   tokens_output: number
+  /** parts of tokens_input */
+  tokens_cached_input: number
+  tokens_cache_write: number
+  /** a part of tokens_output */
+  tokens_reasoning: number
+  /** the list price of the requests */
+  value_usd: number
+  /** what the operator pays */
+  charge_usd: number
+  /** the part of the charge beyond a plan allowance */
+  overage_usd: number
+  /** the requests the amounts cover: reported by the upstream, or estimated by the router */
+  priced_requests: number
+  estimated_requests: number
+  reported_requests: number
+}
+
+export interface MetricsModelUsage extends MetricsCounters {
+  model: string
 }
 
 export interface MetricsUsageBin {
@@ -305,14 +323,116 @@ export interface MetricsPeriod {
 
 /** per-model usage over a period, in bins covering the whole period */
 export interface MetricsUsage extends MetricsPeriod {
+  total: MetricsCounters
   bins: MetricsUsageBin[]
 }
 
 export interface MetricsFilters {
   provider_id: string
-  model: string
   period: PeriodName
   offset: number
+}
+
+/** what a budget counts: what the operator pays, or the list price */
+export type SpendMeasure = 'charge' | 'value'
+
+/** a spend limit with its state in the current calendar period */
+export interface Budget {
+  id: string
+  name: string
+  amount_usd: number
+  period: 'day' | 'week' | 'month' | 'year' | 'none'
+  /** empty: every provider */
+  provider_id: string
+  /** empty: every router token */
+  token_id: string
+  measure: SpendMeasure
+  /** remaining shares, in percent, that log a warning */
+  alerts: number[]
+  /** rejects requests of the router token once the budget is spent */
+  enforce: boolean
+  created_at: string
+  updated_at: string
+  spent_usd: number
+  /** negative once overspent */
+  remaining_usd: number
+  /** null for a budget without a period */
+  period_start: string | null
+  period_end: string | null
+}
+
+export interface MetricsSpendBin {
+  start: string
+  /** at the end of the bin; null before the budget exists and after now */
+  remaining_usd: number | null
+  spent_usd: number
+  /** what a new budget period added at the start of the bin */
+  refill_usd: number
+  /** empty for a router token: history keeps no model per token */
+  models: { model: string; amount_usd: number }[]
+  approximate: boolean
+}
+
+/** the spend of a budget over a period */
+export interface MetricsSpend extends MetricsPeriod {
+  budget: Budget
+  measure: SpendMeasure
+  spent_usd: number
+  bins: MetricsSpendBin[]
+}
+
+/** the current state of a meter for one credential, model, group or exit */
+export interface MeterScopeState {
+  scope_key: string
+  credential_id?: string
+  model?: string
+  group?: string
+  exit?: string
+  used?: number
+  limit?: number
+  remaining?: number
+  /** the share left, 0 to 1 */
+  fraction?: number
+  resets_at?: string
+  observed_at: string
+  exhausted: boolean
+}
+
+/** a limit or balance a provider declares */
+export interface ProviderMeter {
+  provider_id: string
+  key: string
+  title: string
+  description: string
+  /** "requests", "tokens", "percent" and the like; a currency code for a balance */
+  unit: string
+  unit_title: string
+  scope: string
+  window: string
+  hidden: boolean
+  /** "skip": an empty meter leaves routing until its reset */
+  exhaust: 'skip' | 'report'
+  /** the price per unit beyond the limit */
+  overage: { amount: number; currency: string } | null
+  scopes: MeterScopeState[]
+}
+
+export interface MeterPoint {
+  start: string
+  /** at the end of the bin; null before the first reading and after now */
+  remaining: number | null
+  limit: number | null
+  fraction: number | null
+  /** by model; an empty model is use outside this router */
+  consumed: { model: string; amount: number; attributed: boolean }[]
+  /** what a reset or a top-up added in the bin */
+  refill: number
+  exhausted: boolean
+}
+
+/** the history of one meter over a period: one series for all scopes together, or one per scope */
+export interface MetricsMeters extends MetricsPeriod {
+  series: { scope_key: string; points: MeterPoint[] }[]
 }
 
 /** the newest request and the shortest period that holds it */

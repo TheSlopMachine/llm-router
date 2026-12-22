@@ -52,6 +52,24 @@ export function periodDates(period: MetricsPeriod, locale: string): string {
   }
 }
 
+/** the start of a bin: a bin of a day needs no clock, a bin inside a day no date */
+export function binStart(period: MetricsPeriod, locale: string): (start: string) => string {
+  const dated = period.bin_width === '4h' || period.bin_width === '1d'
+  const formatter = new Intl.DateTimeFormat(locale, {
+    timeZone: periodZone(period),
+    ...(dated ? { month: 'short', day: 'numeric' } : {}),
+    ...(period.bin_width === '1d' ? {} : { hour: '2-digit', minute: '2-digit', hour12: false }),
+  })
+  return (start) => formatter.format(new Date(start))
+}
+
+/** a moment in the router time zone: "Dec 23, 14:00" */
+export function periodMoment(period: MetricsPeriod, moment: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: periodZone(period), month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date(moment))
+}
+
 /** the distance of a zone from UTC at a moment, in ms; without a zone, the browser's */
 function zoneOffset(moment: number, timeZone: string | undefined): number {
   const parts = new Intl.DateTimeFormat('en-US', {
