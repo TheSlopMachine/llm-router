@@ -510,7 +510,7 @@ func (object *caseObject) advance(L *lua.LState) int {
 			break
 		}
 		object.env.clock.advance(due.Sub(object.env.clock.Now()))
-		view.fireTimer(L, due)
+		view.fireTimer(L)
 	}
 	object.env.clock.advance(target.Sub(object.env.clock.Now()))
 	return 0

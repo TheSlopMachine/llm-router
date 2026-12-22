@@ -203,10 +203,10 @@ func (h *Handler) apiViewClose(w http.ResponseWriter, r *http.Request) {
 	h.json(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// apiViewStream sends the renders and effects that timers and
-// subscriptions produce as server-sent events.
+// apiViewStream sends every render of a session as server-sent events:
+// first the current one, then those of actions, timers and subscriptions.
 // @Summary      Stream plugin view
-// @Description  Server-sent events of a view session: render, effects and closed.
+// @Description  Server-sent events of a view session: render and closed.
 // @Tags         Views
 // @Produce      text/event-stream
 // @Param        session path string true "View session"

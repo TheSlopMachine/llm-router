@@ -1789,7 +1789,8 @@ Props share one vocabulary across widgets:
 | `ui.subscribe { topic, on_event }` | Runs `on_event` with `args.payload` when the topic gets an event. |
 
 - **Lifetime.** A timer exists while its node is rendered. It keeps its schedule across renders while its key and settings stay the same. Remove the node and the timer stops, so nothing leaks.
-- **No overlap.** A tick never overlaps a running action of the session. A tick that comes due while one runs is skipped.
+- **On the server.** The router runs the timers, on time even when the browser throttles a background tab. They pause while no browser follows the view. A timer that came due meanwhile runs when one comes back.
+- **No overlap.** A tick never overlaps a running action of the session. An interval tick or an event that comes while one runs is skipped. A timeout waits for the action to end.
 - **Cap.** A view has at most 8 timers and subscriptions.
 
 ### Tables and data
@@ -1956,7 +1957,7 @@ The plugin author never sees this. It is listed for completeness.
 | Route | Purpose |
 |---|---|
 | `POST /api/llm-router/dashboard/views` | Opens a session: `{ slot, provider_id, view, props }` to `{ session, revision, tree }`. |
-| `GET .../views/{session}/stream` | Server-sent events: `render`, `effect`, `busy`, `closed`. |
+| `GET .../views/{session}/stream` | Server-sent events: `render` (first the current one, then every new one) and `closed`. |
 | `POST .../views/{session}/events` | `{ revision, handle, values }`. Answers with the new render. |
 | `POST .../views/{session}/data` | `{ key, offset, limit, sort, direction, search }` to `{ total, rows }`. |
 | `DELETE .../views/{session}` | Closes the session and runs `close`. |

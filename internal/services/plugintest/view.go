@@ -13,12 +13,6 @@ import (
 // viewLogin is the dashboard login of every view a test opens.
 const viewLogin = "test"
 
-// viewTimer is an interval or timeout of the current render.
-type viewTimer struct {
-	handle string
-	due    time.Time
-}
-
 // viewDriver plays the dashboard for one view session: it keeps the
 // bound values, sends clicks and timer fires, and collects effects.
 type viewDriver struct {
@@ -33,7 +27,7 @@ type viewDriver struct {
 	failure    string
 	saved      map[string]any
 	known      map[string]bool
-	timers     []viewTimer
+	schedule   luaplugin.ViewSchedule
 	closed     bool
 }
 
@@ -144,8 +138,7 @@ func (driver *viewDriver) apply(render *luaplugin.ViewRender) error {
 			driver.closed = true
 		}
 	}
-	now := driver.object.env.clock.Now()
-	driver.timers = nil
+	driver.schedule.Sync(driver.tree, driver.object.env.clock.Now())
 	// Like a form, the values cover the inputs of the current render: an
 	// input keeps what was typed while it stays, a new one starts from its
 	// value.
@@ -157,23 +150,6 @@ func (driver *viewDriver) apply(render *luaplugin.ViewRender) error {
 				driver.values[bind] = value
 			} else if value, ok := node["value"]; ok {
 				driver.values[bind] = value
-			}
-		}
-		switch node["type"] {
-		case "interval":
-			if handle, ok := node["on_tick"].(string); ok {
-				every, _ := node["every_ms"].(int64)
-				driver.timers = append(driver.timers, viewTimer{handle: handle, due: now.Add(time.Duration(every) * time.Millisecond)})
-			}
-		case "timeout":
-			if handle, ok := node["on_fire"].(string); ok {
-				due := now
-				if after, ok := node["after_ms"].(int64); ok {
-					due = now.Add(time.Duration(after) * time.Millisecond)
-				} else if at, ok := node["at"].(float64); ok {
-					due = time.Unix(int64(at), 0)
-				}
-				driver.timers = append(driver.timers, viewTimer{handle: handle, due: due})
 			}
 		}
 		return true
@@ -200,24 +176,16 @@ func walkNodes(nodes []any, visit func(map[string]any) bool) bool {
 }
 
 func (driver *viewDriver) nextDue() (time.Time, bool) {
-	if driver.closed || len(driver.timers) == 0 {
+	if driver.closed {
 		return time.Time{}, false
 	}
-	first := driver.timers[0].due
-	for _, timer := range driver.timers[1:] {
-		if timer.due.Before(first) {
-			first = timer.due
-		}
-	}
-	return first, true
+	_, due, ok := driver.schedule.Next()
+	return due, ok
 }
 
-func (driver *viewDriver) fireTimer(L *lua.LState, due time.Time) {
-	for _, timer := range driver.timers {
-		if !timer.due.After(due) {
-			driver.send(L, timer.handle, nil)
-			return
-		}
+func (driver *viewDriver) fireTimer(L *lua.LState) {
+	if id, _, ok := driver.schedule.Next(); ok {
+		driver.send(L, driver.schedule.Fire(id), nil)
 	}
 }
 

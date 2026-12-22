@@ -1,10 +1,10 @@
 <script lang="ts">
   // Hosts one plugin view session (docs/PLUGIN-API.md "Views"): opens it, sends events,
-  // follows the render stream and runs the client side of timers and effects.
+  // follows the render stream and runs the effects. Timers run on the server.
   import { onDestroy, onMount } from 'svelte'
   import { Banner, HStack, ModalChrome, ProgressView, VStack, toast, type ModalButton } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
-  import { errorCode, getErrorMessage } from '$lib/errors'
+  import { getErrorMessage } from '$lib/errors'
   import type { ViewEffect, ViewNode, ViewOpenRequest, ViewQuery, ViewRender, ViewRows } from '$lib/types'
   import { isNode, setViewHost, splitFooter } from './pluginview/host'
   import ViewNodes from './pluginview/ViewNodes.svelte'
@@ -36,71 +36,21 @@
 
   // Edits not sent yet. They travel with the next event, then the render returns them.
   let dirty: Record<string, unknown> = {}
-  let queue: { handle: string; event?: Record<string, unknown>; timer: boolean }[] = []
+  // Edits of the running event. A render of a timer that arrives meanwhile does not have them.
+  let sending: Record<string, unknown> = {}
+  let queue: { handle: string; event?: Record<string, unknown> }[] = []
+  // A render arrives twice, as the answer and on the stream. Its effects run once.
+  const effectRevisions = new Set<number>()
   let stream: EventSource | null = null
   let destroyed = false
   const debounces = new Map<string, ReturnType<typeof setTimeout>>()
 
-  type Timer = { signature: string; handle: string; stop: () => void }
-  const timers = new Map<string, Timer>()
-
-  function walk(nodes: ViewNode[], path: string, visit: (node: ViewNode, id: string) => void): void {
-    nodes.forEach((node, index) => {
-      const id = node.key ? `${path}/${node.key}` : `${path}/${node.type}${index}`
-      visit(node, id)
-      walk((node.children ?? []).filter(isNode), id, visit)
-      walk(node.actions ?? [], `${id}:actions`, visit)
-    })
-  }
-
-  // A timer keeps its schedule while its node stays with the same settings. Handles change
-  // with every render, so the timer reads the latest one when it fires.
-  function syncTimers(nodes: ViewNode[]): void {
-    const seen = new Set<string>()
-    walk(nodes, '', (node, id) => {
-      if (node.visible === false) return
-      let signature = ''
-      let handle = ''
-      if (node.type === 'interval' && node.on_tick && typeof node.every_ms === 'number') {
-        signature = `interval:${node.every_ms}`
-        handle = node.on_tick
-      } else if (node.type === 'timeout' && node.on_fire) {
-        signature = `timeout:${node.after_ms ?? ''}:${node.at ?? ''}`
-        handle = node.on_fire
-      } else {
-        return
-      }
-      seen.add(id)
-      const existing = timers.get(id)
-      if (existing && existing.signature === signature) {
-        existing.handle = handle
-        return
-      }
-      existing?.stop()
-      const timer: Timer = { signature, handle, stop: () => {} }
-      if (node.type === 'interval') {
-        const every = node.every_ms as number
-        const interval = setInterval(() => enqueue(timer.handle, undefined, true), every)
-        timer.stop = () => clearInterval(interval)
-        if (node.immediate) enqueue(handle, undefined, true)
-      } else {
-        const delay = typeof node.after_ms === 'number' ? node.after_ms : typeof node.at === 'number' ? node.at * 1000 - Date.now() : 0
-        const timeout = setTimeout(() => enqueue(timer.handle, undefined, false), Math.max(0, delay))
-        timer.stop = () => clearTimeout(timeout)
-      }
-      timers.set(id, timer)
-    })
-    for (const [id, timer] of timers) {
-      if (!seen.has(id)) {
-        timer.stop()
-        timers.delete(id)
-      }
+  function walk(nodes: ViewNode[], visit: (node: ViewNode) => void): void {
+    for (const node of nodes) {
+      visit(node)
+      walk((node.children ?? []).filter(isNode), visit)
+      walk(node.actions ?? [], visit)
     }
-  }
-
-  function stopTimers(): void {
-    for (const timer of timers.values()) timer.stop()
-    timers.clear()
   }
 
   function applyEffects(effects: ViewEffect[]): void {
@@ -131,27 +81,38 @@
     }
   }
 
-  function applyRender(render: ViewRender): void {
-    session = render.session
-    revision = render.revision
-    error = render.error ?? ''
-    tree = render.tree
+  function syncValues(): void {
     const next: Record<string, unknown> = {}
-    walk(render.tree, '', (node) => {
+    walk(tree, (node) => {
       if (node.bind && node.value !== undefined) next[node.bind] = node.value
     })
-    values = { ...next, ...dirty }
-    syncTimers(render.tree)
-    applyEffects(render.effects)
+    values = { ...next, ...sending, ...dirty }
   }
 
-  function enqueue(handle: string, event: Record<string, unknown> | undefined, timer: boolean): void {
+  function applyRender(render: ViewRender): void {
+    session = render.session
+    if (render.crashed) {
+      // A crash keeps the last tree.
+      error = render.error ?? ''
+      return
+    }
+    if (render.revision > revision) {
+      revision = render.revision
+      error = render.error ?? ''
+      tree = render.tree
+      syncValues()
+    }
+    if (render.effects.length > 0 && !effectRevisions.has(render.revision)) {
+      effectRevisions.add(render.revision)
+      applyEffects(render.effects)
+    }
+  }
+
+  function enqueue(handle: string, event?: Record<string, unknown>): void {
     if (destroyed || !session) return
-    // A tick that comes due while an action runs is skipped (contract "No overlap").
-    if (timer && busy) return
     // Every event carries all unsent values, so one queued values-only event is enough.
     if (handle === '' && queue.some((queued) => queued.handle === '')) return
-    queue.push({ handle, event, timer })
+    queue.push({ handle, event })
     if (!busy) void drain()
   }
 
@@ -161,21 +122,24 @@
       while (queue.length > 0 && !destroyed) {
         const next = queue.shift()!
         busyHandle = next.handle
-        const sent = dirty
+        sending = dirty
         dirty = {}
         try {
           const render = await api.views.event(session, {
             revision,
             handle: next.handle,
-            values: sent,
+            values: sending,
             event: next.event,
             label: label || undefined,
           })
-          if (!destroyed) applyRender(render)
+          if (destroyed) return
+          sending = {}
+          applyRender(render)
+          syncValues()
         } catch (e) {
           if (destroyed) return
-          dirty = { ...sent, ...dirty }
-          if (next.timer && errorCode(e) === 'view_busy') continue
+          dirty = { ...sending, ...dirty }
+          sending = {}
           error = getErrorMessage(e)
         }
       }
@@ -196,14 +160,14 @@
     const pending = debounces.get(bind)
     if (pending) clearTimeout(pending)
     if (!debounce) {
-      enqueue(handle, event, false)
+      enqueue(handle, event)
       return
     }
     debounces.set(
       bind,
       setTimeout(() => {
         debounces.delete(bind)
-        enqueue(handle, event, false)
+        enqueue(handle, event)
       }, 300),
     )
   }
@@ -217,7 +181,7 @@
     },
     value: (bind: string) => values[bind],
     edit,
-    send: (handle: string, event?: Record<string, unknown>) => enqueue(handle, event, false),
+    send: enqueue,
     rows: (query: ViewQuery): Promise<ViewRows> => api.views.data(session, query),
     reloads: (key: string) => reloadCounts[key] ?? 0,
   })
@@ -234,7 +198,7 @@
       disabled: busy || node.disabled === true,
       loading: busy && node.busy === true && busyHandle === node.on_click,
       onclick: () => {
-        if (node.on_click) enqueue(node.on_click, undefined, false)
+        if (node.on_click) enqueue(node.on_click)
       },
     })),
   )
@@ -253,10 +217,6 @@
     source.addEventListener('render', (message) => {
       const render = destroyed ? null : parseFrame<ViewRender>(message)
       if (render) applyRender(render)
-    })
-    source.addEventListener('effects', (message) => {
-      const effects = destroyed ? null : parseFrame<ViewEffect[]>(message)
-      if (effects) applyEffects(effects)
     })
     source.addEventListener('closed', () => {
       source.close()
@@ -284,7 +244,6 @@
 
   onDestroy(() => {
     destroyed = true
-    stopTimers()
     for (const pending of debounces.values()) clearTimeout(pending)
     debounces.clear()
     stream?.close()

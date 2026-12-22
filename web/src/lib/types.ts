@@ -464,8 +464,6 @@ export interface ViewNode {
   on_tick?: string
   on_fire?: string
   on_event?: string
-  every_ms?: number
-  after_ms?: number
   immediate?: boolean
   at?: number
   confirm?: string
