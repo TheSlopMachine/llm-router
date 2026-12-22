@@ -2,6 +2,7 @@ package proxypool
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
@@ -50,9 +51,10 @@ func (source *pluginSource) FetchTagged() []proxypoollib.TaggedURL {
 		}
 	}
 	service.sourceMu.Unlock()
+	names := sourceNames(list)
 	for _, key := range list {
 		candidates, fetchError := fetch(ctx, key)
-		sourceInfo := SourceInfo{Key: key, Name: sourceDisplayName(key), LastFetchAt: time.Now(), Total: len(candidates)}
+		sourceInfo := SourceInfo{Key: key, Name: names[key], LastFetchAt: time.Now(), Total: len(candidates)}
 		if fetchError != nil {
 			sourceInfo.LastError = fetchError.Error()
 			service.recordSource(sourceInfo)
@@ -71,6 +73,25 @@ func (source *pluginSource) FetchTagged() []proxypoollib.TaggedURL {
 	}
 	service.currentLogger().Debug("Fetching proxy feeds", "count", len(output))
 	return output
+}
+
+// sourceNames names each "plugin:source" key by its source part. Proxy states
+// are stored and counted under this name, so sources of different plugins that
+// share it keep the whole key.
+func sourceNames(keys []string) map[string]string {
+	short := func(key string) string { return key[strings.LastIndex(key, ":")+1:] }
+	uses := make(map[string]int, len(keys))
+	for _, key := range keys {
+		uses[short(key)]++
+	}
+	names := make(map[string]string, len(keys))
+	for _, key := range keys {
+		names[key] = short(key)
+		if uses[names[key]] > 1 {
+			names[key] = key
+		}
+	}
+	return names
 }
 
 // FetchList preserves the library ProxySource contract for callers that do not

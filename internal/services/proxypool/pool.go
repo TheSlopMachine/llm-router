@@ -803,13 +803,6 @@ func proxyID(proxyURL string) string {
 	return "px-" + hex.EncodeToString(sum[:8])
 }
 
-func sourceDisplayName(key string) string {
-	if index := strings.LastIndex(key, "/"); index >= 0 {
-		return key[index+1:]
-	}
-	return key
-}
-
 // candidateURL validates one feed or import candidate: http/https/socks4/
 // socks5 endpoints with optional userinfo credentials on a public host.
 // Feeds are third-party data: a candidate inside the host network would turn
