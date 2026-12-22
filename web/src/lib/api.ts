@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsPeriod, MetricsUsage, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsPeriod, MetricsUsage, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -392,7 +392,7 @@ export const api = {
     },
 
     /** the model ranking that orders models */
-    ranking: () => apiCall('get', '/api/llm-router/dashboard/ranking') as unknown as Promise<RankingStatus>,
+    ranking: () => apiCall('get', '/api/llm-router/dashboard/ranking') as unknown as Promise<DatasetStatus>,
   },
 
   // Proxies

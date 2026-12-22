@@ -216,19 +216,19 @@ peer`, `Pooling without local keys`, `Denying network reentry`).
 | `offer_provider_id` | Provider id a pooled attempt on a peer targeted | `EVENT_FILTERS="offer_provider_id=custom:pool"` |
 | `share_id` | Share a dashboard action changed | `EVENT_FILTERS="share_id=<share-id>"` |
 
-## Model ranking
+## Public data files
 
-Emitted by `internal/services/ranking/service.go` (`Model ranking load
-succeeds`, `Model ranking load fails`, `Model ranking download succeeds`,
-`Model ranking download fails`) and `internal/server/server.go` (`Managed
-virtual model sync fails` after a changed ranking).
+Emitted by `internal/services/dataset/dataset.go` (`Dataset load succeeds`,
+`Dataset download fails` and load failures) for the model ranking, the price
+catalog and the exchange rates, and by `internal/server/server.go` (`Dataset
+load fails`, and `Managed virtual model sync fails` after a changed ranking).
 
 | Key | Meaning | Example filter |
 |---|---|---|
-| `subsystem` | Always `ranking` | `EVENT_FILTERS="subsystem=ranking"` |
-| `source` | Ranking in use after a load (`download`, `snapshot`) | `EVENT_FILTERS="subsystem=ranking source=snapshot"` |
+| `subsystem` | Data file (`ranking`, `pricing`, `exchange_rates`) | `EVENT_FILTERS="subsystem=ranking"` |
+| `source` | Data in use after a load (`download`, `snapshot`) | `EVENT_FILTERS="subsystem=pricing source=snapshot"` |
 | `operation` | Failing load step (`parse_stored`, `read_snapshot`) | `EVENT_FILTERS="operation=read_snapshot"` |
-| `count` | Ranked models | read, do not filter |
+| `count` | Entries of the file: models or currencies | read, do not filter |
 | `error` | Variable failure text | read, do not filter |
 
 ## Worked examples

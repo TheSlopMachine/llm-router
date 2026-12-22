@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
@@ -22,7 +23,8 @@ func newTestService(t *testing.T, now *time.Time) *Service {
 			{Key: "extra", Scope: "credential", Window: "month", Exhaust: "skip", Overage: &luaplugin.Overage{Amount: 0.01, Currency: "USD"}},
 		}, nil
 	}
-	service := New(testutil.SetupTestSQLite(t), definitions, nil)
+	database := testutil.SetupTestSQLite(t)
+	service := New(database, definitions, exchangerates.New(database), nil)
 	service.now = func() time.Time { return *now }
 	return service
 }
@@ -71,7 +73,7 @@ func TestNewReadingClearsExhaustionAndIndexReloads(t *testing.T) {
 		t.Fatalf("an empty reading without reset must skip one hour: %+v", exhaustion)
 	}
 
-	reloaded := New(service.database, service.definitions, nil)
+	reloaded := New(service.database, service.definitions, service.rates, nil)
 	reloaded.now = service.now
 	if err := reloaded.Load(ctx); err != nil {
 		t.Fatalf("load: %v", err)
@@ -117,7 +119,7 @@ func TestUnknownMeterAndCurrencies(t *testing.T) {
 	if converted, err := service.Convert(2.5, "usd", "USD"); err != nil || converted != 2.5 {
 		t.Fatalf("same currency: %v %v", converted, err)
 	}
-	if _, err := service.Convert(1, "EUR", "USD"); !errors.Is(err, ErrNoExchangeRate) {
+	if _, err := service.Convert(1, "EUR", "USD"); !errors.Is(err, exchangerates.ErrNoRate) {
 		t.Fatalf("other currency: %v", err)
 	}
 }

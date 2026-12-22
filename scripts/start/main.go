@@ -93,7 +93,7 @@ func main() {
 	if err := shared.EnsureGatewayPayload(root, false); err != nil {
 		shared.Failf("%v", err)
 	}
-	if err := shared.EnsureRankingSnapshot(root, false); err != nil {
+	if err := shared.EnsureDataSnapshots(root, false); err != nil {
 		shared.Failf("%v", err)
 	}
 

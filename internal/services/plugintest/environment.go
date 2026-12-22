@@ -13,6 +13,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
+	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -133,7 +134,8 @@ func newEnvironment(ctx context.Context, directory string, template *databaseTem
 			return nil, err
 		}
 		return descriptor.Meters, nil
-	}, logger)
+		// Never loaded: rates of the day would change test results.
+	}, exchangerates.New(database), logger)
 	env.meters.SetClock(clock.Now)
 	if err := env.meters.Load(ctx); err != nil {
 		env.close()

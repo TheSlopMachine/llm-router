@@ -54,8 +54,8 @@ func main() {
 			shared.Failf("%v", err)
 		}
 
-		// Strict: the router embeds the model ranking of the build day.
-		if err := shared.EnsureRankingSnapshot(root, true); err != nil {
+		// Strict: the router embeds the public data of the build day.
+		if err := shared.EnsureDataSnapshots(root, true); err != nil {
 			shared.Failf("%v", err)
 		}
 		if assetsOnly {
@@ -282,10 +282,7 @@ func isTruthyEnv(name string) bool {
 }
 
 func verifyPrebuiltAssets(root string) error {
-	required := []string{
-		shared.WebBundlePath(root),
-		shared.RankingSnapshotPath(root),
-	}
+	required := append([]string{shared.WebBundlePath(root)}, shared.DataSnapshotPaths(root)...)
 	for _, architecture := range shared.GatewayArchitectures {
 		required = append(required, filepath.Join(shared.GatewayPayloadDirectory(root), "gateway-linux-"+architecture+".zst"))
 	}

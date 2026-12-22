@@ -87,7 +87,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		"model_info_endpoints",
 		"model_imports",
 		"model_rechecks",
-		"model_ranking",
+		"datasets",
 		"proxy_states",
 		"plugin_storage",
 		"video_jobs",

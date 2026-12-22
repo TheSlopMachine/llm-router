@@ -31,6 +31,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
+	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/healthcheck"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
@@ -40,6 +41,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
+	"github.com/TheSlopMachine/llm-router/internal/services/pricing"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
@@ -70,8 +72,9 @@ type Server struct {
 	modelInfoService   *modelinfo.GormService
 	eventsService      *events.Service
 	dockerService      *dockerhost.Service
-	rankingService     *ranking.Service
 	networkService     *network.Service
+	// datasets are the public data files that download every day.
+	datasets []interface{ Start(ctx context.Context) }
 }
 
 // New builds the full Server from config. The SQLite file at DBPath owns
@@ -207,6 +210,16 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	providerService.RegisterGoAdapter(virtualAdapter)
 	healthService := healthcheck.NewGormService(sqliteDatabase, luaService, credentialService)
 	healthService.SetLogger(logger)
+	exchangeRatesService := exchangerates.New(sqliteDatabase)
+	exchangeRatesService.SetLogger(logger)
+	if err := exchangeRatesService.Load(context.Background()); err != nil {
+		logger.Warn("Dataset load fails", "subsystem", exchangerates.DatasetName, "error", err)
+	}
+	pricingService := pricing.New(sqliteDatabase)
+	pricingService.SetLogger(logger)
+	if err := pricingService.Load(context.Background()); err != nil {
+		logger.Warn("Dataset load fails", "subsystem", pricing.DatasetName, "error", err)
+	}
 	meterService := meters.New(sqliteDatabase, func(ctx context.Context, providerID string) ([]luaplugin.MeterDescriptor, error) {
 		instance, err := providerService.Get(ctx, providerID)
 		if err != nil {
@@ -217,7 +230,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 			return nil, err
 		}
 		return descriptor.Meters, nil
-	}, logger)
+	}, exchangeRatesService, logger)
 	if err := meterService.Load(context.Background()); err != nil {
 		return nil, fmt.Errorf("load meter states: %w", err)
 	}
@@ -311,7 +324,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	rankingService := ranking.New(sqliteDatabase)
 	rankingService.SetLogger(logger)
 	if err := rankingService.Load(context.Background()); err != nil {
-		logger.Warn("Model ranking load fails", "subsystem", "ranking", "error", err)
+		logger.Warn("Dataset load fails", "subsystem", ranking.DatasetName, "error", err)
 	}
 	modelInfoService.SetRanking(rankingService)
 	virtualService.SetRanking(rankingService)
@@ -334,10 +347,11 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		DockerSvc:      dockerService,
 		PerformanceSvc: performanceService,
 		RankingSvc:     rankingService,
-		NetworkSvc:     networkService,
-		Updater:        updater,
-		Logger:         logger,
-		Version:        applicationConfig.Version,
+		PricingSvc:     pricingService, ExchangeRatesSvc: exchangeRatesService,
+		NetworkSvc: networkService,
+		Updater:    updater,
+		Logger:     logger,
+		Version:    applicationConfig.Version,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build dashboard handler: %w", err)
@@ -400,8 +414,8 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		modelInfoService:   modelInfoService,
 		eventsService:      eventsService,
 		dockerService:      dockerService,
-		rankingService:     rankingService,
 		networkService:     networkService,
+		datasets:           []interface{ Start(ctx context.Context) }{rankingService, pricingService, exchangeRatesService},
 	}, nil
 }
 
@@ -561,7 +575,9 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 	defer cancelServices()
 	s.proxyService.Start(servicesCtx)
 	s.logger.Debug("Proxy service starts")
-	s.rankingService.Start(servicesCtx)
+	for _, dataset := range s.datasets {
+		dataset.Start(servicesCtx)
+	}
 	if s.eventsService != nil {
 		s.eventsService.Start(servicesCtx)
 		s.logger.Debug("Events service starts")

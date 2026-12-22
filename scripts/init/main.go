@@ -6,7 +6,7 @@ import (
 
 // init prepares the project for `make start` / `make publish`:
 // bun install, web/openapi.yaml, TypeScript API types, embed stub,
-// Docker gateway payload, model ranking snapshot.
+// Docker gateway payload, public data snapshots.
 // (.claude/skills linking runs via the init-agents prerequisite.)
 // Steps whose outputs are newer than their inputs are skipped,
 // unless NO_SKIP is truthy. Configuration comes from env only.
@@ -42,7 +42,7 @@ func main() {
 		shared.Failf("%v", err)
 	}
 
-	if err := shared.EnsureRankingSnapshot(root, noSkip); err != nil {
+	if err := shared.EnsureDataSnapshots(root, noSkip); err != nil {
 		shared.Failf("%v", err)
 	}
 

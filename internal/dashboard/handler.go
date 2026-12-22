@@ -53,6 +53,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/datamanagement"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
+	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
@@ -60,6 +61,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
+	"github.com/TheSlopMachine/llm-router/internal/services/pricing"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
@@ -97,6 +99,8 @@ type Handler struct {
 	dockerService         *dockerhost.Service
 	performanceService    *performance.Service
 	rankingService        *ranking.Service
+	pricingService        *pricing.Service
+	exchangeRatesService  *exchangerates.Service
 	networkService        *network.Service
 	// updater is nil without a lifecycle server: the update routes answer 503.
 	updater Updater
@@ -232,6 +236,8 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/last-activity", h.requireAuth(h.apiMetricsLastActivity))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/performance", h.requireAuth(h.apiMetricsPerformance))
 	mux.HandleFunc("GET /api/llm-router/dashboard/ranking", h.requireAuth(h.apiRanking))
+	mux.HandleFunc("GET /api/llm-router/dashboard/pricing/status", h.requireAuth(h.apiPricingStatus))
+	mux.HandleFunc("GET /api/llm-router/dashboard/exchange-rates/status", h.requireAuth(h.apiExchangeRatesStatus))
 	mux.HandleFunc("GET /api/llm-router/dashboard/tokens/usage", h.requireAuth(h.apiTokenUsage))
 
 	// Router network endpoints

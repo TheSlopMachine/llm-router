@@ -10,6 +10,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/datamanagement"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
+	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/maintenance"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
@@ -17,6 +18,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/network"
 	"github.com/TheSlopMachine/llm-router/internal/services/performance"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
+	"github.com/TheSlopMachine/llm-router/internal/services/pricing"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 	"github.com/TheSlopMachine/llm-router/internal/services/ranking"
@@ -49,6 +51,10 @@ type Params struct {
 	PerformanceSvc *performance.Service
 	// RankingSvc reports the model ranking. Nil answers it with 503.
 	RankingSvc *ranking.Service
+	// PricingSvc reports the price catalog. Nil answers it with 503.
+	PricingSvc *pricing.Service
+	// ExchangeRatesSvc reports the exchange rates. Nil answers them with 503.
+	ExchangeRatesSvc *exchangerates.Service
 	// NetworkSvc serves the router network routes. Nil answers them with 503.
 	NetworkSvc *network.Service
 	// Updater serves the update routes. Nil answers them with 503.
@@ -130,6 +136,8 @@ func New(parameters Params) (*Handler, error) {
 		dockerService:         parameters.DockerSvc,
 		performanceService:    parameters.PerformanceSvc,
 		rankingService:        parameters.RankingSvc,
+		pricingService:        parameters.PricingSvc,
+		exchangeRatesService:  parameters.ExchangeRatesSvc,
 		networkService:        parameters.NetworkSvc,
 		updater:               parameters.Updater,
 		dataGormService:       dataGormService,

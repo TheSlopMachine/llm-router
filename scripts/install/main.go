@@ -50,7 +50,7 @@ func main() {
 		shared.Failf("%v", err)
 	}
 
-	if err := shared.EnsureRankingSnapshot(root, true); err != nil {
+	if err := shared.EnsureDataSnapshots(root, true); err != nil {
 		shared.Failf("%v", err)
 	}
 

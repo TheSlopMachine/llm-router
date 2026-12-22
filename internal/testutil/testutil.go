@@ -140,7 +140,7 @@ func Eventually(t testing.TB, timeout time.Duration, check func() bool, descript
 func LoadRanking(t *testing.T, database *db.Database, body string) *ranking.Service {
 	t.Helper()
 	ctx := context.Background()
-	row := record.ModelRanking{ID: 1, Body: body, DownloadedAt: time.Now().UTC()}
+	row := record.Dataset{Name: ranking.DatasetName, Body: []byte(body), DownloadedAt: time.Now().UTC()}
 	if err := query.Create(ctx, database.Cache, &row); err != nil {
 		t.Fatalf("store model ranking: %v", err)
 	}

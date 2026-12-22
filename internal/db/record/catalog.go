@@ -78,17 +78,17 @@ func (ModelRecheck) TableName() string {
 	return "model_rechecks"
 }
 
-// ModelRanking is the last downloaded Veritas ranking: one row holding the
-// CSV body. The embedded snapshot serves while the row is missing.
-type ModelRanking struct {
-	ID           int64     `gorm:"primaryKey;check:id = 1"`
-	Body         string    `gorm:"not null"`
+// Dataset is the last download of one public data file, such as the model
+// ranking. The embedded snapshot serves while the row is missing.
+type Dataset struct {
+	Name         string    `gorm:"primaryKey"`
+	Body         []byte    `gorm:"not null"`
 	DownloadedAt time.Time `gorm:"not null"`
 }
 
-// TableName pins the model ranking table name.
-func (ModelRanking) TableName() string {
-	return "model_ranking"
+// TableName pins the datasets table name.
+func (Dataset) TableName() string {
+	return "datasets"
 }
 
 // ModelInfoSnapshot is one provider's model metadata cache header.

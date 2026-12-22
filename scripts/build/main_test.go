@@ -71,12 +71,11 @@ func TestVerifyPrebuiltAssets_FailClosed(t *testing.T) {
 		t.Fatal("expected error when prebuilt assets are missing")
 	}
 
-	paths := []string{
+	paths := append([]string{
 		shared.WebBundlePath(root),
-		shared.RankingSnapshotPath(root),
 		filepath.Join(shared.GatewayPayloadDirectory(root), "gateway-linux-amd64.zst"),
 		filepath.Join(shared.GatewayPayloadDirectory(root), "gateway-linux-arm64.zst"),
-	}
+	}, shared.DataSnapshotPaths(root)...)
 	for _, path := range paths {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

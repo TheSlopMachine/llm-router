@@ -5,11 +5,11 @@
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { tx } from '$lib/i18n.svelte'
-  import type { RankingStatus } from '$lib/types'
+  import type { DatasetStatus } from '$lib/types'
 
   let { active }: { active: boolean } = $props()
 
-  let status = $state<RankingStatus | null>(null)
+  let status = $state<DatasetStatus | null>(null)
   let loadError = $state('')
 
   onMount(async () => {

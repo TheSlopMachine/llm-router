@@ -13,6 +13,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
+	"github.com/TheSlopMachine/llm-router/internal/services/dataset"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
@@ -153,11 +154,11 @@ func TestRankingRoute(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status: got %d %s", recorder.Code, recorder.Body.String())
 	}
-	var status ranking.Status
+	var status dataset.Status
 	if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil {
 		t.Fatalf("decode status: %v", err)
 	}
-	if status.Source != ranking.SourceNone {
+	if status.Source != dataset.SourceNone {
 		t.Fatalf("status %+v, want no ranking before a load", status)
 	}
 }

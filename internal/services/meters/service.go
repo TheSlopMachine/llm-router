@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
+	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 )
 
@@ -33,9 +33,6 @@ const exhaustedWithoutReset = time.Hour
 // ErrMeterUnknown reports a reading for a meter the provider does not
 // declare.
 var ErrMeterUnknown = errors.New("the provider declares no such meter")
-
-// ErrNoExchangeRate reports a conversion between currencies without a rate.
-var ErrNoExchangeRate = errors.New("no exchange rate between these currencies")
 
 // Definitions returns the meters a provider declares.
 type Definitions func(ctx context.Context, providerID string) ([]luaplugin.MeterDescriptor, error)
@@ -55,6 +52,7 @@ type exhaustion struct {
 type Service struct {
 	database    *db.Database
 	definitions Definitions
+	rates       *exchangerates.Service
 	now         func() time.Time
 	logger      *slog.Logger
 
@@ -66,8 +64,8 @@ type Service struct {
 var _ luaplugin.UsageRecorder = (*Service)(nil)
 
 // New builds the service. Load fills the exhaustion index.
-func New(database *db.Database, definitions Definitions, logger *slog.Logger) *Service {
-	return &Service{database: database, definitions: definitions, now: time.Now, logger: logger, exhausted: map[string][]exhaustion{}}
+func New(database *db.Database, definitions Definitions, rates *exchangerates.Service, logger *slog.Logger) *Service {
+	return &Service{database: database, definitions: definitions, rates: rates, now: time.Now, logger: logger, exhausted: map[string][]exhaustion{}}
 }
 
 // SetClock replaces the time source, for the plugin test runner's frozen
@@ -270,11 +268,12 @@ func project(row record.MeterState, now time.Time) *luaplugin.MeterState {
 	return state
 }
 
-// Convert converts an amount between currencies. Rates arrive with the
-// exchange rates service; until then only equal currencies convert.
+// Convert converts an amount between currencies at the rate of today.
+// Currencies without a rate fail with exchangerates.ErrNoRate.
 func (s *Service) Convert(amount float64, from, to string) (float64, error) {
-	if strings.EqualFold(from, to) {
-		return amount, nil
+	rate, err := s.rates.Rate(from, to, s.now())
+	if err != nil {
+		return 0, err
 	}
-	return 0, fmt.Errorf("%s to %s: %w", from, to, ErrNoExchangeRate)
+	return amount * rate, nil
 }

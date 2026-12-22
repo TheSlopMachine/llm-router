@@ -26,7 +26,10 @@ internal/services/
   luaplugin/             Lua execution core: manifest, author/plugin-name plugin identity, sandbox, pooled states per plugin bucket, HTTP+SSRF, storage+TTL, credentials/proxies tables, jobs, catalog descriptions (`describe.go`: subsystems and icon of an uninstalled source, cached by digest)
   pluginrepo/            plugin store: single-URL index repos (repo URL or direct index.json, files resolved against the index directory); code-defined built-in repos (`BuiltinRepos`, seeded on startup, protected from removal)
   modelinfo/             model metadata cache (1h TTL); merged views carry the model rank and, with the provider `sort_models` switch on (default), list best first
-  ranking/               Veritas model ranking: the last download in the cache file, else the snapshot `make init`/`make build` downloads into `ranking/snapshot` and the binary embeds; downloads daily, keeps the last good file on failure; name matching drops vendor prefixes, dots and release suffixes
+  dataset/               public data files: the last download in the cache file, else the snapshot `make init`/`make build` downloads and the binary embeds; downloads daily, keeps the last good file on failure
+  ranking/               Veritas model ranking (a dataset); `internal/modelname` matches the names
+  pricing/               list prices of models without plugin prices: the OpenRouter model list (a dataset)
+  exchangerates/         ECB reference rates of the last 90 days (a dataset); a day without rates uses the last day before it
   metrics/               minute, hour and day buckets with dimension children, queried by calendar period
   performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle; a read that restarts it gets the last sample marked `stale` until the new run has its first sample (a sample with a Docker fault is dropped and the read waits), and that first sample skips the disk read
   maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL + credential parks), hourly expired-session cleanup

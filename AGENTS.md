@@ -54,7 +54,7 @@ The `Makefile` is the entry point (`make <target> VAR=value`, never shell-prefix
 | Target | Use |
 |---|---|
 | `make init-agents` | Link `.claude/skills -> ../.agents/skills` (offline, no Bun required) |
-| `make init` | Run `init-agents`, install `web/` deps, regenerate OpenAPI/API types, build Docker gateway payload, download ranking snapshot (`NO_SKIP=1` forces) |
+| `make init` | Run `init-agents`, install `web/` deps, regenerate OpenAPI/API types, build Docker gateway payload, download public data snapshots (`NO_SKIP=1` forces) |
 | `make check-go` | Run `go-fmt-check`, `go-vet`, `sql-policy-test`, root `go-test`, and `scripts/` tests |
 | `make check-frontend` | Check layout spacing rules and run `svelte-check` |
 | `make check-actions` | Lint `.github/workflows` with actionlint and shellcheck |

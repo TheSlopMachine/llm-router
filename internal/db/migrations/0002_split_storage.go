@@ -39,6 +39,7 @@ var RegistryCache = []migrate.Migration{
 	{Version: 12, Name: "plugin_repo_version_ids", Up: upCacheRepoVersionPluginID},
 	{Version: 13, Name: "meter_states", Up: upCacheMeterStates},
 	{Version: 14, Name: "calendar_metric_buckets", Up: upCacheCalendarMetricBuckets},
+	{Version: 15, Name: "datasets", Up: upCacheDatasets},
 }
 
 type cacheSession struct {

@@ -780,10 +780,11 @@ export interface PerformanceContainer extends DockerContainerStatus {
   storage_bytes: number
 }
 
-/** The model ranking in use: downloaded, embedded at build, or none. */
-export interface RankingStatus {
+/** A public data file in use, such as the model ranking: downloaded, embedded at build, or none. */
+export interface DatasetStatus {
   source: 'download' | 'snapshot' | 'none'
-  models: number
+  /** models or currencies in the file */
+  entries: number
   downloaded_at?: string
   error?: string
 }
