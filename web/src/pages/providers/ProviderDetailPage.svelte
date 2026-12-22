@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api } from '../../lib/api'
-  import { modal, toast, ContentUnavailable, ProgressView, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
+  import { modal, toast, ContentUnavailable, ProgressView, RelativeTime, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
   import { errorCode, getErrorMessage } from '../../lib/errors'
   import type { Credential, MeterScopeState, Provider, ProviderMeter, ProviderSurface, ProxyPool, TestResult } from '../../lib/types'
   import MeterBars from '../../components/domain/MeterBars.svelte'
@@ -92,8 +92,8 @@
     subscription: 'credentials.billing.subscription.label',
   }
 
-  // Limits change with every request, so they reload while the page is open.
-  const METER_REFRESH = 30_000
+  // Limits and blocks change with every request, so they reload while the page is open.
+  const LIMIT_REFRESH = 30_000
   let meters = $state.raw<ProviderMeter[]>([])
   let metersError = $state('')
   /** a limit of the whole provider, of a model for all credentials, or of an address */
@@ -113,7 +113,10 @@
   }
 
   onMount(() => {
-    const timer = setInterval(() => void loadMeters(), METER_REFRESH)
+    const timer = setInterval(() => {
+      void loadMeters()
+      void loadCredentials()
+    }, LIMIT_REFRESH)
     return () => clearInterval(timer)
   })
 
@@ -257,15 +260,18 @@
   }
 
   async function reloadCredentials(): Promise<void> {
-    if (!providerIdValue) return
     credentialsLoading = true
+    await loadCredentials()
+    credentialsLoading = false
+  }
+
+  async function loadCredentials(): Promise<void> {
+    if (!providerIdValue) return
     try {
       const creds = await api.credentials.list()
       credentials = sortCredentials((creds as Credential[]).filter((c) => c.provider_id === providerIdValue))
     } catch (e) {
       error = getErrorMessage(e)
-    } finally {
-      credentialsLoading = false
     }
   }
 
@@ -406,18 +412,11 @@
     return result
   }
 
-  async function unparkCredential(cred: Credential): Promise<void> {
-    try {
-      await api.credentials.unpark(cred.id)
-      await reloadCredentials()
-    } catch (e) {
-      toast.error(`${t('credentials.unpark_failed')}: ${getErrorMessage(e)}`)
-    }
-  }
-
   async function testCredential(cred: Credential): Promise<void> {
     const result = await probeCredential(cred)
+    // A test can close or open the key.
     void loadMeters()
+    void reloadCredentials()
     if (result.ok) toast.success(`"${cred.label || t('common.labels.unnamed')}" ${t('credentials.status.healthy')} · ${result.latency_ms}ms`)
     else toast.error(`"${cred.label || t('common.labels.unnamed')}" ${t('credentials.status.failed')}: ${result.error}`)
     flashTimer(`cred:${cred.id}`, () => {
@@ -454,9 +453,10 @@
         }
         if (failed.length > 0) {
           toast.success(`${failed.length} ${t('credentials.status.failing_disabled')}`)
-          await reloadCredentials()
         }
       }
+      void loadMeters()
+      await reloadCredentials()
     } finally {
       testingAllCreds = false
       testAllCredsCancel = false
@@ -560,6 +560,11 @@
   {:else if isPluginDisabled(cred)}
     <Text variant="caption" tint="danger">{t('providers.detail.disabled_by_plugin')}{formatDisableReason(cred.disabled_reason)}</Text>
   {/if}
+  {#each cred.blocks as block (`${block.model}/${block.group}`)}
+    <Text variant="caption" tint="warning">
+      {[t('credentials.blocked.status'), block.model ?? block.group].filter(Boolean).join(' · ')}{#if block.reason}: {block.reason}{/if}{' · '}{t('meters.opens.label')} <RelativeTime date={block.until} />
+    </Text>
+  {/each}
   <MeterBars {meters} belongs={(state) => state.credential_id === cred.id} />
 {/snippet}
 
@@ -662,15 +667,6 @@
           {:else}
             {@const ti = testIcon(credentialTestResults[cred.id], t('credentials.test'))}
             <HStack halign="end">
-              {#if cred.parked}
-                <Button
-                  buttonStyle="text"
-                  icon={{ name: 'ac_unit' }}
-                  ariaLabel={t('credentials.unpark_action')}
-                  title={`${t('credentials.unpark_action')}${cred.park_reason ? `: ${cred.park_reason}` : ''}`}
-                  onclick={() => unparkCredential(cred)}
-                />
-              {/if}
               <Button
                 icon={{ name: ti.icon }}
                 buttonStyle="text"

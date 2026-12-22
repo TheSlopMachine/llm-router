@@ -85,12 +85,12 @@ func TestRequestsLowerTheMetersTheirUnitCounts(t *testing.T) {
 	if remaining(t, service, tokens) != 700 {
 		t.Fatalf("an observed scope was lowered twice: %v", remaining(t, service, tokens))
 	}
-	exhaustion := service.Exhausted("groq", "key-a", "llama", "")
-	if exhaustion == nil || !exhaustion.ResetsAt.Equal(resets) {
-		t.Fatalf("two of two requests must exhaust the meter until its reset: %+v", exhaustion)
+	closure := service.Closed("groq", "key-a", "llama", "")
+	if closure == nil || !closure.Until.Equal(resets) {
+		t.Fatalf("two of two requests must exhaust the meter until its reset: %+v", closure)
 	}
 	now = resets.Add(time.Minute)
-	if service.Exhausted("groq", "key-a", "llama", "") != nil || remaining(t, service, daily) != 2 {
+	if service.Closed("groq", "key-a", "llama", "") != nil || remaining(t, service, daily) != 2 {
 		t.Fatal("the meter must refill at its reset")
 	}
 	consume(t, service, Request{})
@@ -110,7 +110,7 @@ func TestPrepaidDrawsFromTheBalance(t *testing.T) {
 		t.Fatalf("balance = %v, want 0.6", got)
 	}
 	consume(t, service, Request{DrawUSD: 0.7})
-	if remaining(t, service, balance) != 0 || service.Exhausted("groq", "key-a", "llama", "") == nil {
+	if remaining(t, service, balance) != 0 || service.Closed("groq", "key-a", "llama", "") == nil {
 		t.Fatal("an empty balance must exhaust the credential")
 	}
 }
@@ -122,7 +122,7 @@ func TestOverageChargesOnlyTheUnitsBeyondTheLimit(t *testing.T) {
 		observe(t, service, "credits", "", luaplugin.MeterObservation{Limit: number(10), Used: number(9)})
 		first := consume(t, service, Request{Consumption: []luaplugin.MeterConsumption{{Meter: "credits", Amount: 3}}})
 		second := consume(t, service, Request{Consumption: []luaplugin.MeterConsumption{{Meter: "credits", Amount: 4}}})
-		exhausted := service.Exhausted("groq", "key-a", "llama", "") != nil
+		exhausted := service.Closed("groq", "key-a", "llama", "") != nil
 		if !allowed {
 			if len(first)+len(second) != 0 || !exhausted {
 				t.Fatalf("without overage: %+v %+v exhausted=%v", first, second, exhausted)
@@ -139,8 +139,9 @@ func TestReevaluateFollowsTheOverageSwitch(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	service := consumeService(t, &now, true)
-	observe(t, service, "credits", "", luaplugin.MeterObservation{Limit: number(10), Used: number(10)})
-	if service.Exhausted("groq", "key-a", "llama", "") != nil {
+	resets := now.Add(48 * time.Hour)
+	observe(t, service, "credits", "", luaplugin.MeterObservation{Limit: number(10), Used: number(10), ResetsAt: &resets})
+	if service.Closed("groq", "key-a", "llama", "") != nil {
 		t.Fatal("overage must keep the credential serving")
 	}
 	withOverage := service.definitions
@@ -148,14 +149,14 @@ func TestReevaluateFollowsTheOverageSwitch(t *testing.T) {
 	if err := service.Reevaluate(ctx, "groq"); err != nil {
 		t.Fatal(err)
 	}
-	if service.Exhausted("groq", "key-a", "llama", "") == nil {
+	if service.Closed("groq", "key-a", "llama", "") == nil {
 		t.Fatal("without overage the used up meter must exhaust")
 	}
 	service.definitions = withOverage
 	if err := service.Reevaluate(ctx, "groq"); err != nil {
 		t.Fatal(err)
 	}
-	if service.Exhausted("groq", "key-a", "llama", "") != nil {
+	if service.Closed("groq", "key-a", "llama", "") != nil {
 		t.Fatal("with overage the credential must serve again")
 	}
 }
@@ -250,7 +251,7 @@ func TestDeletedCredentialLeavesOnlyItsHistory(t *testing.T) {
 	if err := service.ForgetCredentials(ctx, []string{"key-a"}); err != nil {
 		t.Fatal(err)
 	}
-	if service.Exhausted("groq", "key-a", "llama", "") != nil {
+	if service.Closed("groq", "key-a", "llama", "") != nil {
 		t.Fatal("a deleted credential must leave the exhaustion index")
 	}
 	now = now.Add(5 * time.Minute)

@@ -62,30 +62,6 @@ func credentialModelFromRecord(row record.Credential) *models.Credential {
 	}
 }
 
-// parkRecordFromModel maps the wire park entry onto the credential_parks
-// row of the cache file. Timestamps normalize to UTC.
-func parkRecordFromModel(entry *models.ParkEntry) record.CredentialPark {
-	return record.CredentialPark{
-		CredentialID: entry.CredentialID,
-		Scope:        entry.Scope,
-		Reason:       entry.Reason,
-		Until:        entry.Until.UTC(),
-		ParkedAt:     entry.ParkedAt.UTC(),
-	}
-}
-
-// parkModelFromRecord rebuilds the wire park entry from the credential_parks
-// row. Timestamps return in UTC.
-func parkModelFromRecord(row record.CredentialPark) *models.ParkEntry {
-	return &models.ParkEntry{
-		CredentialID: row.CredentialID,
-		Scope:        row.Scope,
-		Reason:       row.Reason,
-		Until:        row.Until.UTC(),
-		ParkedAt:     row.ParkedAt.UTC(),
-	}
-}
-
 // normalizeCredentialTime copies an optional timestamp into UTC. A missing
 // value stays missing.
 func normalizeCredentialTime(value *time.Time) *time.Time {

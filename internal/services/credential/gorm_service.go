@@ -23,8 +23,8 @@ import (
 
 // GormService manages credentials on the SQLite handles with explicit
 // converters between wire types and credential rows. Credential rows live in
-// the durable database; cooldown parks and health verdicts live in the cache
-// file and reference credentials softly. Every statement runs through
+// the durable database; health verdicts live in the cache file and reference
+// credentials softly. Every statement runs through
 // internal/db/query with typed clauses.
 type GormService struct {
 	database        *db.Database
@@ -97,9 +97,6 @@ type AddOptions struct {
 	Label      string
 	Data       map[string]any
 }
-
-// maxParkTTL bounds unified cooldown parks to 90 days, matching storage.
-const maxParkTTL = 90 * 24 * time.Hour
 
 // orderCredentialsByIdentifier sorts credential rows by primary key.
 func orderCredentialsByIdentifier() clause.OrderBy {
@@ -670,156 +667,8 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 	return nil
 }
 
-// Park benches a credential in the shared cooldown store until the ttl
-// lapses. Unknown identifiers fail loudly; ttl must read positive and
-// bounded. The existence check reads the durable database; the park upsert
-// runs in one transaction on the cache handle. The two files share no
-// transaction, so the upsert targets the cache handle only.
-func (s *GormService) Park(ctx context.Context, identifier, scope string, ttl time.Duration, reason string) error {
-	if ttl <= 0 {
-		s.log().Warn("Credential park rejects invalid TTL", "credential_id", identifier, "wait", ttl, "reason", "non_positive_ttl")
-		return fmt.Errorf("park ttl must be positive")
-	}
-	if ttl > maxParkTTL {
-		s.log().Warn("Credential park rejects invalid TTL", "credential_id", identifier, "wait", ttl, "reason", "ttl_exceeds_limit")
-		return fmt.Errorf("park ttl exceeds 90 days")
-	}
-	if _, err := s.requireHandle(); err != nil {
-		return err
-	}
-	if _, err := s.Get(ctx, identifier); err != nil {
-		return err
-	}
-	now := util.Now()
-	entry := &models.ParkEntry{
-		CredentialID: identifier,
-		Scope:        scope,
-		Reason:       reason,
-		Until:        now.Add(ttl),
-		ParkedAt:     now,
-	}
-	row := parkRecordFromModel(entry)
-	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := query.Create(ctx, transaction, &row, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
-			return db.Translate(err)
-		}
-		return nil
-	}); err != nil {
-		s.log().Debug("Credential park fails", "credential_id", identifier, "operation", "park", "error", err)
-		return err
-	}
-	s.log().Info("Credential park succeeds", "credential_id", identifier, "reason", reason, "scope", scope, "until", entry.Until.UTC().Format(time.RFC3339))
-	return nil
-}
-
-// Unpark clears one scoped park so the credential serves immediately.
-// Missing parks succeed: unparking is idempotent.
-func (s *GormService) Unpark(ctx context.Context, identifier, scope string) error {
-	if _, err := s.requireHandle(); err != nil {
-		return err
-	}
-	var removed int64
-	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		affected, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}, clause.Eq{Column: "scope", Value: scope})
-		if err != nil {
-			return db.Translate(err)
-		}
-		removed = affected
-		return nil
-	}); err != nil {
-		s.log().Debug("Credential unpark fails", "credential_id", identifier, "operation", "unpark", "error", err)
-		return err
-	}
-	if removed == 0 {
-		s.log().Debug("Credential unpark misses", "credential_id", identifier)
-	}
-	s.log().Info("Credential unpark succeeds", "credential_id", identifier, "count", removed)
-	return nil
-}
-
-// Parks returns the live parks of a credential, every scope.
-func (s *GormService) Parks(ctx context.Context, identifier string) ([]*models.ParkEntry, error) {
-	if _, err := s.requireHandle(); err != nil {
-		return nil, err
-	}
-	rows, err := query.Find[record.CredentialPark](ctx, s.database.Cache, clause.Eq{Column: "credential_id", Value: identifier}, clause.Gt{Column: "until", Value: util.Now()})
-	if err != nil {
-		return nil, db.Translate(err)
-	}
-	parks := make([]*models.ParkEntry, 0, len(rows))
-	for _, row := range rows {
-		parks = append(parks, parkModelFromRecord(row))
-	}
-	return parks, nil
-}
-
-// Parked returns the live whole-key park of a credential, or nil when
-// absent or lapsed. Lapsed rows delete on read.
-func (s *GormService) Parked(ctx context.Context, identifier string) (*models.ParkEntry, error) {
-	if _, err := s.requireHandle(); err != nil {
-		return nil, err
-	}
-	var result *models.ParkEntry
-	expired := false
-	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		row, err := query.First[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}, clause.Eq{Column: "scope", Value: ""})
-		if err != nil {
-			if stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
-				return nil
-			}
-			return db.Translate(err)
-		}
-		entry := parkModelFromRecord(row)
-		if entry.Expired(util.Now()) {
-			if _, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Eq{Column: "credential_id", Value: identifier}, clause.Eq{Column: "scope", Value: ""}); err != nil {
-				return db.Translate(err)
-			}
-			expired = true
-			return nil
-		}
-		result = entry
-		return nil
-	}); err != nil {
-		s.log().Debug("Credential park lookup fails", "credential_id", identifier, "operation", "parked", "error", err)
-		return nil, err
-	}
-	if expired {
-		s.log().Debug("Credential park expires", "credential_id", identifier)
-		return nil, nil
-	}
-	if result == nil {
-		s.log().Debug("Credential park lookup misses", "credential_id", identifier)
-		return nil, nil
-	}
-	s.log().Debug("Credential park lookup succeeds", "credential_id", identifier, "reason", result.Reason)
-	return result, nil
-}
-
-// PurgeExpiredParks removes every lapsed cooldown park through the Until
-// index in one conditioned delete on the cache handle. Returns the removed
-// count.
-func (s *GormService) PurgeExpiredParks(ctx context.Context) (int64, error) {
-	if _, err := s.requireHandle(); err != nil {
-		return 0, err
-	}
-	var removed int64
-	if err := s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		affected, err := query.Delete[record.CredentialPark](ctx, transaction, clause.Lte{Column: "until", Value: util.Now()})
-		if err != nil {
-			return db.Translate(err)
-		}
-		removed = affected
-		return nil
-	}); err != nil {
-		s.log().Debug("Credential park purge fails", "operation", "purge_expired_parks", "error", err)
-		return 0, err
-	}
-	s.log().Debug("Credential park purge succeeds", "count", removed)
-	return removed, nil
-}
-
 // Delete removes a credential by identifier in one conditioned delete.
-// Cached park and health rows reference the credential softly across files,
+// Cached health rows reference the credential softly across files,
 // so the delete clears them explicitly after the durable delete succeeds. A
 // zero-row delete reports the not-found sentinel.
 func (s *GormService) Delete(ctx context.Context, identifier string) error {
@@ -860,7 +709,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 }
 
 // DeleteByProvider removes every credential of one provider in one
-// conditioned delete. Cached park and health rows clear explicitly after the
+// conditioned delete. Cached health rows clear explicitly after the
 // durable delete succeeds. Returns the removed count.
 func (s *GormService) DeleteByProvider(ctx context.Context, providerID string) (int, error) {
 	if _, err := s.requireHandle(); err != nil {
@@ -891,10 +740,11 @@ func (s *GormService) DeleteByProvider(ctx context.Context, providerID string) (
 	return int(removed), nil
 }
 
-// clearCachedCredentialRows removes cached park and health rows for the
-// given credentials. The durable delete already succeeded, so failures log
-// and continue: orphaned cache rows never match a credential lookup and the
-// next delete or prune pass converges them.
+// clearCachedCredentialRows removes the cached health rows of the given
+// credentials and reports the deletion to the owner of limits and blocks. The
+// durable delete already succeeded, so failures log and continue: orphaned
+// cache rows never match a credential lookup and the next delete or prune
+// pass converges them.
 func (s *GormService) clearCachedCredentialRows(ctx context.Context, credentialIDs []string) {
 	if len(credentialIDs) == 0 {
 		return
@@ -904,9 +754,6 @@ func (s *GormService) clearCachedCredentialRows(ctx context.Context, credentialI
 		values = append(values, identifier)
 	}
 	condition := clause.IN{Column: "credential_id", Values: values}
-	if _, err := query.Delete[record.CredentialPark](ctx, s.database.Cache, condition); err != nil {
-		s.log().Warn("Credential cache park cleanup fails", "count", len(credentialIDs), "error", err)
-	}
 	if _, err := query.Delete[record.CredentialHealth](ctx, s.database.Cache, condition); err != nil {
 		s.log().Warn("Credential cache health cleanup fails", "count", len(credentialIDs), "error", err)
 	}

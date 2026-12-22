@@ -32,10 +32,10 @@ internal/services/
   exchangerates/         ECB reference rates of the last 90 days (a dataset); a day without rates uses the last day before it
   metrics/               minute, hour and day buckets with dimension children, queried by calendar period
   accounting/            value and charge of every served request; hands it to metrics, meters and budgets
-  meters/                limits and balances plugins report: state per scope, consumption between readings, exhaustion, history
+  meters/                limits and balances plugins report: state per scope, consumption between readings, exhaustion, history; also the blocks of keys, so `Closed` alone answers whether a key may serve a model
   budgets/               spend budgets with alerts; an enforced router token budget blocks requests
   performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle; a read that restarts it gets the last sample marked `stale` until the new run has its first sample (a sample with a Docker fault is dropped and the read waits), and that first sample skips the disk read
-  maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL + credential parks), hourly expired-session cleanup
+  maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL), hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
   videojobs/             router-side video job rows (local id → upstream job)
   healthcheck/           failure-triggered credential verification (test_credential, cooldown, singleflight, disable on unhealthy only with automation on)
@@ -223,7 +223,8 @@ the kiro keys peers share, pooled under that id. No id names a network.
   ciphertext and the target authorizes the far end, never the relay.
 - Offers (`offers.go`): rebuilt every 2 s from the shares, the cached local
   model lists and the credential state (`UsableKeys`: enabled, not expired,
-  not parked, not unhealthy). Weight is the free key count, 1 for providers
+  not closed as a whole, not unhealthy; keys out of quota stand in when no
+  other key is left, so peers see the reset). Weight is the free key count, 1 for providers
   without credentials. In-flight counts the node's own client requests on
   those keys too. Upstream identity is `plugin:<plugin id>#<type key>` or
   `<provider id>@<base URL>`; per provider id the origin uses the identity
@@ -378,7 +379,7 @@ the kiro keys peers share, pooled under that id. No id names a network.
 
 ## Transactions
 
-- One public method owns one transaction per file when the operation must be atomic. Examples: `token.Create/Delete/Regenerate` (token and join rows), `provider.Delete` (foreign keys cascade credentials and model overrides, then cached parks, health verdicts and model rows clear), metrics bucket persist (base row and dimension children).
+- One public method owns one transaction per file when the operation must be atomic. Examples: `token.Create/Delete/Regenerate` (token and join rows), `provider.Delete` (foreign keys cascade credentials and model overrides, then cached health verdicts and model rows clear), metrics bucket persist (base row and dimension children).
 - The database and cache files share no transaction. Cross-file writes go to the database first, then the cache. Plugin storage `set` writes the routed file first and then removes the key from the other, so an interrupted write duplicates instead of losing.
 - Each transaction holds one pooled connection: `MaxOpenConnections=16` per file, WAL, `_txlock=immediate`. Writers serialize on the database lock.
 - Each migration runs in one transaction with its `schema_migrations` row.
@@ -453,7 +454,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 | File | Variable | Release default | Holds |
 |---|---|---|---|
 | Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins, network memberships, roster records, invites, shares |
-| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential parks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches, network node states |
+| Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential blocks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches, network node states |
 | Events | `EVENTS_PATH` | `~/.local/state/llm-router/llm-router.events.sqlite3` | Operator telemetry, pruned on startup and hourly after `EVENTS_RETENTION_DAYS` (default 3, minimum 1), `auto_vacuum=INCREMENTAL` |
 
 - The variables carry the `LLM_ROUTER_` prefix: `LLM_ROUTER_DB_PATH`, and so on. Table rows name them without it.
@@ -511,7 +512,7 @@ One owner logs a failure at its real level: the layer that handles it. A service
 |---|---|---|
 | Debug | Flow, lookups that miss, a choice the operator made | A disabled plugin skipped by discovery, a validation rejection |
 | Info | A state change the operator would audit | Credential created, plugin installed |
-| Warn | A handled failure that degrades service, or a client denied by a rule | A parked credential, a conflict, a token rule denial |
+| Warn | A handled failure that degrades service, or a client denied by a rule | A rejected credential, a conflict, a token rule denial |
 | Error | A failure the user must act on, or an unhandled one | A failed write answered with 5xx, an upstream outage after every credential failed |
 | Fatal | The process cannot continue | |
 

@@ -610,7 +610,7 @@ func (s *GormService) DeleteWithoutBackend(ctx context.Context) ([]string, error
 
 // Delete removes a provider in one delete. Credential, model override,
 // managed virtual model, virtual member and token allow-list rows cascade
-// from the foreign keys; cached park, health, and model info rows reference the provider
+// from the foreign keys; cached health and model info rows reference the provider
 // softly across files and clear explicitly after the durable delete
 // succeeds. A zero-row delete reports the not-found sentinel.
 //
@@ -687,7 +687,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	return nil
 }
 
-// clearProviderCache removes cached park, health, and model info rows of a
+// clearProviderCache removes cached health and model info rows of a
 // deleted provider. The durable delete already succeeded, so failures log
 // and continue: orphaned cache rows never match a provider lookup and the
 // next delete or prune pass converges them.
@@ -698,9 +698,6 @@ func (s *GormService) clearProviderCache(ctx context.Context, providerID string,
 			values = append(values, identifier)
 		}
 		condition := clause.IN{Column: "credential_id", Values: values}
-		if _, err := query.Delete[record.CredentialPark](ctx, s.database.Cache, condition); err != nil && s.logger != nil {
-			s.logger.Warn("Provider cache park cleanup fails", "provider_id", providerID, "err", err)
-		}
 		if _, err := query.Delete[record.CredentialHealth](ctx, s.database.Cache, condition); err != nil && s.logger != nil {
 			s.logger.Warn("Provider cache health cleanup fails", "provider_id", providerID, "err", err)
 		}

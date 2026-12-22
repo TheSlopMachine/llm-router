@@ -37,7 +37,7 @@ const (
 	StorageTTL        = 90 * 24 * time.Hour
 	CacheBytes        = 64 << 20
 
-	CredentialPark        = 90 * 24 * time.Hour
+	CredentialBlock       = 90 * 24 * time.Hour
 	StatusTextBytes       = 200
 	CredentialHookTimeout = 60 * time.Second
 	DeleteHookLifetime    = 7 * 24 * time.Hour
@@ -107,7 +107,7 @@ func LimitRows() []LimitRow {
 		}},
 		{"Cache", []string{size(CacheBytes) + " per plugin"}},
 		{"Credentials", []string{
-			"park up to " + duration(CredentialPark), fmt.Sprintf("status text %d bytes", StatusTextBytes),
+			"cool up to " + duration(CredentialBlock), fmt.Sprintf("status text %d bytes", StatusTextBytes),
 			fmt.Sprintf("hooks %d seconds", CredentialHookTimeout/time.Second),
 			fmt.Sprintf("retried for %d days", DeleteHookLifetime/(24*time.Hour)),
 		}},

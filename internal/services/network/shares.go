@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
@@ -337,21 +336,23 @@ func (s *Service) usableKeys(ctx context.Context, instance *models.ProviderInsta
 }
 
 // UsableKeys lists the ids of the keys that can take a request now: enabled, not
-// expired, not parked and not reported unhealthy. It weighs offers and the
-// local leg of a pool alike.
+// expired, not closed as a whole and not reported unhealthy. It weighs offers and
+// the local leg of a pool alike. When exhausted limits are all that is left, it
+// returns those keys: the capacity of the offer then tells peers when it serves
+// again.
 func (s *Service) UsableKeys(ctx context.Context, credentials []*models.Credential) ([]string, error) {
-	usable := []string{}
-	now := time.Now()
+	usable, exhausted := []string{}, []string{}
 	for _, credential := range credentials {
 		if credential.Disabled || credential.IsExpired() {
 			continue
 		}
-		park, err := s.credentials.Parked(ctx, credential.ID)
-		if err != nil {
-			return nil, err
-		}
-		if park != nil && park.Until.After(now) {
-			continue
+		if s.meters != nil {
+			if closure := s.meters.Closed(credential.ProviderID, credential.ID, "", ""); closure != nil {
+				if closure.Meter != "" {
+					exhausted = append(exhausted, credential.ID)
+				}
+				continue
+			}
 		}
 		if s.health != nil {
 			verdict, err := s.health.Get(ctx, credential.ID)
@@ -363,6 +364,9 @@ func (s *Service) UsableKeys(ctx context.Context, credentials []*models.Credenti
 			}
 		}
 		usable = append(usable, credential.ID)
+	}
+	if len(usable) == 0 {
+		return exhausted, nil
 	}
 	return usable, nil
 }

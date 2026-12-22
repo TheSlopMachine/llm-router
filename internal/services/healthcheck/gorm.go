@@ -4,7 +4,7 @@
 // The service runs the provider's test_credential at most once per
 // test_cooldown in a detached goroutine with a bounded timeout, coalescing
 // concurrent suspects into one test. The plugin runtime applies the test's
-// effect (park or reject); this service stamps the last test time.
+// effect (block or reject); this service stamps the last test time.
 package healthcheck
 
 import (

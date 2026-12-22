@@ -48,7 +48,7 @@ var Shapes = []Shape{
 		{Name: "send", Type: "fun(try: Try): Response"},
 		{Name: "read", Type: "(fun(response: Response, try: Try): any)?"},
 		{Name: "policy", Type: "table<integer|string, string|function>?"},
-		{Name: "cooldown", Type: "\"credential\"|\"model\"|{ key: string }|nil"},
+		{Name: "cooldown", Type: "\"credential\"|\"model\"|{ group: string }|nil"},
 		{Name: "credentials", Type: "Credential[]|false|nil"},
 		{Name: "proxies", Type: "integer?", Doc: "Exits to try for each credential."},
 	}},

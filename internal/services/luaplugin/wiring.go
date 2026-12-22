@@ -13,20 +13,6 @@ type HealthTrigger interface {
 	SuspectFailed(pluginID, typeKey, credentialID string)
 }
 
-// Scoped parks: a park holds for a whole credential (empty scope), for
-// one model ("model:<name>") or for one key ("key:<text>").
-const (
-	ScopeModelPrefix = "model:"
-	ScopeKeyPrefix   = "key:"
-)
-
-// Park is one scoped park of a credential.
-type Park struct {
-	Scope  string    `json:"scope"`
-	Reason string    `json:"reason,omitempty"`
-	Until  time.Time `json:"until"`
-}
-
 // Status is a short state line shown for a provider or a credential.
 type Status struct {
 	Text   Text   `json:"text"`
@@ -44,9 +30,6 @@ type CredentialStore interface {
 	UpdateLabel(ctx context.Context, id, label string) error
 	DisableByPlugin(ctx context.Context, id, reason string) error
 	EnableByPlugin(ctx context.Context, id string) error
-	Park(ctx context.Context, id, scope string, ttl time.Duration, reason string) error
-	Unpark(ctx context.Context, id, scope string) error
-	Parks(ctx context.Context, id string) ([]Park, error)
 	SetStatus(ctx context.Context, id string, status *Status) error
 	Status(ctx context.Context, id string) (*Status, error)
 	SetBilling(ctx context.Context, id, kind string) error

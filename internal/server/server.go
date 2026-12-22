@@ -7,7 +7,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -292,13 +291,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		} else if storageRemoved > 0 {
 			logger.Debug("Expired plugin storage prune completes", "count", storageRemoved)
 		}
-		parksRemoved, parkError := credentialService.PurgeExpiredParks(ctx)
-		if parkError != nil {
-			logger.Warn("Expired credential park prune fails", "error", parkError)
-		} else if parksRemoved > 0 {
-			logger.Debug("Expired credential park prune completes", "count", parksRemoved)
-		}
-		return errors.Join(storageError, parkError)
+		return storageError
 	})
 	metricsService = metrics.New(sqliteDatabase, logger)
 	metricsService.SetCalendar(configService.Calendar)

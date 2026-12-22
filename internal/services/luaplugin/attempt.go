@@ -17,7 +17,6 @@ const (
 	defaultExitsPerCredential = 3
 	maxExitsPerCredential     = 10
 	defaultRateLimitWait      = 60 * time.Second
-	paymentCooldown           = 24 * time.Hour
 )
 
 // Verdict kinds.
@@ -41,8 +40,11 @@ var namedVerdicts = map[string]bool{
 
 // verdict is what a policy decided for one response.
 type verdict struct {
-	kind     string
+	kind string
+	// duration of a cool verdict. Zero stands for a growing pause.
 	duration time.Duration
+	// wholeKey cools the credential whatever the cooldown of the attempt.
+	wholeKey bool
 	reason   string
 	err      *luaerror.Error
 }
@@ -57,8 +59,6 @@ type attemptState struct {
 	exitURL    string
 	retried    bool
 	refreshed  bool
-	cooldown   string
-	key        string
 }
 
 const verdictMetatableKey = "luaplugin.verdict"
@@ -109,7 +109,10 @@ func verdictOptions(L *lua.LState, index int, caller string) (string, *luaerror.
 	if text, ok := value.(lua.LString); ok {
 		return string(text), nil
 	}
-	options := luavalue.CheckOptions(L, value, caller, "reason", "error")
+	return readVerdictOptions(luavalue.CheckOptions(L, value, caller, "reason", "error"))
+}
+
+func readVerdictOptions(options *luavalue.Options) (string, *luaerror.Error) {
 	var failure *luaerror.Error
 	if options.Has("error") {
 		typed, ok := luaerror.From(options.Get("error"))
@@ -203,12 +206,14 @@ func tryMethods(L *lua.LState) *lua.LTable {
 	}))
 	methods.RawSetString("cool", L.NewFunction(func(L *lua.LState) int {
 		checkTry(L)
-		duration, err := luavalue.DurationValue(L.Get(2))
-		if err != nil || duration <= 0 || duration > maxParkDuration {
-			L.ArgError(2, "duration must be up to 90d")
+		duration := coolDuration(L)
+		options := luavalue.CheckOptions(L, L.Get(3), "try:cool", "reason", "error", "scope")
+		scope := options.String("scope", "")
+		if scope != "" && scope != "credential" {
+			options.Fail("scope", "must be \"credential\"")
 		}
-		reason, failure := verdictOptions(L, 3, "try:cool")
-		L.Push(verdictValue(L, &verdict{kind: verdictCool, duration: duration, reason: reason, err: failure}))
+		reason, failure := readVerdictOptions(options)
+		L.Push(verdictValue(L, &verdict{kind: verdictCool, duration: duration, wholeKey: scope != "", reason: reason, err: failure}))
 		return 1
 	}))
 	methods.RawSetString("reject", L.NewFunction(func(L *lua.LState) int {
@@ -273,7 +278,7 @@ func (state *attemptState) defaultVerdict(response *httpResponse) *verdict {
 	case status == 401:
 		return &verdict{kind: verdictRefresh, reason: "rejected key"}
 	case status == 402:
-		return &verdict{kind: verdictCool, duration: paymentCooldown, reason: "payment required", err: fromResponse(luaerror.CodePayment)}
+		return &verdict{kind: verdictCool, reason: "payment required", err: fromResponse(luaerror.CodePayment)}
 	case status == 403:
 		return &verdict{kind: verdictNextProxy, err: fromResponse("")}
 	case status == 400 || status == 404 || status == 413 || status == 422:
@@ -501,25 +506,27 @@ func (inv *invocation) luaAttempt(L *lua.LState) int {
 	read := options.Function("read")
 	policy := checkPolicy(L, options.Get("policy"), "ctx:attempt: policy")
 	exits := options.Integer("proxies", defaultExitsPerCredential, 1, maxExitsPerCredential)
-	cooldown, key := "credential", ""
+	model := inv.requestModel()
+	coolModel, coolGroup := "", ""
 	switch typed := options.Get("cooldown").(type) {
 	case *lua.LNilType:
 	case lua.LString:
-		if typed != "credential" && typed != "model" {
-			options.Fail("cooldown", "must be \"credential\", \"model\" or { key = string }")
+		switch typed {
+		case "credential":
+		case "model":
+			coolModel = model
+		default:
+			options.Fail("cooldown", "must be \"credential\", \"model\" or { group = string }")
 		}
-		cooldown = string(typed)
 	case *lua.LTable:
-		keyOptions := luavalue.CheckOptions(L, typed, "ctx:attempt: cooldown", "key")
-		key = keyOptions.String("key", "")
-		if key == "" {
-			keyOptions.Fail("key", "is required")
+		groupOptions := luavalue.CheckOptions(L, typed, "ctx:attempt: cooldown", "group")
+		coolGroup = groupOptions.String("group", "")
+		if coolGroup == "" {
+			groupOptions.Fail("group", "is required")
 		}
-		cooldown = "key"
 	default:
-		options.Fail("cooldown", "must be \"credential\", \"model\" or { key = string }")
+		options.Fail("cooldown", "must be \"credential\", \"model\" or { group = string }")
 	}
-	model := inv.requestModel()
 	keyless := false
 	var credentials []*credentialHandle
 	switch typed := options.Get("credentials").(type) {
@@ -528,11 +535,7 @@ func (inv *invocation) luaAttempt(L *lua.LState) int {
 			keyless = true
 			break
 		}
-		query := usableQuery{model: model}
-		if cooldown == "key" {
-			query.key = key
-		}
-		usable, err := inv.usableCredentials(query)
+		usable, err := inv.usableCredentials(usableQuery{model: model, group: coolGroup})
 		if err != nil {
 			inv.fail(L, "ctx:attempt", err)
 		}
@@ -556,12 +559,12 @@ func (inv *invocation) luaAttempt(L *lua.LState) int {
 		options.Fail("credentials", "must be an array of credentials or false")
 	}
 	if !keyless && len(credentials) == 0 {
-		luaerror.Raise(L, inv.exhaustionError(model))
+		luaerror.Raise(L, inv.exhaustionError(usableQuery{model: model, group: coolGroup}))
 	}
 	guard := newSSRFGuard(inv.record.AllowHosts)
 	base := inv.defaultClient().(*lua.LUserData).Value.(*httpClient)
 	transport := inv.newTransport(guard, base.ipv4Only)
-	run := &attemptRun{inv: inv, L: L, send: send, read: read, policy: policy, exits: exits, cooldown: cooldown, key: key, model: model, base: base, transport: transport}
+	run := &attemptRun{inv: inv, L: L, send: send, read: read, policy: policy, exits: exits, coolModel: coolModel, coolGroup: coolGroup, model: model, base: base, transport: transport}
 	if keyless {
 		results, outcome := run.serve(nil)
 		if outcome == outcomeDone {
@@ -577,14 +580,16 @@ func (inv *invocation) luaAttempt(L *lua.LState) int {
 
 // attemptRun is one ctx:attempt call in progress.
 type attemptRun struct {
-	inv       *invocation
-	L         *lua.LState
-	send      *lua.LFunction
-	read      *lua.LFunction
-	policy    *lua.LTable
-	exits     int
-	cooldown  string
-	key       string
+	inv    *invocation
+	L      *lua.LState
+	send   *lua.LFunction
+	read   *lua.LFunction
+	policy *lua.LTable
+	exits  int
+	// coolModel and coolGroup narrow what a cool verdict closes. Without
+	// them it closes the whole key.
+	coolModel string
+	coolGroup string
 	model     string
 	base      *httpClient
 	transport *clientTransport
@@ -641,7 +646,7 @@ func (run *attemptRun) rotate(credentials []*credentialHandle) int {
 	if run.lastError != nil {
 		luaerror.Raise(L, run.lastError)
 	}
-	luaerror.Raise(L, inv.exhaustionError(run.model))
+	luaerror.Raise(L, inv.exhaustionError(usableQuery{model: run.model, group: run.coolGroup}))
 	return 0
 }
 
@@ -668,7 +673,7 @@ func (run *attemptRun) serveCredential(handle *credentialHandle) (int, serveOutc
 // handle is nil.
 func (run *attemptRun) serve(handle *credentialHandle) (int, serveOutcome) {
 	inv, L := run.inv, run.L
-	state := &attemptState{inv: inv, cooldown: run.cooldown, key: run.key}
+	state := &attemptState{inv: inv}
 	if handle != nil {
 		state.credential = handle.credential
 		state.credValue = inv.credentialValue(handle.credential, "")
@@ -773,14 +778,13 @@ func (run *attemptRun) serve(handle *credentialHandle) (int, serveOutcome) {
 		case verdictCool:
 			run.lastError = decided.err
 			if handle != nil && !inv.probe {
-				scope := ""
-				switch run.cooldown {
-				case "model":
-					scope = ScopeModelPrefix + run.model
-				case "key":
-					scope = ScopeKeyPrefix + run.key
+				model, group := run.coolModel, run.coolGroup
+				if decided.wholeKey {
+					model, group = "", ""
 				}
-				inv.park(L, credentialID, scope, decided.duration, decided.reason)
+				if err := inv.block(credentialID, model, group, decided.duration, decided.reason); err != nil {
+					inv.fail(L, "try:cool", err)
+				}
 			}
 			if handle == nil {
 				luaerror.Raise(L, decided.err)

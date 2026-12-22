@@ -63,10 +63,6 @@ func TestProviderDeleteCascades(t *testing.T) {
 	seedCredential(t, ctx, database, "credential", "provider")
 	now := time.Now().UTC()
 
-	parks := repository.NewGormRepository[record.CredentialPark](database.Cache, "credential_id", "scope")
-	if err := parks.Upsert(ctx, record.CredentialPark{CredentialID: "credential", Until: now.Add(time.Hour), ParkedAt: now}); err != nil {
-		t.Fatalf("seed park: %v", err)
-	}
 	health := repository.NewGormRepository[record.CredentialHealth](database.Cache, "credential_id")
 	if err := health.Upsert(ctx, record.CredentialHealth{CredentialID: "credential", LastCheckAt: now}); err != nil {
 		t.Fatalf("seed health: %v", err)
@@ -123,9 +119,6 @@ func TestProviderDeleteCascades(t *testing.T) {
 	// Cached rows reference the provider softly across files: a raw delete
 	// leaves them behind. The provider service Delete clears them
 	// explicitly; this pin documents the absence of cross-file cascades.
-	if got := countRows[record.CredentialPark](t, ctx, database.Cache, "credential_id"); got != 1 {
-		t.Errorf("parks hold %d rows, want 1 surviving soft reference", got)
-	}
 	if got := countRows[record.CredentialHealth](t, ctx, database.Cache, "credential_id"); got != 1 {
 		t.Errorf("health hold %d rows, want 1 surviving soft reference", got)
 	}

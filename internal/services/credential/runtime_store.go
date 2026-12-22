@@ -66,29 +66,6 @@ func (store *RuntimeStore) EnableByPlugin(ctx context.Context, id string) error 
 	return store.service.EnableByPlugin(ctx, id)
 }
 
-// Park hides a credential in one scope.
-func (store *RuntimeStore) Park(ctx context.Context, id, scope string, ttl time.Duration, reason string) error {
-	return store.service.Park(ctx, id, scope, ttl, reason)
-}
-
-// Unpark ends one scoped park.
-func (store *RuntimeStore) Unpark(ctx context.Context, id, scope string) error {
-	return store.service.Unpark(ctx, id, scope)
-}
-
-// Parks lists the live parks of a credential.
-func (store *RuntimeStore) Parks(ctx context.Context, id string) ([]luaplugin.Park, error) {
-	entries, err := store.service.Parks(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	parks := make([]luaplugin.Park, 0, len(entries))
-	for _, entry := range entries {
-		parks = append(parks, luaplugin.Park{Scope: entry.Scope, Reason: entry.Reason, Until: entry.Until})
-	}
-	return parks, nil
-}
-
 // SetStatus stores or clears the status line of a credential.
 func (store *RuntimeStore) SetStatus(ctx context.Context, id string, status *luaplugin.Status) error {
 	encoded := ""

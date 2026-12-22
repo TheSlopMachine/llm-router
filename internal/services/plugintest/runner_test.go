@@ -49,8 +49,10 @@ test.case("rotates a rate-limited key", function(t)
   t:equal(#t.http.calls, 2)
   local first = t.http.calls[1].headers.authorization == "Bearer k1" and "a" or "b"
   local second = first == "a" and "b" or "a"
-  t:truthy(t:credential(first):parked(), first .. " is parked")
-  t:equal(t:credential(second):parked(), nil)
+  local block = t:credential(first):blocked("acme-1")
+  t:equal(block.reason, "rate limited")
+  t:equal(t:credential(first):blocked("acme-2"), nil)
+  t:equal(t:credential(second):blocked(), nil)
   t:equal(t.http.calls[2].headers.authorization, second == "a" and "Bearer k1" or "Bearer k2")
   t.http:expect_done()
 end)

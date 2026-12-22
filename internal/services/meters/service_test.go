@@ -38,24 +38,24 @@ func TestEmptyReadingSkipsTheScopeUntilReset(t *testing.T) {
 	if err := service.Observe(ctx, scope, luaplugin.MeterObservation{Limit: number(100), Remaining: number(0), ResetsAt: &resets}); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
-	exhaustion := service.Exhausted("groq", "key-a", "llama", "")
-	if exhaustion == nil || exhaustion.Meter != "daily" || exhaustion.Title != "Daily requests" || !exhaustion.ResetsAt.Equal(resets) {
-		t.Fatalf("exhaustion = %+v", exhaustion)
+	closure := service.Closed("groq", "key-a", "llama", "")
+	if closure == nil || closure.Meter != "daily" || closure.Reason != "Daily requests" || !closure.Until.Equal(resets) {
+		t.Fatalf("closure = %+v", closure)
 	}
-	if service.Exhausted("groq", "key-a", "other-model", "") != nil || service.Exhausted("groq", "key-b", "llama", "") != nil {
+	if service.Closed("groq", "key-a", "other-model", "") != nil || service.Closed("groq", "key-b", "llama", "") != nil || service.Closed("groq", "key-a", "", "") != nil {
 		t.Fatal("a credential_model meter must cover only its credential and model")
 	}
 	state, err := service.Meter(ctx, scope)
-	if err != nil || state == nil || *state.Used != 100 || *state.Fraction != 0 || !state.Exhausted {
+	if err != nil || state == nil || *state.Used != 100 || *state.Fraction != 0 || !state.Exhausted || !state.ClosedUntil.Equal(resets) {
 		t.Fatalf("state = %+v, %v", state, err)
 	}
 
 	now = resets.Add(time.Second)
-	if service.Exhausted("groq", "key-a", "llama", "") != nil {
+	if service.Closed("groq", "key-a", "llama", "") != nil {
 		t.Fatal("the scope must serve again after its reset")
 	}
 	state, err = service.Meter(ctx, scope)
-	if err != nil || *state.Used != 0 || *state.Remaining != 100 || *state.Fraction != 1 || state.Exhausted {
+	if err != nil || *state.Used != 0 || *state.Remaining != 100 || *state.Fraction != 1 || state.Exhausted || state.ClosedUntil != nil {
 		t.Fatalf("projected state = %+v, %v", state, err)
 	}
 }
@@ -68,9 +68,9 @@ func TestNewReadingClearsExhaustionAndIndexReloads(t *testing.T) {
 	if err := service.Observe(ctx, scope, luaplugin.MeterObservation{Exhausted: true}); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
-	exhaustion := service.Exhausted("kiro", "key-a", "any", "")
-	if exhaustion == nil || !exhaustion.ResetsAt.Equal(now.Add(time.Hour)) {
-		t.Fatalf("an empty reading without reset must skip one hour: %+v", exhaustion)
+	closure := service.Closed("kiro", "key-a", "any", "")
+	if closure == nil || !closure.Until.Equal(now.Add(firstPause)) {
+		t.Fatalf("a refusal without a reset must start with the first pause: %+v", closure)
 	}
 
 	if err := service.Flush(ctx); err != nil {
@@ -81,14 +81,14 @@ func TestNewReadingClearsExhaustionAndIndexReloads(t *testing.T) {
 	if err := reloaded.Load(ctx); err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if reloaded.Exhausted("kiro", "key-a", "any", "") == nil {
+	if reloaded.Closed("kiro", "key-a", "any", "") == nil {
 		t.Fatal("the index must rebuild from the table")
 	}
 
 	if err := service.Observe(ctx, scope, luaplugin.MeterObservation{Used: number(10), Limit: number(50)}); err != nil {
 		t.Fatalf("observe refill: %v", err)
 	}
-	if service.Exhausted("kiro", "key-a", "any", "") != nil {
+	if service.Closed("kiro", "key-a", "any", "") != nil {
 		t.Fatal("a reading with credits left must clear the exhaustion")
 	}
 	state, _ := service.Meter(ctx, scope)
@@ -107,8 +107,8 @@ func TestReportAndOverageMetersNeverSkip(t *testing.T) {
 			t.Fatalf("observe %s: %v", meter, err)
 		}
 	}
-	if exhaustion := service.Exhausted("bridge", "key-a", "", ""); exhaustion != nil {
-		t.Fatalf("report and overage meters must keep serving: %+v", exhaustion)
+	if closure := service.Closed("bridge", "key-a", "", ""); closure != nil {
+		t.Fatalf("report and overage meters must keep serving: %+v", closure)
 	}
 }
 

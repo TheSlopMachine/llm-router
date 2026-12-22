@@ -80,17 +80,6 @@ func (Credential) TableName() string {
 	return "credentials"
 }
 
-// CredentialPark is one transient cooldown park. Expired rows read as
-// missing; cleanup removes them through the Until index.
-type CredentialPark struct {
-	CredentialID string `gorm:"primaryKey"`
-	// Scope is "" for the whole key, "model:<name>" or "key:<text>".
-	Scope    string    `gorm:"primaryKey"`
-	Reason   string    `gorm:"not null"`
-	Until    time.Time `gorm:"not null;index:idx_credential_parks_scoped_until"`
-	ParkedAt time.Time `gorm:"not null"`
-}
-
 // PluginHookOutbox is one credential hook that retries in the background.
 // Data keeps the credential's last data, sealed like credential data.
 type PluginHookOutbox struct {
@@ -112,11 +101,6 @@ type PluginHookOutbox struct {
 // TableName pins the plugin hook outbox table name.
 func (PluginHookOutbox) TableName() string {
 	return "plugin_hook_outbox"
-}
-
-// TableName pins the credential parks table name.
-func (CredentialPark) TableName() string {
-	return "credential_parks"
 }
 
 // CredentialHealth stamps the last detached health-check verdict.

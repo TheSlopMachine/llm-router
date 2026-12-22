@@ -52,6 +52,9 @@ type Overage struct {
 // Consume lowers the meters a request used and returns what it used beyond
 // their limits.
 func (s *Service) Consume(ctx context.Context, request Request) ([]Overage, error) {
+	s.mutex.Lock()
+	s.served(request)
+	s.mutex.Unlock()
 	definitions, err := s.definitions(ctx, request.ProviderID)
 	if err != nil || len(definitions) == 0 {
 		return nil, err
@@ -196,7 +199,7 @@ func (s *Service) take(definition luaplugin.MeterDescriptor, used usage, request
 	wasEmpty := empty(before.Remaining, before.Fraction)
 	// An already empty meter that serves again waits for its next reading.
 	if !wasEmpty && empty(after.Remaining, after.Fraction) && exhausts(definition) {
-		state.row.ExhaustedUntil = exhaustedUntil(state.row.ResetsAt, now)
+		closeMeter(&state.row, definition, now)
 		s.index(state.row)
 	}
 	return min(used.amount, excess(after))

@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 )
 
@@ -24,8 +25,10 @@ type Capacity struct {
 	Exhausted bool `json:"exhausted,omitempty"`
 }
 
-// MeterReader reports what credentials have left per model.
+// MeterReader reports what credentials have left per model and which are
+// closed.
 type MeterReader interface {
+	Closed(providerID, credentialID, model, group string) *luaplugin.Closure
 	Capacity(ctx context.Context, providerID string, credentialIDs []string, modelGroups map[string]string) (map[string]meters.Capacity, error)
 }
 

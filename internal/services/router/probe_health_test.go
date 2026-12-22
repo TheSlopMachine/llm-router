@@ -8,6 +8,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/videojobs"
@@ -107,6 +108,8 @@ func TestRouterService_TestCredentialUnhealthyDisables(t *testing.T) {
 
 func TestRouterService_TestCredentialUnhealthyKeepsWhenAutomationOff(t *testing.T) {
 	service, providerID, _, dead, _ := setupHealthProbeRouter(t)
+	metersService := meters.New(testutil.SetupTestSQLite(t), nil, nil, nil)
+	service.providerService.LuaService().SetUsageRecorder(metersService)
 	result := service.TestCredential(context.Background(), providerID, dead.ID, "")
 	if result.OK || result.Code != "unhealthy" {
 		t.Fatalf("unhealthy must fail with code: %+v", result)
@@ -118,9 +121,9 @@ func TestRouterService_TestCredentialUnhealthyKeepsWhenAutomationOff(t *testing.
 	if err != nil || got.Disabled {
 		t.Fatalf("automation off must keep the credential enabled: %+v %v", got, err)
 	}
-	park, err := service.credentialService.Parked(context.Background(), dead.ID)
-	if err != nil || park == nil {
-		t.Fatalf("automation off must park the rejected credential: %+v %v", park, err)
+	blocks := metersService.Blocks(providerID, dead.ID)
+	if len(blocks) != 1 || blocks[0].Reason != "key revoked" {
+		t.Fatalf("automation off must block the rejected credential: %+v", blocks)
 	}
 }
 

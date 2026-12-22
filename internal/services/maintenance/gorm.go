@@ -82,7 +82,7 @@ type GormService struct {
 	lastSessionCleanup time.Time
 
 	// cacheCleanup removes expired TTL cache rows such as dialogue sessions
-	// and lapsed credential parks (nil = disabled).
+	// (nil = disabled).
 	cacheCleanup     func(ctx context.Context) error
 	lastCacheCleanup time.Time
 
@@ -103,7 +103,7 @@ type GormService struct {
 const sessionCleanupInterval = time.Hour
 
 // cacheCleanupInterval spaces expired TTL cache pruning so short-lived
-// dialogue session hashes and lapsed credential parks stay bounded.
+// dialogue session hashes stay bounded.
 const cacheCleanupInterval = 5 * time.Minute
 
 // SetSessionCleanup wires expired-session removal into the tick.

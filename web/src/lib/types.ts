@@ -39,9 +39,8 @@ export interface Credential {
   disabled_by?: 'admin' | 'system' | 'healthcheck' | 'plugin' | null
   disabled_reason?: string | null
   disabled_at?: string | null
-  parked?: boolean
-  parked_until?: string | null
-  park_reason?: string | null
+  /** what closes the key, or one model or meter group of it, for a time */
+  blocks: { model?: string; group?: string; reason?: string; until: string }[]
   order?: number
   request_count?: number
   success_count?: number
@@ -170,28 +169,6 @@ export interface TestResult {
 export type ProbeResult =
   | { ok: true; latency_ms: number; response?: string; proxy?: string }
   | { ok: false; latency_ms: number; error: string; code?: string; quota_exceeded?: boolean }
-
-// Discriminated credential status. Replaces independent disabled/parked
-// flag checks at display sites; Credential keeps its wire shape.
-export type CredentialStatus =
-  | { state: 'enabled' }
-  | { state: 'disabled'; by: 'admin' | 'system' | 'healthcheck' | 'plugin'; reason?: string; at?: string }
-  | { state: 'parked'; until?: string; reason?: string }
-
-export function credentialStatus(c: Credential): CredentialStatus {
-  if (c.disabled) {
-    return {
-      state: 'disabled',
-      by: (c.disabled_by ?? 'admin') as CredentialStatus extends { state: 'disabled'; by: infer B } ? B : never,
-      reason: c.disabled_reason ?? undefined,
-      at: c.disabled_at ?? undefined
-    }
-  }
-  if (c.parked) {
-    return { state: 'parked', until: c.parked_until ?? undefined, reason: c.park_reason ?? undefined }
-  }
-  return { state: 'enabled' }
-}
 
 export interface Proxy {
   id: string
@@ -423,6 +400,8 @@ export interface MeterScopeState {
   resets_at?: string
   observed_at: string
   exhausted: boolean
+  /** set while the scope stays out of routing */
+  closed_until?: string
 }
 
 /** a limit or balance a provider declares */

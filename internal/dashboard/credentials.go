@@ -24,14 +24,14 @@ type credentialView struct {
 	DisabledBy     string     `json:"disabled_by,omitempty"`
 	DisabledReason string     `json:"disabled_reason,omitempty"`
 	DisabledAt     *time.Time `json:"disabled_at,omitempty"`
-	Parked         bool       `json:"parked,omitempty"`
-	ParkedUntil    *time.Time `json:"parked_until,omitempty"`
-	ParkReason     string     `json:"park_reason,omitempty"`
-	Order          int        `json:"order,omitempty"`
-	RequestCount   int64      `json:"request_count"`
-	SuccessCount   int64      `json:"success_count"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// Blocks close the credential, or single models of it, for a time.
+	// Exhausted limits are in the meters.
+	Blocks       []luaplugin.Block `json:"blocks"`
+	Order        int               `json:"order,omitempty"`
+	RequestCount int64             `json:"request_count"`
+	SuccessCount int64             `json:"success_count"`
+	ExpiresAt    *time.Time        `json:"expires_at,omitempty"`
+	UpdatedAt    time.Time         `json:"updated_at"`
 	// Billing is how requests on the credential are paid.
 	Billing string `json:"billing" enums:"metered,prepaid,free,subscription"`
 	// Status is the status line the plugin set for the credential.
@@ -56,6 +56,7 @@ func (h *Handler) toCredentialView(r *http.Request, credential *models.Credentia
 		ExpiresAt:      credential.ExpiresAt,
 		UpdatedAt:      credential.UpdatedAt,
 		Billing:        cmp.Or(credential.Billing, luaplugin.BillingMetered),
+		Blocks:         []luaplugin.Block{},
 	}
 	if owner != nil {
 		view.ProviderName = owner.Name
@@ -64,10 +65,8 @@ func (h *Handler) toCredentialView(r *http.Request, credential *models.Credentia
 		}
 		view.Status = h.pluginStatus(owner.TypeKey, credential.StatusJSON, requestLocale(r))
 	}
-	if park, err := h.gormCredentialService.Parked(r.Context(), credential.ID); err == nil && park != nil {
-		view.Parked = true
-		view.ParkedUntil = &park.Until
-		view.ParkReason = park.Reason
+	if h.metersService != nil {
+		view.Blocks = h.metersService.Blocks(credential.ProviderID, credential.ID)
 	}
 	return view
 }
@@ -187,6 +186,11 @@ func (h *Handler) apiCredentialsUpdate(w http.ResponseWriter, r *http.Request) {
 		h.jsonErr(w, http.StatusNotFound, "credential not found")
 		return
 	}
+	if err := h.reopenCredential(r.Context(), credential, body.Data != nil, body.Disabled != nil && !*body.Disabled); err != nil {
+		h.logError("Credential reopen fails", "credential_id", id, "error", err)
+		h.jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if body.Disabled != nil {
 		h.logInfo("Credential admin state changed", "credential_id", id, "disabled", *body.Disabled)
 	} else {
@@ -199,9 +203,24 @@ func (h *Handler) apiCredentialsUpdate(w http.ResponseWriter, r *http.Request) {
 	h.json(w, http.StatusOK, h.toCredentialView(r, credential, owner))
 }
 
+// reopenCredential ends what closes a credential after a person changed it.
+// Other data can belong to another account, so its limits go as well.
+func (h *Handler) reopenCredential(ctx context.Context, credential *models.Credential, replaced, enabled bool) error {
+	switch {
+	case h.metersService == nil:
+	case replaced:
+		return h.metersService.ForgetCredentials(ctx, []string{credential.ID})
+	case enabled:
+		h.metersService.Unblock(credential.ProviderID, credential.ID)
+	}
+	return nil
+}
+
 // apiCredentialsTest verifies a credential through the provider's check_health
 // handler. Explicit unhealthy disables the credential at once; types without
-// the handler report unsupported and run nothing.
+// the handler report unsupported and run nothing. A healthy key opens again:
+// a person tests it after fixing what closed it. Background tests do not do
+// that, because they follow a failure.
 // @Summary      Test credential
 // @Description  Runs the provider check_health handler for this credential and reports the verdict.
 // @Tags         Credentials
@@ -240,6 +259,8 @@ func (h *Handler) apiCredentialsTest(w http.ResponseWriter, r *http.Request) {
 			arguments = append(arguments, "proxy_url", result.Proxy)
 		}
 		h.logWarn("Credential probe fails", arguments...)
+	} else if h.metersService != nil {
+		h.metersService.Unblock(credential.ProviderID, id)
 	}
 	h.json(w, http.StatusOK, result)
 }
@@ -264,36 +285,6 @@ func (h *Handler) apiCredentialsDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	h.logInfo("Credential deleted", "credential_id", id)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// apiCredentialsUnpark clears one park so the credential serves at once in
-// its scope. An empty scope is the whole-key park. Missing parks succeed:
-// unparking is idempotent. Unknown credential IDs fail loudly.
-// @Summary      Unpark credential
-// @Description  Clears one park of a credential: the whole key, or one model or key scope.
-// @Tags         Credentials
-// @Produce      json
-// @Param        id path string true "Credential ID"
-// @Param        scope query string false "Park scope: empty, model:<name> or key:<text>"
-// @Success      200 {object} object{ok=bool}
-// @Failure      400 {object} models.ErrorResponse
-// @Failure      401 {object} models.ErrorResponse
-// @Failure      404 {object} models.ErrorResponse
-// @Security     SessionAuth
-// @Router       /api/llm-router/dashboard/credentials/{id}/unpark [post]
-func (h *Handler) apiCredentialsUnpark(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := h.gormCredentialService.Get(r.Context(), id); err != nil {
-		h.jsonErr(w, http.StatusNotFound, "credential not found")
-		return
-	}
-	scope := r.URL.Query().Get("scope")
-	if err := h.gormCredentialService.Unpark(r.Context(), id, scope); err != nil {
-		h.jsonErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	h.logInfo("Credential unparked", "credential_id", id, "scope", scope)
-	h.json(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // apiModels fetches models for providers

@@ -103,7 +103,7 @@ plugin.provider("acme", openai.provider {
 ```
 
 This serves unary and streaming chat and embeddings. It also lists models,
-tests keys and models, rotates keys, parks rate-limited keys with the
+tests keys and models, rotates keys, cools rate-limited keys for the
 upstream `Retry-After`, rejects dead keys, rotates proxies on blocked exits,
 and offers an "API key" credential form.
 
@@ -178,7 +178,7 @@ for a greater version.
 
 These rules hold for the whole API. Learn them once.
 
-- **Modules use `.`, objects use `:`.** `json.encode(value)`, `ui.button { ... }`, but `ctx:attempt { ... }`, `credential:park("60s")`, `response:json()`.
+- **Modules use `.`, objects use `:`.** `json.encode(value)`, `ui.button { ... }`, but `ctx:attempt { ... }`, `credential:cool("60s")`, `response:json()`.
 - **One global.** Apart from the Lua base library, the only global is `require`. Every router module comes from `require("<name>")`. There is no `llm_router` table and no `json` global. Globals are read-only.
 - **Raise, do not return errors.** Handlers return results. Failures raise typed errors: `error(errors.rate_limit("slow down"))`. No API returns an error as a second value, with two exceptions that exist to turn raising into a value: `errors.try` and the per-request slots of `client:all`.
 - **Durations are strings or seconds.** `"250ms"`, `"30s"`, `"5m"`, `"1h30m"`, `"7d"`. A number means seconds.
@@ -742,8 +742,8 @@ cancelled requests and streams that already sent output.
 | Status | Effect |
 |---|---|
 | `"healthy"` | Nothing. |
-| `"limited"` | The limit is a [meter](#meters): record the reading with `credential:observe` before returning, and the router skips the scope until its reset. When the test can name no meter, the router parks the credential for the `retry_after` the test returns (third value, a duration), `"1h"` without one. |
-| `"unhealthy"` | `credential:reject(message)`: disables when the provider's "Disable failed credentials" switch is on, parks for `"1h"` otherwise. |
+| `"limited"` | The limit is a [meter](#meters): record the reading with `credential:observe` before returning, and the router skips the scope until its reset. When the test can name no meter, the router closes the credential for the `retry_after` the test returns (third value, a duration), for a [growing pause](#cooldowns) without one. |
+| `"unhealthy"` | `credential:reject(message)`: disables when the provider's "Disable failed credentials" switch is on, closes for a growing pause otherwise. |
 | `"unknown"` | Nothing. |
 
 ### `test_model`
@@ -757,7 +757,7 @@ It also calls it in the background after a request fails with
 `model_not_found` or `unavailable`, at most once per model per five minutes.
 
 A test is a real minimal generation. `ctx:attempt` runs in **probe mode**
-here: verdicts never park, reject or stick. A failing credential only skips.
+here: verdicts never cool, reject or stick. A failing credential only skips.
 
 | Status | Effect |
 |---|---|
@@ -864,7 +864,7 @@ local response = ctx:attempt {
 | `send(try)` | Required. Sends one upstream request and returns the response. |
 | `policy` | Optional. How each response becomes a verdict. Merged over the default policy (below). |
 | `read(response, try)` | Optional. Consumes an accepted response. Transport failures here retry until `reply.started`. Its return value is the result of `ctx:attempt`. Without `read`, the result is the accepted response. A body that carries a failure, such as an error frame in a stream, makes `read` return a verdict instead (`return try:cool("1m", { error = ... })`). This works only before `reply.started`, and never with `try:ok()`. |
-| `cooldown` | What a `cool` verdict parks. `"credential"` (default) parks the whole key. `"model"` parks the key for `request.model` only. `{ key = string }` parks the key for that string. |
+| `cooldown` | What a `cool` verdict closes. `"credential"` (default) closes the whole key. `"model"` closes the key for `request.model` only. `{ group = string }` closes the key for one `meter_group`. |
 | `credentials` | Optional array of credentials to use, in order. Default `ctx.credentials:usable` with the same `cooldown`. Pass `false` for keyless calls: the loop then rotates proxies only. |
 | `proxies` | Exits to try per credential. Default 3. `1` disables proxy rotation. |
 
@@ -901,7 +901,7 @@ the loop uses `errors.from_response`.
 | `try:ok()` | Accept the response. |
 | `try:next_proxy { reason, error }` | Same credential, next exit. When exits run out, next credential. |
 | `try:next_credential { reason, error }` | Next credential. |
-| `try:cool(duration, { reason, error })` | Park the credential under `cooldown` for `duration`, then next credential. |
+| `try:cool(duration, { reason, error, scope })` | Close what `cooldown` names for `duration`, then next credential. Without a duration the [pause grows](#cooldowns). `scope = "credential"` closes the whole key whatever `cooldown` says. |
 | `try:refresh()` | Runs the provider's `credentials.refresh` for this credential, then sends again once. Without a refresh hook it acts as `reject`. |
 | `try:reject(reason)` | `credential:reject(reason)`, then next credential. |
 | `try:upstream_fault(error)` | A fault every key shares: next exit only, never another credential, then raise `error`. |
@@ -912,13 +912,17 @@ the loop uses `errors.from_response`.
 [meter](#meters) reading for the current credential, model and exit, and can
 run before any verdict.
 
+A spent limit is a meter reading, not a cooldown: observe it and return
+`try:next_credential`. Cool for what no meter describes, such as a short rate
+limit or a model the key has no access to.
+
 ### Default policy
 
 | Key | Verdict |
 |---|---|
 | `"2xx"` | `ok` |
 | `401` | `refresh` when the provider declares `credentials.refresh`, `reject("rejected key")` otherwise |
-| `402` | `cool("1d", { reason = "payment required", error = errors.payment(...) })` |
+| `402` | `cool(nil, { reason = "payment required", error = errors.payment(...) })` |
 | `403` | `next_proxy` |
 | `400`, `404`, `413`, `422` | `fail(errors.from_response(response))` |
 | `408`, `"5xx"` | `upstream_fault(errors.from_response(response))` |
@@ -942,12 +946,12 @@ local GROQ_POLICY = attempt.policy {
 When no credential is left, the loop raises:
 
 1. the error of the last verdict, if it had one,
-2. otherwise `errors.rate_limit` with `retry_after` set to the shortest remaining cooldown, when every credential is cooling,
+2. otherwise, when every credential is closed, `errors.quota` if all of them are out on a meter and `errors.rate_limit` if not, with `retry_after` set to when the first one opens,
 3. otherwise `errors.unavailable("no usable credential")`.
 
 ### What the loop does for you
 
-- Orders credentials: sticky first, then the token allow-list order, without parked or disabled rows.
+- Orders credentials: sticky first, then the token allow-list order, without closed or disabled rows.
 - On `ok`, sticks the credential to the conversation.
 - Rotates exits with `try.http:rotate_proxy()`.
 - Turns transport faults into `next_proxy` until `reply.started`.
@@ -1041,7 +1045,7 @@ credentials = {
 
 | Method | Returns |
 |---|---|
-| `ctx.credentials:usable { model, key }` | Credentials a request may use now, in attempt order. A credential qualifies when it is allowed by the token, not disabled, not parked for the whole key, not parked for `model` or `key` when given, and has no exhausted [meter](#meters) for `model`. With `models_per_credential`, it must also list `model`. Expired credentials are included when the provider declares `refresh`. |
+| `ctx.credentials:usable { model, group }` | Credentials a request may use now, in attempt order. A credential qualifies when it is allowed by the token, not disabled, and not closed for `model` or `group` by a [meter](#meters) or a [cooldown](#cooldowns). `group` defaults to the `meter_group` on the card of `model`. With `models_per_credential`, it must also list `model`. Expired credentials are included when the provider declares `refresh`. |
 | `ctx.credentials:get(id)` | One usable credential, or `nil`. |
 | `ctx.credentials:all()` | Every credential of the provider with its state. Jobs and views only. |
 | `ctx.credentials:create { data, label }` | Views and jobs only. Runs `validate`. Returns the credential. |
@@ -1052,18 +1056,28 @@ A credential object:
 |---|---|
 | `id`, `label`, `data` | Identity, dashboard name and decrypted payload. |
 | `created_at`, `expires_at` | Unix seconds. `expires_at` is the expiry of the current token and is optional. A provider with `refresh` renews a credential past it. Without `refresh`, a past `expires_at` hides the credential. |
-| `state` | `all()` only: `"active"`, `"parked"`, `"disabled"`, `"expired"`. |
-| `credential:park(duration, { reason, model, key })` | Hide it for `duration` (at most `"90d"`): for `model` only, for `key` only, or as a whole when neither is given. |
-| `credential:unpark { model, key }` | End a park. |
-| `credential:parked { model, key }` | `{ reason, until }` or `nil`. |
-| `credential:reject(reason)` | The key is dead. Disables it when the provider's "Disable failed credentials" switch is on, parks it for `"1h"` otherwise. Never raises. |
+| `state` | `all()` only: `"active"`, `"closed"` (the whole key, by a meter or a cooldown), `"disabled"`, `"expired"`. |
+| `credential:cool(duration, { reason, model, group })` | Close it for `duration` (at most `"90d"`): for `model` only, for `group` only, or as a whole when neither is given. Without a duration the [pause grows](#cooldowns). For code that walks credentials without `ctx:attempt`. |
+| `credential:reject(reason)` | The key is dead. Disables it when the provider's "Disable failed credentials" switch is on, closes it for a growing pause otherwise. Never raises. |
 | `credential:restore()` | Ends a disable this plugin caused. Manual disables stay. |
-| `credential:stick()` | First choice for this conversation and model until parked, rejected or replaced. |
-| `credential:update(patch)` | Merges `patch` into `data` and saves. `json.null` deletes a key. Runs `validate`. |
+| `credential:stick()` | First choice for this conversation and model until closed, rejected or replaced. |
+| `credential:update(patch)` | Merges `patch` into `data` and saves. `json.null` deletes a key. Runs `validate`. In a view it also forgets the credential's readings and cooldowns: a person who signs in again may use another account. |
 | `credential:refresh()` | Runs the provider's `credentials.refresh` now, with the same single-flight rule. |
 | `credential:status { text, tint, detail }` | Shows a short status in the credential list, such as the plan name or a sign-in problem. `tint` is `"neutral"`, `"info"`, `"success"`, `"warning"` or `"danger"`. Replaces the previous status. `credential:status(nil)` clears it. Limits and balances are [meters](#meters), not statuses. |
 | `credential:observe(meter, observation)` | Records a meter reading for this credential. See [Meters](#meters). |
 | `credential:billing(kind)` | Sets how requests on this credential are paid. See [Billing kinds](#billing-kinds). |
+
+### Cooldowns
+
+A credential leaves routing for two reasons: a [meter](#meters) that covers
+it is exhausted, or a cooldown closes it. `try:cool`, `credential:cool`,
+`credential:reject` and a limited test without a reading start cooldowns.
+They survive a restart and never show in charts.
+
+- **Known end.** Pass the duration the upstream names.
+- **Unknown end.** Pass no duration. The pause starts at one minute and doubles with every refusal in a row, up to six hours. A served request starts it over. Refusals that arrive while the scope is already closed do not count.
+- **Longest wins.** A cooldown never shortens a longer one.
+- **Early end.** A healthy test from the dashboard, switching the credential off and on, and new credential data open it at once. Background tests do not.
 
 ## Usage, cost and limits
 
@@ -1204,8 +1218,8 @@ policy = {
 
 - **Current state.** It keeps the latest reading per meter and scope key, with its time.
 - **Projection.** Between readings, it projects the state: a passed reset refills the meter, and `reply:consume` amounts and requests counted in the meter unit lower it.
-- **Exhaustion.** A meter that reaches zero, or a reading with `exhausted = true`, takes its scope out of `ctx.credentials:usable` and `ctx:attempt` until the reset, when `exhaust = "skip"`. Without a known reset, the scope stays out for one hour, and the next reading decides.
-- **Exhaustion errors.** When every credential is out on a meter, the attempt raises `errors.quota` with `retry_after` set to the soonest reset. The message names the meter.
+- **Exhaustion.** A meter that reaches zero, or a reading with `exhausted = true`, takes its scope out of `ctx.credentials:usable` and `ctx:attempt` until the reset, when `exhaust = "skip"`. Without a known reset, it stays out for a [growing pause](#cooldowns). A reading with something left opens it at once.
+- **Exhaustion errors.** When every credential is out on a meter, the attempt raises `errors.quota` with `retry_after` set to when the first one opens. The message names the meter.
 - **History.** A sampled history of every non-hidden meter feeds the dashboard usage charts.
 - **Attribution.** Amounts from `reply:consume`, and requests, tokens or money the router counts itself, belong to the request they came from. What else a reading lost since the last one is shared among the models used in between, in proportion to their tokens. Each drop then shows on the chart in the colors of the models that caused it.
 
@@ -1228,7 +1242,7 @@ credential pays from it:
 Some plans bill use beyond the included allowance (subscription overage,
 paid extra credits). A meter with `overage = { amount, currency }`:
 
-- **Keeps serving past zero.** It does not exhaust at zero. Requests continue, and the meter's `used` grows past its `limit`.
+- **Keeps serving past zero.** It does not exhaust at zero. Requests continue, and the meter's `used` grows past its `limit`. Only a reading with `exhausted = true` closes it, for a growing pause: the upstream refused in spite of the overage, for example at a spending cap.
 - **Charges the excess.** Each request that consumes units beyond the limit is charged `units beyond the limit * overage.amount`, converted to USD. This applies on `"subscription"` and `"free"` credentials too. It is the one case where they cost money.
 - **Turning it off.** The operator can set a provider to stop at the limit instead, with the "Allow overage" switch (default off). With the switch off, the meter exhausts at zero like any other.
 - **Dashboard.** Overage spend shows separately in the cost view and on the credential.
@@ -2125,7 +2139,7 @@ ctx.log:info("rate limited", { status = 429, credential_id = credential.id, wait
 | Severity | Use for |
 |---|---|
 | `debug` | Attempts, probes, payloads, timings. |
-| `info` | Expected progress and handled failover: parked, retried, signed in. |
+| `info` | Expected progress and handled failover: cooled, retried, signed in. |
 | `warn` | The user must act or loses a capability: key rejected, no balance. Also terminal client-caused failures. |
 | `error` | Failures the user cannot fix: upstream 5xx, a broken stream after output. |
 
@@ -2535,8 +2549,7 @@ cases by name. Tests run offline:
 - **HTTP goes to mocks.** A request no mock answers fails, and so does the
   case.
 - **Time is frozen.** It moves only with `t:advance` and when the plugin
-  sleeps, which returns at once. Parks and credential expiry keep wall-clock
-  time.
+  sleeps, which returns at once. Credential expiry keeps wall-clock time.
 - **Fake Docker.** Containers start missing, move through `created`,
   `running`, and `exited` in memory, and return healthy once started.
   `container:http(port)` routes requests to `http://<container>:<port>/...`
@@ -2558,7 +2571,7 @@ test.case("rotates a rate-limited key", function(t)
   local result = t:chat("acme", { model = "acme-1", messages = { { role = "user", content = "hi" } } })
 
   t:equal(result.choices[1].message.content, "hi")
-  t:equal(t:credential("a"):parked().reason, "rate limited")
+  t:equal(t:credential("a"):blocked().reason, "rate limited")
   t.http:expect_done()
 end)
 
@@ -2582,7 +2595,7 @@ plugin's only provider is meant. Providers are created on first use.
 |---|---|
 | `test.case(name, body)` | Declares a case. Names are unique. |
 | `t:credentials(list)` | Adds credentials: `{ id, data, label, billing, expires_in, provider }`. `id` names the credential in the test. |
-| `t:credential(id)` | A snapshot: `id`, `label`, `data`, `billing`, `disabled`, `disabled_reason`, `expires_at`, `status`, `parks`, and `:parked(scope)`, the first live park (any scope when none is given) or nil. |
+| `t:credential(id)` | A snapshot: `id`, `label`, `data`, `billing`, `disabled`, `disabled_reason`, `expires_at`, `status`, `blocks` (the live cooldowns: `{ model, group, reason, until }`), and `:blocked(model)`, the first live block (of any model when none is given) or nil. Exhausted limits are in `t:meter`. |
 | `t:settings(table, provider)`, `t:switches(table, provider)` | The provider's settings, and the router's provider switches, for example `{ disable_failed_credentials = true }`. |
 | `t.http:on(method, url)` | A mock. `url` is the full URL, matched without the query when it has none, or a Lua pattern over the full URL when it starts with `^`. `method` `"*"` matches any. `:reply(status, { json, body, headers, events })` queues an answer; `events` is a list of `{ event, data, id }` sent as a server-sent stream. `:fail(reason)` queues a transport fault: `timeout`, `connection_refused`, `connection_reset`, `dns_resolution`, `early_eof` or `network`. Each request takes the next answer of the first matching mock that has one left. |
 | `t.http:expect_done()`, `t.http.calls` | Asserts every queued answer was used. `calls` lists `{ method, url, headers, body, json }` with lowercase header names. |
@@ -2644,7 +2657,7 @@ dashboard keeps saying so.
 | WebSocket | 4 open per call, message `"16MiB"` |
 | Storage | key and namespace 256 bytes, value `"1MiB"`, ttl up to `"90d"` |
 | Cache | 64 MiB per plugin, entries evicted least recently used |
-| Credentials | park up to `"90d"`, status text 200 bytes, hooks 60 seconds per run, `on_delete` retried for 7 days |
+| Credentials | cool up to `"90d"`, status text 200 bytes, hooks 60 seconds per run, `on_delete` retried for 7 days |
 | Meters | 32 per provider. History: every reading for 2 hours, hourly for 62 days, daily for 2 years, the same tiers as request metrics. |
 | Migrations | 30 seconds per object, 10 minutes per step and provider |
 | Jobs | 8 per provider, `every` from `"1m"` to `"1d"` |
@@ -2696,7 +2709,7 @@ the other.
 | `try` | `credential`, `http`, `number`, `exit`, `probe`, `observe`, `ok`, `next_proxy`, `next_credential`, `cool`, `refresh`, `reject`, `upstream_fault`, `fail`, `retry` | [Attempts](#attempts) |
 | `ctx.usage` | `observe`, `meter`, `convert` | [The usage service](#the-usage-service) |
 | `ctx.credentials` | `usable`, `get`, `all`, `create` | [Credentials](#credentials) |
-| credential | `id`, `label`, `data`, `created_at`, `expires_at`, `state`, `park`, `unpark`, `parked`, `reject`, `restore`, `stick`, `update`, `refresh`, `status`, `observe`, `billing` | [Credentials](#credentials) |
+| credential | `id`, `label`, `data`, `created_at`, `expires_at`, `state`, `cool`, `reject`, `restore`, `stick`, `update`, `refresh`, `status`, `observe`, `billing` | [Credentials](#credentials) |
 | HTTP client (`ctx.http`, `try.http`, `container:http`) | `request`, `get`, `post`, `put`, `patch`, `delete`, `head`, `with`, `all`, `rotate_proxy`, `websocket` | [HTTP](#http) |
 | response | `status`, `ok`, `headers`, `header`, `header_values`, `body`, `json`, `lines`, `chunks`, `events`, `url`, `elapsed`, `exit` | [Response](#response) |
 | socket | `send`, `receive`, `frames`, `close` | [WebSockets](#websockets) |
@@ -2770,7 +2783,9 @@ the other.
 | Hand-written credential loops, `bench`, per-model cooldowns in storage | `ctx:attempt { cooldown = "model", policy = { ... } }` |
 | `credentials.list/get` | `ctx.credentials:usable/get` |
 | `credentials.disable`, `credentials.enable` | `credential:reject`, `credential:restore` |
-| `credentials.park/unpark/parked/stick` | `credential:park/unpark/parked/stick` with `{ model, key }` |
+| `credentials.park` | `try:cool` in an attempt, `credential:cool` in code without one. A spent quota is a [meter](#meters) reading |
+| `credentials.unpark`, `credentials.parked` | None: a credential opens when its [cooldown](#cooldowns) ends or a reading shows something left |
+| `credentials.stick` | `credential:stick` |
 | `credentials.update` (jobs only, replaces data), token refresh in jobs | `credential:update(patch)` anywhere except lifecycle, declared `credentials.refresh` |
 | Expired credentials hidden | Renewed through `credentials.refresh` |
 | `http_client({ timeout_ms, proxy })`, `client:request({ method, url, ... })` | `ctx.http:with { timeout, proxy }`, `ctx.http:post(url, options)` |

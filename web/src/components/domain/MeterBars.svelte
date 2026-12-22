@@ -48,7 +48,7 @@
         <HStack valign="center" wrap>
           <Text size="xs" grow title={meter.description || undefined}>{title(meter, state)}</Text>
           <Text size="xs" foregroundStyle={state.exhausted ? undefined : 'secondary'} tint={state.exhausted ? 'danger' : undefined}>
-            {amount(meter, state)}{#if state.resets_at}{' · '}{t('meters.resets.label')} <RelativeTime date={state.resets_at} />{/if}
+            {amount(meter, state)}{#if state.closed_until && state.closed_until !== state.resets_at}{' · '}{t('meters.opens.label')} <RelativeTime date={state.closed_until} />{:else if state.resets_at}{' · '}{t('meters.resets.label')} <RelativeTime date={state.resets_at} />{/if}
           </Text>
         </HStack>
         {#if state.fraction !== undefined || state.exhausted}

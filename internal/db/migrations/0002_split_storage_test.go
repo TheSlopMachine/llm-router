@@ -154,8 +154,8 @@ func TestSplitStorageUpgradesLegacyFile(t *testing.T) {
 	if got := countCacheRows[cacheProxyState](t, ctx, cache); got != 1 {
 		t.Errorf("cache proxy states hold %d rows, want 1", got)
 	}
-	if got := countCacheRows[cacheCredentialPark](t, ctx, cache); got != 1 {
-		t.Errorf("cache parks hold %d rows, want 1", got)
+	if cache.Migrator().HasTable("credential_parks") || !cache.Migrator().HasTable("credential_blocks") {
+		t.Error("the cache file must hold blocks in place of parks")
 	}
 	if got := countCacheRows[cacheCredentialHealth](t, ctx, cache); got != 1 {
 		t.Errorf("cache health hold %d rows, want 1", got)

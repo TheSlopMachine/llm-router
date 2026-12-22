@@ -99,19 +99,20 @@ limited model never reads as dead. `internal/services/maintenance` logs
 ## Credentials
 
 Emitted by `internal/services/credential/gorm_service.go` (`Credential
-park succeeds`, `Credential creation succeeds`, `Credential disables by
-...`) and `internal/services/luaplugin/capabilities.go:507-573`
-(`Credentials listed`, `Credential parked`, ...).
+creation succeeds`, `Credential disables by ...`) and
+`internal/services/luaplugin/credentials.go` (`Credential blocked`,
+`Credential rejected`, ...).
 
 | Key | Meaning | Example filter |
 |---|---|---|
 | `credential_id` | Credential identifier attempting or affected by the call | `EVENT_FILTERS="credential_id=<id>"` |
 | `provider_id` | Owning provider instance | `EVENT_FILTERS="provider_id=google"` |
 | `reason` | Variable cause (`gemini rate limited`, ...) | read, do not filter |
-| `until` | Park expiry, RFC3339 (`Credential park succeeds` only) | read, do not filter |
-| `wait` | Park or cooldown seconds (number) | read, do not filter |
+| `until` | When the block ends, RFC3339 (`Credential blocked` only) | read, do not filter |
+| `model`, `scope` | The model or meter group a block closes; both absent for the whole key | `EVENT_FILTERS="model=llama"` |
+| `wait` | Cooldown seconds (number) | read, do not filter |
 | `operation` | Gated sub-operation (`generate_id`, `create`, `get`, `list_usable`, `disable_unhealthy`, `disable_by_plugin`, `require`, `query`, ...) | `EVENT_FILTERS="operation=disable_by_plugin"` |
-| `count`, `total`, `disabled`, `parked`, `denied`, `expired` | Pool census numbers | `EVENT_FILTERS="parked=1"` |
+| `count`, `total`, `disabled`, `denied`, `expired` | Pool census numbers | `EVENT_FILTERS="expired=1"` |
 | `error` | Variable failure text | read, do not filter |
 
 ## Docker
@@ -254,8 +255,8 @@ fails`, `Meter history cleanup fails`).
 
 ## Worked examples
 
-One model exhausts quota; which other models failed right after, and did the
-credential park or only cool down:
+One model exhausts quota; which other models failed right after, and did it
+close the whole key or one model of it:
 
 ```
 make log EVENT_FILTERS="code=rate_limit" EVENTS_LIMIT=50
@@ -264,6 +265,6 @@ make log EVENT_FILTERS="credential_id=<id>" EVENTS_LIMIT=20
 make log EVENT_FILTERS="type=google !event=stream" EVENTS_LIMIT=50
 ```
 
-Park rows (`Credential park succeeds` with `until`) mean every model on the
-key stops; bare `rate limited` plugin lines with a `model` key and no park
-mean only that key+model pair backs off.
+A `Credential blocked` row without `model` and `scope` means every model on
+the key stops until `until`. With one of them, only that model or meter group
+stops. A spent limit writes no row: the key shows it as a meter.

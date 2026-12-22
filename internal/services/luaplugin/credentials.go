@@ -1,6 +1,7 @@
 package luaplugin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,8 +18,7 @@ import (
 
 // Credential limits.
 const (
-	maxParkDuration    = pluginspec.CredentialPark
-	rejectParkDuration = time.Hour
+	maxBlockDuration   = pluginspec.CredentialBlock
 	stickyTTL          = time.Hour
 	busyRetryAfter     = 5 * time.Second
 	credentialHookTime = pluginspec.CredentialHookTimeout
@@ -27,21 +27,10 @@ const (
 // Credential states of credentials:all().
 const (
 	stateActive   = "active"
-	stateParked   = "parked"
+	stateClosed   = "closed"
 	stateDisabled = "disabled"
 	stateExpired  = "expired"
 )
-
-// parkScope builds the scope of a park from { model, key }.
-func parkScope(model, key string) string {
-	switch {
-	case model != "":
-		return ScopeModelPrefix + model
-	case key != "":
-		return ScopeKeyPrefix + key
-	}
-	return ""
-}
 
 // stickyCredentials remember the credential of a conversation and model.
 type stickyCredentials struct {
@@ -83,7 +72,7 @@ func (sticky *stickyCredentials) set(key, credentialID string, now time.Time) {
 	sticky.entries[key] = stickyEntry{credentialID: credentialID, until: now.Add(stickyTTL)}
 }
 
-// forget drops every stick of a credential, after a park or a reject.
+// forget drops every stick of a credential, after a block or a reject.
 func (sticky *stickyCredentials) forget(credentialID string) {
 	sticky.mutex.Lock()
 	defer sticky.mutex.Unlock()
@@ -214,20 +203,11 @@ func (inv *invocation) credentialAllowed(id string) bool {
 	return false
 }
 
-// parkedFor returns the active park covering scope, or nil.
-func parkedFor(parks []Park, scope string, now time.Time) *Park {
-	for i := range parks {
-		if parks[i].Scope == scope && now.Before(parks[i].Until) {
-			return &parks[i]
-		}
-	}
-	return nil
-}
-
-// usableQuery selects credentials for a request.
+// usableQuery selects credentials for a request. Without a group, the card
+// of the model names it.
 type usableQuery struct {
 	model string
-	key   string
+	group string
 }
 
 // usableCredentials returns the credentials a call may use now, in attempt
@@ -243,7 +223,7 @@ func (inv *invocation) usableCredentials(query usableQuery) ([]*models.Credentia
 	}
 	now := inv.sb.clock.Now()
 	refresh := inv.provider.Credentials != nil && inv.provider.Credentials.Refresh
-	group := inv.service.ModelGroup(inv.instance.ID, query.model)
+	group := cmp.Or(query.group, inv.service.ModelGroup(inv.instance.ID, query.model))
 	var usable []*models.Credential
 	for _, credential := range listed {
 		if credential.Disabled || !inv.credentialAllowed(credential.ID) {
@@ -252,20 +232,7 @@ func (inv *invocation) usableCredentials(query usableQuery) ([]*models.Credentia
 		if credential.ExpiresAt != nil && !now.Before(*credential.ExpiresAt) && !refresh {
 			continue
 		}
-		parks, err := store.Parks(inv.ctx, credential.ID)
-		if err != nil {
-			return nil, err
-		}
-		if parkedFor(parks, "", now) != nil {
-			continue
-		}
-		if query.model != "" && parkedFor(parks, ScopeModelPrefix+query.model, now) != nil {
-			continue
-		}
-		if query.key != "" && parkedFor(parks, ScopeKeyPrefix+query.key, now) != nil {
-			continue
-		}
-		if usage != nil && usage.Exhausted(inv.instance.ID, credential.ID, query.model, group) != nil {
+		if usage != nil && usage.Closed(inv.instance.ID, credential.ID, query.model, group) != nil {
 			continue
 		}
 		if query.model != "" && inv.provider.ModelsPerCredential && !inv.service.credentialListsModel(inv.instance.ID, credential.ID, query.model) {
@@ -303,8 +270,8 @@ func (inv *invocation) usableCredentials(query usableQuery) ([]*models.Credentia
 	return usable, nil
 }
 
-// exhaustionError explains why no credential is usable for model.
-func (inv *invocation) exhaustionError(model string) *luaerror.Error {
+// exhaustionError explains why no credential answers a query.
+func (inv *invocation) exhaustionError(query usableQuery) *luaerror.Error {
 	_, store, _, usage := inv.service.wiring()
 	if store == nil || inv.instance == nil {
 		return luaerror.New(luaerror.CodeUnavailable, "no usable credential")
@@ -314,50 +281,36 @@ func (inv *invocation) exhaustionError(model string) *luaerror.Error {
 		return luaerror.New(luaerror.CodeUnavailable, "no usable credential")
 	}
 	now := inv.sb.clock.Now()
-	group := inv.service.ModelGroup(inv.instance.ID, model)
-	var soonestPark, soonestReset time.Time
-	var meterTitle string
-	parked, exhausted, considered := 0, 0, 0
+	group := cmp.Or(query.group, inv.service.ModelGroup(inv.instance.ID, query.model))
+	var soonest *Closure
+	considered, exhausted := 0, 0
 	for _, credential := range listed {
 		if credential.Disabled || !inv.credentialAllowed(credential.ID) {
 			continue
 		}
 		considered++
-		if usage != nil {
-			if exhaustion := usage.Exhausted(inv.instance.ID, credential.ID, model, group); exhaustion != nil {
-				exhausted++
-				if soonestReset.IsZero() || exhaustion.ResetsAt.Before(soonestReset) {
-					soonestReset, meterTitle = exhaustion.ResetsAt, exhaustion.Title
-				}
-				continue
-			}
+		if usage == nil {
+			break
 		}
-		parks, err := store.Parks(inv.ctx, credential.ID)
-		if err != nil {
-			continue
+		closure := usage.Closed(inv.instance.ID, credential.ID, query.model, group)
+		if closure == nil {
+			return luaerror.New(luaerror.CodeUnavailable, "no usable credential")
 		}
-		for _, scope := range []string{"", ScopeModelPrefix + model} {
-			if park := parkedFor(parks, scope, now); park != nil {
-				parked++
-				if soonestPark.IsZero() || park.Until.Before(soonestPark) {
-					soonestPark = park.Until
-				}
-				break
-			}
+		if closure.Meter != "" {
+			exhausted++
+		}
+		if soonest == nil || closure.Until.Before(soonest.Until) {
+			soonest = closure
 		}
 	}
-	switch {
-	case considered > 0 && exhausted == considered:
-		wait := soonestReset.Sub(now)
-		return luaerror.New(luaerror.CodeQuota, fmt.Sprintf("every credential is out of %s", meterTitle)).WithRetryAfter(max(wait, time.Second))
-	case considered > 0 && parked+exhausted == considered:
-		wait := soonestPark.Sub(now)
-		if !soonestReset.IsZero() && soonestReset.Before(soonestPark) {
-			wait = soonestReset.Sub(now)
-		}
-		return luaerror.New(luaerror.CodeRateLimit, "every credential is cooling down").WithRetryAfter(max(wait, time.Second))
+	if soonest == nil {
+		return luaerror.New(luaerror.CodeUnavailable, "no usable credential")
 	}
-	return luaerror.New(luaerror.CodeUnavailable, "no usable credential")
+	wait := max(soonest.Until.Sub(now), time.Second)
+	if exhausted == considered {
+		return luaerror.New(luaerror.CodeQuota, fmt.Sprintf("every credential is out of %s", soonest.Reason)).WithRetryAfter(wait)
+	}
+	return luaerror.New(luaerror.CodeRateLimit, "every credential is cooling down").WithRetryAfter(wait)
 }
 
 // credentialsValue builds ctx.credentials.
@@ -368,8 +321,8 @@ func (inv *invocation) credentialsValue() lua.LValue {
 	}
 	table := L.NewTable()
 	table.RawSetString("usable", L.NewFunction(func(L *lua.LState) int {
-		options := luavalue.CheckOptions(L, L.Get(2), "ctx.credentials:usable", "model", "key")
-		usable, err := inv.usableCredentials(usableQuery{model: options.String("model", ""), key: options.String("key", "")})
+		options := luavalue.CheckOptions(L, L.Get(2), "ctx.credentials:usable", "model", "group")
+		usable, err := inv.usableCredentials(usableQuery{model: options.String("model", ""), group: options.String("group", "")})
 		if err != nil {
 			inv.fail(L, "ctx.credentials:usable", err)
 		}
@@ -414,6 +367,7 @@ func (inv *invocation) credentialsValue() lua.LValue {
 			inv.fail(L, "ctx.credentials:all", err)
 		}
 		now := inv.sb.clock.Now()
+		_, _, _, usage := inv.service.wiring()
 		result := L.CreateTable(len(listed), 0)
 		for _, credential := range listed {
 			state := stateActive
@@ -422,14 +376,8 @@ func (inv *invocation) credentialsValue() lua.LValue {
 				state = stateDisabled
 			case credential.ExpiresAt != nil && !now.Before(*credential.ExpiresAt) && !inv.provider.Credentials.Refresh:
 				state = stateExpired
-			default:
-				parks, err := store.Parks(inv.ctx, credential.ID)
-				if err != nil {
-					inv.fail(L, "ctx.credentials:all", err)
-				}
-				if parkedFor(parks, "", now) != nil {
-					state = stateParked
-				}
+			case usage != nil && usage.Closed(inv.instance.ID, credential.ID, "", "") != nil:
+				state = stateClosed
 			}
 			result.Append(inv.credentialValue(credential, state))
 		}
@@ -555,50 +503,17 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 			return function(checkCredential(L), L)
 		}))
 	}
-	scopeOptions := func(L *lua.LState, index int, caller string, extra ...string) (*luavalue.Options, string) {
-		options := luavalue.CheckOptions(L, L.Get(index), caller, append([]string{"model", "key"}, extra...)...)
-		if options.Has("model") && options.Has("key") {
-			L.RaiseError("%s: pass model or key, not both", caller)
+	set("cool", func(handle *credentialHandle, L *lua.LState) int {
+		handle.requireWrites(L, "credential:cool")
+		duration := coolDuration(L)
+		options := luavalue.CheckOptions(L, L.Get(3), "credential:cool", "model", "group", "reason")
+		if options.Has("model") && options.Has("group") {
+			L.RaiseError("credential:cool: pass model or group, not both")
 		}
-		return options, parkScope(options.String("model", ""), options.String("key", ""))
-	}
-	set("park", func(handle *credentialHandle, L *lua.LState) int {
-		handle.requireWrites(L, "credential:park")
-		duration, err := luavalue.DurationValue(L.Get(2))
-		if err != nil || duration <= 0 || duration > maxParkDuration {
-			L.ArgError(2, "duration must be up to 90d")
+		if err := handle.inv.block(handle.credential.ID, options.String("model", ""), options.String("group", ""), duration, options.String("reason", "")); err != nil {
+			handle.inv.fail(L, "credential:cool", err)
 		}
-		options, scope := scopeOptions(L, 3, "credential:park", "reason")
-		handle.inv.park(L, handle.credential.ID, scope, duration, options.String("reason", ""))
 		return 0
-	})
-	set("unpark", func(handle *credentialHandle, L *lua.LState) int {
-		handle.requireWrites(L, "credential:unpark")
-		_, scope := scopeOptions(L, 2, "credential:unpark")
-		if err := handle.inv.store(L, "credential:unpark").Unpark(handle.inv.ctx, handle.credential.ID, scope); err != nil {
-			handle.inv.fail(L, "credential:unpark", err)
-		}
-		handle.inv.publishCredentials()
-		return 0
-	})
-	set("parked", func(handle *credentialHandle, L *lua.LState) int {
-		_, scope := scopeOptions(L, 2, "credential:parked")
-		parks, err := handle.inv.store(L, "credential:parked").Parks(handle.inv.ctx, handle.credential.ID)
-		if err != nil {
-			handle.inv.fail(L, "credential:parked", err)
-		}
-		park := parkedFor(parks, scope, handle.inv.sb.clock.Now())
-		if park == nil {
-			L.Push(lua.LNil)
-			return 1
-		}
-		result := L.NewTable()
-		if park.Reason != "" {
-			result.RawSetString("reason", lua.LString(park.Reason))
-		}
-		result.RawSetString("until", lua.LNumber(park.Until.Unix()))
-		L.Push(result)
-		return 1
 	})
 	set("reject", func(handle *credentialHandle, L *lua.LState) int {
 		handle.requireWrites(L, "credential:reject")
@@ -628,6 +543,13 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 		updated, err := handle.inv.patchCredential(L, handle.credential, patch, nil)
 		if err != nil {
 			handle.inv.raiseGo(L, "credential:update", err)
+		}
+		// A person who signs in again may use another account: what was
+		// known about the old one no longer holds.
+		if handle.inv.kind == kindView {
+			if err := handle.inv.usageRecorder(L, "credential:update").ForgetCredentials(handle.inv.ctx, []string{updated.ID}); err != nil {
+				handle.inv.fail(L, "credential:update", err)
+			}
 		}
 		handle.credential = updated
 		handle.data = nil
@@ -678,38 +600,61 @@ func (inv *invocation) publishCredentials() {
 	inv.service.topics.publish(topicEvent{PluginID: inv.record.ID, ProviderID: inv.providerID(), Topic: TopicCredentials, Payload: []byte("{}")})
 }
 
-// park hides a credential for duration in scope.
-func (inv *invocation) park(L *lua.LState, credentialID, scope string, duration time.Duration, reason string) {
-	if err := inv.store(L, "credential:park").Park(inv.ctx, credentialID, scope, duration, reason); err != nil {
-		inv.fail(L, "credential:park", err)
+// coolDuration reads the optional duration of a cool call. Zero stands for a
+// pause that grows with every refusal in a row.
+func coolDuration(L *lua.LState) time.Duration {
+	if L.Get(2) == lua.LNil {
+		return 0
 	}
-	inv.service.sticky.forget(credentialID)
-	inv.service.getLogger().Info("Credential parked", "plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason, "wait", int64(duration/time.Second), "scope", scope)
-	inv.publishCredentials()
+	duration, err := luavalue.DurationValue(L.Get(2))
+	if err != nil || duration <= 0 || duration > maxBlockDuration {
+		L.ArgError(2, "duration must be up to 90d, or nil when nobody knows it")
+	}
+	return duration
 }
 
-// reject marks a dead key: disable with the switch on, park otherwise. It
+// block closes a credential, or one model or meter group of it.
+func (inv *invocation) block(credentialID, model, group string, duration time.Duration, reason string) error {
+	_, _, _, usage := inv.service.wiring()
+	if usage == nil || inv.instance == nil {
+		return errors.New("the usage engine is not available")
+	}
+	until := usage.Block(BlockScope{ProviderID: inv.instance.ID, CredentialID: credentialID, Model: model, Group: group}, reason, duration)
+	inv.service.sticky.forget(credentialID)
+	attributes := []any{"plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason, "until", until.UTC().Format(time.RFC3339)}
+	if model != "" {
+		attributes = append(attributes, "model", model)
+	}
+	if group != "" {
+		attributes = append(attributes, "scope", group)
+	}
+	inv.service.getLogger().Info("Credential blocked", attributes...)
+	inv.publishCredentials()
+	return nil
+}
+
+// reject marks a dead key: disable with the switch on, block otherwise. It
 // never raises.
 func (inv *invocation) reject(credentialID, reason string) {
 	_, store, _, _ := inv.service.wiring()
 	if store == nil {
 		return
 	}
-	inv.service.sticky.forget(credentialID)
 	logger := inv.service.getLogger()
-	if inv.disableFailed() {
-		if err := store.DisableByPlugin(inv.ctx, credentialID, reason); err != nil {
-			logger.Error("Credential disable fails", "plugin", inv.record.ID, "credential_id", credentialID, "error", err.Error())
+	if !inv.disableFailed() {
+		if err := inv.block(credentialID, "", "", 0, reason); err != nil {
+			logger.Error("Credential block fails", "plugin", inv.record.ID, "credential_id", credentialID, "error", err.Error())
 			return
 		}
-		logger.Warn("Credential rejected", "plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason, "detail", "disabled")
-	} else {
-		if err := store.Park(inv.ctx, credentialID, "", rejectParkDuration, reason); err != nil {
-			logger.Error("Credential park fails", "plugin", inv.record.ID, "credential_id", credentialID, "error", err.Error())
-			return
-		}
-		logger.Warn("Credential rejected", "plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason, "wait", int64(rejectParkDuration/time.Second))
+		logger.Warn("Credential rejected", "plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason)
+		return
 	}
+	inv.service.sticky.forget(credentialID)
+	if err := store.DisableByPlugin(inv.ctx, credentialID, reason); err != nil {
+		logger.Error("Credential disable fails", "plugin", inv.record.ID, "credential_id", credentialID, "error", err.Error())
+		return
+	}
+	logger.Warn("Credential rejected", "plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason, "detail", "disabled")
 	inv.publishCredentials()
 }
 

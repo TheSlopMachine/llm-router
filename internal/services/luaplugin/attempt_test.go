@@ -18,12 +18,48 @@ import (
 type memoryCredentials struct {
 	mutex       sync.Mutex
 	credentials map[string]*models.Credential
-	parks       map[string][]Park
 	order       []string
 }
 
+// memoryUsage is an in-memory UsageRecorder that keeps blocks and the
+// durations they were asked for. Meters are not covered.
+type memoryUsage struct {
+	UsageRecorder
+	mutex     sync.Mutex
+	blocks    map[BlockScope]Closure
+	durations map[BlockScope]time.Duration
+	exhausted map[string]Closure
+}
+
+func newMemoryUsage() *memoryUsage {
+	return &memoryUsage{blocks: map[BlockScope]Closure{}, durations: map[BlockScope]time.Duration{}, exhausted: map[string]Closure{}}
+}
+
+func (usage *memoryUsage) Block(scope BlockScope, reason string, duration time.Duration) time.Time {
+	usage.mutex.Lock()
+	defer usage.mutex.Unlock()
+	usage.durations[scope] = duration
+	until := time.Now().Add(max(duration, time.Minute))
+	usage.blocks[scope] = Closure{Reason: reason, Until: until}
+	return until
+}
+
+func (usage *memoryUsage) Closed(_, credentialID, model, group string) *Closure {
+	usage.mutex.Lock()
+	defer usage.mutex.Unlock()
+	if closure, ok := usage.exhausted[credentialID]; ok {
+		return &closure
+	}
+	for scope, closure := range usage.blocks {
+		if scope.CredentialID == credentialID && (scope.Model == "" || scope.Model == model) && (scope.Group == "" || scope.Group == group) {
+			return &closure
+		}
+	}
+	return nil
+}
+
 func newMemoryCredentials(credentials ...*models.Credential) *memoryCredentials {
-	store := &memoryCredentials{credentials: map[string]*models.Credential{}, parks: map[string][]Park{}}
+	store := &memoryCredentials{credentials: map[string]*models.Credential{}}
 	for _, credential := range credentials {
 		store.credentials[credential.ID] = credential
 		store.order = append(store.order, credential.ID)
@@ -93,32 +129,6 @@ func (store *memoryCredentials) EnableByPlugin(_ context.Context, id string) err
 	return nil
 }
 
-func (store *memoryCredentials) Park(_ context.Context, id, scope string, ttl time.Duration, reason string) error {
-	store.mutex.Lock()
-	defer store.mutex.Unlock()
-	store.parks[id] = append(store.parks[id], Park{Scope: scope, Reason: reason, Until: time.Now().Add(ttl)})
-	return nil
-}
-
-func (store *memoryCredentials) Unpark(_ context.Context, id, scope string) error {
-	store.mutex.Lock()
-	defer store.mutex.Unlock()
-	kept := store.parks[id][:0]
-	for _, park := range store.parks[id] {
-		if park.Scope != scope {
-			kept = append(kept, park)
-		}
-	}
-	store.parks[id] = kept
-	return nil
-}
-
-func (store *memoryCredentials) Parks(_ context.Context, id string) ([]Park, error) {
-	store.mutex.Lock()
-	defer store.mutex.Unlock()
-	return append([]Park{}, store.parks[id]...), nil
-}
-
 func (store *memoryCredentials) SetStatus(context.Context, string, *Status) error         { return nil }
 func (store *memoryCredentials) Status(context.Context, string) (*Status, error)          { return nil, nil }
 func (store *memoryCredentials) SetBilling(context.Context, string, string) error         { return nil }
@@ -173,6 +183,8 @@ func TestAttemptRotatesARateLimitedKey(t *testing.T) {
 		&models.Credential{ID: "b", ProviderID: "kit-provider", Data: map[string]any{"api_key": "key-number-two"}, CreatedAt: time.Now().Add(time.Second)},
 	)
 	service.SetCredentialStore(store)
+	usage := newMemoryUsage()
+	service.SetUsageRecorder(usage)
 	upstream := &mockUpstream{reply: func(request *http.Request) *http.Response {
 		if strings.Contains(request.Header.Get("Authorization"), "key-number-one") {
 			return answer(429, "application/json", `{"error":{"message":"slow down"}}`, map[string]string{"Retry-After": "30"})
@@ -189,9 +201,9 @@ func TestAttemptRotatesARateLimitedKey(t *testing.T) {
 	if response.Choices[0].Message.Content != "hello" {
 		t.Fatalf("unexpected answer %+v", response.Choices[0].Message)
 	}
-	parks, _ := store.Parks(context.Background(), "a")
-	if len(parks) != 1 || parks[0].Reason != "rate limited" {
-		t.Fatalf("key a not parked: %+v", parks)
+	scope := BlockScope{ProviderID: "kit-provider", CredentialID: "a"}
+	if usage.blocks[scope].Reason != "rate limited" || usage.durations[scope] != 30*time.Second || len(usage.blocks) != 1 {
+		t.Fatalf("key a must close for the time the upstream names: %+v %v", usage.blocks, usage.durations)
 	}
 	if len(upstream.calls) != 2 {
 		t.Fatalf("expected two upstream calls, got %v", upstream.calls)
@@ -267,6 +279,8 @@ func TestAttemptReadVerdictFailsOver(t *testing.T) {
 		&models.Credential{ID: "b", ProviderID: "framed-provider", Data: map[string]any{"api_key": "key-number-two"}, CreatedAt: time.Now().Add(time.Second)},
 	)
 	service.SetCredentialStore(store)
+	usage := newMemoryUsage()
+	service.SetUsageRecorder(usage)
 	upstream := &mockUpstream{reply: func(request *http.Request) *http.Response {
 		if strings.Contains(request.Header.Get("Authorization"), "key-number-one") {
 			return answer(200, "application/json", `{"error":"throttled"}`, nil)
@@ -284,16 +298,102 @@ func TestAttemptReadVerdictFailsOver(t *testing.T) {
 	if response.Choices[0].Message.Content != "partial hello" {
 		t.Fatalf("unexpected answer %+v", response.Choices[0].Message)
 	}
-	parks, _ := store.Parks(context.Background(), "a")
-	if len(parks) != 1 || parks[0].Reason != "throttled in body" {
-		t.Fatalf("key a not parked: %+v", parks)
+	scope := BlockScope{ProviderID: "framed-provider", CredentialID: "a"}
+	if usage.blocks[scope].Reason != "throttled in body" || usage.durations[scope] != time.Minute {
+		t.Fatalf("key a must close: %+v %v", usage.blocks, usage.durations)
 	}
 }
 
-func TestAttemptRaisesQuotaWhenEveryKeyIsParked(t *testing.T) {
+const coolingPlugin = `
+local plugin = require("plugin")
+
+plugin.manifest { id = "test/cooling", name = "Cooling", version = "1.0.0", api = "3.0", hosts = { "api.cooling.example" } }
+
+plugin.provider("cooling", {
+  credentials = { require("ui").raw_json_form },
+  models = { { name = "cooling-1" } },
+  chat = function(ctx, request, reply)
+    if request.messages[1].content == "loop" then
+      for _, credential in ipairs(ctx.credentials:usable { group = "family" }) do
+        credential:cool(nil, { group = "family", reason = "busy" })
+      end
+      return reply:text("done")
+    end
+    ctx:attempt {
+      cooldown = "model",
+      policy = { ["4xx"] = function(response, try)
+        if response.status == 402 then return try:cool(nil, { reason = "arrears", scope = "credential" }) end
+        return try:cool(nil, { reason = "no access" })
+      end },
+      send = function(try) return try.http:get("https://api.cooling.example/chat") end,
+    }
+  end,
+})
+`
+
+func TestCoolClosesWhatItsScopeNames(t *testing.T) {
+	for _, test := range []struct {
+		name, content string
+		status        int
+		scope         BlockScope
+		reason        string
+	}{
+		{"the model of the attempt", "hi", 403, BlockScope{ProviderID: "cooling-provider", CredentialID: "a", Model: "cooling-1"}, "no access"},
+		{"the whole key on request", "hi", 402, BlockScope{ProviderID: "cooling-provider", CredentialID: "a"}, "arrears"},
+		{"a group outside an attempt", "loop", 200, BlockScope{ProviderID: "cooling-provider", CredentialID: "a", Group: "family"}, "busy"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service := newService(nil)
+			service.SetCredentialStore(newMemoryCredentials(&models.Credential{ID: "a", ProviderID: "cooling-provider", Data: map[string]any{"api_key": "key-number-one"}, CreatedAt: time.Now()}))
+			usage := newMemoryUsage()
+			service.SetUsageRecorder(usage)
+			service.SetMockTransport(&mockUpstream{reply: func(*http.Request) *http.Response { return answer(test.status, "application/json", `{}`, nil) }})
+			installTestRecord(t, service, coolingPlugin)
+			meta := HandlerMeta{TypeKey: "cooling", ProviderID: "cooling-provider", Model: models.ModelId("cooling/cooling-1"), ProviderConfig: map[string]any{}}
+			_, err := service.Complete(context.Background(), meta, &models.ChatCompletionRequest{Model: meta.Model, Messages: []models.ChatMessage{{Role: "user", Content: test.content}}})
+			if (err == nil) != (test.content == "loop") {
+				t.Fatalf("complete: %v", err)
+			}
+			// No duration reaches the recorder as zero: it picks the pause.
+			if duration, ok := usage.durations[test.scope]; len(usage.blocks) != 1 || usage.blocks[test.scope].Reason != test.reason || !ok || duration != 0 {
+				t.Fatalf("blocks = %+v, durations = %v", usage.blocks, usage.durations)
+			}
+		})
+	}
+}
+
+func TestExhaustedKeysRaiseQuotaAndMixedOnesRateLimit(t *testing.T) {
+	service := newService(nil)
+	service.SetCredentialStore(newMemoryCredentials(
+		&models.Credential{ID: "a", ProviderID: "kit-provider", Data: map[string]any{"api_key": "key-number-one"}, CreatedAt: time.Now()},
+		&models.Credential{ID: "b", ProviderID: "kit-provider", Data: map[string]any{"api_key": "key-number-two"}, CreatedAt: time.Now()},
+	))
+	usage := newMemoryUsage()
+	service.SetUsageRecorder(usage)
+	service.SetMockTransport(&mockUpstream{reply: func(*http.Request) *http.Response { t.Error("a closed key was used"); return answer(500, "", "", nil) }})
+	installTestRecord(t, service, kitPlugin)
+	meta := HandlerMeta{TypeKey: "kit", ProviderID: "kit-provider", Model: models.ModelId("kit/kit-1"), ProviderConfig: map[string]any{}}
+	usage.exhausted["a"] = Closure{Meter: "daily", Reason: "Daily requests", Until: time.Now().Add(time.Hour)}
+	usage.exhausted["b"] = Closure{Meter: "daily", Reason: "Daily requests", Until: time.Now().Add(2 * time.Hour)}
+	for _, code := range []string{"insufficient_quota", "rate_limit"} {
+		_, err := service.Complete(context.Background(), meta, &models.ChatCompletionRequest{Model: meta.Model, Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}})
+		var pluginError *PluginError
+		if !errors.As(err, &pluginError) || string(pluginError.Err.Code) != code || !pluginError.Err.HasRetryAfter {
+			t.Fatalf("error = %v, want %s", err, code)
+		}
+		if code == "insufficient_quota" && !strings.Contains(pluginError.Err.Message, "Daily requests") {
+			t.Fatalf("the message must name the meter: %q", pluginError.Err.Message)
+		}
+		delete(usage.exhausted, "b")
+		usage.Block(BlockScope{ProviderID: "kit-provider", CredentialID: "b"}, "rate limited", time.Minute)
+	}
+}
+
+func TestAttemptRaisesRateLimitWhenEveryKeyIsClosed(t *testing.T) {
 	service := newService(nil)
 	store := newMemoryCredentials(&models.Credential{ID: "a", ProviderID: "kit-provider", Data: map[string]any{"api_key": "key-number-one"}, CreatedAt: time.Now()})
 	service.SetCredentialStore(store)
+	service.SetUsageRecorder(newMemoryUsage())
 	service.SetMockTransport(&mockUpstream{reply: func(*http.Request) *http.Response {
 		return answer(429, "application/json", `{"error":{"message":"slow down"}}`, map[string]string{"Retry-After": "30"})
 	}})

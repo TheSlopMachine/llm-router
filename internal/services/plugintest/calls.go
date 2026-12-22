@@ -118,15 +118,13 @@ func (object *caseObject) credentials(L *lua.LState) int {
 }
 
 // credential returns a snapshot of a credential: id, label, data,
-// billing, disabled, parks and status, with parked(scope) for the first
-// live park.
+// billing, disabled, blocks and status, with blocked(model) for the first
+// block, of any model when none is given.
 func (object *caseObject) credential(L *lua.LState) int {
 	env := object.env
 	id, err := env.credentialID(L.CheckString(2))
 	object.check(err)
 	stored, err := env.store.Get(env.ctx, id)
-	object.check(err)
-	parks, err := env.store.Parks(env.ctx, id)
 	object.check(err)
 	status, err := env.store.Status(env.ctx, id)
 	object.check(err)
@@ -143,21 +141,15 @@ func (object *caseObject) credential(L *lua.LState) int {
 	if status != nil {
 		snapshot["status"] = status
 	}
-	livePark := []luaplugin.Park{}
-	now := env.clock.Now()
-	for _, park := range parks {
-		if park.Until.After(now) {
-			livePark = append(livePark, park)
-		}
-	}
-	snapshot["parks"] = livePark
+	blocks := env.meters.Blocks(stored.ProviderID, id)
+	snapshot["blocks"] = blocks
 	object.push(snapshot)
 	table := L.Get(-1).(*lua.LTable)
-	table.RawSetString("parked", L.NewFunction(func(L *lua.LState) int {
-		scope := optionalString(L, 2)
-		for _, park := range livePark {
-			if scope == "" || park.Scope == scope {
-				return object.push(park)
+	table.RawSetString("blocked", L.NewFunction(func(L *lua.LState) int {
+		model := optionalString(L, 2)
+		for _, block := range blocks {
+			if model == "" || block.Model == model {
+				return object.push(block)
 			}
 		}
 		L.Push(lua.LNil)

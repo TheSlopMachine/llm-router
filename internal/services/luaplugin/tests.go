@@ -22,10 +22,6 @@ const (
 	TestUnknown   = "unknown"
 )
 
-// limitedParkDuration parks a limited credential whose test names no
-// meter and no wait.
-const limitedParkDuration = time.Hour
-
 // TestResult is the outcome of a credential or model test.
 type TestResult struct {
 	Status     string        `json:"status"`
@@ -52,7 +48,7 @@ func readTestResult(results []lua.LValue) (TestResult, error) {
 }
 
 // TestCredential runs test_credential for one credential and applies its
-// effect: a limited credential without a meter reading parks, an
+// effect: a limited credential without a meter reading is blocked, an
 // unhealthy one is rejected.
 func (s *Service) TestCredential(ctx context.Context, providerID, typeKey string, credential *models.Credential) (TestResult, error) {
 	pluginRecord, provider, err := s.ProviderDescriptor(typeKey)
@@ -101,16 +97,8 @@ func (s *Service) TestCredential(ctx context.Context, providerID, typeKey string
 		switch result.Status {
 		case TestLimited:
 			if len(inv.observed) == 0 {
-				wait := result.RetryAfter
-				if wait <= 0 {
-					wait = limitedParkDuration
-				}
-				_, store, _, _ := inv.service.wiring()
-				if store != nil {
-					if err := store.Park(inv.ctx, credential.ID, "", min(wait, maxParkDuration), truncateText(result.Message, maxStatusText)); err != nil {
-						return err
-					}
-					inv.publishCredentials()
+				if err := inv.block(credential.ID, "", "", min(result.RetryAfter, maxBlockDuration), truncateText(result.Message, maxStatusText)); err != nil {
+					return err
 				}
 			}
 		case TestUnhealthy:
@@ -125,7 +113,7 @@ func (s *Service) TestCredential(ctx context.Context, providerID, typeKey string
 	return result, err
 }
 
-// TestModel runs test_model in probe mode: verdicts never park, reject or
+// TestModel runs test_model in probe mode: verdicts never block, reject or
 // stick.
 func (s *Service) TestModel(ctx context.Context, meta HandlerMeta, family, input string) (TestResult, error) {
 	pluginRecord, provider, err := s.ProviderDescriptor(meta.TypeKey)

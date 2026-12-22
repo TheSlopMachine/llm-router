@@ -17,7 +17,7 @@ description: Lua provider plugin contract, sandbox constraints, and sibling stor
 - `TestPluginContract*` in `luaplugin` fails if a sandbox function or handler slot is missing from `docs/PLUGIN-API.md` or if its quickstart plugin stops installing.
 - Every new provider is one `.lua` file with a `--- @` manifest. Never add a new Go backend for a provider.
 - Plugins never mark proxies dead and never return HTML. New config or UI widgets belong as first-class node kinds in `web/src/components/domain/DynamicForm.svelte`.
-- Rate limits and quota windows park a credential; rejected keys disable it under `disable_failed_credentials`.
+- A spent limit is a meter reading (`try:observe`, then `try:next_credential`). `try:cool` is for what no meter describes, such as a short rate limit. Rejected keys disable under `disable_failed_credentials`.
 
 ## Sibling store reissue loop
 

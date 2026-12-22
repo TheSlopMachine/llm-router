@@ -1827,23 +1827,6 @@ func (c *Credential) IsExpired() bool {
 	return time.Now().After(*c.ExpiresAt)
 }
 
-// ParkEntry is one unified cooldown park: the credential stays enabled and
-// dashboard-visible, but plugin rotation skips it until Until passes.
-// Transient states only (rate limits, quota windows); dead keys disable.
-type ParkEntry struct {
-	CredentialID string `json:"credential_id"`
-	// Scope is "" for the whole key, "model:<name>" or "key:<text>".
-	Scope    string    `json:"scope,omitempty"`
-	Reason   string    `json:"reason,omitempty"`
-	Until    time.Time `json:"until"`
-	ParkedAt time.Time `json:"parked_at"`
-}
-
-// Expired reports whether the park no longer holds.
-func (e *ParkEntry) Expired(now time.Time) bool {
-	return !now.Before(e.Until)
-}
-
 // ExpiresIn returns the duration until expiry (negative if already expired).
 func (c *Credential) ExpiresIn() time.Duration {
 	if c.ExpiresAt == nil {

@@ -34,13 +34,35 @@ type MeterState struct {
 	ResetsAt   *time.Time `json:"resets_at,omitempty"`
 	ObservedAt time.Time  `json:"observed_at"`
 	Exhausted  bool       `json:"exhausted"`
+	// ClosedUntil is set while the scope stays out of routing.
+	ClosedUntil *time.Time `json:"closed_until,omitempty"`
 }
 
-// Exhaustion names the meter that keeps a scope out of routing.
-type Exhaustion struct {
-	Meter    string
-	Title    string
-	ResetsAt time.Time
+// Closure is what keeps a credential out of routing.
+type Closure struct {
+	// Meter is the exhausted meter, or "" for a block.
+	Meter string
+	// Reason is the title of the meter or the reason of the block.
+	Reason string
+	Until  time.Time
+}
+
+// BlockScope is what a block closes: a whole credential, or one model or
+// meter group of it.
+type BlockScope struct {
+	ProviderID   string
+	CredentialID string
+	Model        string
+	Group        string
+}
+
+// Block is one active block of a credential.
+type Block struct {
+	// Model and Group are empty when the whole key is closed.
+	Model  string    `json:"model,omitempty" example:"llama-3.3-70b-versatile"`
+	Group  string    `json:"group,omitempty"`
+	Reason string    `json:"reason,omitempty" example:"rate limited"`
+	Until  time.Time `json:"until"`
 }
 
 // MeterConsumption is one reply:consume amount.
@@ -55,8 +77,14 @@ type MeterConsumption struct {
 type UsageRecorder interface {
 	Observe(ctx context.Context, scope MeterScope, observation MeterObservation) error
 	Meter(ctx context.Context, scope MeterScope) (*MeterState, error)
-	// Exhausted reports the first exhausted skip meter covering a
-	// credential for a model, or nil. It reads an in-memory index.
-	Exhausted(providerID, credentialID, model, group string) *Exhaustion
+	// Closed reports what keeps a credential from serving a model, or nil.
+	// Without a model it answers for the whole key. It reads memory only.
+	Closed(providerID, credentialID, model, group string) *Closure
+	// Block closes a credential and returns when it opens again. Without a
+	// duration the pause grows with every refusal in a row.
+	Block(scope BlockScope, reason string, duration time.Duration) time.Time
+	Blocks(providerID, credentialID string) []Block
+	// ForgetCredentials drops the readings and blocks of credentials.
+	ForgetCredentials(ctx context.Context, credentialIDs []string) error
 	Convert(amount float64, from, to string) (float64, error)
 }

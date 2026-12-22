@@ -124,12 +124,24 @@ func (s *Service) Flush(ctx context.Context) error {
 	}
 	consumption := s.consumption
 	s.consumption = map[consumptionKey]consumedAmount{}
+	s.dropBlocks(func(_ luaplugin.BlockScope, block blockState) bool { return block.forgotten(now) })
+	blocksChanged := s.blocksChanged
+	s.blocksChanged = false
+	var blocks []record.CredentialBlock
+	if blocksChanged {
+		blocks = s.blockRows()
+	}
 	s.mutex.Unlock()
 
-	if len(rows) == 0 && len(consumption) == 0 {
+	if len(rows) == 0 && len(consumption) == 0 && !blocksChanged {
 		return nil
 	}
 	err = s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if blocksChanged {
+			if err := replaceBlocks(ctx, transaction, blocks); err != nil {
+				return err
+			}
+		}
 		return store(ctx, transaction, zone, now, rows, samples, consumption)
 	})
 	if err == nil {
@@ -137,6 +149,7 @@ func (s *Service) Flush(ctx context.Context) error {
 	}
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	s.blocksChanged = s.blocksChanged || blocksChanged
 	for _, row := range rows {
 		if state := s.states[scopeOf(row)]; state != nil {
 			state.changed = true
@@ -146,6 +159,31 @@ func (s *Service) Flush(ctx context.Context) error {
 		s.consumption[key] = s.consumption[key].plus(amount)
 	}
 	return fmt.Errorf("store meters: %w", err)
+}
+
+// blockRows copies the blocks. The caller holds the mutex.
+func (s *Service) blockRows() []record.CredentialBlock {
+	var rows []record.CredentialBlock
+	for _, blocks := range s.blocks {
+		for scope, block := range blocks {
+			rows = append(rows, record.CredentialBlock{
+				ProviderID: scope.ProviderID, CredentialID: scope.CredentialID, Model: scope.Model, Group: scope.Group,
+				Reason: block.reason, Until: block.until, Refusals: block.refusals,
+			})
+		}
+	}
+	return rows
+}
+
+// replaceBlocks stores the blocks in place of the stored ones.
+func replaceBlocks(ctx context.Context, transaction *gorm.DB, rows []record.CredentialBlock) error {
+	if _, err := query.Delete[record.CredentialBlock](ctx, transaction, clause.Neq{Column: "provider_id", Value: ""}); err != nil {
+		return db.Translate(err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return db.Translate(query.CreateInBatches(ctx, transaction, &rows, writeBatch))
 }
 
 func sampleOf(row record.MeterState, now time.Time) record.MeterSample {
@@ -199,38 +237,45 @@ func store(ctx context.Context, transaction *gorm.DB, zone calendar.Calendar, no
 	return nil
 }
 
-// ForgetProvider drops the states of a deleted provider. Its history stays.
+// ForgetProvider drops the states and blocks of a deleted provider. Its
+// history stays.
 func (s *Service) ForgetProvider(ctx context.Context, providerID string) error {
-	return s.forget(ctx, clause.Eq{Column: "provider_id", Value: providerID}, func(scope luaplugin.MeterScope) bool {
-		return scope.ProviderID == providerID
+	return s.forget(ctx, clause.Eq{Column: "provider_id", Value: providerID}, func(scopeProviderID, _ string) bool {
+		return scopeProviderID == providerID
 	})
 }
 
-// ForgetCredentials drops the states of deleted credentials. Their history
-// stays.
+// ForgetCredentials drops the states and blocks of credentials that were
+// deleted or got other data. Their history stays.
 func (s *Service) ForgetCredentials(ctx context.Context, credentialIDs []string) error {
 	values := make([]any, len(credentialIDs))
 	for index, id := range credentialIDs {
 		values[index] = id
 	}
-	return s.forget(ctx, clause.IN{Column: "credential_id", Values: values}, func(scope luaplugin.MeterScope) bool {
-		return slices.Contains(credentialIDs, scope.CredentialID)
+	return s.forget(ctx, clause.IN{Column: "credential_id", Values: values}, func(_, credentialID string) bool {
+		return slices.Contains(credentialIDs, credentialID)
 	})
 }
 
-func (s *Service) forget(ctx context.Context, condition clause.Expression, matches func(luaplugin.MeterScope) bool) error {
+func (s *Service) forget(ctx context.Context, condition clause.Expression, matches func(providerID, credentialID string) bool) error {
 	// A flush that already copied the states must not store them again.
 	s.flushMutex.Lock()
 	defer s.flushMutex.Unlock()
 	s.mutex.Lock()
 	for scope := range s.states {
-		if matches(scope) {
+		if matches(scope.ProviderID, scope.CredentialID) {
 			s.drop(scope)
 		}
 	}
+	s.dropBlocks(func(scope luaplugin.BlockScope, _ blockState) bool {
+		return matches(scope.ProviderID, scope.CredentialID)
+	})
 	s.mutex.Unlock()
 	if _, err := query.Delete[record.MeterState](ctx, s.database.Cache, condition); err != nil {
 		return fmt.Errorf("delete meter states: %w", db.Translate(err))
+	}
+	if _, err := query.Delete[record.CredentialBlock](ctx, s.database.Cache, condition); err != nil {
+		return fmt.Errorf("delete credential blocks: %w", db.Translate(err))
 	}
 	return nil
 }

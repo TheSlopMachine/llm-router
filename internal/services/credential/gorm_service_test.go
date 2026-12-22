@@ -296,121 +296,12 @@ func TestGormEnableByPluginClearsOnlyPluginCause(t *testing.T) {
 	}
 }
 
-func TestGormParkRoundTrip(t *testing.T) {
-	service, ctx := setupGormCredential(t)
-	credential := addGormKey(t, service, ctx, "candidate")
-	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
-		t.Fatalf("unparked must read nil: %+v %v", got, err)
-	}
-	if err := service.Park(ctx, credential.ID, "", time.Hour, "quota"); err != nil {
-		t.Fatalf("park: %v", err)
-	}
-	got, err := service.Parked(ctx, credential.ID)
-	if err != nil || got == nil || got.Reason != "quota" || got.CredentialID != credential.ID {
-		t.Fatalf("parked: %+v %v", got, err)
-	}
-	if !got.Until.After(time.Now()) || got.ParkedAt.IsZero() {
-		t.Fatalf("park times: %+v", got)
-	}
-	if err := service.Unpark(ctx, credential.ID, ""); err != nil {
-		t.Fatalf("unpark: %v", err)
-	}
-	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
-		t.Fatalf("unparked must read nil: %+v %v", got, err)
-	}
-	if err := service.Unpark(ctx, credential.ID, ""); err != nil {
-		t.Fatalf("second unpark: %v", err)
-	}
-	if err := service.Park(ctx, "missing", "", time.Hour, "reason"); err == nil {
-		t.Fatal("park of unknown identifier must fail")
-	}
-	if err := service.Park(ctx, credential.ID, "", 0, "reason"); err == nil {
-		t.Fatal("non-positive ttl must fail")
-	}
-	if err := service.Park(ctx, credential.ID, "", 100*24*time.Hour, "reason"); err == nil {
-		t.Fatal("overlong ttl must fail")
-	}
-}
-
-func TestGormScopedParksStayApart(t *testing.T) {
-	service, ctx := setupGormCredential(t)
-	credential := addGormKey(t, service, ctx, "candidate")
-	if err := service.Park(ctx, credential.ID, "model:large", time.Hour, "quota"); err != nil {
-		t.Fatalf("park model scope: %v", err)
-	}
-	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
-		t.Fatalf("a model park must not park the whole key: %+v %v", got, err)
-	}
-	if err := service.Park(ctx, credential.ID, "", time.Hour, "banned"); err != nil {
-		t.Fatalf("park whole key: %v", err)
-	}
-	parks, err := service.Parks(ctx, credential.ID)
-	if err != nil || len(parks) != 2 {
-		t.Fatalf("parks: %+v %v", parks, err)
-	}
-	if err := service.Unpark(ctx, credential.ID, "model:large"); err != nil {
-		t.Fatalf("unpark model scope: %v", err)
-	}
-	if got, err := service.Parked(ctx, credential.ID); err != nil || got == nil || got.Reason != "banned" {
-		t.Fatalf("whole-key park must survive a scoped unpark: %+v %v", got, err)
-	}
-}
-
-func TestGormParkedExpiryDeletesOnRead(t *testing.T) {
-	service, ctx := setupGormCredential(t)
-	credential := addGormKey(t, service, ctx, "candidate")
-	past := util.Now().Add(-time.Minute)
-	stale := record.CredentialPark{CredentialID: credential.ID, Reason: "stale", Until: past, ParkedAt: past}
-	if err := query.Create(ctx, service.database.Cache, &stale, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
-		t.Fatalf("seed expired park: %v", err)
-	}
-	if got, err := service.Parked(ctx, credential.ID); err != nil || got != nil {
-		t.Fatalf("lapsed park must read nil: %+v %v", got, err)
-	}
-	if _, err := query.First[record.CredentialPark](ctx, service.database.Cache, clause.Eq{Column: "credential_id", Value: credential.ID}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
-		t.Fatalf("lapsed park must delete on read, got %v", err)
-	}
-}
-
-func TestGormPurgeExpiredParks(t *testing.T) {
-	service, ctx := setupGormCredential(t)
-	live := addGormKey(t, service, ctx, "live")
-	stale := addGormKey(t, service, ctx, "stale")
-	if err := service.Park(ctx, live.ID, "", time.Hour, "quota"); err != nil {
-		t.Fatalf("park live: %v", err)
-	}
-	past := util.Now().Add(-time.Minute)
-	expired := record.CredentialPark{CredentialID: stale.ID, Reason: "stale", Until: past, ParkedAt: past}
-	if err := query.Create(ctx, service.database.Cache, &expired, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
-		t.Fatalf("seed expired park: %v", err)
-	}
-	removed, err := service.PurgeExpiredParks(ctx)
-	if err != nil {
-		t.Fatalf("purge: %v", err)
-	}
-	if removed != 1 {
-		t.Fatalf("removed count: got %d want 1", removed)
-	}
-	if got, err := service.Parked(ctx, live.ID); err != nil || got == nil {
-		t.Fatalf("live park must survive purge: %+v %v", got, err)
-	}
-	if got, err := service.Parked(ctx, stale.ID); err != nil || got != nil {
-		t.Fatalf("expired park must purge: %+v %v", got, err)
-	}
-	removed, err = service.PurgeExpiredParks(ctx)
-	if err != nil {
-		t.Fatalf("second purge: %v", err)
-	}
-	if removed != 0 {
-		t.Fatalf("second purge count: got %d want 0", removed)
-	}
-}
-
 func TestGormDelete(t *testing.T) {
 	service, ctx := setupGormCredential(t)
 	credential := addGormKey(t, service, ctx, "candidate")
-	if err := service.Park(ctx, credential.ID, "", time.Hour, "quota"); err != nil {
-		t.Fatalf("park: %v", err)
+	health := record.CredentialHealth{CredentialID: credential.ID, LastCheckAt: util.Now(), LastStatus: "healthy"}
+	if err := query.Create(ctx, service.database.Cache, &health); err != nil {
+		t.Fatalf("seed health: %v", err)
 	}
 	if err := service.Delete(ctx, credential.ID); err != nil {
 		t.Fatalf("delete: %v", err)
@@ -418,8 +309,8 @@ func TestGormDelete(t *testing.T) {
 	if _, err := service.Get(ctx, credential.ID); !stdErrors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("get after delete: got %v want not found", err)
 	}
-	if _, err := query.First[record.CredentialPark](ctx, service.database.Cache, clause.Eq{Column: "credential_id", Value: credential.ID}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
-		t.Fatalf("park must clear on credential delete, got %v", err)
+	if _, err := query.First[record.CredentialHealth](ctx, service.database.Cache, clause.Eq{Column: "credential_id", Value: credential.ID}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+		t.Fatalf("health must clear on credential delete, got %v", err)
 	}
 	if err := service.Delete(ctx, credential.ID); !stdErrors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("second delete: got %v want not found", err)
@@ -493,16 +384,6 @@ func TestGormCredentialRecordRoundTrip(t *testing.T) {
 	if !rebuilt.Disabled || rebuilt.DisabledBy != models.DisabledByPlugin || rebuilt.DisabledReason != "dead key" || rebuilt.DisabledAt == nil {
 		t.Fatalf("disabled state: %+v", rebuilt)
 	}
-	parkedAt := now
-	entry := &models.ParkEntry{CredentialID: "round-trip", Reason: "quota", Until: now.Add(time.Hour), ParkedAt: parkedAt}
-	parkRow := parkRecordFromModel(entry)
-	rebuiltPark := parkModelFromRecord(parkRow)
-	if rebuiltPark.CredentialID != "round-trip" || rebuiltPark.Reason != "quota" {
-		t.Fatalf("park roundtrip: %+v", rebuiltPark)
-	}
-	if !rebuiltPark.Until.Equal(entry.Until.UTC()) || !rebuiltPark.ParkedAt.Equal(entry.ParkedAt.UTC()) {
-		t.Fatalf("park times: %+v want %+v", rebuiltPark, entry)
-	}
 }
 
 func TestGormMethodsFailClosedWithoutHandle(t *testing.T) {
@@ -519,8 +400,5 @@ func TestGormMethodsFailClosedWithoutHandle(t *testing.T) {
 	}
 	if err := service.Delete(ctx, "identifier"); err == nil {
 		t.Error("delete without handle must fail")
-	}
-	if _, err := service.Parked(ctx, "identifier"); err == nil {
-		t.Error("parked without handle must fail")
 	}
 }

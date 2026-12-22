@@ -26,7 +26,7 @@ const MaxOpenConnections = 16
 // Database wraps the primary GORM SQLite handle plus the cache and events
 // handles. Handle owns durable configuration: providers, credentials,
 // tokens, and installed plugins. Cache owns rebuildable state: sessions,
-// upstream model lists, cooldown parks, telemetry, and async compat rows.
+// upstream model lists, credential blocks, telemetry, and async compat rows.
 // Events owns operator telemetry only: deleting it while stopped loses log
 // history and nothing else. The cache and events files may be deleted while
 // stopped; startup recreates them empty.

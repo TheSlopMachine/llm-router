@@ -329,9 +329,6 @@ export const api = {
     test: (id: string, model?: string): Promise<TestResult> =>
       postJson(`/api/llm-router/dashboard/credentials/${id}/test`, model ? { model } : {}),
 
-    unpark: (id: string): Promise<{ ok: boolean }> =>
-      postJson(`/api/llm-router/dashboard/credentials/${id}/unpark`, {}),
-
     delete: (id: string) =>
       apiCall('delete', `/api/llm-router/dashboard/credentials/${id}` as '/api/llm-router/dashboard/credentials/{id}'),
   },

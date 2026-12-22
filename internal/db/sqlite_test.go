@@ -80,7 +80,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 	cacheTables := []string{
 		"schema_migrations",
 		"sessions",
-		"credential_parks",
+		"credential_blocks",
 		"credential_health",
 		"model_info_snapshots",
 		"model_infos",

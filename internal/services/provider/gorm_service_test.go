@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"reflect"
 	"testing"
-	"time"
 
 	stdErrors "errors"
 
@@ -387,10 +386,6 @@ func TestGormDeleteCascadesCredentials(t *testing.T) {
 	if err := query.Create(ctx, database.Handle, &credentialRow, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed credential: %v", err)
 	}
-	parkRow := record.CredentialPark{CredentialID: "credential-one", Reason: "rate", Until: now.Add(time.Hour), ParkedAt: now}
-	if err := query.Create(ctx, database.Cache, &parkRow, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true}); err != nil {
-		t.Fatalf("seed park: %v", err)
-	}
 	healthRow := record.CredentialHealth{CredentialID: "credential-one", LastCheckAt: now, LastStatus: "healthy"}
 	if err := query.Create(ctx, database.Cache, &healthRow, clause.OnConflict{Columns: []clause.Column{{Name: "credential_id"}}, UpdateAll: true}); err != nil {
 		t.Fatalf("seed health: %v", err)
@@ -400,9 +395,6 @@ func TestGormDeleteCascadesCredentials(t *testing.T) {
 	}
 	if _, err := query.First[record.Credential](ctx, database.Handle, clause.Eq{Column: "id", Value: "credential-one"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("credential must cascade, got %v", err)
-	}
-	if _, err := query.First[record.CredentialPark](ctx, database.Cache, clause.Eq{Column: "credential_id", Value: "credential-one"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
-		t.Fatalf("park must clear on provider delete, got %v", err)
 	}
 	if _, err := query.First[record.CredentialHealth](ctx, database.Cache, clause.Eq{Column: "credential_id", Value: "credential-one"}); !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
 		t.Fatalf("health must clear on provider delete, got %v", err)

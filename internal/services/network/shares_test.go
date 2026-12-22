@@ -161,13 +161,13 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	if err := credentials.UpdateDetails(ctx, disabled.ID, nil, &disabledFlag, nil); err != nil {
 		t.Fatalf("disable cred: %v", err)
 	}
-	parked, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "parked", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0012"}})
+	blocked, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "blocked", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0012"}})
 	if err != nil {
-		t.Fatalf("add parked: %v", err)
+		t.Fatalf("add blocked: %v", err)
 	}
-	if err := credentials.Park(ctx, parked.ID, "", time.Hour, "rate_limit"); err != nil {
-		t.Fatalf("park cred: %v", err)
-	}
+	until := time.Now().Add(time.Hour)
+	reader := &fakeMeters{closures: map[string]*luaplugin.Closure{blocked.ID: {Reason: "rate limited", Until: until}}}
+	service.meters = reader
 	unhealthy, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "unhealthy", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0013"}})
 	if err != nil {
 		t.Fatalf("add unhealthy: %v", err)
@@ -194,6 +194,12 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	}
 	if usable, err := service.usableKeys(ctx, instance, storedShare); err != nil || len(usable) != 1 {
 		t.Fatalf("usable keys = %v, err=%v, want 1", usable, err)
+	}
+	// Peers still see an offer that is out of quota, with its reset. A blocked
+	// key has none to show.
+	reader.closures[healthy.ID] = &luaplugin.Closure{Meter: "daily", Reason: "Daily requests", Until: until}
+	if usable, err := service.usableKeys(ctx, instance, storedShare); err != nil || len(usable) != 1 || usable[0] != healthy.ID {
+		t.Fatalf("keys out of quota = %v, err=%v, want the exhausted key", usable, err)
 	}
 
 	updatedShare, err := service.UpdateShare(ctx, created.ID, createdShare.ID, models.NetworkShareInput{

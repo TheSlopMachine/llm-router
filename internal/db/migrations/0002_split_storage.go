@@ -42,6 +42,7 @@ var RegistryCache = []migrate.Migration{
 	{Version: 15, Name: "datasets", Up: upCacheDatasets},
 	{Version: 16, Name: "usage_amounts", Up: upCacheUsageAmounts},
 	{Version: 17, Name: "meter_history", Up: upCacheMeterHistory},
+	{Version: 18, Name: "credential_blocks", Up: upCacheCredentialBlocks},
 }
 
 type cacheSession struct {
@@ -450,14 +451,8 @@ func CopyLegacyCacheTables(ctx context.Context, primary, cache *gorm.DB) error {
 	if err := copyCacheTable[cacheModelInfoEndpoint](ctx, primary, cache); err != nil {
 		return err
 	}
-	// The cache file is on its latest schema when the copy runs: parks are
-	// keyed by credential and scope there, and legacy rows land in the
-	// whole-key scope.
-	if err := copyCacheTableOnConflict[cacheCredentialPark](ctx, primary, cache, clause.OnConflict{
-		Columns: []clause.Column{{Name: "credential_id"}, {Name: "scope"}}, UpdateAll: true,
-	}); err != nil {
-		return err
-	}
+	// The cache file is on its latest schema when the copy runs, which has no
+	// credential parks.
 	if err := copyCacheTable[cacheCredentialHealth](ctx, primary, cache); err != nil {
 		return err
 	}
@@ -505,12 +500,7 @@ func copyCacheTable[Row any](ctx context.Context, primary, cache *gorm.DB) error
 // large telemetry tables never load fully into memory. The cache upsert
 // carries UpdateAll so interrupted startups converge on retry.
 func copyCacheTableWhere[Row any](ctx context.Context, primary, cache *gorm.DB, conditions ...clause.Expression) error {
-	return copyCacheTableOnConflict[Row](ctx, primary, cache, clause.OnConflict{UpdateAll: true}, conditions...)
-}
-
-// copyCacheTableOnConflict streams one table with an explicit upsert target.
-func copyCacheTableOnConflict[Row any](ctx context.Context, primary, cache *gorm.DB, conflict clause.OnConflict, conditions ...clause.Expression) error {
-	return copyCacheTableAs(ctx, primary, cache, func(row Row) Row { return row }, conflict, conditions...)
+	return copyCacheTableAs(ctx, primary, cache, func(row Row) Row { return row }, clause.OnConflict{UpdateAll: true}, conditions...)
 }
 
 // copyCacheTableAs streams one table whose columns changed since the split.

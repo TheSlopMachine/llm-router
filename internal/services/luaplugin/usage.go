@@ -12,10 +12,6 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
 
-// exhaustedWithoutReset is how long a scope stays out when an exhausted
-// reading names no reset.
-const exhaustedWithoutReset = time.Hour
-
 // directExit is the exit scope key of the router's own address.
 const directExit = "direct"
 
@@ -170,10 +166,6 @@ func (inv *invocation) recordObservation(L *lua.LState, caller, meterName string
 	}
 	if (meter.Scope == "model" || meter.Scope == "credential_model") && scope.Model == "" {
 		L.RaiseError("%s: meter %q has scope %s: pass model", caller, meterName, meter.Scope)
-	}
-	if observation.Exhausted && observation.ResetsAt == nil {
-		at := inv.sb.clock.Now().Add(exhaustedWithoutReset)
-		observation.ResetsAt = &at
 	}
 	recorder := inv.usageRecorder(L, caller)
 	inv.observed = append(inv.observed, scope)

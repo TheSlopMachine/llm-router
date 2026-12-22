@@ -27,11 +27,31 @@ type MeterState struct {
 	Consumed float64 `gorm:"not null;default:0"`
 	// ExhaustedUntil is set while the scope skips routing.
 	ExhaustedUntil *time.Time `gorm:"index"`
+	// Refusals counts the closures in a row whose end nobody knew.
+	Refusals int `gorm:"not null;default:0"`
 }
 
 // TableName pins the meter states table name.
 func (MeterState) TableName() string {
 	return "meter_states"
+}
+
+// CredentialBlock closes a credential, or one model or meter group of it,
+// for a reason no meter describes.
+type CredentialBlock struct {
+	ProviderID   string    `gorm:"primaryKey"`
+	CredentialID string    `gorm:"primaryKey"`
+	Model        string    `gorm:"primaryKey"`
+	Group        string    `gorm:"primaryKey;column:meter_group"`
+	Reason       string    `gorm:"not null"`
+	Until        time.Time `gorm:"not null"`
+	// Refusals counts the blocks in a row whose end nobody knew.
+	Refusals int `gorm:"not null"`
+}
+
+// TableName pins the credential blocks table name.
+func (CredentialBlock) TableName() string {
+	return "credential_blocks"
 }
 
 // MeterSample is the state of one meter scope at the end of a tier bucket.

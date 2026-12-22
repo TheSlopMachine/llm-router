@@ -12,8 +12,8 @@ import (
 )
 
 // offerLoop rebuilds the local offers and state on a timer and on demand.
-// Rebuilding on a timer covers every input without hooks: parks that end by
-// expiry, health verdicts, credential and model changes.
+// Rebuilding on a timer covers every input without hooks: keys that open
+// again, health verdicts, credential and model changes.
 func (rt *runtime) offerLoop() {
 	ticker := time.NewTicker(offerInterval)
 	defer ticker.Stop()

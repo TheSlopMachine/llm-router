@@ -7,13 +7,20 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 )
 
 // fakeMeters answers with fixed readings and notes the keys it was asked for.
 type fakeMeters struct {
 	readings map[string]meters.Capacity
+	// closures close whole keys, by credential.
+	closures map[string]*luaplugin.Closure
 	keys     []string
+}
+
+func (fake *fakeMeters) Closed(_, credentialID, _, _ string) *luaplugin.Closure {
+	return fake.closures[credentialID]
 }
 
 func (fake *fakeMeters) Capacity(_ context.Context, _ string, credentialIDs []string, modelGroups map[string]string) (map[string]meters.Capacity, error) {
