@@ -1,50 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
   import { Banner, Card, ContentUnavailable, Gauge, Grid, HStack, RowText, Section, Table, Text, type TableColumn, type Tint } from '@fuckyouryan/fui'
-  import { api } from '$lib/api'
   import { containerStatus, containerTarget } from '$lib/docker'
-  import { getErrorMessage } from '$lib/errors'
   import { formatBytes, formatPercent } from '$lib/format'
   import { t, type TranslationKey } from '$lib/i18n.svelte'
-  import type { PerformanceBreakdown, PerformanceContainer, PerformanceHost, PerformanceSnapshot } from '$lib/types'
+  import { livePerformance } from '$lib/live-performance.svelte'
+  import type { PerformanceBreakdown, PerformanceContainer, PerformanceHost } from '$lib/types'
 
-  // One read per interval, skipped while hidden. The backend answers with its latest sample.
-  const LIVE_INTERVAL = 5000
-  // A stale sample is the last one before the backend stopped sampling: the fresh one follows within seconds.
-  const STALE_RETRY = 1000
-
-  let snapshot = $state<PerformanceSnapshot | null>(null)
-  let loadError = $state('')
-  let pending = false
-  let retryTimer: number | undefined
-  // A read in flight when the tab closes must not schedule a retry: nothing would clear it.
-  let destroyed = false
-
-  async function load(): Promise<void> {
-    if (pending || destroyed) return
-    pending = true
-    try {
-      snapshot = await api.metrics.performance()
-      loadError = ''
-      if (snapshot.stale && !destroyed) retryTimer = window.setTimeout(() => void load(), STALE_RETRY)
-    } catch (failure) {
-      loadError = `${t('metrics.performance.load.error')}: ${getErrorMessage(failure)}`
-    } finally {
-      pending = false
-    }
-  }
-
-  onMount(() => {
-    void load()
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void load()
-    }, LIVE_INTERVAL)
-    return () => {
-      destroyed = true
-      clearInterval(timer)
-      clearTimeout(retryTimer)
-    }
-  })
+  const snapshot = $derived(livePerformance.snapshot)
 
   const EMPTY: PerformanceBreakdown = { total: 0, router: 0, docker: 0, other: 0 }
   // Until the first sample the gauges keep their place, empty.
@@ -92,7 +54,7 @@
   }
 </script>
 
-{#if loadError}<Banner tint="danger" text={loadError} />{/if}
+{#if livePerformance.error}<Banner tint="danger" text={`${t('metrics.performance.load.error')}: ${livePerformance.error}`} />{/if}
 
 {#each hosts as host (host.role)}
   <Section title={t(host.role === 'docker' ? 'metrics.performance.docker_host.title' : 'metrics.performance.router_host.title')}>

@@ -34,7 +34,7 @@ internal/services/
   accounting/            value and charge of every served request; hands it to metrics, meters and budgets
   meters/                limits and balances plugins report: state per scope, consumption between readings, exhaustion, history; also the blocks of keys, so `Closed` alone answers whether a key may serve a model
   budgets/               spend budgets with alerts; an enforced router token budget blocks requests
-  performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle; a read that restarts it gets the last sample marked `stale` until the new run has its first sample (a sample with a Docker fault is dropped and the read waits), and that first sample skips the disk read
+  performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle (the dashboard reads on every page while its browser tab is visible); a read that restarts it gets the last sample marked `stale` until the new run has its first sample (a sample with a Docker fault is dropped and the read waits), and that first sample skips the disk read
   maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL), hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
   videojobs/             router-side video job rows (local id → upstream job)

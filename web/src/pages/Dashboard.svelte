@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { Button, Page, Scaffold, Sidebar, Swap, Text, type IconName } from '@fuckyouryan/fui'
   import { surfaceLevel } from '$lib/surface.svelte'
   import { viewport } from '$lib/viewport.svelte'
+  import { livePerformance } from '$lib/live-performance.svelte'
   import { Persisted } from '$lib/persisted.svelte'
   import { api } from '../lib/api'
   import Metrics from './metrics/Metrics.svelte'
@@ -22,6 +24,8 @@
   import AppFooter from '../components/AppFooter.svelte'
 
   let { onlogout }: { onlogout: () => void } = $props()
+
+  onMount(() => livePerformance.start())
 
   // One source of truth: the tuple drives both the type and the runtime validation below.
   const PANELS = ['metrics', 'providers', 'models', 'virtual', 'tokens', 'network', 'plugins', 'proxy', 'settings'] as const
