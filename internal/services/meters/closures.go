@@ -76,6 +76,7 @@ func (s *Service) Block(scope luaplugin.BlockScope, reason string, duration time
 	}
 	block.reason, block.until = reason, until
 	s.setBlock(scope, block)
+	s.changes.note(scope.ProviderID, luaplugin.TopicCredentials)
 	return until
 }
 
@@ -90,11 +91,15 @@ func (s *Service) setBlock(scope luaplugin.BlockScope, block blockState) {
 
 // dropBlocks removes the blocks that match. The caller holds the mutex.
 func (s *Service) dropBlocks(matches func(scope luaplugin.BlockScope, block blockState) bool) {
+	now := s.now()
 	for providerID, blocks := range s.blocks {
 		for scope, block := range blocks {
 			if matches(scope, block) {
 				delete(blocks, scope)
 				s.blocksChanged = true
+				if block.until.After(now) {
+					s.changes.note(providerID, luaplugin.TopicCredentials)
+				}
 			}
 		}
 		if len(blocks) == 0 {

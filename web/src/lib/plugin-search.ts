@@ -65,6 +65,12 @@ export function describeCompatibility(compat: APICompatibility): string {
   }
 }
 
+/** the version step of an update: of the plugin, or of its shared libraries */
+export function describeUpdate(update: PluginUpdate): string {
+  if (update.libraries.length === 0) return `v${update.current} -> v${update.latest}`
+  return update.libraries.map((library) => `${library.id} v${library.current} -> v${library.latest}`).join(', ')
+}
+
 function installedRow(
   plugin: Plugin,
   file: StoreFile | null,

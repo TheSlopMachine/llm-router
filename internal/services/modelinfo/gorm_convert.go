@@ -94,7 +94,15 @@ func modelOverrideFromRecords(base record.ModelOverride, capabilities, inputModa
 // deterministic. Timestamps play no part here: the snapshot header owns
 // CachedAt.
 func modelInfoRecordFromModel(providerID string, model models.ModelInfo) (record.ModelInfo, []record.ModelInfoCapability, []record.ModelInfoModality, []record.ModelInfoEndpoint, error) {
-	reasoning, err := marshalModelReasoning(model.Reasoning)
+	reasoning, err := encodeCardField("reasoning", model.Reasoning)
+	if err != nil {
+		return record.ModelInfo{}, nil, nil, nil, err
+	}
+	anchor, err := encodeCardField("rank anchor", model.Rank)
+	if err != nil {
+		return record.ModelInfo{}, nil, nil, nil, err
+	}
+	pricing, err := encodeCardField("pricing", model.Pricing)
 	if err != nil {
 		return record.ModelInfo{}, nil, nil, nil, err
 	}
@@ -112,6 +120,10 @@ func modelInfoRecordFromModel(providerID string, model models.ModelInfo) (record
 		Reasoning:           reasoning,
 		Streaming:           model.Streaming,
 		MaxMessages:         model.MaxMessages,
+		RankAnchor:          anchor,
+		Pricing:             pricing,
+		MeterGroup:          model.MeterGroup,
+		CredentialCount:     model.CredentialCount,
 	}
 	capabilities := make([]record.ModelInfoCapability, 0, len(model.Capabilities))
 	for _, capability := range sortedUniqueStrings(model.Capabilities) {
@@ -153,7 +165,15 @@ func modelInfoRecordFromModel(providerID string, model models.ModelInfo) (record
 // grouped child lists. A missing reasoning payload reads as no reasoning;
 // a corrupt payload fails loudly instead of dropping the field.
 func modelInfoFromRecord(row record.ModelInfo, capabilities, inputModalities, outputModalities, endpoints []string) (models.ModelInfo, error) {
-	reasoning, err := unmarshalModelReasoning(row.Reasoning)
+	reasoning, err := decodeCardField[models.ModelReasoning]("reasoning", row.Reasoning)
+	if err != nil {
+		return models.ModelInfo{}, err
+	}
+	anchor, err := decodeCardField[models.RankAnchor]("rank anchor", row.RankAnchor)
+	if err != nil {
+		return models.ModelInfo{}, err
+	}
+	pricing, err := decodeCardField[models.ModelPricing]("pricing", row.Pricing)
 	if err != nil {
 		return models.ModelInfo{}, err
 	}
@@ -174,33 +194,37 @@ func modelInfoFromRecord(row record.ModelInfo, capabilities, inputModalities, ou
 		Endpoints:           endpoints,
 		Streaming:           row.Streaming,
 		MaxMessages:         row.MaxMessages,
+		Rank:                anchor,
+		Pricing:             pricing,
+		MeterGroup:          row.MeterGroup,
+		CredentialCount:     row.CredentialCount,
 	}, nil
 }
 
-// marshalModelReasoning encodes reasoning support for storage. A missing
-// value stays missing.
-func marshalModelReasoning(reasoning *models.ModelReasoning) ([]byte, error) {
-	if reasoning == nil {
+// encodeCardField encodes one JSON field of a model card for storage. A
+// missing value stays missing.
+func encodeCardField[T any](name string, value *T) ([]byte, error) {
+	if value == nil {
 		return nil, nil
 	}
-	encoded, err := json.Marshal(reasoning)
+	encoded, err := json.Marshal(value)
 	if err != nil {
-		return nil, fmt.Errorf("encode model reasoning: %w", err)
+		return nil, fmt.Errorf("encode model %s: %w", name, err)
 	}
 	return encoded, nil
 }
 
-// unmarshalModelReasoning decodes stored reasoning support. An empty
-// payload reads as no reasoning; corrupt payloads surface an error.
-func unmarshalModelReasoning(payload []byte) (*models.ModelReasoning, error) {
+// decodeCardField decodes one stored JSON field of a model card. An empty
+// payload reads as a missing value; corrupt payloads surface an error.
+func decodeCardField[T any](name string, payload []byte) (*T, error) {
 	if len(payload) == 0 {
 		return nil, nil
 	}
-	var reasoning models.ModelReasoning
-	if err := json.Unmarshal(payload, &reasoning); err != nil {
-		return nil, fmt.Errorf("decode model reasoning: %w", err)
+	var value T
+	if err := json.Unmarshal(payload, &value); err != nil {
+		return nil, fmt.Errorf("decode model %s: %w", name, err)
 	}
-	return &reasoning, nil
+	return &value, nil
 }
 
 // sortedUniqueStrings deduplicates and sorts values. Empty results read as

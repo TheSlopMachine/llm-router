@@ -16,6 +16,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/netguard"
 )
 
 const (
@@ -36,10 +37,10 @@ type Client struct {
 	logger                *slog.Logger
 }
 
-func newIPv4Transport() *http.Transport {
+func newDirectTransport(setting netguard.IPv6Setting) *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// Force HTTPS through DialContext as well; an inherited custom TLS
-	// dialer could otherwise bypass the IPv4-only connection path.
+	// dialer could otherwise bypass the network setting.
 	transport.DialTLS = nil
 	transport.DialTLSContext = nil
 	dialer := &net.Dialer{
@@ -47,7 +48,11 @@ func newIPv4Transport() *http.Transport {
 		KeepAlive: 30 * time.Second,
 	}
 	transport.DialContext = func(ctx context.Context, _ string, address string) (net.Conn, error) {
-		return dialer.DialContext(ctx, "tcp4", address)
+		network, _, err := setting.Network(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return dialer.DialContext(ctx, network, address)
 	}
 	return transport
 }

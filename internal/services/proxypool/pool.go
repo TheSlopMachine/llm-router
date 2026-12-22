@@ -156,7 +156,14 @@ type Service struct {
 	imported     []proxypoollib.TaggedURL // imported proxies awaiting the next ingest
 
 	router *routerState
+
+	// directIPv6 is set once, before the first request.
+	directIPv6 netguard.IPv6Setting
 }
+
+// SetDirectIPv6 wires the network setting of direct connections. Call it
+// before the service serves requests.
+func (s *Service) SetDirectIPv6(setting netguard.IPv6Setting) { s.directIPv6 = setting }
 
 func (s *Service) currentLogger() *slog.Logger {
 	if s == nil {

@@ -59,6 +59,25 @@ func TestConfigCalendar(t *testing.T) {
 	}
 }
 
+func TestConfigDirectIPv6(t *testing.T) {
+	ctx := context.Background()
+	service := setupSQLiteService(t)
+	for _, step := range []struct {
+		name  string
+		write *bool
+		want  bool
+	}{{"no row", nil, false}, {"on", flag(true), true}, {"unrelated write", nil, true}, {"off", flag(false), false}} {
+		if step.name != "no row" {
+			if err := service.PutSettings(ctx, models.RouterConfiguration{DirectIPv6: step.write}); err != nil {
+				t.Fatalf("%s: %v", step.name, err)
+			}
+		}
+		if got, err := service.DirectIPv6(ctx); err != nil || got != step.want {
+			t.Errorf("%s: got %v, %v, want %v", step.name, got, err, step.want)
+		}
+	}
+}
+
 func setupSQLiteService(t *testing.T) *Service {
 	t.Helper()
 	return New(testutil.SetupTestSQLite(t))
@@ -81,7 +100,7 @@ func TestConfigPutSettingsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	service := setupSQLiteService(t)
 
-	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true), TimeZone: text("Asia/Kathmandu"), WeekStart: text("sunday")}
+	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true), DirectIPv6: flag(true), TimeZone: text("Asia/Kathmandu"), WeekStart: text("sunday")}
 	if err := service.PutSettings(ctx, want); err != nil {
 		t.Fatalf("put settings: %v", err)
 	}

@@ -297,6 +297,12 @@ func (manifest *Manifest) Permissions(libraries map[string]string) Permissions {
 		}
 		permissions.Docker = &docker
 	}
+	return permissions.sealed()
+}
+
+// sealed sets the digest that identifies the permissions.
+func (permissions Permissions) sealed() Permissions {
+	permissions.Digest = ""
 	encoded, err := json.Marshal(permissions)
 	if err != nil {
 		panic(fmt.Sprintf("encode plugin permissions: %v", err))

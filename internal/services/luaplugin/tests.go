@@ -64,13 +64,15 @@ func (s *Service) TestCredential(ctx context.Context, providerID, typeKey string
 	}
 	var result TestResult
 	err = s.run(callSpec{ctx: ctx, record: pluginRecord, providerKey: typeKey, instance: instance, kind: kindTest, timeout: testTimeout, label: "test_credential"}, func(inv *invocation) error {
+		changed := inv.service.limiter.waitChange()
 		release, ok := inv.acquireCredential(credential)
 		if !ok {
 			deadline := time.Now()
 			if provider.Credentials != nil {
 				deadline = deadline.Add(provider.Credentials.Queue)
 			}
-			for !ok && inv.waitForSlot(deadline) {
+			for !ok && inv.waitForSlot(changed, deadline) {
+				changed = inv.service.limiter.waitChange()
 				release, ok = inv.acquireCredential(credential)
 			}
 			if !ok {

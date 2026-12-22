@@ -9,6 +9,7 @@
   import AppearanceCard from './AppearanceCard.svelte'
   import BudgetsCard from './BudgetsCard.svelte'
   import CalendarCard from './CalendarCard.svelte'
+  import ConnectionsCard from './ConnectionsCard.svelte'
   import PricesCard from './PricesCard.svelte'
   import DockerCard from './DockerCard.svelte'
   import DataCard from './DataCard.svelte'
@@ -70,6 +71,8 @@
 <BudgetsCard />
 
 <PricesCard />
+
+<ConnectionsCard />
 
 {#snippet changePasswordAction()}
   <Button buttonStyle="prominent" onclick={updatePassword} disabled={!isPasswordFormValid}>

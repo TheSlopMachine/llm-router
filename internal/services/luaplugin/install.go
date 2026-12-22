@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -295,6 +296,53 @@ func (s *Service) resolveLibraries(ctx context.Context, request InstallRequest, 
 	return libraries, nil
 }
 
+// ResolvePermissions turns the permissions a manifest requests, with its
+// library ranges, into the ones an install from origin asks for now: with
+// the versions it would lock.
+func (s *Service) ResolvePermissions(ctx context.Context, origin PluginOrigin, requested Permissions) (Permissions, error) {
+	if len(requested.Libraries) == 0 {
+		return requested, nil
+	}
+	libraries, err := s.resolveLibraries(ctx, InstallRequest{Origin: origin}, &Manifest{Libraries: requested.Libraries})
+	if err != nil {
+		return Permissions{}, err
+	}
+	requested.Libraries = libraryApprovals(libraries)
+	return requested.sealed(), nil
+}
+
+// LibraryUpdate is a newer version of a library an installed plugin locks.
+type LibraryUpdate struct {
+	ID      string `json:"id"`
+	Current string `json:"current"`
+	Latest  string `json:"latest"`
+}
+
+// LibraryUpdates lists the libraries of an installed plugin that have a
+// newer version within its ranges. Installing the same plugin version again
+// locks them.
+func (s *Service) LibraryUpdates(ctx context.Context, pluginRecord *PluginRecord) ([]LibraryUpdate, error) {
+	updates := []LibraryUpdate{}
+	manifest := pluginRecord.Manifest()
+	if len(manifest.Libraries) == 0 {
+		return updates, nil
+	}
+	libraries, err := s.resolveLibraries(ctx, InstallRequest{Origin: pluginRecord.Origin}, manifest)
+	if err != nil {
+		return nil, err
+	}
+	locked := map[string]string{}
+	for _, library := range pluginRecord.Libraries {
+		locked[library.ID] = library.Version
+	}
+	for _, library := range libraries {
+		if isDowngrade(library.Version, locked[library.ID]) {
+			updates = append(updates, LibraryUpdate{ID: library.ID, Current: locked[library.ID], Latest: library.Version})
+		}
+	}
+	return updates, nil
+}
+
 func findBundled(libraries []Library, id string, versionRange VersionRange) (Library, bool, error) {
 	var best *Library
 	var bestVersion SemVer
@@ -555,7 +603,6 @@ func (s *Service) migrate(ctx context.Context, fromVersion string, pluginRecord 
 	if err != nil {
 		return
 	}
-	storageDone := false
 	for _, key := range pluginRecord.TypeKeys() {
 		instances, err := providers.ListByType(ctx, key)
 		if err != nil {
@@ -567,7 +614,7 @@ func (s *Service) migrate(ctx context.Context, fromVersion string, pluginRecord 
 			if from == "" {
 				from = fromVersion
 			}
-			if err := s.migrateProvider(ctx, pluginRecord, instance, from, target, &storageDone); err != nil {
+			if err := s.migrateProvider(ctx, pluginRecord, instance, from, target); err != nil {
 				s.getLogger().Error("Provider migration fails", "plugin", pluginRecord.ID, "provider_id", instance.ID, "error", err.Error())
 			}
 		}
@@ -589,15 +636,14 @@ func (s *Service) RetryMigration(ctx context.Context, instance *models.ProviderI
 	if from == "" {
 		from = "0.0.0"
 	}
-	storageDone := false
 	var result error
 	s.runOrdered(pluginRecord.ID, func() {
-		result = s.migrateProvider(ctx, pluginRecord, instance, from, target, &storageDone)
+		result = s.migrateProvider(ctx, pluginRecord, instance, from, target)
 	})
 	return result
 }
 
-func (s *Service) migrateProvider(ctx context.Context, pluginRecord *PluginRecord, instance *models.ProviderInstance, fromText string, target SemVer, storageDone *bool) error {
+func (s *Service) migrateProvider(ctx context.Context, pluginRecord *PluginRecord, instance *models.ProviderInstance, fromText string, target SemVer) error {
 	from, err := ParseSemVer(fromText)
 	if err != nil {
 		from = SemVer{}
@@ -620,8 +666,13 @@ func (s *Service) migrateProvider(ctx context.Context, pluginRecord *PluginRecor
 		return err
 	}
 	for _, step := range steps {
+		// Every step starts from what the one before it saved.
+		current, err := providers.Get(ctx, instance.ID)
+		if err != nil {
+			return err
+		}
 		stepContext, cancel := context.WithTimeout(ctx, migrationStepLimit)
-		failure := s.runMigrationStep(stepContext, pluginRecord, instance, store, step, storageDone)
+		failure := s.runMigrationStep(stepContext, pluginRecord, current, store, step)
 		cancel()
 		if failure != nil {
 			message := fmt.Sprintf("migration to %s failed: %s", step.Version, failure.Error())
@@ -637,10 +688,38 @@ func (s *Service) migrateProvider(ctx context.Context, pluginRecord *PluginRecor
 	return providers.SetMigrating(ctx, instance.ID, false, "")
 }
 
+// The storage of a plugin remembers the last storage step it passed. Its
+// providers share the storage, so each step runs once for all of them, also
+// when a later part of the step fails and the operator retries.
+const (
+	migrationNamespace  = "\x00migrations"
+	migrationStorageKey = "storage"
+)
+
+func (s *Service) migrateStorage(ctx context.Context, pluginID, version string, step func() error) error {
+	stored, err := s.GetStorageSQLite(ctx, pluginID, migrationNamespace, migrationStorageKey)
+	if err != nil {
+		return err
+	}
+	if passed, ok := stored.(string); ok && mustVersion(passed).Compare(mustVersion(version)) >= 0 {
+		return nil
+	}
+	if err := step(); err != nil {
+		return err
+	}
+	return s.MarkStorageMigrated(ctx, pluginID, version)
+}
+
+// MarkStorageMigrated records the last storage step a plugin passed.
+func (s *Service) MarkStorageMigrated(ctx context.Context, pluginID, version string) error {
+	return s.SetStorageSQLite(ctx, pluginID, migrationNamespace, migrationStorageKey, version, 0)
+}
+
 // runMigrationStep runs one step for one provider. A failing credential is
 // disabled and the others go on; a failing settings, storage or run part
 // stops the provider's migration.
-func (s *Service) runMigrationStep(ctx context.Context, pluginRecord *PluginRecord, instance *models.ProviderInstance, store CredentialStore, step MigrationDescriptor, storageDone *bool) error {
+func (s *Service) runMigrationStep(ctx context.Context, pluginRecord *PluginRecord, instance *models.ProviderInstance, store CredentialStore, step MigrationDescriptor) error {
+	_, _, providers, _ := s.wiring()
 	spec := callSpec{ctx: ctx, record: pluginRecord, providerKey: instance.TypeKey, instance: instance, kind: kindJob, timeout: migrationStepLimit, event: map[string]any{"job": "migration", "reason": step.Version}}
 	logger := s.getLogger()
 	if step.Credentials && store != nil {
@@ -687,7 +766,10 @@ func (s *Service) runMigrationStep(ctx context.Context, pluginRecord *PluginReco
 		}
 	}
 	if step.Settings {
-		saved := ProviderSettings(instance.Config)
+		saved, err := openSettings(ProviderSettings(instance.Config))
+		if err != nil {
+			return err
+		}
 		if len(saved) > 0 {
 			if err := s.run(spec, func(inv *invocation) error {
 				function := inv.sb.declared.migrationFunction(step.Version, "settings")
@@ -695,29 +777,45 @@ func (s *Service) runMigrationStep(ctx context.Context, pluginRecord *PluginReco
 				if err != nil {
 					return err
 				}
-				values, err := luavalue.ToMap(results[0])
+				if results[0] == lua.LNil {
+					return nil
+				}
+				migrated, err := luavalue.ToMap(results[0])
 				if err != nil {
 					return fmt.Errorf("the step returns invalid settings: %w", err)
 				}
-				for key, value := range values {
+				values := map[string]any{}
+				if inv.provider.Settings != nil {
+					maps.Copy(values, inv.provider.Settings.Defaults)
+				}
+				for key, value := range migrated {
 					if value == nil {
 						delete(values, key)
+						continue
 					}
+					values[key] = value
 				}
-				return inv.saveSettings(values)
+				return inv.replaceSettings(values)
 			}); err != nil {
 				return err
 			}
+			// The rest of the step reads the new settings.
+			current, err := providers.Get(ctx, instance.ID)
+			if err != nil {
+				return err
+			}
+			spec.instance = current
 		}
 	}
-	if step.Storage && !*storageDone {
-		if err := s.run(spec, func(inv *invocation) error {
-			_, err := inv.callFunction(inv.sb.declared.migrationFunction(step.Version, "storage"), 0, inv.ctxValue())
-			return err
+	if step.Storage {
+		if err := s.migrateStorage(ctx, pluginRecord.ID, step.Version, func() error {
+			return s.run(spec, func(inv *invocation) error {
+				_, err := inv.callFunction(inv.sb.declared.migrationFunction(step.Version, "storage"), 0, inv.ctxValue())
+				return err
+			})
 		}); err != nil {
 			return err
 		}
-		*storageDone = true
 	}
 	if step.Run {
 		if err := s.run(spec, func(inv *invocation) error {

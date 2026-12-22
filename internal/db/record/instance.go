@@ -16,6 +16,8 @@ type InstanceSetting struct {
 	// that a zero row (fresh install, bootstrap) keeps the proxy subsystem on.
 	ProxyDisabled     bool `gorm:"not null;default:false"`
 	ProxyPoolDisabled bool `gorm:"not null;default:false"`
+	// DirectIPv6 lets connections without a proxy use IPv6.
+	DirectIPv6 bool `gorm:"column:direct_ipv6;not null;default:false"`
 	// TimeZone is the IANA zone of calendar periods. Empty follows the host.
 	TimeZone string `gorm:"not null;default:''"`
 	// WeekStart is a time.Weekday. The tag names no default: GORM would

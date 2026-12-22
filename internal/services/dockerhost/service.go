@@ -24,6 +24,9 @@ type PolicySource func(ctx context.Context) ([]Policy, error)
 // ConnectionRemovedHook runs after the operator removes the Docker host.
 type ConnectionRemovedHook func(ctx context.Context) error
 
+// ContainerChangedHook hears that a container of a plugin changed its state.
+type ContainerChangedHook func(pluginID string)
+
 // Service owns the Docker host on behalf of plugins.
 type Service struct {
 	database *gorm.DB
@@ -32,6 +35,7 @@ type Service struct {
 	logger            *slog.Logger
 	policies          PolicySource
 	connectionRemoved ConnectionRemovedHook
+	containerChanged  ContainerChangedHook
 	proxyRouter       ProxyRouter
 	routePolicy       RoutePolicyProvider
 
@@ -91,6 +95,13 @@ func (service *Service) SetConnectionRemovedHook(hook ConnectionRemovedHook) {
 	service.connectionRemoved = hook
 }
 
+// SetContainerChangedHook wires the events of plugin containers.
+func (service *Service) SetContainerChangedHook(hook ContainerChangedHook) {
+	service.wiringMu.Lock()
+	defer service.wiringMu.Unlock()
+	service.containerChanged = hook
+}
+
 func (service *Service) getLogger() *slog.Logger {
 	service.wiringMu.RLock()
 	defer service.wiringMu.RUnlock()
@@ -118,6 +129,9 @@ func (service *Service) logDebug(message string, arguments ...any) {
 // session is one live daemon connection with the settings it was built
 // from.
 type session struct {
+	// lifetime ends with the session, for calls that stay open.
+	lifetime     context.Context
+	end          context.CancelFunc
 	client       *dockerengine.Client
 	endpoint     dockerengine.Endpoint
 	namespace    string
@@ -171,7 +185,10 @@ func (service *Service) session(ctx context.Context) (*session, error) {
 		client.Close()
 		return nil, newFault(ReasonUnconfigured, nil, "docker daemon runs %s containers: only linux is supported", info.OSType)
 	}
+	lifetime, end := context.WithCancel(context.Background())
 	current := &session{
+		lifetime:     lifetime,
+		end:          end,
 		client:       client,
 		endpoint:     options.Endpoint,
 		namespace:    row.Namespace,
@@ -228,6 +245,7 @@ func (service *Service) resetSession() {
 	})
 	service.dropTransports(func(transportKey) bool { return true })
 	if current != nil {
+		current.end()
 		current.client.Close()
 	}
 }

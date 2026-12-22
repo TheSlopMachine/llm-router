@@ -41,13 +41,13 @@ type inflightCall struct {
 // without prices.
 type ModelView struct {
 	models.ModelInfo
-	Disabled      bool   `json:"disabled"`
-	Custom        bool   `json:"custom"`
-	ProbeEndpoint string `json:"probe_endpoint"`
-	Rank          int    `json:"rank,omitempty"`
-	Local         bool   `json:"local"`
-	Nodes         int    `json:"nodes"`
-	PriceSource   string `json:"price_source,omitempty" enums:"provider,catalog"`
+	Disabled      bool    `json:"disabled"`
+	Custom        bool    `json:"custom"`
+	ProbeEndpoint string  `json:"probe_endpoint"`
+	Rank          float64 `json:"rank,omitempty"`
+	Local         bool    `json:"local"`
+	Nodes         int     `json:"nodes"`
+	PriceSource   string  `json:"price_source,omitempty" enums:"provider,catalog"`
 }
 
 // The values of ModelView.PriceSource.
@@ -146,6 +146,65 @@ func (s *GormService) priceViews(views []ModelView) {
 	}
 }
 
+// Positions returns where the given models sit in the model ranking: the
+// rank, or a place next to the model their card names. Models without a
+// place are missing from the result.
+func (s *GormService) Positions(ctx context.Context, modelIDs []models.ModelId) map[models.ModelId]float64 {
+	table := s.ranking.Current()
+	if table == nil {
+		return nil
+	}
+	positions := make(map[models.ModelId]float64, len(modelIDs))
+	anchored := map[string]map[string]float64{}
+	for _, modelID := range modelIDs {
+		providerID, modelName, err := modelID.Parse()
+		if err != nil {
+			continue
+		}
+		if rank, ok := table.Rank(modelName); ok {
+			positions[modelID] = float64(rank)
+			continue
+		}
+		byName, ok := anchored[providerID]
+		if !ok {
+			byName = s.anchoredPositions(ctx, table, providerID)
+			anchored[providerID] = byName
+		}
+		if position := byName[modelName]; position > 0 {
+			positions[modelID] = position
+		}
+	}
+	return positions
+}
+
+// anchoredPositions places the cached models of one provider by name.
+func (s *GormService) anchoredPositions(ctx context.Context, table *ranking.Table, providerID string) map[string]float64 {
+	catalog := s.PeekModelInfos(ctx, providerID)
+	for _, peer := range s.peerModels(providerID) {
+		catalog = append(catalog, peer.ModelInfo)
+	}
+	positions, _ := table.Positions(catalog)
+	byName := make(map[string]float64, len(catalog))
+	for index, model := range catalog {
+		if byName[model.Name] == 0 {
+			byName[model.Name] = positions[index]
+		}
+	}
+	return byName
+}
+
+// warnUnresolvedAnchors names the models of a fresh list whose rank anchor
+// leads to no ranked model.
+func (s *GormService) warnUnresolvedAnchors(providerID string, modelInfos []models.ModelInfo) {
+	if s.logger == nil {
+		return
+	}
+	_, unresolved := s.ranking.Current().Positions(modelInfos)
+	for _, modelName := range unresolved {
+		s.logger.Warn("Model rank anchor leads nowhere", "provider_id", providerID, "model", modelName, "operation", "rank")
+	}
+}
+
 // finishViews sets each view's prices and rank. With the provider's sort
 // switch on, it orders the views best first; unranked views follow in their
 // order.
@@ -155,8 +214,13 @@ func (s *GormService) finishViews(ctx context.Context, providerID string, views 
 	if table == nil {
 		return views, nil
 	}
+	catalog := make([]models.ModelInfo, len(views))
 	for index := range views {
-		views[index].Rank, _ = table.Rank(views[index].Name)
+		catalog[index] = views[index].ModelInfo
+	}
+	positions, _ := table.Positions(catalog)
+	for index := range views {
+		views[index].Rank = positions[index]
 	}
 	instance, err := s.providerService.Get(ctx, providerID)
 	if err != nil {
@@ -164,7 +228,7 @@ func (s *GormService) finishViews(ctx context.Context, providerID string, views 
 	}
 	if sorted, _ := instance.Config[provider.SortModelsKey].(bool); sorted {
 		slices.SortStableFunc(views, func(first, second ModelView) int {
-			return ranking.CompareRanks(first.Rank, second.Rank)
+			return ranking.ComparePositions(first.Rank, second.Rank)
 		})
 	}
 	return views, nil
@@ -745,6 +809,7 @@ func (s *GormService) store(ctx context.Context, providerID string, fresh []mode
 	for i := range modelInfos {
 		modelInfos[i].DeriveCapabilities()
 	}
+	s.warnUnresolvedAnchors(providerID, modelInfos)
 	now := util.Now()
 	entry := cacheEntry{
 		models:    modelInfos,

@@ -2401,6 +2401,9 @@ type RouterConfiguration struct {
 	// the manually managed pools. A nil value on write keeps the stored
 	// setting; the default is on.
 	ProxyPoolEnabled *bool `json:"proxy_pool_enabled,omitempty"`
+	// DirectIPv6 lets connections to providers without a proxy use IPv6. A
+	// nil value on write keeps the stored setting; the default is IPv4 only.
+	DirectIPv6 *bool `json:"direct_ipv6,omitempty"`
 	// TimeZone is the IANA zone of calendar periods, such as
 	// "Europe/Berlin". Empty follows the zone of the host. A nil value on
 	// write keeps the stored setting.

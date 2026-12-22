@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
 const fixture = `rank,id,name,organization,openrouter_id,hf_id,score_overall
@@ -57,13 +59,65 @@ func TestRankMatchesProviderModelNames(t *testing.T) {
 	}
 }
 
-func TestCompareKeepsUnrankedOrderAfterRanked(t *testing.T) {
-	table := parseFixture(t)
-	names := []string{"tts-1", "gpt-4o", "whisper-1", "gemini-4-hydrogen", "dall-e-3", "qwen/qwen3.8-27b"}
-	slices.SortStableFunc(names, table.Compare)
+// sortedNames orders a catalog the way every list of the router does.
+func sortedNames(table *Table, catalog []models.ModelInfo) (names, unresolved []string) {
+	positions, unresolved := table.Positions(catalog)
+	order := make([]int, len(catalog))
+	for index := range order {
+		order[index] = index
+	}
+	slices.SortStableFunc(order, func(first, second int) int { return ComparePositions(positions[first], positions[second]) })
+	for _, index := range order {
+		names = append(names, catalog[index].Name)
+	}
+	return names, unresolved
+}
+
+func TestPositionsKeepUnrankedOrderAfterRanked(t *testing.T) {
+	var catalog []models.ModelInfo
+	for _, name := range []string{"tts-1", "gpt-4o", "whisper-1", "gemini-4-hydrogen", "dall-e-3", "qwen/qwen3.8-27b"} {
+		catalog = append(catalog, models.ModelInfo{Name: name})
+	}
+	names, unresolved := sortedNames(parseFixture(t), catalog)
 	want := []string{"gemini-4-hydrogen", "qwen/qwen3.8-27b", "gpt-4o", "tts-1", "whisper-1", "dall-e-3"}
+	if !slices.Equal(names, want) || len(unresolved) != 0 {
+		t.Fatalf("order = %v (unresolved %v), want %v", names, unresolved, want)
+	}
+}
+
+func TestPositionsPlaceAnchoredModels(t *testing.T) {
+	like := func(target string) *models.RankAnchor { return &models.RankAnchor{Like: target} }
+	before := func(target string) *models.RankAnchor { return &models.RankAnchor{Before: target} }
+	after := func(target string) *models.RankAnchor { return &models.RankAnchor{After: target} }
+	catalog := []models.ModelInfo{
+		{Name: "unknown"},
+		{Name: "loop-one", Rank: like("loop-two")},
+		{Name: "loop-two", Rank: after("loop-one")},
+		{Name: "lost", Rank: like("nobody-knows-it")},
+		{Name: "after-flash", Rank: after("google/gemini-3-flash")},
+		{Name: "gpt-oss-120b"},
+		{Name: "chain-top", Rank: before("like-flash")},
+		{Name: "like-flash", Rank: like("Gemini 3 Flash")},
+		{Name: "chain-end", Rank: after("LIKE.FLASH")},
+		{Name: "second-like-flash", Rank: like("gemini-3-flash")},
+		{Name: "before-flash", Rank: before("gemini-3-flash")},
+		{Name: "gemini-3-flash"},
+		{Name: "best", Rank: before("gemini-4-hydrogen")},
+		{Name: "gemini-4-hydrogen"},
+		// The ranking knows the model, so its anchor counts for nothing.
+		{Name: "qwen3-8-27b", Rank: after("gpt-oss-120b")},
+	}
+	names, unresolved := sortedNames(parseFixture(t), catalog)
+	want := []string{
+		"best", "gemini-4-hydrogen", "qwen3-8-27b",
+		"before-flash", "gemini-3-flash", "chain-top", "like-flash", "second-like-flash", "chain-end", "after-flash",
+		"gpt-oss-120b", "unknown", "loop-one", "loop-two", "lost",
+	}
 	if !slices.Equal(names, want) {
-		t.Fatalf("order = %v, want %v", names, want)
+		t.Errorf("order = %v, want %v", names, want)
+	}
+	if wantLost := []string{"loop-one", "loop-two", "lost"}; !slices.Equal(unresolved, wantLost) {
+		t.Errorf("unresolved = %v, want %v", unresolved, wantLost)
 	}
 }
 
@@ -72,8 +126,9 @@ func TestNilTableRanksNothing(t *testing.T) {
 	if _, ok := table.Rank("gpt-4o"); ok {
 		t.Fatal("nil table ranks a model")
 	}
-	if table.Compare("gpt-4o", "tts-1") != 0 {
-		t.Fatal("nil table orders models")
+	positions, unresolved := table.Positions([]models.ModelInfo{{Name: "gpt-4o"}, {Name: "x", Rank: &models.RankAnchor{Like: "gpt-4o"}}})
+	if !slices.Equal(positions, []float64{0, 0}) || len(unresolved) != 0 {
+		t.Fatalf("nil table places models: %v, unresolved %v", positions, unresolved)
 	}
 }
 

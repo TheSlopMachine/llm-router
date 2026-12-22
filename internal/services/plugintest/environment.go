@@ -128,6 +128,7 @@ func newEnvironment(ctx context.Context, directory string, template *databaseTem
 	// results.
 	env.meters = meters.New(database, env.providers.Meters, exchangerates.New(database), logger)
 	env.meters.SetClock(clock.Now)
+	env.meters.SetPublisher(runtime.Publish)
 	if err := env.meters.Load(ctx); err != nil {
 		env.close()
 		return nil, err

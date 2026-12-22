@@ -72,6 +72,8 @@ type Service struct {
 	// consumption collects what the next flush stores.
 	consumption map[consumptionKey]consumedAmount
 
+	changes changes
+
 	// flushMutex keeps flushes from overtaking each other.
 	flushMutex  sync.Mutex
 	stopChannel chan struct{}
@@ -255,6 +257,9 @@ func (s *Service) Observe(ctx context.Context, scope luaplugin.MeterScope, obser
 	case refused || exhausts(definition):
 		closeMeter(&row, definition, now)
 	}
+	if !sameReading(state.row, row) {
+		s.meterChanged(scope.ProviderID)
+	}
 	state.row, state.changed, state.hidden = row, true, definition.Hidden
 	s.index(row)
 	return nil
@@ -317,6 +322,7 @@ func (s *Service) Reevaluate(ctx context.Context, providerID string) error {
 		}
 		state.changed = true
 		s.index(state.row)
+		s.meterChanged(providerID)
 	}
 	return nil
 }

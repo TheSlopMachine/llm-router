@@ -33,7 +33,6 @@ type GormService struct {
 	database         *db.Database
 	providerService  *provider.GormService
 	modelInfoService *modelinfo.GormService
-	ranking          *ranking.Service
 	logger           *slog.Logger
 }
 
@@ -46,21 +45,30 @@ func NewGorm(database *db.Database, providerService *provider.GormService, model
 // SetLogger wires structured logging (called once from server.New).
 func (s *GormService) SetLogger(l *slog.Logger) { s.logger = l }
 
-// SetRanking sets the model ranking that orders the members of models with
-// AutoSort on (called once from server.New).
-func (s *GormService) SetRanking(rankingService *ranking.Service) { s.ranking = rankingService }
-
-// orderMembers orders the members of a manual model with AutoSort on by the
-// model ranking. Reads apply it, so a new ranking takes effect at once and
-// routing, listing and the editor see one order.
-func (s *GormService) orderMembers(virtualModel *models.VirtualModel) {
-	if !virtualModel.AutoSort || virtualModel.ManagedBy != "" {
+// orderMembers orders the members of the manual models with AutoSort on by
+// the model ranking. Reads apply it, so a new ranking takes effect at once
+// and routing, listing and the editor see one order.
+func (s *GormService) orderMembers(ctx context.Context, virtualModels ...*models.VirtualModel) {
+	var sorted []*models.VirtualModel
+	var modelIDs []models.ModelId
+	for _, virtualModel := range virtualModels {
+		if !virtualModel.AutoSort || virtualModel.ManagedBy != "" {
+			continue
+		}
+		sorted = append(sorted, virtualModel)
+		for _, entry := range virtualModel.Models {
+			modelIDs = append(modelIDs, entry.ModelID)
+		}
+	}
+	if len(sorted) == 0 {
 		return
 	}
-	table := s.ranking.Current()
-	slices.SortStableFunc(virtualModel.Models, func(first, second models.VirtualModelEntry) int {
-		return table.Compare(string(first.ModelID), string(second.ModelID))
-	})
+	positions := s.modelInfoService.Positions(ctx, modelIDs)
+	for _, virtualModel := range sorted {
+		slices.SortStableFunc(virtualModel.Models, func(first, second models.VirtualModelEntry) int {
+			return ranking.ComparePositions(positions[first.ModelID], positions[second.ModelID])
+		})
+	}
 }
 
 func (s *GormService) log() *slog.Logger {
@@ -358,7 +366,6 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Virtu
 			return db.Translate(err)
 		}
 		result = virtualModelFromRecords(row, members)
-		s.orderMembers(result)
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
@@ -368,6 +375,7 @@ func (s *GormService) Get(ctx context.Context, identifier string) (*models.Virtu
 		}
 		return nil, err
 	}
+	s.orderMembers(ctx, result)
 	s.log().Debug("Virtual model lookup succeeds", "model", trimmed)
 	return result, nil
 }
@@ -396,9 +404,7 @@ func (s *GormService) List(ctx context.Context) ([]*models.VirtualModel, error) 
 		}
 		items := make([]*models.VirtualModel, 0, len(rows))
 		for _, row := range rows {
-			item := virtualModelFromRecords(row, membersByModel[row.ID])
-			s.orderMembers(item)
-			items = append(items, item)
+			items = append(items, virtualModelFromRecords(row, membersByModel[row.ID]))
 		}
 		result = items
 		return nil
@@ -406,6 +412,7 @@ func (s *GormService) List(ctx context.Context) ([]*models.VirtualModel, error) 
 		s.log().Debug("Virtual model listing fails", "operation", "list", "error", err)
 		return nil, err
 	}
+	s.orderMembers(ctx, result...)
 	s.log().Debug("Virtual model listing succeeds", "count", len(result))
 	return result, nil
 }

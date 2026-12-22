@@ -16,7 +16,6 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
-	"github.com/TheSlopMachine/llm-router/internal/util"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -79,7 +78,7 @@ func (service *Service) readStorage(ctx context.Context, pluginID, namespace, ke
 		}
 		return nil, nil
 	}
-	if row.ExpiresAt != nil && !util.Now().Before(*row.ExpiresAt) {
+	if row.ExpiresAt != nil && !service.clock().Now().Before(*row.ExpiresAt) {
 		return nil, nil
 	}
 	return &storageEntry{Key: key, Value: row.Value, ExpiresAt: row.ExpiresAt}, nil
@@ -102,7 +101,7 @@ func (service *Service) writeStorage(ctx context.Context, pluginID, namespace, k
 	row := record.PluginStorage{PluginID: pluginID, Scope: namespace, Key: key, Value: value}
 	target, other := service.database, service.cache
 	if ttl > 0 {
-		expiry := util.Now().Add(ttl).UTC()
+		expiry := service.clock().Now().Add(ttl).UTC()
 		row.ExpiresAt = &expiry
 		target, other = other, target
 	}
@@ -180,7 +179,7 @@ func (service *Service) listStorage(ctx context.Context, pluginID, namespace, pr
 	conditions = append(conditions,
 		clause.OrderBy{Columns: []clause.OrderByColumn{{Column: clause.Column{Name: "key"}}}},
 		clause.Limit{Limit: &fetch})
-	now := util.Now()
+	now := service.clock().Now()
 	merged := map[string]storageEntry{}
 	for index, handle := range []*gorm.DB{service.database, service.cache} {
 		rows, err := query.Find[record.PluginStorage](ctx, handle, conditions...)
@@ -244,7 +243,7 @@ func (service *Service) TakeStorageSQLite(ctx context.Context, pluginID, namespa
 	}
 	var remaining time.Duration
 	if entry.ExpiresAt != nil {
-		remaining = entry.ExpiresAt.Sub(util.Now())
+		remaining = entry.ExpiresAt.Sub(service.clock().Now())
 	}
 	return value, remaining, true, nil
 }
@@ -273,7 +272,7 @@ func (service *Service) PruneExpiredStorageSQLite(ctx context.Context) (int64, e
 	}
 	var removed int64
 	err := service.cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		affected, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Lt{Column: "expires_at", Value: util.Now()})
+		affected, err := query.Delete[record.PluginStorage](ctx, transaction, clause.Lt{Column: "expires_at", Value: service.clock().Now()})
 		removed = affected
 		return db.Translate(err)
 	})
@@ -418,7 +417,7 @@ func (inv *invocation) luaStorage(L *lua.LState) int {
 				L.RaiseError("store:increment: the stored value of %q is not a number", key)
 			}
 			if ttl == 0 && entry.ExpiresAt != nil {
-				ttl = time.Until(*entry.ExpiresAt)
+				ttl = entry.ExpiresAt.Sub(service.clock().Now())
 				if ttl <= 0 {
 					ttl = time.Second
 				}

@@ -32,7 +32,6 @@ type ProxyRouteOverrides struct {
 	Avoid               []string
 	AllowList           netguard.HostAllowList
 	HasAllowList        bool
-	IPv4Only            bool
 	DialTimeout         time.Duration
 }
 
@@ -468,22 +467,23 @@ func makeGuardFunc(allowList netguard.HostAllowList, hasAllowList bool, direct b
 	}
 }
 
-func makeDirectDial(ipv4Only bool, timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
+func makeDirectDial(setting netguard.IPv6Setting, timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	dialer := &net.Dialer{Timeout: timeout}
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, _, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		network, ipv4Only, err := setting.Network(ctx)
 		if err != nil {
 			return nil, err
 		}
 		ip, err := netguard.ResolvePublic(ctx, net.DefaultResolver, host, ipv4Only)
 		if err != nil {
 			return nil, err
-		}
-		if ipv4Only {
-			network = "tcp4"
 		}
 		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 	}
@@ -575,7 +575,7 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 		StickyTTL:   stickyTTL,
 		Avoid:       avoid,
 		Guard:       makeGuardFunc(overrides.AllowList, overrides.HasAllowList, direct),
-		DirectDial:  makeDirectDial(overrides.IPv4Only, overrides.DialTimeout),
+		DirectDial:  makeDirectDial(s.directIPv6, overrides.DialTimeout),
 	}, cfg.Pool, nil
 }
 

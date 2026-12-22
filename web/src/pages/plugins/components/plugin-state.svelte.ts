@@ -6,7 +6,7 @@ import BatchUpdateModal, { type BatchPermissionChangeItem, type BatchUnchangedIt
 import { errorCode, getErrorMessage } from '$lib/errors'
 import { t, tx } from '$lib/i18n.svelte'
 import { diffPermissions, permissionsChanged } from '$lib/plugin-permissions'
-import type { PluginRow } from '$lib/plugin-search'
+import { describeUpdate, type PluginRow } from '$lib/plugin-search'
 import type { Plugin, PluginPreview, PluginUpdate, PluginVersion } from '$lib/types'
 
 /**
@@ -107,7 +107,11 @@ export function createPluginState(options: {
     updatingKeys = [...updatingKeys, row.key]
     try {
       const rec = await api.plugins.installFromRepo(update.repo_id, update.path, approvedDigest)
-      toast.success(tx('plugins.toast.updated', { name: plugin.display_name, version: update.latest }))
+      toast.success(
+        update.libraries.length > 0
+          ? tx('plugins.toast.libraries_updated', { name: plugin.display_name })
+          : tx('plugins.toast.updated', { name: plugin.display_name, version: update.latest }),
+      )
       options.onPluginSaved(rec)
       await options.onUpdatesRefresh()
       return true
@@ -155,7 +159,7 @@ export function createPluginState(options: {
     if (!nextPermissions) return
     modal.open({
       title: plugin.display_name,
-      subtitle: `v${plugin.version} -> v${update.latest}`,
+      subtitle: describeUpdate(update),
       size: 'md',
       severity: 'medium',
       content: PluginPermissionsModal,

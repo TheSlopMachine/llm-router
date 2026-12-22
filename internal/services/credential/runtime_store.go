@@ -12,7 +12,6 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
-	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/util"
@@ -53,7 +52,7 @@ func (store *RuntimeStore) UpdateData(ctx context.Context, id string, data map[s
 
 // UpdateLabel renames a credential.
 func (store *RuntimeStore) UpdateLabel(ctx context.Context, id, label string) error {
-	return store.service.updateColumn(ctx, id, "label", label)
+	return store.service.updateColumn(ctx, id, "label", label, func(row record.Credential) string { return row.Label })
 }
 
 // DisableByPlugin disables a credential for a plugin verdict.
@@ -76,7 +75,7 @@ func (store *RuntimeStore) SetStatus(ctx context.Context, id string, status *lua
 		}
 		encoded = string(raw)
 	}
-	return store.service.updateColumn(ctx, id, "status_json", encoded)
+	return store.service.updateColumn(ctx, id, "status_json", encoded, func(row record.Credential) string { return row.StatusJSON })
 }
 
 // Status reads the status line of a credential, or nil.
@@ -102,28 +101,40 @@ func DecodeStatus(encoded string) (*luaplugin.Status, error) {
 
 // SetBilling sets the billing kind of a credential.
 func (store *RuntimeStore) SetBilling(ctx context.Context, id, kind string) error {
-	return store.service.updateColumn(ctx, id, "billing", kind)
+	return store.service.updateColumn(ctx, id, "billing", kind, func(row record.Credential) string { return row.Billing })
 }
 
 // SetMigratedVersion records the last migration step a credential passed.
 func (store *RuntimeStore) SetMigratedVersion(ctx context.Context, id, version string) error {
-	return store.service.updateColumn(ctx, id, "migrated_version", version)
+	return store.service.updateColumn(ctx, id, "migrated_version", version, func(row record.Credential) string { return row.MigratedVersion })
 }
 
-// updateColumn writes one column of a credential in one transaction.
-func (s *GormService) updateColumn(ctx context.Context, id, column string, value any) error {
+// updateColumn writes one column of a credential in one transaction. A
+// value that is stored already writes and publishes nothing.
+func (s *GormService) updateColumn(ctx context.Context, id, column, value string, stored func(row record.Credential) string) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
-	return s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		affected, err := query.Update[record.Credential](ctx, transaction, column, value, clause.Eq{Column: "id", Value: id})
+	changedProvider := ""
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: id})
 		if err != nil {
+			return fmt.Errorf("credential %q: %w", id, db.Translate(err))
+		}
+		if stored(row) == value {
+			return nil
+		}
+		if _, err := query.Update[record.Credential](ctx, transaction, column, value, clause.Eq{Column: "id", Value: id}); err != nil {
 			return db.Translate(err)
 		}
-		if affected == 0 {
-			return fmt.Errorf("credential %q: %w", id, apierrors.ErrNotFound)
-		}
+		changedProvider = row.ProviderID
 		_, err = query.Update[record.Credential](ctx, transaction, "updated_at", util.Now(), clause.Eq{Column: "id", Value: id})
 		return db.Translate(err)
-	})
+	}); err != nil {
+		return err
+	}
+	if changedProvider != "" {
+		s.publishChange(ctx, changedProvider)
+	}
+	return nil
 }

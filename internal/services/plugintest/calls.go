@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -207,7 +208,7 @@ func (object *caseObject) chat(L *lua.LState) int {
 		request.Stream = true
 		var buffer bytes.Buffer
 		object.check(object.env.runtime.CompleteStream(object.env.ctx, meta, &request, &buffer))
-		L.Push(object.events(buffer.Bytes(), false))
+		L.Push(object.chunks(buffer.Bytes()))
 		return 1
 	}
 	response, err := object.env.runtime.Complete(object.env.ctx, meta, &request)
@@ -215,47 +216,30 @@ func (object *caseObject) chat(L *lua.LState) int {
 	return object.push(response)
 }
 
-// events parses a server-sent stream. Chat streams give the data objects;
-// named streams give { event, data }.
-func (object *caseObject) events(body []byte, named bool) *lua.LTable {
+// chunks parses a server-sent chat stream into its data objects.
+func (object *caseObject) chunks(body []byte) *lua.LTable {
 	L := object.L
 	list := L.NewTable()
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
-	event := ""
 	var data []string
 	flush := func() {
-		if len(data) == 0 {
-			event = ""
-			return
-		}
 		text := strings.Join(data, "\n")
 		data = nil
-		if text == "[DONE]" {
-			event = ""
+		if text == "" || text == "[DONE]" {
 			return
 		}
 		decoded, err := luavalue.Decode(L, []byte(text))
 		if err != nil {
 			decoded = lua.LString(text)
 		}
-		if named {
-			entry := L.NewTable()
-			entry.RawSetString("event", lua.LString(event))
-			entry.RawSetString("data", decoded)
-			list.Append(entry)
-		} else {
-			list.Append(decoded)
-		}
-		event = ""
+		list.Append(decoded)
 	}
 	for scanner.Scan() {
 		line := scanner.Text()
 		switch {
 		case line == "":
 			flush()
-		case strings.HasPrefix(line, "event:"):
-			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 		case strings.HasPrefix(line, "data:"):
 			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		}
@@ -272,19 +256,18 @@ func (object *caseObject) responses(L *lua.LState) int {
 	}
 	meta, _ := object.meta(key, string(request.Model))
 	request.Model = meta.Model
-	stream := streamOption(L, 4)
-	request.Stream = stream
-	var buffer bytes.Buffer
-	_, err := object.env.runtime.Respond(object.env.ctx, meta, &request, &buffer)
+	request.Stream = streamOption(L, 4)
+	answer, err := object.env.runtime.Respond(object.env.ctx, meta, &request)
 	object.check(err)
-	if stream {
-		L.Push(object.events(buffer.Bytes(), true))
-		return 1
+	response := models.ResponseObjectFromChat(models.NewResponseID(), &request, answer)
+	if !request.Stream {
+		return object.push(response)
 	}
-	decoded, err := luavalue.Decode(L, buffer.Bytes())
-	object.check(err)
-	L.Push(decoded)
-	return 1
+	events := []map[string]any{}
+	for _, event := range models.ResponseStreamEvents(response) {
+		events = append(events, map[string]any{"event": event.Name, "data": event.Data})
+	}
+	return object.push(events)
 }
 
 // unary runs a handler that takes a JSON request with a model.
@@ -317,11 +300,26 @@ func (object *caseObject) images(L *lua.LState) int {
 		})
 }
 
+// speech returns { audio, format }: audio is the raw answer as a string.
 func (object *caseObject) speech(L *lua.LState) int {
-	return unary(object, "speech", func(request *models.SpeechRequest) *models.ModelId { return &request.Model },
-		func(meta luaplugin.HandlerMeta, request *models.SpeechRequest) (*models.SpeechResponse, error) {
-			return object.env.runtime.Speech(object.env.ctx, meta, request)
-		})
+	var request models.SpeechRequest
+	if err := decodeInto(L.CheckTable(3), &request); err != nil {
+		L.RaiseError("t:speech: %s", err.Error())
+	}
+	meta, _ := object.meta(L.CheckString(2), string(request.Model))
+	request.Model = meta.Model
+	response, err := object.env.runtime.Speech(object.env.ctx, meta, &request)
+	object.check(err)
+	audio := response.Audio
+	if response.Body != nil {
+		audio, err = io.ReadAll(response.Body)
+		object.check(errors.Join(err, response.Body.Close()))
+	}
+	result := L.NewTable()
+	result.RawSetString("audio", lua.LString(audio))
+	result.RawSetString("format", lua.LString(response.Format))
+	L.Push(result)
+	return 1
 }
 
 func (object *caseObject) moderations(L *lua.LState) int {
@@ -444,6 +442,7 @@ func (object *caseObject) migrate(L *lua.LState) int {
 		_, err := env.instance("")
 		object.check(err)
 	}
+	object.check(env.runtime.MarkStorageMigrated(env.ctx, env.plugin.ID, from))
 	directory := env.providers.Directory()
 	for key, instance := range env.instances {
 		object.check(directory.SetMigratedVersion(env.ctx, instance.ID, from))

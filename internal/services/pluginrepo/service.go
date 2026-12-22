@@ -82,22 +82,24 @@ type RepoRecord struct {
 
 // RepoVersion is one cached plugin version entry (from a Git commit or index).
 type RepoVersion struct {
-	RepoID           string                      `json:"repo_id"`
-	Path             string                      `json:"path"`
-	CommitHash       string                      `json:"commit"`
-	PluginID         string                      `json:"plugin_id"`
-	Version          string                      `json:"version"`
-	PluginAPIVersion string                      `json:"plugin_api_version"`
-	DisplayName      string                      `json:"display_name"`
-	Author           string                      `json:"author"`
-	Description      string                      `json:"description"`
-	Permissions      *luaplugin.Permissions      `json:"permissions"`
-	Compatibility    *luaplugin.APICompatibility `json:"compatibility,omitempty"`
-	Subsystems       []string                    `json:"subsystems"`
-	IconURL          string                      `json:"icon_url"`
-	CommittedAt      time.Time                   `json:"committed_at"`
-	CommitMessage    string                      `json:"commit_message"`
-	Error            string                      `json:"error,omitempty"`
+	RepoID           string `json:"repo_id"`
+	Path             string `json:"path"`
+	CommitHash       string `json:"commit"`
+	PluginID         string `json:"plugin_id"`
+	Version          string `json:"version"`
+	PluginAPIVersion string `json:"plugin_api_version"`
+	DisplayName      string `json:"display_name"`
+	Author           string `json:"author"`
+	Description      string `json:"description"`
+	// Permissions are what the manifest requests: Libraries holds version
+	// ranges. luaplugin.ResolvePermissions tells what an install locks.
+	Permissions   *luaplugin.Permissions      `json:"permissions"`
+	Compatibility *luaplugin.APICompatibility `json:"compatibility,omitempty"`
+	Subsystems    []string                    `json:"subsystems"`
+	IconURL       string                      `json:"icon_url"`
+	CommittedAt   time.Time                   `json:"committed_at"`
+	CommitMessage string                      `json:"commit_message"`
+	Error         string                      `json:"error,omitempty"`
 }
 
 // IndexDoc is a fetched index: display info plus resolved plugin files.
@@ -630,7 +632,7 @@ func buildIndexVersionRow(ctx context.Context, repoID, path string, source []byt
 	row.DisplayName = manifest.Name
 	row.Author = manifest.Author()
 	row.Description = manifest.Description
-	if rawPerms, err := json.Marshal(manifest.Permissions(nil)); err == nil {
+	if rawPerms, err := json.Marshal(manifest.Permissions(manifest.Libraries)); err == nil {
 		row.PermissionsJSON = rawPerms
 	}
 	compatibility := luaplugin.Compatibility(manifest.API)
@@ -888,8 +890,29 @@ func (s *Service) ListCachedVersions(ctx context.Context, id, path string) ([]Re
 	return out, rec.Kind == RepoKindGit, nil
 }
 
-// HeadVersion returns the cached HEAD version entry for (id, path) when available.
-func (s *Service) HeadVersion(ctx context.Context, id, path string) (*RepoVersion, bool) {
+// Head describes the plugin at the HEAD of a repository. A repository that
+// was never read syncs first. A plugin that cannot be read reports why in
+// Error.
+func (s *Service) Head(ctx context.Context, id, path string) RepoVersion {
+	if cached, ok := s.cachedHead(ctx, id, path); ok {
+		return *cached
+	}
+	source, err := s.FetchFile(ctx, id, path)
+	if err != nil {
+		return RepoVersion{RepoID: id, Path: path, Subsystems: []string{}, Error: err.Error()}
+	}
+	if cached, ok := s.cachedHead(ctx, id, path); ok {
+		return *cached
+	}
+	libraries, err := s.Libraries(ctx, id)
+	if err != nil {
+		return RepoVersion{RepoID: id, Path: path, Subsystems: []string{}, Error: err.Error()}
+	}
+	return toRepoVersion(buildIndexVersionRow(ctx, id, path, source, time.Now().UTC(), libraries, s.describer, s.logger))
+}
+
+// cachedHead returns the cached HEAD version entry for (id, path) when available.
+func (s *Service) cachedHead(ctx context.Context, id, path string) (*RepoVersion, bool) {
 	cache, err := s.requireCache()
 	if err != nil {
 		return nil, false

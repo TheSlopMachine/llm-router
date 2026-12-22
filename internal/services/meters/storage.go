@@ -287,6 +287,7 @@ func (s *Service) forget(ctx context.Context, condition clause.Expression, match
 // drop removes a scope from memory. The caller holds the mutex.
 func (s *Service) drop(scope luaplugin.MeterScope) {
 	delete(s.states, scope)
+	s.meterChanged(scope.ProviderID)
 	s.exhausted[scope.ProviderID] = slices.DeleteFunc(s.exhausted[scope.ProviderID], func(entry exhaustion) bool { return entry.key == scope })
 }
 

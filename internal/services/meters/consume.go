@@ -195,6 +195,7 @@ func (s *Service) take(definition luaplugin.MeterDescriptor, used usage, request
 	}
 	state.row.Consumed += used.amount
 	state.changed, state.hidden = true, definition.Hidden
+	s.meterChanged(used.scope.ProviderID)
 	after := project(state.row, now)
 	wasEmpty := empty(before.Remaining, before.Fraction)
 	// An already empty meter that serves again waits for its next reading.

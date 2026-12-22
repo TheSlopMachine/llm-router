@@ -14,6 +14,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	"github.com/TheSlopMachine/llm-router/internal/httpkit"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 )
@@ -22,6 +23,7 @@ import (
 type Adapter struct {
 	logger       *slog.Logger
 	proxyService *proxypool.Service
+	directIPv6   netguard.IPv6Setting
 
 	stickyMutex       sync.RWMutex
 	stickyCredentials map[string]string
@@ -30,13 +32,13 @@ type Adapter struct {
 	directTransport     *http.Transport
 }
 
-// sharedDirectTransport returns the one direct IPv4 transport of the adapter.
+// sharedDirectTransport returns the one direct transport of the adapter.
 // Every client and every proxy route's direct leg share it: a transport per
 // request would leave its idle connection open until the idle timeout, and
 // no later request would reuse it.
 func (a *Adapter) sharedDirectTransport() *http.Transport {
 	a.directTransportOnce.Do(func() {
-		a.directTransport = newIPv4Transport()
+		a.directTransport = newDirectTransport(a.directIPv6)
 	})
 	return a.directTransport
 }
@@ -114,6 +116,10 @@ func (a *Adapter) SetLogger(l *slog.Logger) { a.logger = l }
 
 // SetProxyService wires the proxy router for custom providers.
 func (a *Adapter) SetProxyService(service *proxypool.Service) { a.proxyService = service }
+
+// SetDirectIPv6 wires the network setting of direct connections. Call it
+// before the adapter serves requests.
+func (a *Adapter) SetDirectIPv6(setting netguard.IPv6Setting) { a.directIPv6 = setting }
 
 func (a *Adapter) currentLogger() *slog.Logger {
 	if a == nil || a.logger == nil {
@@ -228,7 +234,6 @@ func (a *Adapter) clientForSession(ctx context.Context, providerID string, baseU
 					ExplicitConfig: &cfg,
 					StickyKey:      stickyKey,
 					StickyTTL:      stickyTTL,
-					IPv4Only:       true,
 				},
 			})
 		}

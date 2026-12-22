@@ -17,6 +17,20 @@ return function(ui)
     return binds
   end
 
+  -- A plugin may declare the same ready-made view for several providers, but
+  -- view ids are unique per plugin: every repeat gets a number. The numbers
+  -- follow the declaration order, so each state names the views alike.
+  local taken = {}
+  local function view_id(id)
+    local candidate, number = id, 1
+    while taken[candidate] do
+      number = number + 1
+      candidate = id .. "." .. number
+    end
+    taken[candidate] = true
+    return candidate
+  end
+
   local function fields_of(declaration)
     local fields = {}
     for _, field in ipairs(declaration) do fields[#fields + 1] = field end
@@ -27,7 +41,7 @@ return function(ui)
     local id = declaration.id
     if type(id) ~= "string" then error("ui.credential_form: id is required") end
     local fields = fields_of(declaration)
-    local view = ui.view("credential." .. id, {
+    local view = ui.view(view_id("credential." .. id), {
       secrets = secret_binds(fields),
       init = function(ctx, props)
         return {}
@@ -62,7 +76,7 @@ return function(ui)
   function ui.settings_form(declaration)
     local fields = fields_of(declaration)
     run_on_change(fields, "save")
-    return ui.view("settings", {
+    return ui.view(view_id("settings"), {
       secrets = secret_binds(fields),
       init = function(ctx, props)
         return props.settings or {}
@@ -85,7 +99,7 @@ return function(ui)
       error("ui.device_login: start and poll functions are required")
     end
     local start, poll = declaration.start, declaration.poll
-    local view = ui.view("device." .. id, {
+    local view = ui.view(view_id("device." .. id), {
       init = function(ctx, props)
         return { step = "idle" }
       end,
@@ -145,7 +159,7 @@ return function(ui)
   ui.raw_json_form = {
     id = "raw_json",
     label = t"router.raw_json",
-    view = ui.view("credential.raw_json", {
+    view = ui.view(view_id("credential.raw_json"), {
       init = function()
         return { json = "" }
       end,

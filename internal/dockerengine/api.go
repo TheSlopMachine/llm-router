@@ -379,12 +379,17 @@ type ContainerSummary struct {
 
 // labelFilter renders label=value filters for list endpoints.
 func labelFilter(labels map[string]string) (string, error) {
-	values := make([]string, 0, len(labels))
-	for name, value := range labels {
-		values = append(values, name+"="+value)
-	}
-	encoded, err := json.Marshal(map[string][]string{"label": values})
+	encoded, err := json.Marshal(map[string][]string{"label": labelPairs(labels)})
 	return string(encoded), err
+}
+
+// labelPairs writes labels as the daemon filters expect them.
+func labelPairs(labels map[string]string) []string {
+	pairs := make([]string, 0, len(labels))
+	for name, value := range labels {
+		pairs = append(pairs, name+"="+value)
+	}
+	return pairs
 }
 
 // ContainerList lists every container, stopped ones included, that carries

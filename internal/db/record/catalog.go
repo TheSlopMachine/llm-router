@@ -119,7 +119,8 @@ func (ModelInfoSnapshot) TableName() string {
 }
 
 // ModelInfo is one cached upstream model row. SupportedParameters and
-// Reasoning stay JSON because the vocabulary is upstream-defined.
+// Reasoning stay JSON because the vocabulary is upstream-defined. RankAnchor
+// and Pricing are JSON too: nothing queries inside them.
 type ModelInfo struct {
 	ProviderID          string            `gorm:"primaryKey"`
 	Snapshot            ModelInfoSnapshot `gorm:"foreignKey:ProviderID;references:ProviderID;belongsTo;constraint:OnDelete:CASCADE"`
@@ -135,6 +136,10 @@ type ModelInfo struct {
 	Reasoning           []byte            `gorm:""`
 	Streaming           *bool             `gorm:""`
 	MaxMessages         int64             `gorm:"not null;default:0"`
+	RankAnchor          []byte            `gorm:""`
+	Pricing             []byte            `gorm:""`
+	MeterGroup          string            `gorm:"not null;default:''"`
+	CredentialCount     int               `gorm:"not null;default:0"`
 }
 
 // TableName pins the model infos table name.

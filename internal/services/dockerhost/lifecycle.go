@@ -473,9 +473,10 @@ func (service *Service) owners(ctx context.Context, current *session, labels map
 }
 
 // RunBackground runs the background work until ctx ends: the startup and
-// hourly orphan sweep, and every 30 s the gateway event poll and the stop
-// of inactive plugins' containers.
+// hourly orphan sweep, every 30 s the stop of inactive plugins' containers,
+// and the watch of container events.
 func (service *Service) RunBackground(ctx context.Context) {
+	go service.watchContainers(ctx)
 	go func() {
 		sweep := time.NewTimer(0)
 		defer sweep.Stop()

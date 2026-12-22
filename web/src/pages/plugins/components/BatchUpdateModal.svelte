@@ -4,6 +4,7 @@
   import PluginPermissionList from '../../../components/domain/PluginPermissionList.svelte'
   import { n, t, tx } from '$lib/i18n.svelte'
   import type { PermissionDiff } from '$lib/plugin-permissions'
+  import { describeUpdate } from '$lib/plugin-search'
   import { subsystemIcon } from '$lib/subsystems'
   import type { Plugin, PluginPermissions, PluginUpdate } from '$lib/types'
 
@@ -100,7 +101,7 @@
     {#each changed as item (item.plugin.id)}
       <ListRow
         title={item.plugin.display_name}
-        subtitle={`v${item.plugin.version} -> v${item.update.latest}`}
+        subtitle={describeUpdate(item.update)}
         image={item.plugin.icon_url || undefined}
         icon={subsystemIcon(item.plugin.subsystems)}
       >

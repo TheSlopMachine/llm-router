@@ -206,6 +206,9 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		return providerService.ProxyHints(instance.TypeKey), nil
 	})
 	genericAdapter.SetProxyService(proxyService)
+	genericAdapter.SetDirectIPv6(configService.DirectIPv6)
+	proxyService.SetDirectIPv6(configService.DirectIPv6)
+	luaService.SetDirectIPv6(configService.DirectIPv6)
 
 	responsesService := responses.NewGormService(sqliteDatabase.Cache)
 	responsesService.SetLogger(logger)
@@ -252,6 +255,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	luaService.SetMarkDead(proxyService.MarkDead)
 	luaService.SetProxyService(proxyService)
 	luaService.SetUsageRecorder(meterService)
+	meterService.SetPublisher(luaService.Publish)
 	luaService.SetModelMissing(func(providerID, model string) {
 		if _, err := modelInfoService.RemoveModel(context.Background(), providerID, model); err != nil {
 			logger.Warn("Missing model removal fails", "provider_id", providerID, "model", model, "error", err)
@@ -260,6 +264,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	dockerService := dockerhost.New(sqliteDatabase)
 	dockerService.SetLogger(logger)
 	dockerService.SetPolicySource(luaService.DockerPolicies)
+	dockerService.SetContainerChangedHook(luaService.PublishDocker)
 	dockerService.SetProxyRouter(proxyService)
 	dockerService.SetRoutePolicyProvider(&dockerRoutePolicyProvider{
 		luaService:      luaService,
@@ -331,7 +336,6 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		logger.Warn("Dataset load fails", "subsystem", ranking.DatasetName, "error", err)
 	}
 	modelInfoService.SetRanking(rankingService)
-	virtualService.SetRanking(rankingService)
 	rankingService.OnChange(func(ctx context.Context) {
 		if err := virtualService.SyncAllProviders(ctx); err != nil {
 			logger.Warn("Managed virtual model sync fails", "subsystem", "ranking", "error", err)

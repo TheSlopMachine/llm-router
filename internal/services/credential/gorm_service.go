@@ -52,6 +52,17 @@ func NewGorm(database *db.Database, providerService *provider.GormService) *Gorm
 	return service
 }
 
+// publishChange tells the open plugin views of a provider that one of its
+// credentials changed. Every write here ends with it.
+func (s *GormService) publishChange(ctx context.Context, providerID string) {
+	if s.providerService == nil {
+		return
+	}
+	if luaService := s.providerService.LuaService(); luaService != nil {
+		luaService.Publish(ctx, providerID, luaplugin.TopicCredentials)
+	}
+}
+
 // converter turns rows into models and marks the credentials whose provider
 // renews lapsed tokens. It looks each provider up once per call. A provider
 // it cannot read counts as not renewing, so its lapsed keys stay hidden.
@@ -222,6 +233,7 @@ func (s *GormService) CreateRaw(ctx context.Context, providerID, label string, d
 		return nil, err
 	}
 	s.log().Info("Credential creation succeeds", "credential_id", identifier, "provider_id", options.ProviderID)
+	s.publishChange(ctx, options.ProviderID)
 	return s.converter(ctx)(row), nil
 }
 
@@ -282,6 +294,7 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 		return err
 	}
 	s.log().Info("Credential restore succeeds", "credential_id", credential.ID, "provider_id", credential.ProviderID)
+	s.publishChange(ctx, credential.ProviderID)
 	return nil
 }
 
@@ -425,6 +438,7 @@ func (s *GormService) Update(ctx context.Context, identifier string, data map[st
 		return err
 	}
 	s.log().Info("Credential update succeeds", "credential_id", identifier, "provider_id", providerID)
+	s.publishChange(ctx, providerID)
 	return nil
 }
 
@@ -508,6 +522,7 @@ func (s *GormService) UpdateDetails(ctx context.Context, identifier string, labe
 	} else {
 		s.log().Info("Credential update succeeds", "credential_id", identifier, "provider_id", txnProviderID)
 	}
+	s.publishChange(ctx, txnProviderID)
 	return nil
 }
 
@@ -525,7 +540,7 @@ func (s *GormService) DisableUnhealthy(ctx context.Context, identifier, reason s
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
-	changed := false
+	changedProvider := ""
 	noop := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
@@ -546,7 +561,7 @@ func (s *GormService) DisableUnhealthy(ctx context.Context, identifier, reason s
 		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
-		changed = true
+		changedProvider = row.ProviderID
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
@@ -556,7 +571,8 @@ func (s *GormService) DisableUnhealthy(ctx context.Context, identifier, reason s
 		}
 		return err
 	}
-	if changed {
+	if changedProvider != "" {
+		s.publishChange(ctx, changedProvider)
 		s.log().Info("Credential disables by healthcheck", "credential_id", identifier, "reason", reason)
 	} else if noop {
 		s.log().Debug("Credential disable skips disabled credential", "credential_id", identifier, "operation", "disable_unhealthy")
@@ -578,7 +594,7 @@ func (s *GormService) DisableByPlugin(ctx context.Context, identifier, reason st
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
-	changed := false
+	changedProvider := ""
 	noop := false
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
@@ -599,7 +615,7 @@ func (s *GormService) DisableByPlugin(ctx context.Context, identifier, reason st
 		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
-		changed = true
+		changedProvider = row.ProviderID
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
@@ -609,7 +625,8 @@ func (s *GormService) DisableByPlugin(ctx context.Context, identifier, reason st
 		}
 		return err
 	}
-	if changed {
+	if changedProvider != "" {
+		s.publishChange(ctx, changedProvider)
 		s.log().Info("Credential disables by plugin", "credential_id", identifier, "reason", reason)
 	} else if noop {
 		s.log().Debug("Credential disable skips disabled credential", "credential_id", identifier, "operation", "disable_by_plugin")
@@ -625,7 +642,7 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
-	cleared := false
+	changedProvider := ""
 	noopReason := ""
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
@@ -649,7 +666,7 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 		if err := query.CreateInBatches(ctx, transaction, &rows, 500, clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}); err != nil {
 			return db.Translate(err)
 		}
-		cleared = true
+		changedProvider = row.ProviderID
 		return nil
 	}); err != nil {
 		if stdErrors.Is(err, apierrors.ErrNotFound) {
@@ -659,7 +676,8 @@ func (s *GormService) EnableByPlugin(ctx context.Context, identifier string) err
 		}
 		return err
 	}
-	if cleared {
+	if changedProvider != "" {
+		s.publishChange(ctx, changedProvider)
 		s.log().Info("Credential enables by plugin", "credential_id", identifier)
 	} else {
 		s.log().Debug("Credential enable skips clearing", "credential_id", identifier, "reason", noopReason)
@@ -698,6 +716,7 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 	}
 	s.clearCachedCredentialRows(ctx, []string{identifier})
 	s.log().Info("Credential deletion succeeds", "credential_id", identifier, "count", 1)
+	s.publishChange(ctx, existing.ProviderID)
 	if s.providerService != nil {
 		if instance, luaService, err := s.pluginInstance(ctx, s.providerService, existing.ProviderID); err == nil && luaService != nil {
 			if err := luaService.CredentialDeleted(ctx, instance, existing); err != nil {
@@ -737,6 +756,9 @@ func (s *GormService) DeleteByProvider(ctx context.Context, providerID string) (
 	}
 	s.clearCachedCredentialRows(ctx, credentialIDs)
 	s.log().Info("Credential provider deletion succeeds", "provider_id", providerID, "count", removed)
+	if removed > 0 {
+		s.publishChange(ctx, providerID)
+	}
 	return int(removed), nil
 }
 

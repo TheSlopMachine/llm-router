@@ -1492,7 +1492,7 @@ shares it, and other plugins never see it.
 | `store:delete(key)` | Removes. Missing keys are fine. |
 | `store:update(key, function(old) return new, ttl end)` | Atomic read-modify-write. Returning `nil` deletes. |
 | `store:increment(key, by, ttl)` | Atomic counter. Returns the new value. |
-| `store:list { prefix, limit }` | Keys and values, at most 1000 per call, plus a `cursor` for the next page. |
+| `store:list { prefix, limit }` | `{ items = { { key, value } }, cursor }`, at most 1000 items per call. `cursor` gets the next page. |
 | `store:clear()` | Removes the namespace. |
 
 ### Cache
@@ -1611,7 +1611,7 @@ plugin.migrations {
 | `version` | Required. The plugin version that introduced the change. Steps run in version order. | | |
 | `description` | Optional text for logs and the dashboard. | | |
 | `credentials(ctx, data, credential)` | Once per credential of every provider. | A copy of the data and the credential. | The new data. `nil` keeps the data unchanged. |
-| `settings(ctx, settings)` | Once per provider with saved settings. | A copy of the saved values. | The new values. |
+| `settings(ctx, settings)` | Once per provider with saved settings. | A copy of the saved values, secrets in clear. | The new values. They replace the saved ones: a key left out is removed and falls back to its default. `nil` keeps the settings unchanged. |
 | `storage(ctx)` | Once per plugin. | Full storage access. | Nothing. |
 | `run(ctx)` | Once per provider, after the other fields of the step. | Job services. | Nothing. |
 
@@ -1621,7 +1621,7 @@ How migrations run:
 2. **When.** Steps run after dry-run and the old version's `stop`, and before the new version's `update` and `start` hooks. No request reaches the provider until its steps finish. The provider shows "Migrating" meanwhile.
 3. **Each object is atomic.** A credential or settings object either gets the step's result, validated by `validate`, or keeps its old data.
 4. **Failures fail closed.** A credential whose step raises is disabled with the reason "migration to <version> failed: <message>", and the other credentials continue. A failed `settings`, `storage` or `run` step stops the provider's migration, keeps the provider disabled and shows the error. The operator can retry from the provider page after fixing the plugin.
-5. **Progress is remembered.** Each provider and each credential records the last step it passed. An update interrupted by a restart continues where it stopped, and no step runs twice for one object.
+5. **Progress is remembered.** Each provider, each credential and the storage of the plugin records the last step it passed. An update interrupted by a restart continues where it stopped, and no step runs twice for one object.
 6. **Downgrades.** Installing a version older than the last migrated one is refused, because old code may misread new data. `llm-router plugin install --force` overrides this and is shown as a risk.
 7. **Hooks.** Credential changes from migrations fire `on_update`.
 
@@ -1941,6 +1941,8 @@ API responses and logs show them redacted. Handlers read them in clear from
 | `ui.settings_form { fields... }` | A settings view without a Save button: every changed field saves at once through `settings.validate`. Fields bind into the settings and start from `settings.defaults` merged with saved values. A refused value returns to the saved one, and the view shows the error. |
 | `ui.device_login { id, label, start, poll, interval }` | Device-code sign-in. `start(ctx, state)` returns `{ user_code, url, expires_in, interval }`. `poll(ctx, state)` returns credential data, `nil` while pending, or raises. The view shows the code, a QR, the link and a countdown, polls on its own and saves. |
 | `ui.raw_json_form` | A method that saves pasted JSON as credential data. |
+
+Several providers of one plugin may use the same builder with the same `id`.
 
 ### Localization
 
@@ -2601,7 +2603,8 @@ plugin's only provider is meant. Providers are created on first use.
 | `t.http:expect_done()`, `t.http.calls` | Asserts every queued answer was used. `calls` lists `{ method, url, headers, body, json }` with lowercase header names. |
 | `t:chat(provider, request, options)` | Calls `chat` and returns the response. `{ stream = true }` returns the chunks. |
 | `t:responses(provider, request, options)` | Calls `responses`, or `chat` through the router's conversion. A stream returns `{ event, data }` items. |
-| `t:embeddings`, `t:images`, `t:speech`, `t:moderations` | `(provider, request)`: the handler's response. |
+| `t:embeddings`, `t:images`, `t:moderations` | `(provider, request)`: the handler's response. |
+| `t:speech(provider, request)` | `{ audio, format }`; `audio` holds the raw audio. |
 | `t:transcriptions(provider, request)` | `request` is `{ model, file, file_name, content_type, language, prompt, task, response_format }`; `file` holds the raw audio. |
 | `t:models(provider)` | The provider's models as the router lists them: `name`, `display_name`, `context_window`, `max_tokens`, `supported_parameters`, `endpoints`, `reasoning`, `meter_group` and the other model fields of `/v1/models`. |
 | `t:fetch_proxies(source)` | Runs a [proxy source](#proxy-sources)'s `fetch` and returns its `{ url, country }` rows. |

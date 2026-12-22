@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -488,21 +489,41 @@ func (s *Service) mergedSettings(provider *ProviderDescriptor, instance *models.
 		return settings, nil
 	}
 	for _, key := range provider.Settings.Secrets {
-		text, ok := settings[key].(string)
-		if !ok || !strings.HasPrefix(text, credentialcipher.SealedPrefix) {
-			continue
+		if err := openSetting(settings, key); err != nil {
+			return nil, err
 		}
-		cipher, err := credentialcipher.Current()
-		if err != nil {
-			return nil, fmt.Errorf("open secret setting %q: %w", key, err)
-		}
-		plain, err := cipher.Open(text)
-		if err != nil {
-			return nil, fmt.Errorf("open secret setting %q: %w", key, err)
-		}
-		settings[key] = string(plain)
 	}
 	return settings, nil
+}
+
+// openSettings returns a copy of saved settings with every sealed value in
+// clear. A migration needs it: the new version may no longer declare a
+// setting the old one stored as a secret.
+func openSettings(saved map[string]any) (map[string]any, error) {
+	settings := maps.Clone(saved)
+	for key := range saved {
+		if err := openSetting(settings, key); err != nil {
+			return nil, err
+		}
+	}
+	return settings, nil
+}
+
+func openSetting(settings map[string]any, key string) error {
+	text, ok := settings[key].(string)
+	if !ok || !strings.HasPrefix(text, credentialcipher.SealedPrefix) {
+		return nil
+	}
+	cipher, err := credentialcipher.Current()
+	if err != nil {
+		return fmt.Errorf("open secret setting %q: %w", key, err)
+	}
+	plain, err := cipher.Open(text)
+	if err != nil {
+		return fmt.Errorf("open secret setting %q: %w", key, err)
+	}
+	settings[key] = string(plain)
+	return nil
 }
 
 // sealSettings returns a copy of settings with the secret settings sealed

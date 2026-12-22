@@ -28,7 +28,7 @@ type availableModelView struct {
 	Disabled            bool                   `json:"disabled,omitempty"`
 	Custom              bool                   `json:"custom,omitempty"`
 	ProbeEndpoint       string                 `json:"probe_endpoint"`
-	Rank                int                    `json:"rank,omitempty"`
+	Rank                float64                `json:"rank,omitempty"`
 	Local               bool                   `json:"local"`
 	Nodes               int                    `json:"nodes"`
 	Pricing             *models.ModelPricing   `json:"pricing,omitempty"`

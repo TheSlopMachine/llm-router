@@ -1,9 +1,12 @@
 package luaplugin
 
 import (
+	"context"
+	"errors"
 	"sync"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
@@ -84,16 +87,39 @@ func (hub *topicHub) publish(event topicEvent) {
 	}
 }
 
-// Publish sends a router event to the views of a provider's plugin.
-func (s *Service) Publish(typeKey, providerID, topic string, payload []byte) {
-	record, err := s.Lookup(typeKey)
+// watched reports whether any view subscribes to a topic.
+func (hub *topicHub) watched() bool {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	return len(hub.subscribers) > 0
+}
+
+// Publish sends a router topic to the views of a provider's plugin. The
+// owner of the changed state calls it, so a change counts wherever it comes
+// from. Providers without a plugin have no views.
+func (s *Service) Publish(ctx context.Context, providerID, topic string) {
+	_, _, providers, _ := s.wiring()
+	if providers == nil || !s.topics.watched() {
+		return
+	}
+	instance, err := providers.Get(ctx, providerID)
+	if err != nil {
+		if !errors.Is(err, apierrors.ErrNotFound) {
+			s.getLogger().Warn("Plugin event not published", "provider_id", providerID, "event", topic, "error", err.Error())
+		}
+		return
+	}
+	pluginRecord, err := s.Lookup(instance.TypeKey)
 	if err != nil {
 		return
 	}
-	if payload == nil {
-		payload = []byte("{}")
-	}
-	s.topics.publish(topicEvent{PluginID: record.ID, ProviderID: providerID, Topic: topic, Payload: payload})
+	s.topics.publish(topicEvent{PluginID: pluginRecord.ID, ProviderID: providerID, Topic: topic, Payload: []byte("{}")})
+}
+
+// PublishDocker tells every view of a plugin that one of its containers
+// changed its state.
+func (s *Service) PublishDocker(pluginID string) {
+	s.topics.publish(topicEvent{PluginID: pluginID, Topic: TopicDocker, Payload: []byte("{}")})
 }
 
 // eventsValue builds ctx.events.

@@ -245,7 +245,12 @@ func (s *Service) textCall(ctx context.Context, meta HandlerMeta, request *model
 		case handler == HandlerChat && provider.Serves(HandlerResponses):
 			handler = HandlerResponses
 		case handler == HandlerResponses && provider.Serves(HandlerChat):
-			return nil, fmt.Errorf("responses through chat: %w", ErrEndpointNotSupported)
+			chatRequest, err := responsesRequest.ToChat()
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", err.Error(), apierrors.ErrInvalidInput)
+			}
+			chatRequest.Stream = out != nil
+			return s.textCall(ctx, meta, chatRequest, nil, out)
 		default:
 			return nil, fmt.Errorf("provider %q, text: %w", meta.TypeKey, ErrEndpointNotSupported)
 		}
@@ -321,10 +326,10 @@ func (s *Service) CompleteStream(ctx context.Context, meta HandlerMeta, request 
 	return err
 }
 
-// Respond serves a /v1/responses request through a responses handler. The
-// answer comes back as chat: unary, or OpenAI chunks on w.
-func (s *Service) Respond(ctx context.Context, meta HandlerMeta, request *models.ResponseRequest, w io.Writer) (*models.ChatCompletionResponse, error) {
-	return s.textCall(ctx, meta, nil, request, w)
+// Respond serves a /v1/responses request through a responses handler, or
+// through chat when the provider has none. The answer comes back as chat.
+func (s *Service) Respond(ctx context.Context, meta HandlerMeta, request *models.ResponseRequest) (*models.ChatCompletionResponse, error) {
+	return s.textCall(ctx, meta, nil, request, nil)
 }
 
 func responsesRequestValue(request *models.ResponseRequest, stream bool) (map[string]any, error) {

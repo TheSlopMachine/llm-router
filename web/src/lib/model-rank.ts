@@ -1,4 +1,4 @@
-// Live preview of the server's rank order (ranking.CompareRanks): the server applies the same
+// Live preview of the server's rank order (ranking.ComparePositions): the server applies the same
 // order on every read, so the editor shows what the router will use.
 
 /** orders ids best rank first; unranked ids follow in their current order */

@@ -91,6 +91,19 @@ func (s *Service) Calendar(ctx context.Context) (calendar.Calendar, error) {
 	return calendar.Calendar{Location: location, WeekStart: time.Weekday(row.WeekStart)}, nil
 }
 
+// DirectIPv6 reports whether connections without a proxy may use IPv6.
+func (s *Service) DirectIPv6(ctx context.Context) (bool, error) {
+	sqlite, err := s.requireDatabase()
+	if err != nil {
+		return false, err
+	}
+	row, err := loadInstanceRow(ctx, sqlite.Handle)
+	if err != nil {
+		return false, err
+	}
+	return row.DirectIPv6, nil
+}
+
 // PutSettings validates and persists RouterConfiguration to
 // instance_settings. One transaction reads the row and upserts the merged
 // record through the transaction handle only.
@@ -135,6 +148,9 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 		}
 		if configuration.ProxyPoolEnabled == nil {
 			row.ProxyPoolDisabled = existing.ProxyPoolDisabled
+		}
+		if configuration.DirectIPv6 == nil {
+			row.DirectIPv6 = existing.DirectIPv6
 		}
 		return upsertInstanceRow(ctx, transaction, row)
 	}); err != nil {
@@ -214,6 +230,9 @@ func toInstanceRecord(configuration models.RouterConfiguration, updatedAt time.T
 	if configuration.ProxyPoolEnabled != nil {
 		row.ProxyPoolDisabled = !*configuration.ProxyPoolEnabled
 	}
+	if configuration.DirectIPv6 != nil {
+		row.DirectIPv6 = *configuration.DirectIPv6
+	}
 	return row
 }
 
@@ -222,6 +241,7 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 	maxChecks := row.ProxyMaxChecks
 	proxyEnabled := !row.ProxyDisabled
 	poolEnabled := !row.ProxyPoolDisabled
+	directIPv6 := row.DirectIPv6
 	timeZone := row.TimeZone
 	weekStart := calendar.WeekdayName(time.Weekday(row.WeekStart))
 	return models.RouterConfiguration{
@@ -232,5 +252,6 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 		ProxyMaxChecks:   &maxChecks,
 		ProxyEnabled:     &proxyEnabled,
 		ProxyPoolEnabled: &poolEnabled,
+		DirectIPv6:       &directIPv6,
 	}
 }

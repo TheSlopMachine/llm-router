@@ -4,6 +4,7 @@
 package ranking
 
 import (
+	"cmp"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -92,20 +93,13 @@ func (t *Table) Rank(modelName string) (int, bool) {
 	return t.ranks.Find(modelName)
 }
 
-// Compare orders two model names for a stable sort (CompareRanks).
-func (t *Table) Compare(first, second string) int {
-	firstRank, _ := t.Rank(first)
-	secondRank, _ := t.Rank(second)
-	return CompareRanks(firstRank, secondRank)
-}
-
-// CompareRanks orders two ranks for a stable sort, 0 meaning unranked:
-// ranked before unranked, better rank first. Unranked compare equal, so
-// they keep their order.
-func CompareRanks(first, second int) int {
+// ComparePositions orders two positions for a stable sort, 0 meaning
+// unranked: ranked before unranked, better position first. Unranked compare
+// equal, so they keep their order.
+func ComparePositions(first, second float64) int {
 	switch {
 	case first > 0 && second > 0:
-		return first - second
+		return cmp.Compare(first, second)
 	case first > 0:
 		return -1
 	case second > 0:

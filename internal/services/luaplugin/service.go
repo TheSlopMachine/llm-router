@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
@@ -208,6 +209,7 @@ type Service struct {
 	healthTrigger    HealthTrigger
 	markDead         func(url, reason string) bool
 	proxyService     *proxypool.Service
+	directIPv6       netguard.IPv6Setting
 	credentials      CredentialStore
 	providers        ProviderDirectory
 	usage            UsageRecorder
@@ -260,6 +262,13 @@ func (s *Service) SetProxyService(proxyService *proxypool.Service) {
 	s.wiringMu.Lock()
 	defer s.wiringMu.Unlock()
 	s.proxyService = proxyService
+}
+
+// SetDirectIPv6 wires the network setting of direct connections.
+func (s *Service) SetDirectIPv6(setting netguard.IPv6Setting) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.directIPv6 = setting
 }
 
 // SetCredentialStore wires credential storage.

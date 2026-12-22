@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -284,6 +285,102 @@ func TestInstallFromRepoPermissionsChangedReturnsErrorCode(t *testing.T) {
 	}
 	if code := responseErrorCode(t, recorder); code != errorCodePermissionsChanged {
 		t.Fatalf("error code: got %q, want %q", code, errorCodePermissionsChanged)
+	}
+}
+
+// A newer library in range updates a plugin whose own version stays. The
+// digest the update shows is the one the install accepts.
+func TestStoreUpdatesOfferNewerLibraries(t *testing.T) {
+	const pluginSource = `local plugin = require("plugin")
+plugin.manifest { id = "tester/shared", name = "Shared", version = "1.0.0", api = "3.0", hosts = { "example.com" }, libraries = { ["tester/helper"] = "^1.0" } }
+local helper = require("tester/helper")
+plugin.provider("shared", { chat = function(ctx, request, reply) reply:finish("stop") end })
+`
+	library := func(version string) string {
+		return fmt.Sprintf("local library = require(\"library\")\nlibrary.manifest { id = \"tester/helper\", version = %q, api = \"3.0\" }\nreturn {}\n", version)
+	}
+	index := `{"title":"Shared store","description":"Shared","plugins":["a.lua"],"libraries":["helper.lua"]}`
+	files := map[string]string{
+		"/llm-router-plugins/index.json":   index,
+		"/llm-router-plugins/a.lua":        pluginSource,
+		"/llm-router-libraries/helper.lua": library("1.0.0"),
+	}
+	var filesMutex sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		filesMutex.Lock()
+		content, ok := files[r.URL.Path]
+		filesMutex.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	repositoryService := pluginrepo.New(database)
+	repositoryService.SetHTTPClient(server.Client())
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("lua service: %v", err)
+	}
+	luaService.SetLibraryResolver(repositoryService.ResolveLibrary)
+	seedPluginRepo(t, database, "index/shared", "index", server.URL+"/llm-router-plugins/index.json")
+	h := &Handler{repositoryService: repositoryService, luaService: luaService}
+
+	type updateView struct {
+		NewPermissions luaplugin.Permissions     `json:"new_permissions"`
+		Available      bool                      `json:"update_available"`
+		Libraries      []luaplugin.LibraryUpdate `json:"libraries"`
+		Error          string                    `json:"error"`
+	}
+	checkUpdate := func() updateView {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		h.apiStoreUpdates(recorder, httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/updates", nil))
+		var body struct {
+			Updates []updateView `json:"updates"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(body.Updates) != 1 || body.Updates[0].Error != "" {
+			t.Fatalf("updates: %s", recorder.Body.String())
+		}
+		return body.Updates[0]
+	}
+	install := func(digest string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"repo_id":"index/shared","path":"llm-router-plugins/a.lua","permissions_digest":%q}`, digest)
+		request := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		recorder := httptest.NewRecorder()
+		h.apiPluginsInstallFromRepo(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("install: %d %s", recorder.Code, recorder.Body.String())
+		}
+	}
+
+	install(h.storeHead(context.Background(), "index/shared", "llm-router-plugins/a.lua").Permissions.Digest)
+	if update := checkUpdate(); update.Available || update.Libraries == nil || len(update.Libraries) != 0 {
+		t.Fatalf("fresh install: %+v", update)
+	}
+
+	filesMutex.Lock()
+	files["/llm-router-libraries/helper.lua"] = library("1.1.0")
+	filesMutex.Unlock()
+	if err := repositoryService.Sync(context.Background(), "index/shared"); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	update := checkUpdate()
+	want := luaplugin.LibraryUpdate{ID: "tester/helper", Current: "1.0.0", Latest: "1.1.0"}
+	if !update.Available || len(update.Libraries) != 1 || update.Libraries[0] != want {
+		t.Fatalf("newer library: %+v", update)
+	}
+	install(update.NewPermissions.Digest)
+	if update := checkUpdate(); update.Available {
+		t.Fatalf("after the update: %+v", update)
 	}
 }
 

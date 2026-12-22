@@ -133,7 +133,7 @@ func (s *Service) respond(ctx context.Context, attempt BackendAttempt, state *re
 		}
 		account(used)
 	}
-	response, err := s.providerService.LuaService().Respond(ctx, metadata, request, nil)
+	response, err := s.providerService.LuaService().Respond(ctx, metadata, request)
 	return response, stored, err
 }
 

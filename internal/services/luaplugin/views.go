@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -883,9 +884,20 @@ func (inv *invocation) viewObject(session *viewSession) *lua.LTable {
 	return view
 }
 
-// saveSettings validates and stores provider settings, then runs
-// on_change.
+// saveSettings lays values over the provider settings and stores the
+// result.
 func (inv *invocation) saveSettings(values map[string]any) error {
+	merged, err := inv.service.mergedSettings(inv.provider, inv.instance)
+	if err != nil {
+		return err
+	}
+	maps.Copy(merged, values)
+	return inv.replaceSettings(merged)
+}
+
+// replaceSettings validates and stores the provider settings, then runs
+// on_change.
+func (inv *invocation) replaceSettings(merged map[string]any) error {
 	_, _, providers, _ := inv.service.wiring()
 	if providers == nil || inv.instance == nil {
 		return errors.New("the provider directory is not available")
@@ -893,13 +905,6 @@ func (inv *invocation) saveSettings(values map[string]any) error {
 	previous, err := inv.service.mergedSettings(inv.provider, inv.instance)
 	if err != nil {
 		return err
-	}
-	merged := map[string]any{}
-	for key, value := range previous {
-		merged[key] = value
-	}
-	for key, value := range values {
-		merged[key] = value
 	}
 	if inv.functions.settingsCheck != nil {
 		results, err := inv.callFunction(inv.functions.settingsCheck, 1, inv.ctxValue(), inv.push(merged))

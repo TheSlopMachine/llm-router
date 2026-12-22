@@ -563,7 +563,7 @@ func (inv *invocation) luaAttempt(L *lua.LState) int {
 	}
 	guard := newSSRFGuard(inv.record.AllowHosts)
 	base := inv.defaultClient().(*lua.LUserData).Value.(*httpClient)
-	transport := inv.newTransport(guard, base.ipv4Only)
+	transport := inv.newTransport(guard)
 	run := &attemptRun{inv: inv, L: L, send: send, read: read, policy: policy, exits: exits, coolModel: coolModel, coolGroup: coolGroup, model: model, base: base, transport: transport}
 	if keyless {
 		results, outcome := run.serve(nil)
@@ -617,6 +617,7 @@ func (run *attemptRun) rotate(credentials []*credentialHandle) int {
 	pending := credentials
 	for {
 		var busy []*credentialHandle
+		changed := inv.service.limiter.waitChange()
 		for _, handle := range pending {
 			release, ok := inv.acquireCredential(handle.credential)
 			if !ok {
@@ -632,7 +633,7 @@ func (run *attemptRun) rotate(credentials []*credentialHandle) int {
 		if len(busy) == 0 {
 			break
 		}
-		if !inv.waitForSlot(deadline) {
+		if !inv.waitForSlot(changed, deadline) {
 			if inv.ctx.Err() != nil {
 				luaerror.Raise(L, luaerror.Cancelled())
 			}

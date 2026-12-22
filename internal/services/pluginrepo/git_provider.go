@@ -409,8 +409,7 @@ func buildPluginVersionRow(
 	row.Author = manifest.Author()
 	row.Description = manifest.Description
 
-	permissions := manifest.Permissions(nil)
-	if rawPerms, err := json.Marshal(permissions); err == nil {
+	if rawPerms, err := json.Marshal(manifest.Permissions(manifest.Libraries)); err == nil {
 		row.PermissionsJSON = rawPerms
 	}
 

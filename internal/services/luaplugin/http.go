@@ -276,7 +276,6 @@ type httpClient struct {
 	container *dockerhost.ContainerHTTP
 	// exit pins the client to one proxy exit (try.http in an attempt).
 	exit      *proxyExit
-	ipv4Only  bool
 	transport *clientTransport
 }
 
@@ -292,9 +291,12 @@ type clientTransport struct {
 	lastDirect bool
 }
 
-func (inv *invocation) newTransport(guard *ssrfGuard, ipv4Only bool) *clientTransport {
+func (inv *invocation) newTransport(guard *ssrfGuard) *clientTransport {
 	transport := &clientTransport{explicit: map[string]*http.Transport{}}
-	dial := func(dialContext context.Context, network, address string, secure bool) (net.Conn, error) {
+	inv.service.wiringMu.RLock()
+	directIPv6 := inv.service.directIPv6
+	inv.service.wiringMu.RUnlock()
+	dial := func(dialContext context.Context, address string, secure bool) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, err
@@ -302,12 +304,13 @@ func (inv *invocation) newTransport(guard *ssrfGuard, ipv4Only bool) *clientTran
 		if err := guard.allowList.Check(host); err != nil {
 			return nil, err
 		}
-		ip, err := netguard.ResolvePublic(dialContext, guard.resolver, host, ipv4Only)
+		network, ipv4Only, err := directIPv6.Network(dialContext)
 		if err != nil {
 			return nil, err
 		}
-		if ipv4Only {
-			network = "tcp4"
+		ip, err := netguard.ResolvePublic(dialContext, guard.resolver, host, ipv4Only)
+		if err != nil {
+			return nil, err
 		}
 		dialer := &net.Dialer{Timeout: 30 * time.Second}
 		connection, err := dialer.DialContext(dialContext, network, net.JoinHostPort(ip.String(), port))
@@ -325,11 +328,11 @@ func (inv *invocation) newTransport(guard *ssrfGuard, ipv4Only bool) *clientTran
 		IdleConnTimeout:    directIdleTimeout,
 		DisableCompression: true,
 		ForceAttemptHTTP2:  true,
-		DialContext: func(dialContext context.Context, network, address string) (net.Conn, error) {
-			return dial(dialContext, network, address, false)
+		DialContext: func(dialContext context.Context, _, address string) (net.Conn, error) {
+			return dial(dialContext, address, false)
 		},
-		DialTLSContext: func(dialContext context.Context, network, address string) (net.Conn, error) {
-			return dial(dialContext, network, address, true)
+		DialTLSContext: func(dialContext context.Context, _, address string) (net.Conn, error) {
+			return dial(dialContext, address, true)
 		},
 	}
 	inv.onClose(func() {
@@ -350,8 +353,7 @@ func (inv *invocation) defaultClient() lua.LValue {
 	}
 	hosts := inv.record.AllowHosts
 	guard := newSSRFGuard(hosts)
-	client := &httpClient{inv: inv, defaults: defaultRequestOptions(), guard: guard, ipv4Only: inv.providerKey != ""}
-	client.transport = inv.newTransport(guard, client.ipv4Only)
+	client := &httpClient{inv: inv, defaults: defaultRequestOptions(), guard: guard, transport: inv.newTransport(guard)}
 	inv.clientCache = client.value()
 	return inv.clientCache
 }
@@ -554,7 +556,6 @@ func (client *httpClient) roundTripper(options requestOptions) (http.RoundTrippe
 			StickyTTL:           stickyExitTTL,
 			AllowList:           client.guard.allowList,
 			HasAllowList:        true,
-			IPv4Only:            client.ipv4Only,
 			DialTimeout:         30 * time.Second,
 		},
 		OnResolved: func(proxyURL string) {

@@ -4,7 +4,7 @@
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
   import { api } from '$lib/api'
-  import type { PluginRow } from '$lib/plugin-search'
+  import { describeUpdate, type PluginRow } from '$lib/plugin-search'
   import { subsystemIcon } from '$lib/subsystems'
   import type { PluginVersion } from '$lib/types'
   import { viewport } from '$lib/viewport.svelte'
@@ -113,7 +113,7 @@
     {#if row.permissions?.docker}<Chip text={t('plugins.docker.label')} tint="warning" size="sm" />{/if}
     {#if row.permissions?.unsafe}<Chip text={t('plugins.network.unrestricted')} tint="danger" size="sm" />{/if}
     {#if row.version}
-      <Chip text={row.update ? `v${row.version} -> v${row.update.latest}` : `v${row.version}`} tint="accent" size="sm" />
+      <Chip text={row.update ? describeUpdate(row.update) : `v${row.version}`} tint="accent" size="sm" />
     {/if}
   </HStack>
 {/snippet}

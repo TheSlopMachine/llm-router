@@ -523,6 +523,8 @@ export interface RouterConfiguration {
   proxy_max_checks?: number
   proxy_enabled?: boolean
   proxy_pool_enabled?: boolean
+  /** lets connections without a proxy use IPv6 */
+  direct_ipv6?: boolean
   /** IANA zone of the calendar periods; empty follows the router host */
   time_zone?: string
   /** first day of the week, in lower case */
@@ -1060,7 +1062,15 @@ export interface PluginUpdate {
   new_permissions: PluginPermissions | null
   compatibility?: APICompatibility
   update_available: boolean
+  /** newer shared libraries for the installed version; empty when the plugin itself has a newer version */
+  libraries: LibraryUpdate[]
   error?: string
+}
+
+export interface LibraryUpdate {
+  id: string
+  current: string
+  latest: string
 }
 
 export type { ApiPath, ApiMethod, ApiResponse, ApiError, ApiRequestBody, ApiQueryParams } from './api-client'

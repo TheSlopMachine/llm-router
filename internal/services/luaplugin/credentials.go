@@ -1,8 +1,10 @@
 package luaplugin
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -525,7 +527,6 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 		if err := handle.inv.store(L, "credential:restore").EnableByPlugin(handle.inv.ctx, handle.credential.ID); err != nil {
 			handle.inv.fail(L, "credential:restore", err)
 		}
-		handle.inv.publishCredentials()
 		return 0
 	})
 	set("stick", func(handle *credentialHandle, L *lua.LState) int {
@@ -571,7 +572,6 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 		if err := handle.inv.store(L, "credential:status").SetStatus(handle.inv.ctx, handle.credential.ID, status); err != nil {
 			handle.inv.fail(L, "credential:status", err)
 		}
-		handle.inv.publishCredentials()
 		return 0
 	})
 	set("observe", func(handle *credentialHandle, L *lua.LState) int {
@@ -594,10 +594,6 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 		return 0
 	})
 	return methods
-}
-
-func (inv *invocation) publishCredentials() {
-	inv.service.topics.publish(topicEvent{PluginID: inv.record.ID, ProviderID: inv.providerID(), Topic: TopicCredentials, Payload: []byte("{}")})
 }
 
 // coolDuration reads the optional duration of a cool call. Zero stands for a
@@ -629,7 +625,6 @@ func (inv *invocation) block(credentialID, model, group string, duration time.Du
 		attributes = append(attributes, "scope", group)
 	}
 	inv.service.getLogger().Info("Credential blocked", attributes...)
-	inv.publishCredentials()
 	return nil
 }
 
@@ -655,7 +650,6 @@ func (inv *invocation) reject(credentialID, reason string) {
 		return
 	}
 	logger.Warn("Credential rejected", "plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason, "detail", "disabled")
-	inv.publishCredentials()
 }
 
 // validateData runs credentials.validate on data and returns what to store.
@@ -735,7 +729,6 @@ func (inv *invocation) createCredential(data map[string]any, label string, expir
 			return nil, err
 		}
 	}
-	inv.publishCredentials()
 	return created, nil
 }
 
@@ -793,16 +786,17 @@ func (inv *invocation) saveCredentialData(credential *models.Credential, data ma
 	if inv.functions.onUpdate != nil {
 		inv.service.queueCredentialHook(inv.record, inv.instance, HookOnUpdate, &updated, &previous)
 	}
-	inv.publishCredentials()
 	return &updated, nil
 }
 
 // refreshCredential runs credentials.refresh once at a time per credential.
-// Waiters read the stored result.
+// Waiters read the stored result. So does a call that read the credential
+// before another one renewed it: upstreams take a refresh token only once.
 func (inv *invocation) refreshCredential(credential *models.Credential) (*models.Credential, error) {
 	if inv.functions.refresh == nil {
 		return nil, errors.New("the provider declares no credentials.refresh")
 	}
+	_, store, _, _ := inv.service.wiring()
 	running, owner := inv.service.refreshes.begin(credential.ID)
 	if !owner {
 		select {
@@ -813,13 +807,36 @@ func (inv *invocation) refreshCredential(credential *models.Credential) (*models
 		if running.err != nil {
 			return nil, running.err
 		}
-		_, store, _, _ := inv.service.wiring()
 		return store.Get(inv.ctx, credential.ID)
 	}
+	var refreshed *models.Credential
 	var refreshError error
 	defer func() { inv.service.refreshes.end(credential.ID, running, refreshError) }()
-	refreshed, refreshError := inv.runRefresh(credential)
+	refreshed, refreshError = store.Get(inv.ctx, credential.ID)
+	if refreshError != nil {
+		return nil, refreshError
+	}
+	var unchanged bool
+	unchanged, refreshError = sameCredentialData(credential, refreshed)
+	if refreshError != nil || !unchanged {
+		return refreshed, refreshError
+	}
+	refreshed, refreshError = inv.runRefresh(credential)
 	return refreshed, refreshError
+}
+
+// sameCredentialData compares the data as it is stored: values that come
+// from Lua may have other number types.
+func sameCredentialData(first, second *models.Credential) (bool, error) {
+	firstData, err := json.Marshal(first.Data)
+	if err != nil {
+		return false, err
+	}
+	secondData, err := json.Marshal(second.Data)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(firstData, secondData), nil
 }
 
 func (inv *invocation) runRefresh(credential *models.Credential) (*models.Credential, error) {
@@ -884,7 +901,9 @@ func (inv *invocation) acquireCredential(credential *models.Credential) (func(),
 }
 
 // waitForSlot waits up to the provider queue for any credential to free.
-func (inv *invocation) waitForSlot(deadline time.Time) bool {
+// changed comes from waitChange before the caller tried the credentials, so
+// a slot that frees in between is not missed.
+func (inv *invocation) waitForSlot(changed <-chan struct{}, deadline time.Time) bool {
 	wait := time.Until(deadline)
 	if wait <= 0 {
 		return false
@@ -892,7 +911,7 @@ func (inv *invocation) waitForSlot(deadline time.Time) bool {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
-	case <-inv.service.limiter.waitChange():
+	case <-changed:
 		return true
 	case <-timer.C:
 		return false

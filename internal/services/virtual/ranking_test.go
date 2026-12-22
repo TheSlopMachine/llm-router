@@ -24,9 +24,16 @@ func memberIDs(virtualModel *models.VirtualModel) []string {
 }
 
 func TestAutoSortOrdersMembersByRank(t *testing.T) {
-	service, database, ctx := setupGormVirtual(t)
-	service.SetRanking(testutil.LoadRanking(t, database, rankingFixture))
-	members := []string{"demo/unknown-a", "other/gpt-4o", "demo/gemini-4-hydrogen", "demo/unknown-b"}
+	_, database, ctx := setupGormVirtual(t)
+	providerService := provider.NewGorm(database)
+	modelInfoService := modelinfo.NewGorm(database, providerService, credential.NewGorm(database, providerService), time.Hour)
+	modelInfoService.SetRanking(testutil.LoadRanking(t, database, rankingFixture))
+	anchored := []models.ModelInfo{{Name: "anchored", Rank: &models.RankAnchor{Before: "gpt-4o"}}}
+	if err := modelInfoService.PutSnapshot(ctx, "demo", anchored, time.Now()); err != nil {
+		t.Fatalf("store catalog: %v", err)
+	}
+	service := NewGorm(database, providerService, modelInfoService)
+	members := []string{"demo/unknown-a", "other/gpt-4o", "demo/anchored", "demo/gemini-4-hydrogen", "demo/unknown-b"}
 
 	sorted := gormVirtualModel("Sorted", members...)
 	sorted.AutoSort = true
@@ -38,7 +45,7 @@ func TestAutoSortOrdersMembersByRank(t *testing.T) {
 		t.Fatalf("create by hand: %v", err)
 	}
 
-	want := []string{"demo/gemini-4-hydrogen", "other/gpt-4o", "demo/unknown-a", "demo/unknown-b"}
+	want := []string{"demo/gemini-4-hydrogen", "demo/anchored", "other/gpt-4o", "demo/unknown-a", "demo/unknown-b"}
 	fetched, err := service.Get(ctx, sorted.ID)
 	if err != nil {
 		t.Fatalf("get sorted: %v", err)
@@ -69,6 +76,7 @@ func TestProviderSortSwitchOrdersManagedMembers(t *testing.T) {
 		{Name: "alpha-chat", Endpoints: []string{models.EndpointChatCompletions}},
 		{Name: "gpt-4o", Endpoints: []string{models.EndpointChatCompletions}},
 		{Name: "gemini-4-hydrogen", Endpoints: []string{models.EndpointChatCompletions}},
+		{Name: "alias", Endpoints: []string{models.EndpointChatCompletions}, Rank: &models.RankAnchor{Like: "gemini-4-hydrogen"}},
 	}))
 	if _, err := providerService.Create(ctx, provider.CreateOptions{Name: "Demo", TypeKey: "demo"}); err != nil {
 		t.Fatalf("seed demo provider: %v", err)
@@ -86,10 +94,10 @@ func TestProviderSortSwitchOrdersManagedMembers(t *testing.T) {
 		t.Fatalf("sync: %v", err)
 	}
 	chat := groupByEndpoint(groups)["chat"]
-	if want := []string{"gemini-4-hydrogen", "gpt-4o", "alpha-chat"}; !slices.Equal(chat.Models, want) {
+	if want := []string{"gemini-4-hydrogen", "alias", "gpt-4o", "alpha-chat"}; !slices.Equal(chat.Models, want) {
 		t.Fatalf("sorted members = %v, want %v", chat.Models, want)
 	}
-	if want := []string{"demo/gemini-4-hydrogen", "demo/gpt-4o", "demo/alpha-chat"}; !slices.Equal(memberIDs(chat.Virtual), want) {
+	if want := []string{"demo/gemini-4-hydrogen", "demo/alias", "demo/gpt-4o", "demo/alpha-chat"}; !slices.Equal(memberIDs(chat.Virtual), want) {
 		t.Fatalf("stored members = %v, want %v", memberIDs(chat.Virtual), want)
 	}
 

@@ -2,6 +2,7 @@ package modelinfo
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -68,9 +69,13 @@ func fullGormModel() models.ModelInfo {
 			DefaultEffort:    "low",
 			DefaultEnabled:   true,
 		},
-		Endpoints:   []string{"chat/completions", "embeddings"},
-		Streaming:   new(bool),
-		MaxMessages: 1,
+		Endpoints:       []string{"chat/completions", "embeddings"},
+		Streaming:       new(bool),
+		MaxMessages:     1,
+		Rank:            &models.RankAnchor{After: "beta"},
+		Pricing:         &models.ModelPricing{Currency: "USD", Tiers: []models.PriceTier{{Above: 1000}}},
+		MeterGroup:      "fast",
+		CredentialCount: 2,
 	}
 }
 
@@ -299,6 +304,13 @@ func TestGormPutGetSnapshotRoundTrip(t *testing.T) {
 	}
 	if alpha.Streaming == nil || *alpha.Streaming || alpha.MaxMessages != 1 {
 		t.Fatalf("chat limits: streaming=%v max messages=%d", alpha.Streaming, alpha.MaxMessages)
+	}
+	want := fullGormModel()
+	if !reflect.DeepEqual(alpha.Rank, want.Rank) || !reflect.DeepEqual(alpha.Pricing, want.Pricing) || alpha.MeterGroup != "fast" || alpha.CredentialCount != 2 {
+		t.Fatalf("card fields: rank=%+v pricing=%+v group=%q credentials=%d", alpha.Rank, alpha.Pricing, alpha.MeterGroup, alpha.CredentialCount)
+	}
+	if fetched[1].Rank != nil || fetched[1].Pricing != nil {
+		t.Fatalf("sparse model must keep card fields unset: %+v", fetched[1])
 	}
 	if fetched[1].Reasoning != nil || len(fetched[1].Capabilities) != 0 || len(fetched[1].Endpoints) != 0 {
 		t.Fatalf("sparse model must keep empty lists: %+v", fetched[1])
