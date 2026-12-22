@@ -14,7 +14,11 @@
 - **Keys with renewable tokens stay in use.** A key whose provider renews its sign-in token, such as Kiro, was left out of requests and marked Expired once its token lapsed. The router now renews the token on the next request, and the key no longer shows Expired.
 - **Plugin view buttons in the footer.** The closing buttons of a sign-in or plugin page sit in the window footer next to Cancel, and at the right edge of plugin settings.
 - **Native Responses API.** Plugins that implement `/v1/responses` themselves get those requests directly instead of through chat.
-- **Metrics time range.** The Overview tab opens on the shortest range that shows requests. Before, requests the chart leaves out, such as virtual model requests no member answered, could make it open on an empty range.
+- **Calendar periods in Metrics.** Overview and Logs show this hour, day, week, month or year instead of the last hour, 1, 7, 28 or 90 days. Arrows move to earlier periods, and "Now" returns. The charts cover the whole period.
+- **Time zone and week start.** Settings has a Calendar card with the time zone of the router and the first day of the week. Every viewer sees the same periods.
+- **Two years of usage history.** Daily usage totals are kept for two years instead of 90 days. The setting `METRICS_RETENTION` changes it. Existing history is converted on the first start. Hours split from wider old records are marked approximate.
+- **Metrics API.** `GET /api/llm-router/dashboard/metrics/usage` takes `period` and `offset` instead of `time_range`, and answers with the bounds of the period. `GET /api/llm-router/dashboard/metrics/period` returns the bounds alone.
+- **Metrics opens on your last requests.** The Overview tab opens on the shortest period that shows requests. Before, requests the chart leaves out, such as virtual model requests no member answered, could make it open on an empty range.
 - **Zero sampling values.** A request that sends `temperature: 0`, `top_p: 0` or `max_tokens: 0` now keeps the zero. Before, the router dropped it and the provider used its default.
 - **Credential log key.** Log events now name the credential `credential_id`. The old key `cred_id` is gone, so update saved log filters.
 

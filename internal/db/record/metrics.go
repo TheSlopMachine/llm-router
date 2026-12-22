@@ -21,6 +21,7 @@ type MetricBucket struct {
 	PeakOutputTokens        int64     `gorm:"not null"`
 	DurationSumMicroseconds int64     `gorm:"not null"`
 	DurationCount           int64     `gorm:"not null"`
+	Approximate             bool      `gorm:"not null;default:false"`
 }
 
 // TableName pins the metric buckets table name.

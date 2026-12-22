@@ -227,6 +227,7 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 
 	// Metrics APIs
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/usage", h.requireAuth(h.apiMetricsUsage))
+	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/period", h.requireAuth(h.apiMetricsPeriod))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/models", h.requireAuth(h.apiMetricsModels))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/last-activity", h.requireAuth(h.apiMetricsLastActivity))
 	mux.HandleFunc("GET /api/llm-router/dashboard/metrics/performance", h.requireAuth(h.apiMetricsPerformance))

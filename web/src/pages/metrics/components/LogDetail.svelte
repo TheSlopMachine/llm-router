@@ -6,8 +6,10 @@
   import { locale, t } from '$lib/i18n.svelte'
   import type { EventEntry } from '$lib/types'
 
-  let { entry, onfilter, onexclude, onaround, closeModal }: {
+  let { entry, timeZone, onfilter, onexclude, onaround, closeModal }: {
     entry: EventEntry
+    /** the router zone; undefined is the browser's */
+    timeZone: string | undefined
     onfilter: (key: string, value: string) => void
     onexclude: (key: string, value: string) => void
     onaround: (entry: EventEntry) => void
@@ -15,7 +17,7 @@
   } = $props()
 
   const moment = $derived(
-    new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(entry.timestamp)),
+    new Intl.DateTimeFormat(locale(), { timeZone, dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(entry.timestamp)),
   )
 
   function apply(action: () => void): void {

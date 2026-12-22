@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,6 +75,8 @@ var (
 		configuration.Description("key.EVENTS_PATH")))
 	EventsRetentionDays = configuration.Add(Schema, configuration.Integer("EVENTS_RETENTION_DAYS", 3, 1, 36500,
 		configuration.Description("key.EVENTS_RETENTION_DAYS")))
+	MetricsRetention = configuration.Add(Schema, configuration.New("METRICS_RETENTION", 730*day, parseDays(1, 36500), formatDays,
+		configuration.Description("key.METRICS_RETENTION")))
 	Level = configuration.Add(Schema, configuration.New("LOG_LEVEL", LogLevelInfo, ParseLogLevel,
 		func(level LogLevel) string { return string(level) },
 		configuration.Description("key.LOG_LEVEL")))
@@ -152,6 +155,9 @@ type Config struct {
 	// EventsRetentionDays bounds event history. Pruning deletes rows older
 	// than this many days on startup and hourly.
 	EventsRetentionDays int
+	// MetricsRetention bounds the daily usage totals. Finer totals expire
+	// sooner.
+	MetricsRetention time.Duration
 	// LogLevel bounds operator telemetry: events below this severity are
 	// neither rendered nor persisted.
 	LogLevel LogLevel
@@ -195,6 +201,7 @@ func FromValues(values configuration.Values, layout directories.Layout) (*Config
 		CachePath:                CachePath.From(values),
 		EventsPath:               EventsPath.From(values),
 		EventsRetentionDays:      EventsRetentionDays.From(values),
+		MetricsRetention:         MetricsRetention.From(values),
 		LogLevel:                 Level.From(values),
 		DevUIRedirect:            DevUIRedirect.From(values),
 		LuaPoolBucketSize:        LuaPoolBucketSize.From(values),
@@ -224,6 +231,29 @@ func LockPath(values configuration.Values) string {
 
 func samePath(first, second string) bool {
 	return strings.EqualFold(filepath.Clean(first), filepath.Clean(second))
+}
+
+const day = 24 * time.Hour
+
+// parseDays reads a whole number of days such as "730d" within minimum and
+// maximum.
+func parseDays(minimum, maximum int) func(string) (time.Duration, error) {
+	return func(raw string) (time.Duration, error) {
+		number, found := strings.CutSuffix(strings.TrimSpace(raw), "d")
+		days, err := strconv.Atoi(number)
+		if !found || err != nil {
+			return 0, fmt.Errorf("%q is not a number of days like 730d", raw)
+		}
+		if days < minimum || days > maximum {
+			return 0, fmt.Errorf("%q must be from %dd to %dd", raw, minimum, maximum)
+		}
+		return time.Duration(days) * day, nil
+	}
+}
+
+// formatDays renders a duration in whole days.
+func formatDays(duration time.Duration) string {
+	return fmt.Sprintf("%dd", duration/day)
 }
 
 var byteSizeUnits = []struct {

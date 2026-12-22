@@ -53,7 +53,7 @@ Top level domains group keys by feature.
 - `settings` - Language, theme, accent, telemetry, password.
 - `network` - Router networks: members, invites, shares, node settings.
 - `data` - Export, import, clear, purge.
-- `metrics` - Time ranges, overview, peaks, totals.
+- `metrics` - Periods, overview, performance, logs.
 - `upload` - File upload and inject position.
 - `misc` - Delete confirm, copy model ID, agent text, step labels.
 - `time` - Minute, hour, day, month, year units.
@@ -117,7 +117,7 @@ Suffix conventions:
 'settings.password.change': 'Change password',
 'data.export': 'Export',
 'data.purge': 'Purge',
-'metrics.range.1day': '1 Day',
+'metrics.period.day.label': 'This Day',
 'metrics.usage.title': 'Usage',
 'time.units.minute.one': 'minute',
 'time.units.minute.many': 'minutes',

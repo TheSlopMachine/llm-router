@@ -12,26 +12,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// SQLite flush tuning for the base metric_buckets table.
-const (
-	// sqliteParameterLimit is the default bound-parameter ceiling.
-	sqliteParameterLimit = 32766
-	// maxFlushBatchSize caps one CreateInBatches call.
-	maxFlushBatchSize = 500
-	// metricBucketColumnCount is the scalar column count of record.MetricBucket.
-	metricBucketColumnCount = 11
-)
-
-// metricBucketBatchSize resolves min(500, floor(32766/columns)) for the base
-// bucket rows. Eleven columns give floor(32766/11) = 2978, so the cap wins
-// and flushes batch at 500 rows.
-func metricBucketBatchSize() int {
-	byColumns := sqliteParameterLimit / metricBucketColumnCount
-	if byColumns < maxFlushBatchSize {
-		return byColumns
-	}
-	return maxFlushBatchSize
-}
+// maxFlushBatchSize keeps one insert below the SQLite parameter limit.
+const maxFlushBatchSize = 500
 
 // toMetricBucketRecord converts one in-memory bucket to its persistence row.
 // Timestamps normalize to UTC. Dimensions fan out to the child tables in
@@ -49,6 +31,7 @@ func toMetricBucketRecord(bucket *MetricBucket, granularity string) record.Metri
 		PeakOutputTokens:        bucket.PeakOutputTokens,
 		DurationSumMicroseconds: bucket.DurationSum,
 		DurationCount:           bucket.DurationCount,
+		Approximate:             bucket.Approximate,
 	}
 }
 
@@ -66,6 +49,7 @@ func toMetricBucket(row record.MetricBucket) *MetricBucket {
 		PeakOutputTokens: row.PeakOutputTokens,
 		DurationSum:      row.DurationSumMicroseconds,
 		DurationCount:    row.DurationCount,
+		Approximate:      row.Approximate,
 		ByProviderID:     make(map[string]*ProviderMetrics),
 		ByProviderType:   make(map[string]*ProviderMetrics),
 		ByModel:          make(map[string]*ModelMetrics),
@@ -74,83 +58,31 @@ func toMetricBucket(row record.MetricBucket) *MetricBucket {
 	}
 }
 
-// persistBucketSQLite writes one base bucket row plus its dimension
-// children in one transaction on the transaction handle only.
-func (s *Service) persistBucketSQLite(ctx context.Context, bucket *MetricBucket, granularity string) error {
-	if bucket == nil {
-		return nil
+// writeBucket replaces one stored bucket and its dimension rows.
+func (s *Service) writeBucket(ctx context.Context, transaction *gorm.DB, bucket *MetricBucket, granularity string) error {
+	row := toMetricBucketRecord(bucket, granularity)
+	if err := query.Create(ctx, transaction, &row, clause.OnConflict{
+		Columns:   []clause.Column{{Name: "granularity"}, {Name: "timestamp"}},
+		UpdateAll: true,
+	}); err != nil {
+		return fmt.Errorf("write %s bucket: %w", granularity, db.Translate(err))
 	}
-	if s.sqliteDatabase == nil {
-		s.logger.Warn("Metrics persist skipped", "operation", "persist", "granularity", granularity, "timestamp", bucket.Timestamp)
-		return nil
+	if err := s.persistMetricBucketDimensions(ctx, transaction, bucket, granularity); err != nil {
+		return fmt.Errorf("write %s bucket dimensions: %w", granularity, err)
 	}
-	return s.sqliteDatabase.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		rows := []record.MetricBucket{toMetricBucketRecord(bucket, granularity)}
-		if err := query.CreateInBatches(ctx, transaction, &rows, metricBucketBatchSize(), clause.OnConflict{
-			Columns:   []clause.Column{{Name: "granularity"}, {Name: "timestamp"}},
-			UpdateAll: true,
-		}); err != nil {
-			return fmt.Errorf("upsert metric buckets: %w", db.Translate(err))
-		}
-		return s.persistMetricBucketDimensions(ctx, transaction, bucket, granularity)
-	})
+	return nil
 }
 
-// loadBucketSQLite loads one base bucket row by primary key with its
-// dimension children attached.
-func (s *Service) loadBucketSQLite(ctx context.Context, timestamp time.Time, granularity string) (*MetricBucket, error) {
+// loadTierBuckets loads the buckets of one tier that start in [start, end),
+// with their dimension rows.
+func (s *Service) loadTierBuckets(ctx context.Context, granularity string, start, end time.Time) ([]*MetricBucket, error) {
 	if s.bucketRepository == nil {
-		return nil, fmt.Errorf("sqlite database is not attached")
-	}
-	row, err := s.bucketRepository.Get(ctx,
-		clause.Eq{Column: "granularity", Value: granularity},
-		clause.Eq{Column: "timestamp", Value: timestamp.UTC()},
-	)
-	if err != nil {
-		return nil, err
-	}
-	bucket := toMetricBucket(row)
-	if err := s.attachBucketDimensions(ctx, s.sqliteDatabase, []record.MetricBucket{row}, []*MetricBucket{bucket}); err != nil {
-		return nil, err
-	}
-	return bucket, nil
-}
-
-// loadBucketsInRangeSQLite loads every base bucket row within the closed
-// interval, across all granularities, with dimension children attached.
-func (s *Service) loadBucketsInRangeSQLite(ctx context.Context, start, end time.Time) ([]*MetricBucket, error) {
-	if s.bucketRepository == nil {
-		s.logger.Debug("Metrics load skipped", "operation", "load range")
 		return nil, nil
 	}
 	rows, err := s.bucketRepository.List(ctx,
+		clause.Eq{Column: "granularity", Value: granularity},
 		clause.Gte{Column: "timestamp", Value: start.UTC()},
-		clause.Lte{Column: "timestamp", Value: end.UTC()},
-	)
-	if err != nil {
-		return nil, err
-	}
-	buckets := make([]*MetricBucket, 0, len(rows))
-	for _, row := range rows {
-		buckets = append(buckets, toMetricBucket(row))
-	}
-	if err := s.attachBucketDimensions(ctx, s.sqliteDatabase, rows, buckets); err != nil {
-		return nil, err
-	}
-	return buckets, nil
-}
-
-// loadBucketsByGranularitySQLite loads base bucket rows of one granularity
-// older than the cutoff for compression, with dimension children attached
-// so rollups preserve the breakdowns.
-func (s *Service) loadBucketsByGranularitySQLite(ctx context.Context, cutoff time.Time, granularity string) ([]*MetricBucket, error) {
-	if s.bucketRepository == nil {
-		s.logger.Debug("Metrics load skipped", "operation", "load granularity", "granularity", granularity, "cutoff", cutoff)
-		return nil, nil
-	}
-	rows, err := s.bucketRepository.List(ctx,
-		clause.Eq{Column: "granularity", Value: granularity},
-		clause.Lt{Column: "timestamp", Value: cutoff.UTC()},
+		clause.Lt{Column: "timestamp", Value: end.UTC()},
 	)
 	if err != nil {
 		return nil, err
@@ -281,34 +213,6 @@ func (s *Service) attachBucketDimensions(ctx context.Context, handle *gorm.DB, r
 // dimensionBucketKey groups dimension children under their base bucket.
 func dimensionBucketKey(granularity string, timestamp time.Time) string {
 	return granularity + "\x00" + timestamp.UTC().Format(time.RFC3339)
-}
-
-// deleteBucketsOlderThanSQLite removes base bucket rows older than the
-// cutoff. The foreign key cascade removes the dimension children.
-func (s *Service) deleteBucketsOlderThanSQLite(ctx context.Context, cutoff time.Time) (int64, error) {
-	if s.bucketRepository == nil {
-		s.logger.Warn("Metrics retention skipped", "operation", "retention", "cutoff", cutoff)
-		return 0, nil
-	}
-	removed, err := s.bucketRepository.Delete(ctx, clause.Lt{Column: "timestamp", Value: cutoff.UTC()})
-	if err != nil {
-		return 0, err
-	}
-	return removed, nil
-}
-
-// deleteBucketSQLite removes one base bucket row by primary key. The foreign
-// key cascade removes its dimension children.
-func (s *Service) deleteBucketSQLite(ctx context.Context, timestamp time.Time, granularity string) error {
-	if s.bucketRepository == nil {
-		s.logger.Warn("Metrics delete skipped", "operation", "delete", "granularity", granularity, "timestamp", timestamp)
-		return nil
-	}
-	_, err := s.bucketRepository.Delete(ctx,
-		clause.Eq{Column: "granularity", Value: granularity},
-		clause.Eq{Column: "timestamp", Value: timestamp.UTC()},
-	)
-	return err
 }
 
 // persistMetricBucketDimensions fans out dimension child rows for one bucket.

@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsPeriod, MetricsUsage, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -459,18 +459,21 @@ export const api = {
 
   // Metrics
   metrics: {
-    /** per-model usage over the time range, in bins of equal width */
-    usage: (filters: { provider_id?: string; model?: string; time_range?: TimeRange | string }) =>
-      apiCall('get', '/api/llm-router/dashboard/metrics/usage', { query: filters as unknown as never }) as unknown as Promise<MetricsUsage>,
+    /** per-model usage over one calendar period, in bins */
+    usage: (filters: MetricsFilters) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/usage', { query: filters }) as unknown as Promise<MetricsUsage>,
+
+    /** the bounds of one calendar period */
+    period: (period: PeriodName, offset: number) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/period', { query: { period, offset } }) as unknown as Promise<MetricsPeriod>,
 
     models: () =>
       apiCall('get', '/api/llm-router/dashboard/metrics/models') as Promise<string[]>,
 
-    /** start of the newest bucket with requests, null when the retention period holds none */
-    lastActivity: async (filters: { provider_id?: string; model?: string }): Promise<string | null> => {
+    /** the newest request and the shortest period that holds it */
+    lastActivity: (filters: { provider_id: string; model: string }) => {
       const query = { provider_id: filters.provider_id, model: filters.model }
-      const response = await apiCall('get', '/api/llm-router/dashboard/metrics/last-activity', { query })
-      return response.at ?? null
+      return apiCall('get', '/api/llm-router/dashboard/metrics/last-activity', { query }) as unknown as Promise<MetricsLastActivity>
     },
 
     /** resource use of the router host, a remote Docker host and the router containers */
@@ -480,18 +483,9 @@ export const api = {
 
   // Router configuration (instance-wide, RouterConfiguration bucket)
   config: {
-    get: async (): Promise<{ disable_telemetry: boolean; models_filter?: string; proxy_max_checks?: number; proxy_enabled?: boolean; proxy_pool_enabled?: boolean }> => {
-      const raw = (await apiCall('get', '/api/llm-router/dashboard/config' as never)) as unknown as Record<string, unknown>
-      return {
-        disable_telemetry: (raw?.disable_telemetry as boolean) ?? false,
-        models_filter: raw?.models_filter as string | undefined,
-        proxy_max_checks: raw?.proxy_max_checks as number | undefined,
-        proxy_enabled: raw?.proxy_enabled as boolean | undefined,
-        proxy_pool_enabled: raw?.proxy_pool_enabled as boolean | undefined,
-      }
-    },
-    update: (payload: { disable_telemetry: boolean; models_filter?: string; proxy_max_checks?: number; proxy_enabled?: boolean; proxy_pool_enabled?: boolean }) =>
-      apiCall('put', '/api/llm-router/dashboard/config' as never, { body: payload as unknown as never } as never),
+    get: () => apiCall('get', '/api/llm-router/dashboard/config') as unknown as Promise<RouterConfiguration>,
+    update: (payload: RouterConfiguration) =>
+      apiCall('put', '/api/llm-router/dashboard/config', { body: payload as unknown as never }),
   },
 
   // Router networks this router belongs to

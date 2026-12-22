@@ -137,6 +137,7 @@ docker. --filter и --exclude точно сравнивают любой дру�
 	"key.CACHE_PATH":                   "файл базы кэша, который можно пересоздать",
 	"key.EVENTS_PATH":                  "файл базы событий (логов)",
 	"key.EVENTS_RETENTION_DAYS":        "сколько дней хранить события",
+	"key.METRICS_RETENTION":            "сколько дней хранить дневную статистику, например 730d",
 	"key.LOG_LEVEL":                    "debug, info, warn или error",
 	"key.LUA_POOL_BUCKET_SIZE":         "свободных Lua-состояний на плагин, 0 отключает пул",
 	"key.LUA_STATE_MEMORY_LIMIT":       "предел памяти одного Lua-состояния",

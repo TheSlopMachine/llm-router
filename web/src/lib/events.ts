@@ -13,14 +13,6 @@ export const SEVERITY_LEVELS: ReadonlyArray<{ level: number; name: string; tint:
   { level: 4, name: 'fatal', tint: 'purple', label: 'metrics.logs.severity_fatal.label' },
 ]
 
-export const TIME_RANGES: ReadonlyArray<{ id: string; minutes: number; label: TranslationKey }> = [
-  { id: '15m', minutes: 15, label: 'metrics.logs.range_15m.label' },
-  { id: '1h', minutes: 60, label: 'metrics.logs.range_1h.label' },
-  { id: '6h', minutes: 360, label: 'metrics.logs.range_6h.label' },
-  { id: '24h', minutes: 1440, label: 'metrics.logs.range_24h.label' },
-  { id: '3d', minutes: 4320, label: 'metrics.logs.range_3d.label' },
-]
-
 // Keys the services log (docs/EVENT-KEYS.md); keys seen in loaded events are added on top.
 export const KNOWN_KEYS = [
   'subsystem', 'provider_id', 'type', 'model', 'endpoint', 'token_id', 'code', 'status',
@@ -152,30 +144,10 @@ export function selectableKeys(entries: EventEntry[]): string[] {
   return [...KNOWN_KEYS, ...extra]
 }
 
-const pad = (value: number): string => String(value).padStart(2, '0')
-
-// <input type="datetime-local"> value for a moment, in the browser's time zone.
-export function toDateTimeLocal(moment: number): string {
-  const date = new Date(moment)
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
-
 export interface RangeBounds {
   // null: unbounded on that side
   start: number | null
   end: number | null
-}
-
-export const CUSTOM_RANGE = 'custom'
-
-export function rangeBounds(rangeId: string, customStart: string, customEnd: string, now: number): RangeBounds {
-  if (rangeId === CUSTOM_RANGE) {
-    const start = customStart === '' ? Number.NaN : new Date(customStart).getTime()
-    const end = customEnd === '' ? Number.NaN : new Date(customEnd).getTime()
-    return { start: Number.isNaN(start) ? null : start, end: Number.isNaN(end) ? null : end }
-  }
-  const preset = TIME_RANGES.find((range) => range.id === rangeId)
-  return { start: preset === undefined ? null : now - preset.minutes * 60_000, end: null }
 }
 
 export function isoOrUndefined(moment: number | null): string | undefined {

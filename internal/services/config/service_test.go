@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -16,6 +17,47 @@ func checks(value int) *int { return &value }
 
 // flag returns a pointer for the proxy switch fields.
 func flag(value bool) *bool { return &value }
+
+// text returns a pointer for the calendar fields.
+func text(value string) *string { return &value }
+
+func TestConfigCalendar(t *testing.T) {
+	ctx := context.Background()
+	service := setupSQLiteService(t)
+	check := func(step string, location string, weekStart time.Weekday) {
+		t.Helper()
+		got, err := service.Calendar(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got.Location.String() != location || got.WeekStart != weekStart {
+			t.Errorf("%s: got %s from %s, want %s from %s", step, got.Location, got.WeekStart, location, weekStart)
+		}
+	}
+	put := func(configuration models.RouterConfiguration) {
+		t.Helper()
+		if err := service.PutSettings(ctx, configuration); err != nil {
+			t.Fatalf("put %+v: %v", configuration, err)
+		}
+	}
+	check("no row", time.Local.String(), time.Monday)
+	put(models.RouterConfiguration{})
+	check("row without calendar", time.Local.String(), time.Monday)
+	put(models.RouterConfiguration{TimeZone: text("Europe/Berlin"), WeekStart: text("sunday")})
+	check("stored", "Europe/Berlin", time.Sunday)
+	put(models.RouterConfiguration{DisableTelemetry: true})
+	check("unrelated write", "Europe/Berlin", time.Sunday)
+	put(models.RouterConfiguration{TimeZone: text("")})
+	check("back to the host", time.Local.String(), time.Sunday)
+
+	for _, configuration := range []models.RouterConfiguration{
+		{TimeZone: text("Mars/Olympus")}, {TimeZone: text("Local")}, {WeekStart: text("Monday")}, {WeekStart: text("")},
+	} {
+		if err := service.PutSettings(ctx, configuration); err == nil {
+			t.Errorf("put %+v succeeded, want validation error", configuration)
+		}
+	}
+}
 
 func setupSQLiteService(t *testing.T) *Service {
 	t.Helper()
@@ -39,7 +81,7 @@ func TestConfigPutSettingsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	service := setupSQLiteService(t)
 
-	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true)}
+	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true), TimeZone: text("Asia/Kathmandu"), WeekStart: text("sunday")}
 	if err := service.PutSettings(ctx, want); err != nil {
 		t.Fatalf("put settings: %v", err)
 	}

@@ -14,9 +14,14 @@ type InstanceSetting struct {
 	ProxyMaxChecks   int    `gorm:"not null;default:0"`
 	// ProxyDisabled and ProxyPoolDisabled store the proxy switches inverted so
 	// that a zero row (fresh install, bootstrap) keeps the proxy subsystem on.
-	ProxyDisabled     bool      `gorm:"not null;default:false"`
-	ProxyPoolDisabled bool      `gorm:"not null;default:false"`
-	UpdatedAt         time.Time `gorm:"not null"`
+	ProxyDisabled     bool `gorm:"not null;default:false"`
+	ProxyPoolDisabled bool `gorm:"not null;default:false"`
+	// TimeZone is the IANA zone of calendar periods. Empty follows the host.
+	TimeZone string `gorm:"not null;default:''"`
+	// WeekStart is a time.Weekday. The tag names no default: GORM would
+	// store it in place of zero, which is Sunday.
+	WeekStart int       `gorm:"not null"`
+	UpdatedAt time.Time `gorm:"not null"`
 }
 
 // TableName pins the instance settings table name.

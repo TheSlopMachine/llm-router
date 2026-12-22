@@ -287,6 +287,8 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		return errors.Join(storageError, parkError)
 	})
 	metricsService = metrics.New(sqliteDatabase, logger)
+	metricsService.SetCalendar(configService.Calendar)
+	metricsService.SetRetention(applicationConfig.MetricsRetention)
 	metricsService.Start()
 
 	eventsService, err := events.New(sqliteDatabase, applicationConfig.EventsRetentionDays)

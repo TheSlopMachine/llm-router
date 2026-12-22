@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Button, Field, HStack, Picker, SearchField, TextField, VStack } from '@fuckyouryan/fui'
-  import { SEVERITY_LEVELS, TIME_RANGES } from '$lib/events'
-  import { t } from '$lib/i18n.svelte'
+  import { Button, Field, HStack, Picker, SearchField, Text, TextField, VStack } from '@fuckyouryan/fui'
+  import { SEVERITY_LEVELS } from '$lib/events'
+  import { t, tx } from '$lib/i18n.svelte'
+  import { zoneTitle } from '$lib/period'
+  import type { MetricsPeriod, PeriodName } from '$lib/types'
   import LiveToggle from '../../../components/LiveToggle.svelte'
-
-  const CUSTOM = 'custom'
+  import PeriodPicker from './PeriodPicker.svelte'
 
   let {
     part = 'full',
@@ -12,14 +13,16 @@
     live,
     liveAvailable,
     severity,
-    rangeId,
+    period,
+    offset,
+    bounds,
     customStart = $bindable(''),
     customEnd = $bindable(''),
     search = $bindable(''),
     loading,
     onlive,
     onseverity,
-    onrange,
+    onperiod,
     oncustomrange,
     onrefresh,
     onfilters,
@@ -34,22 +37,21 @@
     /** false while the range has a fixed end: nothing new can arrive */
     liveAvailable: boolean
     severity: number
-    rangeId: string
+    /** null: the custom range */
+    period: PeriodName | null
+    offset: number
+    bounds: MetricsPeriod | null
     customStart?: string
     customEnd?: string
     search?: string
     loading: boolean
     onlive: (next: boolean) => void
     onseverity: (next: number) => void
-    onrange: (next: string) => void
+    onperiod: (period: PeriodName, offset: number) => void
+    /** the custom range was picked or changed */
     oncustomrange: () => void
     onrefresh: () => void
   } = $props()
-
-  const rangeOptions = $derived([
-    ...TIME_RANGES.map((range) => ({ value: range.id, label: t(range.label) })),
-    { value: CUSTOM, label: t('metrics.logs.range_custom.label') },
-  ])
 
   const severityOptions = $derived(
     SEVERITY_LEVELS.map((entry) => ({ value: String(entry.level), label: t(entry.label) })),
@@ -77,13 +79,7 @@
 <VStack>
   <HStack valign="center" wrap>
     {#if part === 'full'}{@render liveButton(false)}{/if}
-    <Picker
-      value={rangeId}
-      options={rangeOptions}
-      onchange={onrange}
-      ariaLabel={t('metrics.time_range')}
-      fill="sm"
-    />
+    <PeriodPicker {period} {offset} {bounds} onchange={onperiod} oncustom={oncustomrange} />
     <Picker
       pickerStyle="segmented"
       value={String(severity)}
@@ -99,9 +95,12 @@
       disabled={loading}
       onclick={onrefresh}
     />
+    {#if bounds !== null}
+      <Text size="sm" foregroundStyle="secondary">{tx('metrics.period.zone.hint', { zone: zoneTitle(bounds) })}</Text>
+    {/if}
   </HStack>
 
-  {#if rangeId === CUSTOM}
+  {#if period === null}
     <HStack spacing="group" wrap>
       <Field label={t('metrics.logs.range_from.label')}>
         <TextField type="datetime-local" bind:value={customStart} onchange={() => oncustomrange()} />

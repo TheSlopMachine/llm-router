@@ -1,35 +1,68 @@
 package dashboard
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
+// parsePeriod reads the period and offset parameters. The current hour is
+// the default.
+func parsePeriod(r *http.Request) (calendar.Period, int, error) {
+	period := calendar.Hour
+	if raw := r.URL.Query().Get("period"); raw != "" {
+		parsed, err := calendar.ParsePeriod(raw)
+		if err != nil {
+			return "", 0, err
+		}
+		period = parsed
+	}
+	offset := 0
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return "", 0, fmt.Errorf("offset %q is not a whole number", raw)
+		}
+		offset = parsed
+	}
+	return period, offset, nil
+}
+
 // apiMetricsUsage returns per-model usage split into time bins
 // @Summary      Get metrics usage
-// @Description  Returns the usage of each model over the time range, split into bins of equal width.
+// @Description  Returns the usage of each model over one calendar period in the router time zone, split into bins.
 // @Tags         Metrics
 // @Produce      json
-// @Param        time_range query string false "Time range" Enums(hour, 1d, 7d, 28d, 90d, month) default(hour)
+// @Param        period query string false "Calendar period" Enums(hour, day, week, month, year) default(hour)
+// @Param        offset query int false "Periods back from the current one, 0 or below" default(0)
 // @Param        provider_id query string false "Filter by provider ID"
 // @Param        model query string false "Filter by model"
 // @Success      200 {object} models.MetricsUsage
+// @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      500 {object} models.ErrorResponse
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/metrics/usage [get]
 func (h *Handler) apiMetricsUsage(w http.ResponseWriter, r *http.Request) {
-	filters := models.MetricsFilters{
+	period, offset, err := parsePeriod(r)
+	if err != nil {
+		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	usage, err := h.metricsService.QueryUsage(models.MetricsFilters{
 		ProviderID: r.URL.Query().Get("provider_id"),
 		Model:      models.ModelId(r.URL.Query().Get("model")),
-		TimeRange:  models.TimeRange(r.URL.Query().Get("time_range")),
+		Period:     period,
+		Offset:     offset,
+	})
+	if errors.Is(err, calendar.ErrOffsetInvalid) {
+		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	if filters.TimeRange == "" {
-		filters.TimeRange = models.TimeRangeHour
-	}
-
-	usage, err := h.metricsService.QueryUsage(filters)
 	if err != nil {
 		h.logError("Metrics usage query fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
@@ -41,7 +74,7 @@ func (h *Handler) apiMetricsUsage(w http.ResponseWriter, r *http.Request) {
 
 // apiMetricsLastActivity returns when the newest request happened
 // @Summary      Get last metrics activity
-// @Description  Returns the start of the newest bucket with requests within the retention period.
+// @Description  Returns the start of the newest bucket with requests within the retention period, and the shortest calendar period that holds it.
 // @Tags         Metrics
 // @Produce      json
 // @Param        provider_id query string false "Filter by provider ID"
@@ -57,14 +90,46 @@ func (h *Handler) apiMetricsLastActivity(w http.ResponseWriter, r *http.Request)
 		Model:      models.ModelId(r.URL.Query().Get("model")),
 	}
 
-	at, err := h.metricsService.QueryLastActivity(filters)
+	activity, err := h.metricsService.QueryLastActivity(filters)
 	if err != nil {
 		h.logError("Last metrics activity query fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	h.json(w, http.StatusOK, models.MetricsLastActivity{At: at})
+	h.json(w, http.StatusOK, activity)
+}
+
+// apiMetricsPeriod returns the bounds of a calendar period
+// @Summary      Get a metrics period
+// @Description  Returns the bounds of one calendar period in the router time zone, for queries that take a start and an end.
+// @Tags         Metrics
+// @Produce      json
+// @Param        period query string false "Calendar period" Enums(hour, day, week, month, year) default(hour)
+// @Param        offset query int false "Periods back from the current one, 0 or below" default(0)
+// @Success      200 {object} models.MetricsPeriod
+// @Failure      400 {object} models.ErrorResponse
+// @Failure      401 {object} models.ErrorResponse
+// @Failure      500 {object} models.ErrorResponse
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/metrics/period [get]
+func (h *Handler) apiMetricsPeriod(w http.ResponseWriter, r *http.Request) {
+	period, offset, err := parsePeriod(r)
+	if err != nil {
+		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	described, err := h.metricsService.DescribePeriod(r.Context(), period, offset)
+	if errors.Is(err, calendar.ErrOffsetInvalid) {
+		h.jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		h.logError("Metrics period query fails", "error", err)
+		h.jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.json(w, http.StatusOK, described)
 }
 
 // apiMetricsModels returns distinct models from metrics data

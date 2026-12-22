@@ -27,7 +27,7 @@ internal/services/
   pluginrepo/            plugin store: single-URL index repos (repo URL or direct index.json, files resolved against the index directory); code-defined built-in repos (`BuiltinRepos`, seeded on startup, protected from removal)
   modelinfo/             model metadata cache (1h TTL); merged views carry the model rank and, with the provider `sort_models` switch on (default), list best first
   ranking/               Veritas model ranking: the last download in the cache file, else the snapshot `make init`/`make build` downloads into `ranking/snapshot` and the binary embeds; downloads daily, keeps the last good file on failure; name matching drops vendor prefixes, dots and release suffixes
-  metrics/               1m buckets with dimension children, 90d retention
+  metrics/               minute, hour and day buckets with dimension children, queried by calendar period
   performance/           Performance tab sampler: router host and process (gopsutil), router containers (`dockerhost.Usage`), a Docker host on another machine (gateway `host-stats`); samples while read and stops after 1 min idle; a read that restarts it gets the last sample marked `stale` until the new run has its first sample (a sample with a Docker fault is dropped and the read waits), and that first sample skips the disk read
   maintenance/           plugin job scheduler, model sync and import, 5m expired cache pruning (storage TTL + credential parks), hourly expired-session cleanup
   events/                operator telemetry: append-only records with metadata keys, retention prune, filtered queries
@@ -54,6 +54,7 @@ internal/dashboard/      admin REST API (providers, tokens, credentials, models,
 internal/api/v1/         OpenAI-compatible /v1/chat/completions, /v1/completions, /v1/messages (+count_tokens, +batches, /v1/complete), /v1/models list + retrieve (grant-filtered, Anthropic dual shape), /v1/videos submit + poll + content + models, audio/transcriptions (+JSON variant)/translations/speech, images/generations/edits/variations, embeddings, moderations, responses (+cancel/input_items/compact/input_tokens) + conversations (+items), assistants, threads (+messages/runs/cancel/submit_tool_outputs)
 internal/models/         shared wire types
 internal/testutil/mockplugin/ deterministic Lua fixtures for Go tests (one source per capability)
+internal/calendar/       calendar periods and their bins in the router time zone
 internal/config/         settings schema, configuration migrations and the Config the server runs with
 internal/adapters/generic/ built-in custom backend (Go, single pass over gated pool)
 providers/virtual/       built-in virtual-models backend (Go, sticky winning member with list-order fall-through on failure + first-byte gate)
@@ -234,6 +235,12 @@ the kiro keys peers share, pooled under that id. No id names a network.
   terminal-error decode. Lua error tables matching
   `{message, code?, param?, status?, headers?}` become `ProviderError`;
   everything else becomes `PluginInternalError` with crash accounting.
+- Lua memory settings: `LUA_STATE_MEMORY_LIMIT` (default `128MiB`) bounds the
+  live heap of a state. A state that keeps more than
+  `LUA_STATE_RETAINED_LIMIT` (`16MiB`) after a call closes instead of
+  returning to the pool. `LUA_PLUGIN_IDLE_MEMORY_LIMIT` (`256MiB`) bounds the
+  idle states of one plugin, and `LUA_STATE_IDLE_TIMEOUT` (`5m`) closes
+  unused ones.
 - Failure-triggered health verification runs detached: a client request
   (`HandlerMeta.Traffic`) that fails with a code a key can cause marks every
   credential `credentials.list/get` returned in it suspect
@@ -366,8 +373,8 @@ the kiro keys peers share, pooled under that id. No id names a network.
   (`EnsureSeeded`), builtin repos (`EnsureBuiltinRepos`) and the builtin
   `auto` pool row; failures stop startup.
 - `metrics.Stop`: workers join, `eventCh` drains, all in-memory buckets
-  flush (`flushAll`, no age cutoff). Periodic aggregation persists only
-  buckets older than 1h and evicts from memory after durable writes.
+  flush. The same flush runs every minute; buckets return to memory when a
+  write fails.
 - `maintenance.Start(ctx)`: one goroutine, one 60s tick, independent work
   (due plugin jobs with overlap-skip and 4-worker bound, model sync and import).
 - Startup (`server.runStartup`) runs in the background once the listeners
@@ -441,7 +448,9 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 - `virtual_models.name_key` is UNIQUE and signals duplicate names.
 - `plugin_storage.expires_at` routes a row: TTL rows live in the cache, durable rows in the database.
 - Metrics persist one `metric_buckets` row plus dimension rows (`metric_bucket_providers`, `metric_bucket_models`, `metric_bucket_tokens`, `metric_bucket_error_types`). Provider dimensions carry no duration columns.
-- Metric buckets widen with age: 1 minute in memory, 30 minutes after an hour, 2 hours after a day, 6 hours after a week (`bucketWidthAt`). `metrics.QueryUsage` sums the model dimensions into bins whose width is a multiple of the widest bucket in the range, at most 90 bins. It leaves out virtual models: a member that answers a virtual request records it under its own id.
+- Metric buckets live in three tiers (`metrics/tiers.go`): minutes for 2 hours, local hours for 62 days, local days for `METRICS_RETENTION` (default `730d`). Every flush adds each request to all three, so a query reads exactly one tier (`spanTier`) plus the minutes still in memory. A request counts at its start time, so a long stream adds to rows stored earlier.
+- `internal/calendar` computes the hour, day, week, month and year periods in the router time zone (`instance_settings.time_zone`, empty follows the host) with their bins. Hours and days start on the local clock, also in zones with a 30 or 45 minute offset and on clock changes. A zone change applies to new rows only.
+- `metrics.QueryUsage` sums the model dimensions into the bins of one period. A bin is marked approximate when its tier is wider than the bin, or when the row was split from a wider bucket of an older version. It leaves out virtual models: a member that answers a virtual request records it under its own id.
 - `proxypool.gormCache` buffers proxy states in memory. `Set` stages a state. `Flush` writes 500-row upserts, one transaction per 20000 states. The 3s `flushLoop` calls it.
 - `GET /api/events` filters the events file by `severity` (minimum), `id`, `start`/`end` (RFC3339), `filter.<key>[=<value>]` and `exclude.<key>[=<value>]`. Default limit 50.
 

@@ -208,10 +208,27 @@ func TestPerformanceRoute(t *testing.T) {
 func TestMetricsUsageRoute(t *testing.T) {
 	mux := http.NewServeMux()
 	(&Handler{metricsService: metrics.New(testutil.SetupTestSQLite(t), slog.Default())}).Register(mux)
-	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/metrics/usage?time_range=1d", nil)
-	request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
-	recorder := httptest.NewRecorder()
-	mux.ServeHTTP(recorder, request)
+	route := func(path string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/metrics/"+path, nil)
+		request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, request)
+		return recorder
+	}
+	for _, path := range []string{"usage", "period"} {
+		for _, invalid := range []string{"?period=1d", "?period=day&offset=1", "?period=day&offset=x"} {
+			if recorder := route(path + invalid); recorder.Code != http.StatusBadRequest {
+				t.Errorf("%s%s: got %d %s, want 400", path, invalid, recorder.Code, recorder.Body.String())
+			}
+		}
+		if recorder := route(path); recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"period":"hour"`) {
+			t.Errorf("%s default period: got %d %s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+	if recorder := route("last-activity"); recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != `{"at":null,"period":"hour","offset":0}` {
+		t.Errorf("last activity: got %d %s", recorder.Code, recorder.Body.String())
+	}
+	recorder := route("usage?period=day&offset=-1")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("usage: got %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -219,7 +236,7 @@ func TestMetricsUsageRoute(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &usage); err != nil {
 		t.Fatalf("decode usage: %v", err)
 	}
-	if usage.BinSeconds != 1800 || len(usage.Bins) == 0 {
+	if usage.BinWidth != "1h" || usage.Offset != -1 || len(usage.Bins) == 0 || !usage.To.Before(usage.Now) {
 		t.Fatalf("usage %+v", usage)
 	}
 	if !strings.Contains(recorder.Body.String(), `"models":[]`) {

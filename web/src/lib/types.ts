@@ -280,18 +280,48 @@ export interface MetricsModelUsage {
 
 export interface MetricsUsageBin {
   start: string
+  /** the exact time of these requests inside the period is unknown */
+  approximate: boolean
   models: MetricsModelUsage[]
 }
 
-/** per-model usage over a range, in bins of equal width covering the whole range */
-export interface MetricsUsage {
+export type PeriodName = 'hour' | 'day' | 'week' | 'month' | 'year'
+
+/** one calendar period in the router time zone */
+export interface MetricsPeriod {
+  period: PeriodName
+  /** 0 is the current period, -1 the one before */
+  offset: number
   from: string
+  /** the first moment after the period */
   to: string
-  bin_seconds: number
+  now: string
+  bin_width: '1m' | '1h' | '4h' | '1d'
+  /** IANA name, or "Local" when the router host does not know its name */
+  time_zone: string
+  utc_offset_seconds: number
+  week_start: string
+}
+
+/** per-model usage over a period, in bins covering the whole period */
+export interface MetricsUsage extends MetricsPeriod {
   bins: MetricsUsageBin[]
 }
 
-export type MetricsFilters = Record<string, unknown>
+export interface MetricsFilters {
+  provider_id: string
+  model: string
+  period: PeriodName
+  offset: number
+}
+
+/** the newest request and the shortest period that holds it */
+export interface MetricsLastActivity {
+  at: string | null
+  period: PeriodName
+  offset: number
+}
+
 export type Stats = Record<string, unknown>
 export type Status = Record<string, unknown>
 export type ErrorResponse = { error: string }
@@ -350,7 +380,6 @@ export interface VirtualModelEntry {
 }
 
 export type AuthType = 'api_key' | 'oauth2' | 'custom'
-export type TimeRange = 'hour' | '1d' | '7d' | '28d' | '90d' | 'month'
 
 export interface ProviderModels {
   provider_id: string
@@ -376,6 +405,10 @@ export interface RouterConfiguration {
   proxy_max_checks?: number
   proxy_enabled?: boolean
   proxy_pool_enabled?: boolean
+  /** IANA zone of the calendar periods; empty follows the router host */
+  time_zone?: string
+  /** first day of the week, in lower case */
+  week_start?: string
 }
 
 export interface SurfaceMethod {

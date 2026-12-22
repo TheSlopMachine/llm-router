@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
@@ -73,6 +74,23 @@ func (s *Service) GetSettings(ctx context.Context) (models.RouterConfiguration, 
 	return configuration, nil
 }
 
+// Calendar returns the calendar of the stored time zone and week start.
+func (s *Service) Calendar(ctx context.Context) (calendar.Calendar, error) {
+	sqlite, err := s.requireDatabase()
+	if err != nil {
+		return calendar.Calendar{}, err
+	}
+	row, err := loadInstanceRow(ctx, sqlite.Handle)
+	if err != nil {
+		return calendar.Calendar{}, err
+	}
+	location, err := calendar.LoadLocation(row.TimeZone)
+	if err != nil {
+		return calendar.Calendar{}, fmt.Errorf("stored time zone: %w", err)
+	}
+	return calendar.Calendar{Location: location, WeekStart: time.Weekday(row.WeekStart)}, nil
+}
+
 // PutSettings validates and persists RouterConfiguration to
 // instance_settings. One transaction reads the row and upserts the merged
 // record through the transaction handle only.
@@ -96,7 +114,19 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 			return err
 		}
 		row := toInstanceRecord(configuration, time.Now().UTC())
-		// Clients that do not know a proxy field must not reset it.
+		// Clients that do not know a field must not reset it.
+		row.TimeZone = existing.TimeZone
+		if configuration.TimeZone != nil {
+			row.TimeZone = *configuration.TimeZone
+		}
+		row.WeekStart = existing.WeekStart
+		if configuration.WeekStart != nil {
+			day, err := calendar.ParseWeekday(*configuration.WeekStart)
+			if err != nil {
+				return err
+			}
+			row.WeekStart = int(day)
+		}
 		if configuration.ProxyMaxChecks == nil {
 			row.ProxyMaxChecks = existing.ProxyMaxChecks
 		}
@@ -144,7 +174,7 @@ func loadInstanceRow(ctx context.Context, transaction *gorm.DB) (record.Instance
 	row, err := query.First[record.InstanceSetting](ctx, transaction, clause.Eq{Column: "id", Value: instanceRowID})
 	if err != nil {
 		if errors.Is(db.Translate(err), apierrors.ErrNotFound) {
-			return record.InstanceSetting{ID: instanceRowID, ModelsFilter: "all"}, nil
+			return record.InstanceSetting{ID: instanceRowID, ModelsFilter: "all", WeekStart: int(time.Monday)}, nil
 		}
 		return record.InstanceSetting{}, fmt.Errorf("get instance settings: %w", db.Translate(err))
 	}
@@ -192,7 +222,11 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 	maxChecks := row.ProxyMaxChecks
 	proxyEnabled := !row.ProxyDisabled
 	poolEnabled := !row.ProxyPoolDisabled
+	timeZone := row.TimeZone
+	weekStart := calendar.WeekdayName(time.Weekday(row.WeekStart))
 	return models.RouterConfiguration{
+		TimeZone:         &timeZone,
+		WeekStart:        &weekStart,
 		DisableTelemetry: row.DisableTelemetry,
 		ModelsFilter:     row.ModelsFilter,
 		ProxyMaxChecks:   &maxChecks,

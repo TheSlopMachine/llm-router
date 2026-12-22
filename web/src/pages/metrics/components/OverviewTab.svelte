@@ -2,22 +2,21 @@
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
-  import type { MetricsFilters, MetricsUsage, Provider } from '$lib/types'
-  import { t, type TranslationKey } from '$lib/i18n.svelte'
-  import { Banner, Button, HStack, Picker, Section, SelectionBar, VStack } from '@fuckyouryan/fui'
+  import type { MetricsFilters, MetricsPeriod, MetricsUsage, Provider } from '$lib/types'
+  import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
+  import { zoneTitle } from '$lib/period'
+  import { Banner, Button, HStack, Picker, Section, SelectionBar, Text, VStack } from '@fuckyouryan/fui'
   import LiveToggle from '../../../components/LiveToggle.svelte'
   import MetricsFiltersCmp from './MetricsFilters.svelte'
   import ModelUsageTable from './ModelUsageTable.svelte'
   import UsageChart from './UsageChart.svelte'
   import { modelTints, totalUsage, type UsageMetric } from './usage'
 
-  let filters = $state<MetricsFilters & { provider_id: string; model: string; time_range: string }>({
-    provider_id: '',
-    model: '',
-    time_range: 'hour'
-  } as unknown as MetricsFilters & { provider_id: string; model: string; time_range: string })
+  let filters = $state.raw<MetricsFilters>({ provider_id: '', model: '', period: 'hour', offset: 0 })
 
-  let usage = $state<MetricsUsage | null>(null)
+  let usage = $state.raw<MetricsUsage | null>(null)
+  // The bounds of the last loaded period; they stay while another one loads.
+  let bounds = $state.raw<MetricsPeriod | null>(null)
   let metric = $state<UsageMetric>('requests')
   // The picked chart slice as bin start times (ms): a refresh that shifts the bins keeps it.
   let selection = $state<{ from: number; to: number } | null>(null)
@@ -47,25 +46,25 @@
   // Live: a refresh every few seconds, skipped while hidden or while the previous one runs.
   const LIVE_INTERVAL = 5000
   let live = $state(true)
+  // A past period does not change.
+  const liveAvailable = $derived(filters.offset === 0)
   let pendingRequests = 0
   let refreshInterval: number | undefined
   let latestMetricsRequest = 0
 
-  // Ranges in growing order for the activity pick; 'month' is a calendar range, not a step.
-  const ACTIVITY_RANGES = ['hour', '1d', '7d', '28d', '90d'] as const
-  // A range the user picked stays; until then the range follows the last activity.
-  let rangePickedByUser = false
+  // A period the user picked stays; until then it follows the last activity.
+  let periodPickedByUser = false
 
   onMount(() => {
     void (async () => {
       await loadProviders()
       await loadModels()
-      await pickRangeFromActivity()
+      await pickPeriodFromActivity()
       await loadMetrics()
     })()
 
     refreshInterval = window.setInterval(() => {
-      if (live && !document.hidden && pendingRequests === 0) void loadMetrics()
+      if (live && liveAvailable && !document.hidden && pendingRequests === 0) void loadMetrics()
     }, LIVE_INTERVAL)
 
     return () => {
@@ -95,23 +94,16 @@
     }
   }
 
-  // Selects the shortest range holding the last request; no activity selects the shortest range.
-  async function pickRangeFromActivity() {
-    if (rangePickedByUser) return
-    let lastActivity: string | null
+  // Selects the shortest period holding the last request.
+  async function pickPeriodFromActivity() {
+    if (periodPickedByUser) return
     try {
-      lastActivity = await api.metrics.lastActivity(filters)
+      const { period, offset } = await api.metrics.lastActivity(filters)
       reportLoad('activity')
+      if (!periodPickedByUser) filters = { ...filters, period, offset }
     } catch (err) {
       reportLoad('activity', err)
-      return
     }
-    if (rangePickedByUser) return
-    const now = Date.now()
-    const activityTime = lastActivity === null ? null : Date.parse(lastActivity)
-    filters.time_range = activityTime === null
-      ? ACTIVITY_RANGES[0]
-      : ACTIVITY_RANGES.find((range) => rangeStart(range, now) <= activityTime) ?? ACTIVITY_RANGES[ACTIVITY_RANGES.length - 1]
   }
 
   async function loadMetrics() {
@@ -123,6 +115,7 @@
       const result = await api.metrics.usage(filters)
       if (request !== latestMetricsRequest) return
       usage = result
+      bounds = result
       reportLoad('metrics')
     } catch (err) {
       if (request !== latestMetricsRequest) return
@@ -134,19 +127,7 @@
     }
   }
 
-  // Start of a range ending now.
-  function rangeStart(timeRange: string, now: number): number {
-    const day = 86_400_000
-    switch (timeRange) {
-      case '1d': return now - day
-      case '7d': return now - 7 * day
-      case '28d': return now - 28 * day
-      case '90d': return now - 90 * day
-      default: return now - 3_600_000
-    }
-  }
-
-  // The range totals rank the models: their tints stay put while a slice is picked.
+  // The period totals rank the models: their tints stay put while a slice is picked.
   const rangeTotals = $derived(usage === null ? [] : totalUsage(usage.bins))
 
   // Ticked models narrow the chart to themselves; none ticked charts every model.
@@ -187,14 +168,17 @@
       : { from: Date.parse(usage.bins[range.from].start), to: Date.parse(usage.bins[range.to].start) }
   }
 
-  async function handleFilterChange(changed: typeof filters, field: 'provider_id' | 'time_range' | 'model') {
-    filters = changed
+  async function handleFilterChange(change: Partial<MetricsFilters>) {
+    filters = { ...filters, ...change }
     usage = null
     selection = null
-    // ticked models stay over a range change; another provider or model lists other models
-    if (field !== 'time_range') pickedModels = []
-    if (field === 'time_range') rangePickedByUser = true
-    else await pickRangeFromActivity()
+    if (change.period !== undefined) {
+      periodPickedByUser = true
+    } else {
+      // ticked models stay over a period change; another provider or model lists other models
+      pickedModels = []
+      await pickPeriodFromActivity()
+    }
     await loadMetrics()
   }
 </script>
@@ -207,18 +191,24 @@
   </VStack>
 {/if}
 
-<HStack spacing="group" valign="end" wrap>
-  <VStack grow>
-    <MetricsFiltersCmp bind:filters {providers} {models} onchange={(changed, field) => void handleFilterChange(changed, field)} />
-  </VStack>
-  <LiveToggle
-    {live}
-    onchange={(next) => {
-      live = next
-      if (live) void loadMetrics()
-    }}
-  />
-</HStack>
+<VStack>
+  <HStack spacing="group" valign="end" wrap>
+    <VStack grow>
+      <MetricsFiltersCmp {filters} {bounds} {providers} {models} onchange={(change) => void handleFilterChange(change)} />
+    </VStack>
+    <LiveToggle
+      live={live && liveAvailable}
+      disabled={!liveAvailable}
+      onchange={(next) => {
+        live = next
+        if (live) void loadMetrics()
+      }}
+    />
+  </HStack>
+  {#if bounds !== null}
+    <Text size="sm" foregroundStyle="secondary">{tx('metrics.period.zone.hint', { zone: zoneTitle(bounds) })}</Text>
+  {/if}
+</VStack>
 
 <Section title={t('metrics.usage.title')}>
   {#snippet actions()}

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 )
 
 // RouterVersion is obsolete: router identity ships via main.RouterVersion,
@@ -1933,59 +1935,57 @@ type MetricEvent struct {
 
 // MetricsFilters for querying metrics.
 type MetricsFilters struct {
-	ProviderID string    `json:"provider_id"`
-	Model      ModelId   `json:"model"`
-	TimeRange  TimeRange `json:"time_range"`
+	ProviderID string  `json:"provider_id"`
+	Model      ModelId `json:"model"`
+	// Period is the calendar period and Offset how many periods it lies
+	// before the current one, as a number of 0 or less.
+	Period calendar.Period `json:"period"`
+	Offset int             `json:"offset"`
 }
 
-// TimeRange represents a time window for metrics queries.
-type TimeRange string
+// MetricsPeriod describes the calendar period of a metrics response, so
+// clients never compute ranges.
+type MetricsPeriod struct {
+	Period string    `json:"period" enums:"hour,day,week,month,year" example:"hour"`
+	Offset int       `json:"offset" example:"0"`
+	From   time.Time `json:"from" example:"2026-05-04T18:00:00Z"`
+	To     time.Time `json:"to" example:"2026-05-04T19:00:00Z"`
+	Now    time.Time `json:"now" example:"2026-05-04T18:25:00Z"`
+	// BinWidth is nominal: a clock change makes a local bin longer or
+	// shorter. A bin ends where the next one starts.
+	BinWidth string `json:"bin_width" enums:"1m,1h,4h,1d" example:"1m"`
+	// TimeZone is an IANA name, or "Local" when the host zone has no known
+	// name.
+	TimeZone string `json:"time_zone" example:"Europe/Berlin"`
+	// UTCOffsetSeconds is the zone's distance from UTC at From.
+	UTCOffsetSeconds int    `json:"utc_offset_seconds" example:"7200"`
+	WeekStart        string `json:"week_start" example:"monday"`
+}
 
-const (
-	TimeRangeHour      TimeRange = "hour"
-	TimeRange1Day      TimeRange = "1d"
-	TimeRange7Days     TimeRange = "7d"
-	TimeRange28Days    TimeRange = "28d"
-	TimeRange90Days    TimeRange = "90d"
-	TimeRangeThisMonth TimeRange = "month"
-)
-
-// Bounds returns the start and end times for this time range.
-func (tr TimeRange) Bounds() (start, end time.Time) {
-	now := time.Now()
-	switch tr {
-	case TimeRangeHour:
-		return now.Add(-1 * time.Hour), now
-	case TimeRange1Day:
-		return now.Add(-24 * time.Hour), now
-	case TimeRange7Days:
-		return now.Add(-7 * 24 * time.Hour), now
-	case TimeRange28Days:
-		return now.Add(-28 * 24 * time.Hour), now
-	case TimeRange90Days:
-		return now.Add(-90 * 24 * time.Hour), now
-	case TimeRangeThisMonth:
-		y, m, _ := now.Date()
-		start := time.Date(y, m, 1, 0, 0, 0, 0, now.Location())
-		return start, now
-	default:
-		return now.Add(-1 * time.Hour), now
+// NewMetricsPeriod describes one span of the router calendar.
+func NewMetricsPeriod(zone calendar.Calendar, span calendar.Span, offset int, now time.Time) MetricsPeriod {
+	_, utcOffset := span.From.Zone()
+	return MetricsPeriod{
+		Period: string(span.Period), Offset: offset, From: span.From, To: span.To, Now: now,
+		BinWidth: string(span.BinWidth), TimeZone: zone.Location.String(), UTCOffsetSeconds: utcOffset,
+		WeekStart: calendar.WeekdayName(zone.WeekStart),
 	}
 }
 
-// MetricsUsage is per-model usage over a time range, split into bins of
-// equal width. Bins cover the whole range in time order, empty ones included.
+// MetricsUsage is per-model usage over a calendar period. Bins cover the
+// whole period in time order, empty and future ones included.
 type MetricsUsage struct {
-	From       time.Time         `json:"from" example:"2026-05-04T18:00:00Z"`
-	To         time.Time         `json:"to" example:"2026-05-04T19:00:00Z"`
-	BinSeconds int64             `json:"bin_seconds" example:"60"`
-	Bins       []MetricsUsageBin `json:"bins"`
+	MetricsPeriod
+	Bins []MetricsUsageBin `json:"bins"`
 }
 
 // MetricsUsageBin is the usage of each model that served requests in one bin.
 type MetricsUsageBin struct {
-	Start  time.Time           `json:"start" example:"2026-05-04T18:00:00Z"`
-	Models []MetricsModelUsage `json:"models"`
+	Start time.Time `json:"start" example:"2026-05-04T18:00:00Z"`
+	// Approximate marks counters whose exact time inside the period is
+	// unknown, because they were stored in wider buckets.
+	Approximate bool                `json:"approximate" example:"false"`
+	Models      []MetricsModelUsage `json:"models"`
 }
 
 // MetricsModelUsage is the usage of one model.
@@ -2002,6 +2002,10 @@ type MetricsLastActivity struct {
 	// At is the start of the newest bucket with requests; null when the
 	// retention period holds none.
 	At *time.Time `json:"at" example:"2026-05-04T19:00:00Z"`
+	// Period and Offset name the shortest period that holds At: a current
+	// one, else an earlier year. Without activity it is the current hour.
+	Period string `json:"period" enums:"hour,day,week,month,year" example:"day"`
+	Offset int    `json:"offset" example:"0"`
 }
 
 // ─────────────────────────────────────────────
@@ -2362,6 +2366,13 @@ type RouterConfiguration struct {
 	// the manually managed pools. A nil value on write keeps the stored
 	// setting; the default is on.
 	ProxyPoolEnabled *bool `json:"proxy_pool_enabled,omitempty"`
+	// TimeZone is the IANA zone of calendar periods, such as
+	// "Europe/Berlin". Empty follows the zone of the host. A nil value on
+	// write keeps the stored setting.
+	TimeZone *string `json:"time_zone,omitempty" example:"Europe/Berlin"`
+	// WeekStart is the first day of the week in lower case. A nil value on
+	// write keeps the stored setting; the default is "monday".
+	WeekStart *string `json:"week_start,omitempty" enums:"monday,tuesday,wednesday,thursday,friday,saturday,sunday"`
 }
 
 // MaxProxyChecks is the highest accepted RouterConfiguration.ProxyMaxChecks.
@@ -2376,6 +2387,16 @@ func (c RouterConfiguration) Validate() error {
 	case "", "all", "enabled", "disabled":
 	default:
 		return fmt.Errorf("models_filter must be one of all, enabled, disabled")
+	}
+	if c.TimeZone != nil {
+		if _, err := calendar.LoadLocation(*c.TimeZone); err != nil {
+			return fmt.Errorf("time_zone: %w", err)
+		}
+	}
+	if c.WeekStart != nil {
+		if _, err := calendar.ParseWeekday(*c.WeekStart); err != nil {
+			return fmt.Errorf("week_start: %w", err)
+		}
 	}
 	return nil
 }

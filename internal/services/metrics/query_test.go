@@ -1,50 +1,22 @@
 package metrics
 
 import (
-	"log/slog"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/models"
-	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
-func TestUsageBinWidth(t *testing.T) {
-	end := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	tests := []struct {
-		span time.Duration
-		want time.Duration
-	}{
-		{span: time.Hour, want: time.Minute},
-		{span: 24 * time.Hour, want: 30 * time.Minute},
-		{span: 7 * 24 * time.Hour, want: 2 * time.Hour},
-		{span: 20 * 24 * time.Hour, want: 6 * time.Hour},
-		{span: 28 * 24 * time.Hour, want: 12 * time.Hour},
-		{span: 31 * 24 * time.Hour, want: 12 * time.Hour},
-		{span: 90 * 24 * time.Hour, want: 24 * time.Hour},
-	}
-	for _, test := range tests {
-		got := usageBinWidth(end.Add(-test.span), end)
-		if got != test.want {
-			t.Errorf("span %v: got %v, want %v", test.span, got, test.want)
-		}
-		if got%bucketWidthAt(test.span) != 0 {
-			t.Errorf("span %v: width %v splits a stored bucket", test.span, got)
-		}
-	}
-}
-
 func TestQueryUsage(t *testing.T) {
-	database := testutil.SetupTestSQLite(t)
-	service := New(database, slog.Default())
-	stamp := time.Now().UTC().Truncate(30 * time.Minute).Add(-3 * time.Hour)
+	service := newTestService(t)
+	stamp := time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
 	for _, bucketStamp := range []time.Time{stamp, stamp.Add(time.Minute)} {
 		bucket := buildDimensionBucket(bucketStamp)
 		// a virtual request no member answered: usage leaves it out
 		bucket.ByModel["virtual/fallback"] = &ModelMetrics{Requests: 1, Errors: 1}
-		if err := service.persistBucket(bucket, "1m"); err != nil {
-			t.Fatalf("persist %v: %v", bucketStamp, err)
-		}
+		storeBuckets(t, service, bucket)
 	}
 	distinct, err := service.GetDistinctModels()
 	if err != nil {
@@ -77,29 +49,25 @@ func TestQueryUsage(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			test.filters.TimeRange = models.TimeRange1Day
+			test.filters.Period = calendar.Day
 			usage, err := service.QueryUsage(test.filters)
 			if err != nil {
 				t.Fatalf("query: %v", err)
 			}
-			if usage.BinSeconds != int64((30 * time.Minute).Seconds()) {
-				t.Fatalf("bin seconds: got %d", usage.BinSeconds)
+			if usage.BinWidth != string(calendar.BinHour) || len(usage.Bins) != 24 {
+				t.Fatalf("got %d bins of %s, want 24 of 1h", len(usage.Bins), usage.BinWidth)
 			}
-			width := time.Duration(usage.BinSeconds) * time.Second
 			var filled []models.MetricsUsageBin
 			for index, bin := range usage.Bins {
 				if bin.Models == nil {
 					t.Fatalf("bin %d: models must be an empty array, not null", index)
 				}
-				if index > 0 && !bin.Start.Equal(usage.Bins[index-1].Start.Add(width)) {
-					t.Fatalf("bin %d starts at %v, want %v", index, bin.Start, usage.Bins[index-1].Start.Add(width))
+				if bin.Approximate {
+					t.Fatalf("bin %d is approximate", index)
 				}
 				if len(bin.Models) > 0 {
 					filled = append(filled, bin)
 				}
-			}
-			if usage.Bins[0].Start.After(usage.From) || usage.Bins[len(usage.Bins)-1].Start.After(usage.To) {
-				t.Fatalf("bins %v..%v do not cover %v..%v", usage.Bins[0].Start, usage.Bins[len(usage.Bins)-1].Start, usage.From, usage.To)
 			}
 			if test.want == nil {
 				if len(filled) != 0 {
@@ -123,68 +91,152 @@ func TestQueryUsage(t *testing.T) {
 	}
 }
 
+func TestQueryUsageRejectsInvalidPeriod(t *testing.T) {
+	service := newTestService(t)
+	if _, err := service.QueryUsage(models.MetricsFilters{Period: "decade"}); !errors.Is(err, calendar.ErrPeriodUnknown) {
+		t.Fatalf("unknown period: got %v", err)
+	}
+	if _, err := service.QueryUsage(models.MetricsFilters{Period: calendar.Day, Offset: 1}); !errors.Is(err, calendar.ErrOffsetInvalid) {
+		t.Fatalf("future offset: got %v", err)
+	}
+}
+
+// A period whose fine tier has expired is served by a wider one and says so.
+func TestQueryUsageTierFallback(t *testing.T) {
+	service := newTestService(t)
+	lastHour := testNow.Add(-time.Hour)
+	fiveHoursAgo := testNow.Add(-5 * time.Hour)
+	yesterday := testNow.AddDate(0, 0, -1)
+	longAgo := testNow.AddDate(0, 0, -100)
+	storeBuckets(t, service,
+		buildDimensionBucket(lastHour), buildDimensionBucket(fiveHoursAgo),
+		buildDimensionBucket(yesterday), buildDimensionBucket(longAgo))
+	if err := service.cleanup(); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		period      calendar.Period
+		offset      int
+		start       time.Time
+		approximate bool
+	}{
+		{name: "minutes kept", period: calendar.Hour, offset: -1, start: lastHour},
+		{name: "minutes expired", period: calendar.Hour, offset: -5, start: fiveHoursAgo.Truncate(time.Hour), approximate: true},
+		{name: "hours kept", period: calendar.Day, offset: -1, start: yesterday.Truncate(time.Hour)},
+		{name: "hours expired", period: calendar.Day, offset: -100, start: longAgo.Truncate(24 * time.Hour), approximate: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			usage, err := service.QueryUsage(models.MetricsFilters{Period: test.period, Offset: test.offset})
+			if err != nil {
+				t.Fatalf("query: %v", err)
+			}
+			var filled []models.MetricsUsageBin
+			for _, bin := range usage.Bins {
+				if len(bin.Models) > 0 {
+					filled = append(filled, bin)
+				}
+			}
+			if len(filled) != 1 {
+				t.Fatalf("filled bins: %+v, want one", filled)
+			}
+			if !filled[0].Start.Equal(test.start) || filled[0].Approximate != test.approximate {
+				t.Fatalf("got bin at %v, approximate %v; want %v, %v", filled[0].Start, filled[0].Approximate, test.start, test.approximate)
+			}
+		})
+	}
+}
+
 func TestQueryLastActivity(t *testing.T) {
-	database := testutil.SetupTestSQLite(t)
-	service := New(database, slog.Default())
+	service := newTestService(t)
 
 	empty, err := service.QueryLastActivity(models.MetricsFilters{})
 	if err != nil {
 		t.Fatalf("empty: %v", err)
 	}
-	if empty != nil {
-		t.Fatalf("empty: got %v, want nil", *empty)
+	if empty.At != nil || empty.Period != "hour" || empty.Offset != 0 {
+		t.Fatalf("empty: got %+v, want no time and the current hour", empty)
 	}
 
-	now := time.Now().UTC().Truncate(time.Minute)
-	older := now.Add(-10 * 24 * time.Hour)
-	newer := now.Add(-3 * time.Hour)
-	expired := now.Add(-RetentionPeriod - 24*time.Hour)
-	for _, stamp := range []time.Time{expired, older, newer} {
-		if err := service.persistBucket(buildDimensionBucket(stamp), "1m"); err != nil {
-			t.Fatalf("persist %v: %v", stamp, err)
+	expired := testNow.Add(-DefaultRetention - 48*time.Hour)
+	storeBuckets(t, service, buildDimensionBucket(expired))
+	// Requests the usage chart leaves out never count as activity.
+	hidden := newMetricBucket(testNow.Add(-30 * time.Minute))
+	hidden.TotalRequests = 2
+	hidden.ByProviderID["demo"] = &ProviderMetrics{Requests: 2}
+	hidden.ByModel["virtual/auto"] = &ModelMetrics{Requests: 2}
+	storeBuckets(t, service, newMetricBucket(testNow.Add(-time.Hour)), hidden)
+
+	check := func(name string, filters models.MetricsFilters, want *time.Time) {
+		t.Helper()
+		activity, err := service.QueryLastActivity(filters)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := activity.At
+		switch {
+		case want == nil && got != nil:
+			t.Fatalf("%s: got %v, want nil", name, *got)
+		case want != nil && (got == nil || !got.Equal(*want)):
+			t.Fatalf("%s: got %v, want %v", name, got, *want)
 		}
 	}
-	idle := &MetricBucket{Timestamp: now.Add(-time.Hour)}
-	if err := service.persistBucket(idle, "1m"); err != nil {
-		t.Fatalf("persist idle: %v", err)
-	}
-	// Requests the usage chart leaves out never count as activity.
-	hidden := &MetricBucket{
-		Timestamp:     now.Add(-30 * time.Minute),
-		TotalRequests: 2,
-		ByProviderID:  map[string]*ProviderMetrics{"demo": {Requests: 2}},
-		ByModel:       map[string]*ModelMetrics{"virtual/auto": {Requests: 2}},
-	}
-	if err := service.persistBucket(hidden, "1m"); err != nil {
-		t.Fatalf("persist hidden: %v", err)
-	}
+	check("expired and hidden only", models.MetricsFilters{}, nil)
 
-	tests := []struct {
-		name    string
-		filters models.MetricsFilters
-		want    *time.Time
+	// Each newer request is found in the finest tier that still holds it.
+	for _, step := range []struct {
+		name  string
+		stamp time.Time
+		want  time.Time
 	}{
-		{name: "unfiltered", filters: models.MetricsFilters{}, want: &newer},
-		{name: "provider", filters: models.MetricsFilters{ProviderID: "demo"}, want: &newer},
-		{name: "model", filters: models.MetricsFilters{Model: "demo/chat-a"}, want: &newer},
-		{name: "unknown provider", filters: models.MetricsFilters{ProviderID: "missing"}, want: nil},
-		{name: "unknown model", filters: models.MetricsFilters{Model: "demo/missing"}, want: nil},
+		{name: "day tier", stamp: testNow.AddDate(0, 0, -100), want: testNow.AddDate(0, 0, -100).Truncate(24 * time.Hour)},
+		{name: "hour tier", stamp: testNow.AddDate(0, 0, -10), want: testNow.AddDate(0, 0, -10).Truncate(time.Hour)},
+		{name: "minute tier", stamp: testNow.Add(-90 * time.Minute), want: testNow.Add(-90 * time.Minute)},
+	} {
+		storeBuckets(t, service, buildDimensionBucket(step.stamp))
+		check(step.name, models.MetricsFilters{}, &step.want)
+		check(step.name+" provider", models.MetricsFilters{ProviderID: "demo"}, &step.want)
+		check(step.name+" model", models.MetricsFilters{Model: "demo/chat-a"}, &step.want)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := service.QueryLastActivity(test.filters)
-			if err != nil {
-				t.Fatalf("query: %v", err)
-			}
-			if test.want == nil {
-				if got != nil {
-					t.Fatalf("got %v, want nil", *got)
-				}
-				return
-			}
-			if got == nil || !got.Equal(*test.want) {
-				t.Fatalf("got %v, want %v", got, *test.want)
-			}
-		})
+	check("unknown provider", models.MetricsFilters{ProviderID: "missing"}, nil)
+	check("unknown model", models.MetricsFilters{Model: "demo/missing"}, nil)
+}
+
+// The period named by the last activity always shows it.
+func TestLastActivityPeriodHoldsIt(t *testing.T) {
+	for _, test := range []struct {
+		stamp  time.Time
+		period calendar.Period
+		offset int
+	}{
+		{stamp: testNow.Add(-10 * time.Minute), period: calendar.Hour},
+		{stamp: testNow.Add(-31 * time.Minute), period: calendar.Day},
+		{stamp: testNow.AddDate(0, 0, -1), period: calendar.Week},
+		{stamp: testNow.AddDate(0, 0, -10), period: calendar.Month},
+		{stamp: testNow.AddDate(0, 0, -100), period: calendar.Year},
+		{stamp: testNow.AddDate(-1, 0, 0), period: calendar.Year, offset: -1},
+	} {
+		service := newTestService(t)
+		storeBuckets(t, service, buildDimensionBucket(test.stamp))
+		activity, err := service.QueryLastActivity(models.MetricsFilters{})
+		if err != nil {
+			t.Fatalf("%v: %v", test.stamp, err)
+		}
+		if activity.Period != string(test.period) || activity.Offset != test.offset {
+			t.Errorf("%v: got %s %d, want %s %d", test.stamp, activity.Period, activity.Offset, test.period, test.offset)
+		}
+		usage, err := service.QueryUsage(models.MetricsFilters{Period: calendar.Period(activity.Period), Offset: activity.Offset})
+		if err != nil {
+			t.Fatalf("%v: %v", test.stamp, err)
+		}
+		shown := false
+		for _, bin := range usage.Bins {
+			shown = shown || len(bin.Models) > 0
+		}
+		if !shown {
+			t.Errorf("%v: the period shows no usage", test.stamp)
+		}
 	}
 }

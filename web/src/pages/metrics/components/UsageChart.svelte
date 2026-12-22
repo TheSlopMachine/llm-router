@@ -1,13 +1,13 @@
 <script lang="ts">
   import { Card, HStack, Histogram, ProgressView, StatusDot, Text, VStack, Wrap, type Tint } from '@fuckyouryan/fui'
   import { formatCount } from '$lib/format'
-  import { locale, n, t } from '$lib/i18n.svelte'
+  import { locale, n, t, tx } from '$lib/i18n.svelte'
+  import { periodZone } from '$lib/period'
   import type { MetricsModelUsage, MetricsUsage } from '$lib/types'
   import type { UsageMetric } from './usage'
 
   // The tip of a bin names this many models, busiest first, and sums the rest in one line.
   const TIP_MODELS = 5
-  const DAY = 86_400_000
 
   type Range = { from: number; to: number }
 
@@ -23,12 +23,12 @@
     onselect: (range: Range | null) => void
   } = $props()
 
+  // A bin of a day needs no clock, a bin inside a day no date.
   const formatter = $derived(
     new Intl.DateTimeFormat(locale(), {
-      ...(usage !== null && Date.parse(usage.to) - Date.parse(usage.from) >= DAY ? { month: 'short', day: 'numeric' } : {}),
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
+      timeZone: usage === null ? undefined : periodZone(usage),
+      ...(usage?.bin_width === '4h' || usage?.bin_width === '1d' ? { month: 'short', day: 'numeric' } : {}),
+      ...(usage?.bin_width === '1d' ? {} : { hour: '2-digit', minute: '2-digit', hour12: false }),
     }),
   )
 
@@ -52,7 +52,8 @@
       if (rest.length > 0) {
         tip.push({ name: n(rest.length, 'metrics.usage.more.one', 'metrics.usage.more.many'), tint: 'neutral', value: sum(rest) })
       }
-      return { label: formatter.format(new Date(bin.start)), values, tip }
+      const start = formatter.format(new Date(bin.start))
+      return { label: bin.approximate ? tx('metrics.usage.approximate.label', { start }) : start, values, tip }
     }),
   )
   const hasData = $derived(bins.some((bin) => bin.values.some((value) => value > 0)))

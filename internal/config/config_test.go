@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/TheSlopMachine/lifecycle/configuration"
 	"github.com/TheSlopMachine/lifecycle/directories"
@@ -41,11 +42,26 @@ func TestDefaults(t *testing.T) {
 		t.Fatalf("resolve: %v", err)
 	}
 	if result.Addr != "localhost:8080" || result.AdminAddr != "" || result.LogLevel != LogLevelInfo ||
-		result.EventsRetentionDays != 3 || result.LuaPoolBucketSize != 16 {
+		result.EventsRetentionDays != 3 || result.MetricsRetention != 730*24*time.Hour || result.LuaPoolBucketSize != 16 {
 		t.Errorf("defaults = %+v", result)
 	}
 	if filepath.Base(result.DBPath) != "llm-router.sqlite3" || filepath.Base(result.CredentialsKeyFile) != "credentials.key" {
 		t.Errorf("paths = %s, %s", result.DBPath, result.CredentialsKeyFile)
+	}
+}
+
+func TestMetricsRetention(t *testing.T) {
+	values, result, err := resolve(t, directories.ProfileProduction, map[string]string{"METRICS_RETENTION": "90d"})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if result.MetricsRetention != 90*24*time.Hour || formatDays(MetricsRetention.From(values)) != "90d" {
+		t.Errorf("retention = %v", result.MetricsRetention)
+	}
+	for _, invalid := range []string{"90", "0d", "-1d", "1.5d", "12h", "d", "36501d"} {
+		if _, _, err := resolve(t, directories.ProfileProduction, map[string]string{"METRICS_RETENTION": invalid}); err == nil {
+			t.Errorf("%q is accepted", invalid)
+		}
 	}
 }
 

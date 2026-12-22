@@ -2,10 +2,12 @@
 package metrics
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -19,31 +21,11 @@ const (
 	cleanupInterval   = 1 * time.Hour
 )
 
-// RetentionPeriod is how long metric buckets are kept.
-const RetentionPeriod = 90 * 24 * time.Hour
+// DefaultRetention is how long the day tier is kept unless configured.
+const DefaultRetention = 730 * 24 * time.Hour
 
-// Stored bucket widths grow with age. Buckets in memory are one minute wide.
-// Older than memoryWindow they persist 30 minutes wide, older than
-// halfHourWindow 2 hours wide and older than twoHourWindow 6 hours wide.
-const (
-	memoryWindow   = time.Hour
-	halfHourWindow = 24 * time.Hour
-	twoHourWindow  = 7 * 24 * time.Hour
-)
-
-// bucketWidthAt is the widest stored bucket that holds data of the given age.
-func bucketWidthAt(age time.Duration) time.Duration {
-	switch {
-	case age <= memoryWindow:
-		return time.Minute
-	case age <= halfHourWindow:
-		return 30 * time.Minute
-	case age <= twoHourWindow:
-		return 2 * time.Hour
-	default:
-		return 6 * time.Hour
-	}
-}
+// CalendarSource returns the current router calendar.
+type CalendarSource func(ctx context.Context) (calendar.Calendar, error)
 
 // Service manages metrics collection, aggregation, and querying on the
 // cache SQLite handle.
@@ -54,9 +36,16 @@ type Service struct {
 	// bucketRepository serves typed base-bucket reads and retention deletes.
 	bucketRepository *repository.GormRepository[record.MetricBucket]
 	logger           *slog.Logger
-	mutex            sync.RWMutex
+	calendar         CalendarSource
+	retention        time.Duration
+	now              func() time.Time
 
-	// In-memory ring buffer: map[timestamp]*MetricBucket
+	// flushMutex keeps readers out while buckets move from memory to the
+	// stored tiers. Lock it before mutex.
+	flushMutex sync.RWMutex
+	mutex      sync.RWMutex
+
+	// recentBuckets holds the minutes since the last flush.
 	recentBuckets map[time.Time]*MetricBucket
 
 	// Background workers
@@ -85,6 +74,9 @@ type MetricBucket struct {
 	ByModel          map[string]*ModelMetrics    `json:"by_model"`
 	ByTokenID        map[string]*TokenMetrics    `json:"by_token_id"`
 	ErrorsByType     map[string]int64            `json:"errors_by_type"`
+	// Approximate marks counters split from a wider bucket of an older
+	// version.
+	Approximate bool `json:"approximate"`
 }
 
 // ProviderMetrics tracks metrics for a specific provider.
@@ -123,17 +115,16 @@ type TokenMetrics struct {
 	LastUsed         *time.Time `json:"last_used,omitempty"`
 }
 
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-// New constructs a new metrics Service on the cache SQLite handle.
+// New constructs a new metrics Service on the cache SQLite handle. It uses
+// the host time zone and DefaultRetention until SetCalendar and SetRetention.
 func New(sqliteDatabase *db.Database, logger *slog.Logger) *Service {
 	service := &Service{
-		logger:        logger,
+		logger:    logger,
+		retention: DefaultRetention,
+		now:       time.Now,
+		calendar: func(context.Context) (calendar.Calendar, error) {
+			return calendar.Calendar{Location: time.Local, WeekStart: time.Monday}, nil
+		},
 		recentBuckets: make(map[time.Time]*MetricBucket),
 		eventChannel:  make(chan models.MetricEvent, eventBufferSize),
 		stopChannel:   make(chan struct{}),
@@ -144,6 +135,12 @@ func New(sqliteDatabase *db.Database, logger *slog.Logger) *Service {
 	}
 	return service
 }
+
+// SetCalendar sets the source of the router calendar. Call it before Start.
+func (s *Service) SetCalendar(source CalendarSource) { s.calendar = source }
+
+// SetRetention sets how long the day tier is kept. Call it before Start.
+func (s *Service) SetRetention(retention time.Duration) { s.retention = retention }
 
 // Start begins background workers for metrics processing.
 func (s *Service) Start() {
@@ -161,7 +158,7 @@ func (s *Service) Stop() {
 		close(s.stopChannel)
 		s.waitGroup.Wait()
 		s.drainEvents()
-		if err := s.flushAll(); err != nil {
+		if err := s.flush(); err != nil {
 			s.logger.Error("Metrics final flush fails", "operation", "flush", "error", err)
 		}
 		s.logger.Info("Metrics service stopped")
@@ -183,31 +180,6 @@ func (s *Service) drainEvents() {
 			return
 		}
 	}
-}
-
-// flushAll persists every in-memory bucket without the 1h age cutoff used
-// by periodic aggregation. Buckets leave memory only after a durable write.
-func (s *Service) flushAll() error {
-	s.mutex.Lock()
-	pending := make([]*MetricBucket, 0, len(s.recentBuckets))
-	stamps := make([]time.Time, 0, len(s.recentBuckets))
-	for timestamp, bucket := range s.recentBuckets {
-		pending = append(pending, bucket)
-		stamps = append(stamps, timestamp)
-	}
-	total := len(pending)
-	s.mutex.Unlock()
-	for index, bucket := range pending {
-		if err := s.persistBucket(bucket, "1m"); err != nil {
-			s.logger.Error("Metrics flush fails", "operation", "flush", "granularity", "1m", "timestamp", stamps[index], "count", total, "error", err)
-			return err
-		}
-		s.mutex.Lock()
-		delete(s.recentBuckets, stamps[index])
-		s.mutex.Unlock()
-	}
-	s.logger.Debug("Metrics flush succeeded", "operation", "flush", "granularity", "1m", "count", total)
-	return nil
 }
 
 // RecordRequest records a metric event (non-blocking).
@@ -237,21 +209,14 @@ func (s *Service) processEvents() {
 // recordEvent updates the appropriate bucket with the event data.
 func (s *Service) recordEvent(event models.MetricEvent) {
 	// Round timestamp to minute boundary
-	bucketTime := event.Timestamp.Truncate(time.Minute)
+	bucketTime := event.Timestamp.UTC().Truncate(time.Minute)
 
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
 	bucket, exists := s.recentBuckets[bucketTime]
 	if !exists {
-		bucket = &MetricBucket{
-			Timestamp:      bucketTime,
-			ByProviderID:   make(map[string]*ProviderMetrics),
-			ByProviderType: make(map[string]*ProviderMetrics),
-			ByModel:        make(map[string]*ModelMetrics),
-			ByTokenID:      make(map[string]*TokenMetrics),
-			ErrorsByType:   make(map[string]int64),
-		}
+		bucket = newMetricBucket(bucketTime)
 		s.recentBuckets[bucketTime] = bucket
 	}
 
@@ -264,9 +229,9 @@ func (s *Service) recordEvent(event models.MetricEvent) {
 		bucket.DurationCount++
 	}
 	// Peak per-minute = max per-minute bucket totals within window (1m buckets: peak == total)
-	bucket.PeakRequests = maxInt64(bucket.PeakRequests, bucket.TotalRequests)
-	bucket.PeakInputTokens = maxInt64(bucket.PeakInputTokens, bucket.TokensInput)
-	bucket.PeakOutputTokens = maxInt64(bucket.PeakOutputTokens, bucket.TokensOutput)
+	bucket.PeakRequests = max(bucket.PeakRequests, bucket.TotalRequests)
+	bucket.PeakInputTokens = max(bucket.PeakInputTokens, bucket.TokensInput)
+	bucket.PeakOutputTokens = max(bucket.PeakOutputTokens, bucket.TokensOutput)
 
 	// Track errors
 	if event.ErrorType != "" {
@@ -304,9 +269,9 @@ func (s *Service) recordEvent(event models.MetricEvent) {
 		modelMetrics.Requests++
 		modelMetrics.TokensInput += event.TokensInput
 		modelMetrics.TokensOutput += event.TokensOutput
-		modelMetrics.PeakRequests = maxInt64(modelMetrics.PeakRequests, modelMetrics.Requests)
-		modelMetrics.PeakInputTokens = maxInt64(modelMetrics.PeakInputTokens, modelMetrics.TokensInput)
-		modelMetrics.PeakOutputTokens = maxInt64(modelMetrics.PeakOutputTokens, modelMetrics.TokensOutput)
+		modelMetrics.PeakRequests = max(modelMetrics.PeakRequests, modelMetrics.Requests)
+		modelMetrics.PeakInputTokens = max(modelMetrics.PeakInputTokens, modelMetrics.TokensInput)
+		modelMetrics.PeakOutputTokens = max(modelMetrics.PeakOutputTokens, modelMetrics.TokensOutput)
 		if event.ErrorType != "" {
 			modelMetrics.Errors++
 		}
@@ -322,9 +287,9 @@ func (s *Service) recordEvent(event models.MetricEvent) {
 		tokenMetrics.Requests++
 		tokenMetrics.TokensInput += event.TokensInput
 		tokenMetrics.TokensOutput += event.TokensOutput
-		tokenMetrics.PeakRequests = maxInt64(tokenMetrics.PeakRequests, tokenMetrics.Requests)
-		tokenMetrics.PeakInputTokens = maxInt64(tokenMetrics.PeakInputTokens, tokenMetrics.TokensInput)
-		tokenMetrics.PeakOutputTokens = maxInt64(tokenMetrics.PeakOutputTokens, tokenMetrics.TokensOutput)
+		tokenMetrics.PeakRequests = max(tokenMetrics.PeakRequests, tokenMetrics.Requests)
+		tokenMetrics.PeakInputTokens = max(tokenMetrics.PeakInputTokens, tokenMetrics.TokensInput)
+		tokenMetrics.PeakOutputTokens = max(tokenMetrics.PeakOutputTokens, tokenMetrics.TokensOutput)
 
 		// Update last used timestamp
 		eventTime := event.Timestamp
@@ -341,9 +306,9 @@ func (s *Service) updateProviderMetrics(providerMetrics *ProviderMetrics, event 
 	providerMetrics.Requests++
 	providerMetrics.TokensInput += event.TokensInput
 	providerMetrics.TokensOutput += event.TokensOutput
-	providerMetrics.PeakRequests = maxInt64(providerMetrics.PeakRequests, providerMetrics.Requests)
-	providerMetrics.PeakInputTokens = maxInt64(providerMetrics.PeakInputTokens, providerMetrics.TokensInput)
-	providerMetrics.PeakOutputTokens = maxInt64(providerMetrics.PeakOutputTokens, providerMetrics.TokensOutput)
+	providerMetrics.PeakRequests = max(providerMetrics.PeakRequests, providerMetrics.Requests)
+	providerMetrics.PeakInputTokens = max(providerMetrics.PeakInputTokens, providerMetrics.TokensInput)
+	providerMetrics.PeakOutputTokens = max(providerMetrics.PeakOutputTokens, providerMetrics.TokensOutput)
 	if event.Duration > 0 {
 		providerMetrics.DurationSum += event.Duration.Microseconds()
 		providerMetrics.DurationCount++
@@ -353,7 +318,7 @@ func (s *Service) updateProviderMetrics(providerMetrics *ProviderMetrics, event 
 	}
 }
 
-// startAggregator runs periodic aggregation and persistence.
+// startAggregator flushes the in-memory buckets every minute.
 func (s *Service) startAggregator() {
 	defer s.waitGroup.Done()
 	ticker := time.NewTicker(aggregateInterval)
@@ -362,7 +327,7 @@ func (s *Service) startAggregator() {
 	for {
 		select {
 		case <-ticker.C:
-			if err := s.compressAndPersist(); err != nil {
+			if err := s.flush(); err != nil {
 				s.logger.Error("Metrics aggregation fails", "operation", "aggregate", "error", err)
 			}
 		case <-s.stopChannel:
@@ -387,26 +352,4 @@ func (s *Service) startCleanup() {
 			return
 		}
 	}
-}
-
-// cleanup performs data compression and deletion of old data.
-func (s *Service) cleanup() error {
-	now := time.Now()
-
-	// Compress 30-minute buckets older than 1 day into 2-hour buckets
-	if err := s.compressOldBuckets(now.Add(-halfHourWindow), "30m", "2h", 2*time.Hour); err != nil {
-		return err
-	}
-
-	// Compress 2-hour buckets older than 7 days into 6-hour buckets
-	if err := s.compressOldBuckets(now.Add(-twoHourWindow), "2h", "6h", 6*time.Hour); err != nil {
-		return err
-	}
-
-	cutoff := now.Add(-RetentionPeriod)
-	if err := s.deleteBucketsOlderThan(cutoff); err != nil {
-		return err
-	}
-
-	return nil
 }

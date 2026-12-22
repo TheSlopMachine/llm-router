@@ -7,12 +7,13 @@
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import {
-    CUSTOM_RANGE, FACET_KEYS, facetGroups, isoOrUndefined, matchesSearch,
-    mergeEntries, observedValues, rangeBounds, selectableKeys, toDateTimeLocal, withFilter,
+    FACET_KEYS, facetGroups, isoOrUndefined, matchesSearch,
+    mergeEntries, observedValues, selectableKeys, withFilter, type RangeBounds,
   } from '$lib/events'
   import { locale, t } from '$lib/i18n.svelte'
+  import { fromDateTimeLocal, periodZone, toDateTimeLocal } from '$lib/period'
   import { viewport } from '$lib/viewport.svelte'
-  import type { EventEntry, EventKeyFilter } from '$lib/types'
+  import type { EventEntry, EventKeyFilter, MetricsPeriod, PeriodName } from '$lib/types'
   import LogDetail from './LogDetail.svelte'
   import LogFacets from './LogFacets.svelte'
   import LogFilterBuilder from './LogFilterBuilder.svelte'
@@ -30,9 +31,13 @@
   const AROUND_SPAN = 30_000
 
   const DEFAULT_SEVERITY = 1
-  const DEFAULT_RANGE = '1h'
+  const DEFAULT_PERIOD: PeriodName = 'day'
   let severity = $state(DEFAULT_SEVERITY)
-  let rangeId = $state(DEFAULT_RANGE)
+  // null: the custom range
+  let period = $state<PeriodName | null>(DEFAULT_PERIOD)
+  let offset = $state(0)
+  // The last loaded period. A custom range keeps it for the time zone.
+  let bounds = $state.raw<MetricsPeriod | null>(null)
   let customStart = $state('')
   let customEnd = $state('')
   let filters = $state.raw<EventKeyFilter[]>([])
@@ -46,16 +51,23 @@
   let loadingOlder = $state(false)
   let olderAvailable = $state(false)
   let error = $state('')
-  let clock = $state(Date.now())
   let facetsOpen = $state(false)
 
   let latestRequest = 0
+  // When the loaded period ends, on the browser's clock.
+  let periodEnd = Infinity
   let polling = false
   // The table body; known from its first scroll event (until then it is at the top).
   let scroller: HTMLElement | null = null
 
-  const bounds = $derived(rangeBounds(rangeId, customStart, customEnd, clock))
-  const liveAvailable = $derived(bounds.end === null)
+  const timeZone = $derived(bounds === null ? undefined : periodZone(bounds))
+  // The current period is open: new events belong to it. Bounds are inclusive.
+  const range = $derived.by<RangeBounds>(() => {
+    if (period === null) return { start: fromDateTimeLocal(customStart, timeZone), end: fromDateTimeLocal(customEnd, timeZone) }
+    if (bounds === null) return { start: null, end: null }
+    return { start: Date.parse(bounds.from), end: offset === 0 ? null : Date.parse(bounds.to) - 1 }
+  })
+  const liveAvailable = $derived(period === null ? range.end === null : offset === 0)
   const needle = $derived(search.trim())
   const visible = $derived(needle === '' ? entries : entries.filter((entry) => matchesSearch(entry, needle)))
   const keys = $derived(selectableKeys(entries))
@@ -64,7 +76,7 @@
   // Phones: range, severity, the key filter builder and the facets move into a modal; the page
   // keeps live, search, the active filter chips and the table.
   const filterCount = $derived(
-    (rangeId !== DEFAULT_RANGE ? 1 : 0) + (severity !== DEFAULT_SEVERITY ? 1 : 0) + filters.length,
+    (period !== DEFAULT_PERIOD || offset !== 0 ? 1 : 0) + (severity !== DEFAULT_SEVERITY ? 1 : 0) + filters.length,
   )
 
   function openFilters(): void {
@@ -72,10 +84,11 @@
   }
 
   // Rows carry a date too once the range can span midnight.
-  const longRange = $derived(bounds.start === null || (bounds.end ?? clock) - bounds.start >= 86_400_000)
+  const longRange = $derived(period === null || (period !== 'hour' && period !== 'day'))
 
   const timeFormatter = $derived(
     new Intl.DateTimeFormat(locale(), {
+      timeZone,
       ...(longRange ? { month: 'short', day: 'numeric' } : {}),
       hour: '2-digit',
       minute: '2-digit',
@@ -122,9 +135,13 @@
     const request = ++latestRequest
     loading = true
     error = ''
-    clock = Date.now()
-    const range = rangeBounds(rangeId, customStart, customEnd, clock)
     try {
+      if (period !== null) {
+        const loaded = await api.metrics.period(period, offset)
+        if (request !== latestRequest) return
+        bounds = loaded
+        periodEnd = Date.now() + Date.parse(loaded.to) - Date.parse(loaded.now)
+      }
       const result = await api.events.list({
         severity,
         start: isoOrUndefined(range.start),
@@ -148,11 +165,15 @@
   // New events only: the next request starts at the newest loaded timestamp (inclusive).
   async function poll(): Promise<void> {
     if (!live || !liveAvailable || loading || polling || document.hidden) return
+    // The next period began. A reader scrolled into the old one stays there.
+    if (period !== null && follow && Date.now() >= periodEnd) {
+      await reload()
+      return
+    }
     polling = true
     const request = latestRequest
     try {
       const newest = pending[0] ?? entries[0]
-      const range = rangeBounds(rangeId, customStart, customEnd, Date.now())
       const result = await api.events.list({
         severity,
         start: newest === undefined ? isoOrUndefined(range.start) : newest.timestamp,
@@ -160,7 +181,6 @@
         filters,
       })
       if (request !== latestRequest) return
-      clock = Date.now()
       error = ''
       if (result.length >= LIVE_PAGE_SIZE) {
         // A burst larger than one page: the middle is unreachable, so start over from the newest.
@@ -190,7 +210,6 @@
     loadingOlder = true
     const request = latestRequest
     try {
-      const range = rangeBounds(rangeId, customStart, customEnd, Date.now())
       // `end` is inclusive, so the oldest loaded entry comes back too and is dropped below.
       const result = await api.events.list({
         severity,
@@ -223,10 +242,16 @@
     void reload()
   }
 
-  function setRange(next: string): void {
-    rangeId = next
-    if (next === CUSTOM_RANGE && customStart === '') {
-      customStart = toDateTimeLocal(Date.now() - 3_600_000)
+  function setPeriod(nextPeriod: PeriodName, nextOffset: number): void {
+    period = nextPeriod
+    offset = nextOffset
+    void reload()
+  }
+
+  function setCustomRange(): void {
+    period = null
+    if (customStart === '') {
+      customStart = toDateTimeLocal(Date.now() - 3_600_000, timeZone)
       customEnd = ''
     }
     void reload()
@@ -243,9 +268,9 @@
 
   function showAround(entry: EventEntry): void {
     const moment = Date.parse(entry.timestamp)
-    customStart = toDateTimeLocal(moment - AROUND_SPAN)
-    customEnd = toDateTimeLocal(moment + AROUND_SPAN)
-    rangeId = CUSTOM_RANGE
+    customStart = toDateTimeLocal(moment - AROUND_SPAN, timeZone)
+    customEnd = toDateTimeLocal(moment + AROUND_SPAN, timeZone)
+    period = null
     severity = 0
     filters = []
     void reload()
@@ -259,6 +284,7 @@
       severity: 'medium',
       props: {
         entry,
+        timeZone,
         onfilter: (key: string, value: string) => addFilter(key, value, false),
         onexclude: (key: string, value: string) => addFilter(key, value, true),
         onaround: showAround,
@@ -280,15 +306,17 @@
     {live}
     {liveAvailable}
     {severity}
-    {rangeId}
+    {period}
+    {offset}
+    {bounds}
     bind:customStart
     bind:customEnd
     bind:search
     {loading}
     onlive={setLive}
     onseverity={setSeverity}
-    onrange={setRange}
-    oncustomrange={() => void reload()}
+    onperiod={setPeriod}
+    oncustomrange={setCustomRange}
     onrefresh={() => void reload()}
     onfilters={openFilters}
   />

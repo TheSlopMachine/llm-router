@@ -1,12 +1,12 @@
 package metrics
 
 import (
-	"context"
 	"log/slog"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
@@ -64,8 +64,12 @@ func TestFetchBucketsConcurrentRecordEvent(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				if _, err := service.QueryUsage(models.MetricsFilters{TimeRange: models.TimeRangeHour}); err != nil {
+				if _, err := service.QueryUsage(models.MetricsFilters{Period: calendar.Hour}); err != nil {
 					t.Errorf("QueryUsage failed: %v", err)
+					return
+				}
+				if err := service.flush(); err != nil {
+					t.Errorf("flush failed: %v", err)
 					return
 				}
 				if _, err := service.QueryLastActivity(models.MetricsFilters{ProviderID: "demo", Model: "demo/model-a"}); err != nil {
@@ -81,41 +85,13 @@ func TestFetchBucketsConcurrentRecordEvent(t *testing.T) {
 	}()
 
 	waitGroup.Wait()
-}
 
-func TestCompressOldBucketsRollsUpAtomically(t *testing.T) {
-	database := testutil.SetupTestSQLite(t)
-	service := New(database, slog.Default())
-	ctx := context.Background()
-	window := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
-
-	first := buildDimensionBucket(window)
-	first.TotalRequests = 3
-	second := buildDimensionBucket(window.Add(30 * time.Minute))
-	second.TotalRequests = 7
-	if err := service.persistBucketSQLite(ctx, first, "30m"); err != nil {
-		t.Fatalf("persist first: %v", err)
-	}
-	if err := service.persistBucketSQLite(ctx, second, "30m"); err != nil {
-		t.Fatalf("persist second: %v", err)
-	}
-
-	if err := service.compressOldBuckets(window.Add(2*time.Hour), "30m", "2h", 2*time.Hour); err != nil {
-		t.Fatalf("compressOldBuckets: %v", err)
-	}
-
-	rolled, err := service.loadBucket(window, "2h")
+	// No request is lost or counted twice between flushes.
+	usage, err := service.GetTokenUsage()
 	if err != nil {
-		t.Fatalf("load rolled bucket: %v", err)
+		t.Fatalf("GetTokenUsage failed: %v", err)
 	}
-	if rolled.TotalRequests != 10 {
-		t.Fatalf("rolled TotalRequests = %d, want 10", rolled.TotalRequests)
-	}
-	remaining, err := service.loadBucketsByGranularitySQLite(ctx, window.Add(2*time.Hour), "30m")
-	if err != nil {
-		t.Fatalf("load remaining 30m: %v", err)
-	}
-	if len(remaining) != 0 {
-		t.Fatalf("remaining 30m buckets = %d, want 0", len(remaining))
+	if usage["tok-1"] == nil || usage["tok-1"].Requests != 501 {
+		t.Fatalf("token usage: %+v, want 501 requests", usage["tok-1"])
 	}
 }

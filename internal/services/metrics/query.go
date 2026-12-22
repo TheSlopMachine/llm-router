@@ -1,66 +1,65 @@
 package metrics
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
 
-// usageMaxBins caps the bin count of a usage query.
-const usageMaxBins = 90
-
-// usageBinWidths are the bin widths a usage query picks from, narrowest first.
-var usageBinWidths = []time.Duration{
-	time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 30 * time.Minute,
-	time.Hour, 2 * time.Hour, 3 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour, 48 * time.Hour,
-}
-
-// usageBinWidth is the narrowest width that splits the range into at most
-// usageMaxBins bins and is a multiple of the widest stored bucket in it. A
-// bin then always holds whole buckets, so bins of equal width hold equal time.
-func usageBinWidth(start, end time.Time) time.Duration {
-	span := end.Sub(start)
-	floor := bucketWidthAt(span)
-	for _, width := range usageBinWidths {
-		if width >= floor && width%floor == 0 && span <= width*usageMaxBins {
-			return width
-		}
+// spanTier picks the tier that serves a span: the finest one that is not
+// finer than needed and still holds the whole span. Coarse reports that its
+// buckets are wider than the bins, so usage lands in the bin where the
+// bucket starts.
+func spanTier(span calendar.Span, now time.Time) (granularity string, coarse bool) {
+	switch {
+	case span.BinWidth == calendar.BinMinute && !span.From.Before(now.Add(-minuteRetention)):
+		return tierMinute, false
+	case span.Period != calendar.Year && !span.From.Before(now.Add(-hourRetention)):
+		return tierHour, span.BinWidth == calendar.BinMinute
+	default:
+		return tierDay, span.BinWidth != calendar.BinDay
 	}
-	return usageBinWidths[len(usageBinWidths)-1]
 }
 
 // QueryUsage returns the usage of each model matching the filters, split into
-// bins of equal width over the time range.
+// the bins of one calendar period. An unknown period or an invalid offset
+// matches calendar.ErrPeriodUnknown or calendar.ErrOffsetInvalid.
 func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsage, error) {
-	start, end := filters.TimeRange.Bounds()
-	buckets, err := s.fetchBuckets(start, end)
+	ctx := context.Background()
+	zone, err := s.calendar(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read calendar: %w", err)
+	}
+	now := s.now()
+	span, err := zone.Span(filters.Period, filters.Offset, now)
+	if err != nil {
+		return nil, err
+	}
+	granularity, coarse := spanTier(span, now)
+	buckets, err := s.fetchBuckets(ctx, granularity, span.From, span.To)
 	if err != nil {
 		s.logger.Error("Metrics query fails", "operation", "usage", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
 		return nil, fmt.Errorf("fetch buckets: %w", err)
 	}
 
-	width := usageBinWidth(start, end)
-	first := start.Truncate(width)
-	if end.Before(first) {
-		return nil, fmt.Errorf("invalid usage range %s to %s", start, end)
-	}
-	count := int(end.Sub(first)/width) + 1
+	count := len(span.Bins)
+	approximate := make([]bool, count)
 	binModels := make([]map[models.ModelId]*models.MetricsModelUsage, count)
 	for _, bucket := range buckets {
-		index := int(bucket.Timestamp.Sub(first) / width)
-		if index < 0 || index >= count {
-			rangeErr := fmt.Errorf("bucket %s outside usage range %s to %s", bucket.Timestamp, start, end)
-			s.logger.Error("Metrics query fails", "operation", "usage", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", rangeErr)
-			return nil, rangeErr
-		}
+		// The bin before the first one that starts later. Every bucket
+		// starts at or after From, where the first bin starts.
+		index := sort.Search(count, func(i int) bool { return span.Bins[i].After(bucket.Timestamp) }) - 1
 		for name, metrics := range bucket.ByModel {
 			model := models.ModelId(name)
 			if !usageMatches(model, filters) {
 				continue
 			}
+			approximate[index] = approximate[index] || coarse || bucket.Approximate
 			if binModels[index] == nil {
 				binModels[index] = make(map[models.ModelId]*models.MetricsModelUsage)
 			}
@@ -77,10 +76,8 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 	}
 
 	result := &models.MetricsUsage{
-		From:       start,
-		To:         end,
-		BinSeconds: int64(width / time.Second),
-		Bins:       make([]models.MetricsUsageBin, count),
+		MetricsPeriod: models.NewMetricsPeriod(zone, span, filters.Offset, now),
+		Bins:          make([]models.MetricsUsageBin, count),
 	}
 	for index := range count {
 		usages := make([]models.MetricsModelUsage, 0, len(binModels[index]))
@@ -93,7 +90,7 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 			}
 			return usages[i].Model < usages[j].Model
 		})
-		result.Bins[index] = models.MetricsUsageBin{Start: first.Add(time.Duration(index) * width), Models: usages}
+		result.Bins[index] = models.MetricsUsageBin{Start: span.Bins[index], Approximate: approximate[index], Models: usages}
 	}
 	return result, nil
 }
@@ -119,32 +116,80 @@ func isVirtualModel(model string) bool {
 	return err == nil && providerID == provider.TypeVirtual
 }
 
-// QueryLastActivity returns the start of the newest bucket with requests that
-// QueryUsage would show for the provider and model filters, or nil when the
-// retention period holds none. The time range filter is ignored. It counts
-// requests by the same rule as QueryUsage, so the range it leads the
-// dashboard to never comes up empty.
-func (s *Service) QueryLastActivity(filters models.MetricsFilters) (*time.Time, error) {
-	end := time.Now()
-	buckets, err := s.fetchBuckets(end.Add(-RetentionPeriod), end)
+// DescribePeriod returns the bounds of a calendar period. Its errors match
+// those of QueryUsage.
+func (s *Service) DescribePeriod(ctx context.Context, period calendar.Period, offset int) (*models.MetricsPeriod, error) {
+	zone, err := s.calendar(ctx)
 	if err != nil {
-		s.logger.Error("Metrics query fails", "operation", "last_activity", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
-		return nil, fmt.Errorf("fetch buckets: %w", err)
+		return nil, fmt.Errorf("read calendar: %w", err)
 	}
-	var latest *time.Time
-	for _, bucket := range buckets {
-		if latest != nil && !bucket.Timestamp.After(*latest) {
-			continue
+	now := s.now()
+	span, err := zone.Span(period, offset, now)
+	if err != nil {
+		return nil, err
+	}
+	described := models.NewMetricsPeriod(zone, span, offset, now)
+	return &described, nil
+}
+
+// QueryLastActivity returns the newest requests that QueryUsage would show
+// for the provider and model filters, and the shortest period that holds
+// them. The period filter is ignored. It counts requests by the same rule as
+// QueryUsage, so the period it leads the dashboard to never comes up empty.
+func (s *Service) QueryLastActivity(filters models.MetricsFilters) (*models.MetricsLastActivity, error) {
+	at, err := s.lastActivity(filters)
+	if err != nil {
+		return nil, err
+	}
+	activity := &models.MetricsLastActivity{At: at, Period: string(calendar.Hour)}
+	if at == nil {
+		return activity, nil
+	}
+	zone, err := s.calendar(context.Background())
+	if err != nil {
+		return nil, fmt.Errorf("read calendar: %w", err)
+	}
+	now := s.now()
+	for _, period := range []calendar.Period{calendar.Hour, calendar.Day, calendar.Week, calendar.Month} {
+		span, err := zone.Span(period, 0, now)
+		if err != nil {
+			return nil, err
 		}
-		for name, metrics := range bucket.ByModel {
-			if metrics.Requests > 0 && usageMatches(models.ModelId(name), filters) {
-				timestamp := bucket.Timestamp
-				latest = &timestamp
-				break
+		if !at.Before(span.From) {
+			activity.Period = string(period)
+			return activity, nil
+		}
+	}
+	activity.Period = string(calendar.Year)
+	activity.Offset = at.In(zone.Location).Year() - now.In(zone.Location).Year()
+	return activity, nil
+}
+
+// lastActivity returns the start of the newest bucket with requests that
+// match the filters, or nil.
+func (s *Service) lastActivity(filters models.MetricsFilters) (*time.Time, error) {
+	now := s.now()
+	// Finest tier first: the newest requests are in all of them, and the
+	// finest one knows their time best.
+	for _, tier := range []struct {
+		granularity string
+		retention   time.Duration
+	}{{tierMinute, minuteRetention}, {tierHour, hourRetention}, {tierDay, s.retention}} {
+		buckets, err := s.fetchBuckets(context.Background(), tier.granularity, now.Add(-tier.retention), now.Add(time.Minute))
+		if err != nil {
+			s.logger.Error("Metrics query fails", "operation", "last_activity", "provider_id", filters.ProviderID, "model", string(filters.Model), "error", err)
+			return nil, fmt.Errorf("fetch buckets: %w", err)
+		}
+		for index := len(buckets) - 1; index >= 0; index-- {
+			for name, metrics := range buckets[index].ByModel {
+				if metrics.Requests > 0 && usageMatches(models.ModelId(name), filters) {
+					timestamp := buckets[index].Timestamp
+					return &timestamp, nil
+				}
 			}
 		}
 	}
-	return latest, nil
+	return nil, nil
 }
 
 // GetDistinctModels returns a list of unique models from metrics data:
@@ -152,6 +197,8 @@ func (s *Service) QueryLastActivity(filters models.MetricsFilters) (*time.Time, 
 // left out, as in QueryUsage.
 func (s *Service) GetDistinctModels() ([]string, error) {
 	modelSet := make(map[string]bool)
+	s.flushMutex.RLock()
+	defer s.flushMutex.RUnlock()
 
 	// Check in-memory buckets
 	s.mutex.RLock()
@@ -183,22 +230,25 @@ func (s *Service) GetDistinctModels() ([]string, error) {
 	return models, nil
 }
 
-// fetchBuckets retrieves buckets from memory and database for the given time range.
-func (s *Service) fetchBuckets(start, end time.Time) ([]*MetricBucket, error) {
+// fetchBuckets returns the buckets of one stored tier that start in
+// [start, end), plus the minutes still in memory, in time order.
+func (s *Service) fetchBuckets(ctx context.Context, granularity string, start, end time.Time) ([]*MetricBucket, error) {
 	var buckets []*MetricBucket
+	s.flushMutex.RLock()
+	defer s.flushMutex.RUnlock()
 
 	// Clone in-memory buckets under the read lock so callers never race with
 	// recordEvent mutating the live bucket fields and maps.
 	s.mutex.RLock()
 	for timestamp, bucket := range s.recentBuckets {
-		if (timestamp.Equal(start) || timestamp.After(start)) && (timestamp.Equal(end) || timestamp.Before(end)) {
+		if !timestamp.Before(start) && timestamp.Before(end) {
 			buckets = append(buckets, cloneMetricBucket(bucket))
 		}
 	}
 	s.mutex.RUnlock()
 
 	// Fetch from database (historical data)
-	databaseBuckets, err := s.loadBucketsInRange(start, end)
+	databaseBuckets, err := s.loadTierBuckets(ctx, granularity, start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -223,6 +273,7 @@ func cloneMetricBucket(source *MetricBucket) *MetricBucket {
 		PeakOutputTokens: source.PeakOutputTokens,
 		DurationSum:      source.DurationSum,
 		DurationCount:    source.DurationCount,
+		Approximate:      source.Approximate,
 		ByProviderID:     make(map[string]*ProviderMetrics, len(source.ByProviderID)),
 		ByProviderType:   make(map[string]*ProviderMetrics, len(source.ByProviderType)),
 		ByModel:          make(map[string]*ModelMetrics, len(source.ByModel)),
@@ -264,6 +315,8 @@ type TokenUsageInfo struct {
 // GetTokenUsage returns usage statistics for each token.
 func (s *Service) GetTokenUsage() (map[string]*TokenUsageInfo, error) {
 	usage := make(map[string]*TokenUsageInfo)
+	s.flushMutex.RLock()
+	defer s.flushMutex.RUnlock()
 
 	// Aggregate from in-memory buckets
 	s.mutex.RLock()
