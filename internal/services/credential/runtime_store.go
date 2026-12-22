@@ -41,9 +41,9 @@ func (store *RuntimeStore) Get(ctx context.Context, id string) (*models.Credenti
 	return store.service.Get(ctx, id)
 }
 
-// Create stores a new credential.
-func (store *RuntimeStore) Create(ctx context.Context, providerID, label string, data map[string]any, expiresAt *time.Time, billing string) (*models.Credential, error) {
-	return store.service.CreateRaw(ctx, providerID, label, data, expiresAt, billing)
+// Create stores a new credential with the billing kind its plugin declares.
+func (store *RuntimeStore) Create(ctx context.Context, providerID, label string, data map[string]any, expiresAt *time.Time) (*models.Credential, error) {
+	return store.service.CreateRaw(ctx, providerID, label, data, expiresAt, "")
 }
 
 // UpdateData replaces the data and expiry of a credential.
@@ -121,15 +121,6 @@ func DecodeStatus(encoded string) (*luaplugin.Status, error) {
 		return nil, fmt.Errorf("decode status: %w", err)
 	}
 	return &status, nil
-}
-
-// Billing reads the billing kind of a credential.
-func (store *RuntimeStore) Billing(ctx context.Context, id string) (string, error) {
-	credential, err := store.service.Get(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	return credential.Billing, nil
 }
 
 // SetBilling sets the billing kind of a credential.

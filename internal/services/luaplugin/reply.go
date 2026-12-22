@@ -66,14 +66,14 @@ func (inv *invocation) requestRecord(reply ReplyRecord) RequestRecord {
 	if count := len(inv.attempts); count > 0 {
 		last := inv.attempts[count-1]
 		if last.credential != nil {
-			result.CredentialID, result.Billing = last.credential.ID, last.credential.Billing
+			result.CredentialID, result.Billing = last.credential.ID, inv.provider.billingOf(last.credential)
 		}
 		if last.exitURL != "" {
 			result.Exit = exitID(last.exitURL)
 		}
 	} else if len(inv.used) == 1 {
 		for id, credential := range inv.used {
-			result.CredentialID, result.Billing = id, credential.Billing
+			result.CredentialID, result.Billing = id, inv.provider.billingOf(credential)
 		}
 	}
 	if kind, ok := inv.billing[result.CredentialID]; ok {

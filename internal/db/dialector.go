@@ -41,7 +41,7 @@ func (dial sqliteDialector) RollbackTo(tx *gorm.DB, name string) error {
 
 // openSQLiteDialector builds the translating dialector for the given DSN.
 func openSQLiteDialector(dsn string) gorm.Dialector {
-	return sqliteDialector{Dialector: sqlite.Open(dsn)}
+	return sqliteDialector{Dialector: &sqlite.Dialector{DriverName: driverName, DSN: dsn}}
 }
 
 // Translate implements gorm.ErrorTranslator. Matching uses errors.As on

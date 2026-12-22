@@ -130,8 +130,11 @@ func (object *caseObject) credential(L *lua.LState) int {
 	object.check(err)
 	status, err := env.store.Status(env.ctx, id)
 	object.check(err)
+	owner, err := env.providers.Get(env.ctx, stored.ProviderID)
+	object.check(err)
 	snapshot := map[string]any{
-		"id": env.credentialName(id), "label": stored.Label, "data": stored.Data, "billing": stored.Billing,
+		"id": env.credentialName(id), "label": stored.Label, "data": stored.Data,
+		"billing":  env.runtime.CredentialBilling(owner.TypeKey, stored),
 		"disabled": stored.Disabled, "disabled_reason": stored.DisabledReason,
 	}
 	if stored.ExpiresAt != nil {
@@ -483,7 +486,8 @@ func (object *caseObject) meter(L *lua.LState) int {
 		L.Push(lua.LNil)
 		return 1
 	}
-	return object.push(state)
+	L.Push(luaplugin.MeterStateValue(L, state))
+	return 1
 }
 
 func (object *caseObject) requestRecord(L *lua.LState) int {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,6 +140,52 @@ func TestDSNCarriesPragmas(t *testing.T) {
 		if !strings.Contains(dsn, fragment) {
 			t.Errorf("dsn misses %q: %s", fragment, dsn)
 		}
+	}
+}
+
+// Transactions that read before they write must queue, not fail.
+func TestConcurrentTransactionsWaitForEachOther(t *testing.T) {
+	database, _, _, _ := openTemp(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	// The sticky time of the provider serves as the counter.
+	const counter = "proxy_sticky_ttl_seconds"
+	row := clause.Eq{Column: "id", Value: "counter"}
+	if err := query.Create(ctx, database.Handle, &record.ProviderInstance{ID: "counter", Name: "Counter", TypeKey: "custom", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	const writers, rounds = 12, 10
+	failures := make(chan error, writers*rounds)
+	var group sync.WaitGroup
+	for range writers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for range rounds {
+				failures <- database.Handle.Transaction(func(transaction *gorm.DB) error {
+					current, err := query.First[record.ProviderInstance](ctx, transaction, row)
+					if err != nil {
+						return err
+					}
+					_, err = query.Update[record.ProviderInstance](ctx, transaction, counter, current.ProxyStickyTTLSeconds+1, row)
+					return err
+				})
+			}
+		}()
+	}
+	group.Wait()
+	close(failures)
+	for err := range failures {
+		if err != nil {
+			t.Fatalf("concurrent transaction: %v", err)
+		}
+	}
+	final, err := query.First[record.ProviderInstance](ctx, database.Handle, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.ProxyStickyTTLSeconds != writers*rounds {
+		t.Fatalf("got %d, want %d: updates were lost", final.ProxyStickyTTLSeconds, writers*rounds)
 	}
 }
 

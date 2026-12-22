@@ -605,7 +605,7 @@ func TestListsCarryPluginStatusAndMigration(t *testing.T) {
 	}
 
 	store := h.gormCredentialService.RuntimeStore()
-	added, err := store.Create(ctx, "zen", "k", map[string]any{"api_key": "01234567890123456789"}, nil, "")
+	added, err := store.Create(ctx, "zen", "k", map[string]any{"api_key": "01234567890123456789"}, nil)
 	if err != nil {
 		t.Fatalf("add credential: %v", err)
 	}

@@ -1808,7 +1808,8 @@ type Credential struct {
 	// StatusJSON is the plugin status line, decoded by the plugin service.
 	StatusJSON string `json:"-"`
 	// Billing is how requests on the credential are paid: metered,
-	// prepaid, free or subscription.
+	// prepaid, free or subscription. Empty means the kind the plugin
+	// declares for its credentials.
 	Billing string `json:"billing"`
 	// MigratedVersion is the last data migration step the credential
 	// passed.

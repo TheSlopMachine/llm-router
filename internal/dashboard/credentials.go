@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 )
 
 type credentialView struct {
@@ -53,10 +55,13 @@ func (h *Handler) toCredentialView(r *http.Request, credential *models.Credentia
 		SuccessCount:   credential.SuccessCount,
 		ExpiresAt:      credential.ExpiresAt,
 		UpdatedAt:      credential.UpdatedAt,
-		Billing:        credential.Billing,
+		Billing:        cmp.Or(credential.Billing, luaplugin.BillingMetered),
 	}
 	if owner != nil {
 		view.ProviderName = owner.Name
+		if h.luaService != nil {
+			view.Billing = h.luaService.CredentialBilling(owner.TypeKey, credential)
+		}
 		view.Status = h.pluginStatus(owner.TypeKey, credential.StatusJSON, requestLocale(r))
 	}
 	if park, err := h.gormCredentialService.Parked(r.Context(), credential.ID); err == nil && park != nil {

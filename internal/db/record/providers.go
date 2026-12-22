@@ -66,7 +66,8 @@ type Credential struct {
 	SortOrder      int            `gorm:"not null"`
 	// StatusJSON is the plugin status line of the credential, or "".
 	StatusJSON string `gorm:"not null;default:''"`
-	// Billing is the billing kind; "" reads as metered.
+	// Billing is the billing kind the plugin set; "" means the kind the
+	// plugin declares.
 	Billing string `gorm:"not null;default:''"`
 	// MigratedVersion is the last data migration step the credential passed.
 	MigratedVersion string    `gorm:"not null;default:''"`

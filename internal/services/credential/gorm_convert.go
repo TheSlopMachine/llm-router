@@ -57,17 +57,9 @@ func credentialModelFromRecord(row record.Credential) *models.Credential {
 		DisabledAt:      normalizeCredentialTime(row.DisabledAt),
 		Order:           row.SortOrder,
 		StatusJSON:      row.StatusJSON,
-		Billing:         billingOrDefault(row.Billing),
+		Billing:         row.Billing,
 		MigratedVersion: row.MigratedVersion,
 	}
-}
-
-// billingOrDefault reads a missing billing kind as metered.
-func billingOrDefault(kind string) string {
-	if kind == "" {
-		return "metered"
-	}
-	return kind
 }
 
 // parkRecordFromModel maps the wire park entry onto the credential_parks

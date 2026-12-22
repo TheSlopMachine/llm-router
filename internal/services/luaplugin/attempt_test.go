@@ -55,11 +55,11 @@ func (store *memoryCredentials) Get(_ context.Context, id string) (*models.Crede
 	return &copied, nil
 }
 
-func (store *memoryCredentials) Create(_ context.Context, providerID, label string, data map[string]any, expiresAt *time.Time, billing string) (*models.Credential, error) {
+func (store *memoryCredentials) Create(_ context.Context, providerID, label string, data map[string]any, expiresAt *time.Time) (*models.Credential, error) {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	id := randomID("c")[:10]
-	credential := &models.Credential{ID: id, ProviderID: providerID, Label: label, Data: data, ExpiresAt: expiresAt, Billing: billing, CreatedAt: time.Now()}
+	credential := &models.Credential{ID: id, ProviderID: providerID, Label: label, Data: data, ExpiresAt: expiresAt, CreatedAt: time.Now()}
 	store.credentials[id] = credential
 	store.order = append(store.order, id)
 	return credential, nil
@@ -119,11 +119,8 @@ func (store *memoryCredentials) Parks(_ context.Context, id string) ([]Park, err
 	return append([]Park{}, store.parks[id]...), nil
 }
 
-func (store *memoryCredentials) SetStatus(context.Context, string, *Status) error { return nil }
-func (store *memoryCredentials) Status(context.Context, string) (*Status, error)  { return nil, nil }
-func (store *memoryCredentials) Billing(context.Context, string) (string, error) {
-	return BillingMetered, nil
-}
+func (store *memoryCredentials) SetStatus(context.Context, string, *Status) error         { return nil }
+func (store *memoryCredentials) Status(context.Context, string) (*Status, error)          { return nil, nil }
 func (store *memoryCredentials) SetBilling(context.Context, string, string) error         { return nil }
 func (store *memoryCredentials) SetMigratedVersion(context.Context, string, string) error { return nil }
 
@@ -211,6 +208,22 @@ func TestAttemptRotatesARateLimitedKey(t *testing.T) {
 	}
 	if !strings.Contains(stream.String(), `"content":"stre"`) || !strings.Contains(stream.String(), `"finish_reason":"stop"`) {
 		t.Fatalf("unexpected stream %q", stream.String())
+	}
+}
+
+func TestCredentialBillingFollowsTheDeclaration(t *testing.T) {
+	service := newService(nil)
+	declared := `credentials = { require("ui").raw_json_form, billing = "subscription" },
+  base_url = "https://api.kit.example/v1",`
+	installTestRecord(t, service, strings.Replace(kitPlugin, `base_url = "https://api.kit.example/v1",`, declared, 1))
+	for _, test := range []struct{ typeKey, stored, want string }{
+		{"kit", "", BillingSubscription},
+		{"kit", BillingFree, BillingFree},
+		{"unknown", "", BillingMetered},
+	} {
+		if got := service.CredentialBilling(test.typeKey, &models.Credential{Billing: test.stored}); got != test.want {
+			t.Errorf("billing of %q on %q: got %q, want %q", test.stored, test.typeKey, got, test.want)
+		}
 	}
 }
 

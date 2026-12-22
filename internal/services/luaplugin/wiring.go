@@ -39,7 +39,7 @@ type Status struct {
 type CredentialStore interface {
 	List(ctx context.Context, providerID string) ([]*models.Credential, error)
 	Get(ctx context.Context, id string) (*models.Credential, error)
-	Create(ctx context.Context, providerID, label string, data map[string]any, expiresAt *time.Time, billing string) (*models.Credential, error)
+	Create(ctx context.Context, providerID, label string, data map[string]any, expiresAt *time.Time) (*models.Credential, error)
 	UpdateData(ctx context.Context, id string, data map[string]any, expiresAt *time.Time) error
 	UpdateLabel(ctx context.Context, id, label string) error
 	DisableByPlugin(ctx context.Context, id, reason string) error
@@ -49,7 +49,6 @@ type CredentialStore interface {
 	Parks(ctx context.Context, id string) ([]Park, error)
 	SetStatus(ctx context.Context, id string, status *Status) error
 	Status(ctx context.Context, id string) (*Status, error)
-	Billing(ctx context.Context, id string) (string, error)
 	SetBilling(ctx context.Context, id, kind string) error
 	SetMigratedVersion(ctx context.Context, id, version string) error
 }

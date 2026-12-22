@@ -778,7 +778,7 @@ func (inv *invocation) createCredential(data map[string]any, label string, expir
 		return nil, err
 	}
 	label = inv.suggestLabel(validated, label)
-	created, err := store.Create(inv.ctx, inv.instance.ID, label, validated, expiresAt, inv.provider.Credentials.Billing)
+	created, err := store.Create(inv.ctx, inv.instance.ID, label, validated, expiresAt)
 	if err != nil {
 		return nil, err
 	}

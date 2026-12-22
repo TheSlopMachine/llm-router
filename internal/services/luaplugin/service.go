@@ -1,6 +1,7 @@
 package luaplugin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -526,6 +527,25 @@ func (s *Service) CredentialsEnabled(typeKey string) bool {
 func (s *Service) CredentialsRenewable(typeKey string) bool {
 	_, provider, err := s.ProviderDescriptor(typeKey)
 	return err == nil && provider.Credentials != nil && provider.Credentials.Refresh
+}
+
+// billingOf returns how requests on a credential are paid: the kind the
+// plugin set on it, else the kind the provider declares.
+func (provider *ProviderDescriptor) billingOf(credential *models.Credential) string {
+	if credential.Billing != "" || provider == nil || provider.Credentials == nil {
+		return cmp.Or(credential.Billing, BillingMetered)
+	}
+	return provider.Credentials.Billing
+}
+
+// CredentialBilling returns how requests on a credential of a provider key
+// are paid. Credentials without an enabled plugin are metered.
+func (s *Service) CredentialBilling(typeKey string, credential *models.Credential) string {
+	_, provider, err := s.ProviderDescriptor(typeKey)
+	if err != nil {
+		provider = nil
+	}
+	return provider.billingOf(credential)
 }
 
 // ProxiesEnabled reports whether a provider shows the proxy switch.

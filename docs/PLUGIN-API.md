@@ -996,7 +996,7 @@ credentials = {
   - A raised `errors.authentication` rejects the credential.
 - **`label(data)`** suggests a dashboard name when the operator leaves it empty.
 - **`concurrency`** and **`queue`** limit parallel use. See [Concurrency](#concurrency).
-- **`billing`** is the [billing kind](#billing-kinds) new credentials start with. Default `"metered"`. `credential:billing` changes it per credential.
+- **`billing`** is the [billing kind](#billing-kinds) of credentials without a kind of their own. Default `"metered"`. `credential:billing` changes it per credential.
 - **`on_create`**, **`on_update`** and **`on_delete`** react to changes. See [Credential hooks](#credential-hooks).
 
 ### Credential hooks
@@ -1130,7 +1130,7 @@ credential:billing("free")
 | `"subscription"` | Zero per request while the plan allowance lasts. The plan price is fixed. Beyond the allowance, a meter with `overage` charges per unit (see [Overage](#overage)). | Claude and ChatGPT subscriptions, Kiro plans. |
 
 - **Who sets it.** A plugin sets the kind when it learns it: at sign-in, in `test_credential`, or when an upstream answer reveals it (a free-tier error, for example).
-- **Defaults.** New credentials start with `credentials.billing`. A keyless provider declares its kind with the provider field `billing`.
+- **Defaults.** Credentials without a kind of their own use `credentials.billing`. A keyless provider declares its kind with the provider field `billing`.
 - **Dashboard.** Free and subscription traffic shows its value as "list price", so the operator sees what the traffic would cost on a metered key.
 
 ### Meters

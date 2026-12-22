@@ -233,7 +233,7 @@ func (inv *invocation) usageValue() lua.LValue {
 			L.Push(lua.LNil)
 			return 1
 		}
-		L.Push(meterStateValue(L, state))
+		L.Push(MeterStateValue(L, state))
 		return 1
 	}))
 	table.RawSetString("convert", L.NewFunction(func(L *lua.LState) int {
@@ -253,7 +253,8 @@ func (inv *invocation) usageValue() lua.LValue {
 	return luavalue.Freeze(L, table, "ctx.usage")
 }
 
-func meterStateValue(L *lua.LState, state *MeterState) *lua.LTable {
+// MeterStateValue is a meter state as ctx.usage:meter returns it.
+func MeterStateValue(L *lua.LState, state *MeterState) *lua.LTable {
 	table := L.NewTable()
 	set := func(name string, value *float64) {
 		if value != nil {
