@@ -1,6 +1,7 @@
 package dockerhost
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -44,10 +45,13 @@ type fakeDaemon struct {
 	images      map[string]string
 	volumes     map[string]map[string]string
 	builtImages map[string]map[string]string
+	// events are what GET /events streams.
+	events chan dockerengine.ContainerEvent
 }
 
 func newFakeDaemon() *fakeDaemon {
 	return &fakeDaemon{
+		events:      make(chan dockerengine.ContainerEvent),
 		networks:    map[string]*fakeNetwork{},
 		containers:  map[string]*fakeContainer{},
 		images:      map[string]string{},
@@ -89,7 +93,9 @@ func newFakeSession(t *testing.T) (*Service, *session, *fakeDaemon) {
 	}
 	client := dockerengine.NewClient(connector)
 	t.Cleanup(func() { _ = client.Close() })
-	current := &session{client: client, endpoint: endpoint, namespace: "test", gatewayImage: "gateway:test", dialMode: DialModeRelay}
+	lifetime, end := context.WithCancel(context.Background())
+	t.Cleanup(end)
+	current := &session{lifetime: lifetime, end: end, client: client, endpoint: endpoint, namespace: "test", gatewayImage: "gateway:test", dialMode: DialModeRelay}
 	service := &Service{images: map[string]*imageTask{}, transports: map[transportKey]*http.Transport{}}
 	service.uplink = newUplinkManager(service)
 	t.Cleanup(func() { service.uplink.stopAll(nil) })
@@ -161,10 +167,33 @@ func (daemon *fakeDaemon) inspectBody(container *fakeContainer) map[string]any {
 	}
 }
 
+// serveEvents streams the events that match the label filter until the
+// client leaves.
+func (daemon *fakeDaemon) serveEvents(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_ = http.NewResponseController(w).Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case event := <-daemon.events:
+			if !matchesLabels(event.Actor.Attributes, r.URL.Query().Get("filters")) {
+				continue
+			}
+			_ = json.NewEncoder(w).Encode(event)
+			_ = http.NewResponseController(w).Flush()
+		}
+	}
+}
+
 func (daemon *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/v"+dockerengine.APIVersion)
+	if r.Method == http.MethodGet && path == "/events" {
+		daemon.serveEvents(w, r)
+		return
+	}
 	daemon.mu.Lock()
 	defer daemon.mu.Unlock()
-	path := strings.TrimPrefix(r.URL.Path, "/v"+dockerengine.APIVersion)
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
 	case r.Method == http.MethodGet && path == "/version":
