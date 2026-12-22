@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, CodeBlock, DeleteButton, FloatingView, HStack, SearchField, Section, Table, Text, TextField, VStack, Banner, Header, RelativeTime, confirmAt, type TableColumn, ContentUnavailable, modal } from '@fuckyouryan/fui'
+  import { Button, CodeBlock, DeleteButton, FloatingView, HStack, LevelBar, remainingTint, SearchField, Section, Table, Text, TextField, VStack, Banner, Header, RelativeTime, confirmAt, type TableColumn, ContentUnavailable, modal } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { filterByFields } from '$lib/filter'
@@ -7,23 +7,42 @@
   import { resolveTokenScopeLabel } from '$lib/token-scope'
   import TokenSuccessView from './components/TokenSuccessView.svelte'
   import TokenWizard from './components/TokenWizard.svelte'
-  import type { Token, Provider, TokenUsageInfo, CredentialScope } from '$lib/types'
+  import BudgetModal from '../../components/domain/BudgetModal.svelte'
+  import { budgetPercent, budgetText } from '$lib/budget'
+  import { openFormModal } from '$lib/modal-helpers'
+  import type { Budget, Token, Provider, TokenUsageInfo, CredentialScope } from '$lib/types'
   import { n, t, tx } from '$lib/i18n.svelte'
 
   const tokenColumns: TableColumn[] = [
     { key: 'name', title: t('common.labels.name'), width: '1fr', priority: 1 },
     { key: 'created', title: t('common.actions.created'), width: 'var(--fui-table-col-xl)', priority: 3 },
     { key: 'used', title: t('credentials.last_used'), width: '1fr', priority: 2 },
+    { key: 'budget', title: t('tokens.budget.title'), width: '1fr', priority: 2 },
     { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-2xl)', align: 'right', priority: 1 },
   ]
 
-  const resource = createListResource<{ tokens: Token[]; providers: Provider[]; tokenUsage: Record<string, TokenUsageInfo> }>(
+  const resource = createListResource<{ tokens: Token[]; providers: Provider[]; tokenUsage: Record<string, TokenUsageInfo>; budgets: Budget[] }>(
     async () => {
-      const [t, p, u] = await Promise.all([api.tokens.list(), api.providers.list(), api.tokens.usage()])
-      return { tokens: t || [], providers: p || [], tokenUsage: u || {} }
+      const [t, p, u, budgets] = await Promise.all([api.tokens.list(), api.providers.list(), api.tokens.usage(), api.budgets.list()])
+      return { tokens: t || [], providers: p || [], tokenUsage: u || {}, budgets }
     },
-    { tokens: [], providers: [], tokenUsage: {} }
+    { tokens: [], providers: [], tokenUsage: {}, budgets: [] }
   )
+
+  /** the budget of a token with the least left; Settings lists all of them */
+  function budgetOf(token: Token): Budget | null {
+    return resource.data.budgets.filter((budget) => budget.token_id === token.id).sort((a, b) => budgetPercent(a) - budgetPercent(b))[0] ?? null
+  }
+
+  function openBudget(token: Token): void {
+    const budget = budgetOf(token)
+    openFormModal(BudgetModal, {
+      title: t(budget === null ? 'settings.budgets.add.title' : 'settings.budgets.edit.title'),
+      props: { budget, token, providers: resource.data.providers, tokens: resource.data.tokens },
+      onReload: () => void resource.reload(),
+    })
+  }
+
   let newTokenSecret = $state<string | null>(null)
   let query = $state('')
   const visibleTokens = $derived(filterByFields(resource.data.tokens, query, (token) => [token.name]))
@@ -160,6 +179,8 @@
   <HStack halign="end">
     <Button buttonStyle="text" icon={{ name: 'refresh' }} title={t('tokens.actions.regenerate')} ariaLabel={t('tokens.actions.regenerate')}
       onclick={(e) => void regenerate(tok, e.currentTarget as HTMLElement)} />
+    <Button buttonStyle="text" icon={{ name: 'payments' }} title={t('tokens.budget.title')} ariaLabel={t('tokens.budget.title')}
+      onclick={() => openBudget(tok)} />
     <Button buttonStyle="text" icon={{ name: 'content_copy' }} title={t('tokens.actions.clone')} ariaLabel={t('tokens.actions.clone')}
       onclick={(e) => openClone(tok, e.currentTarget as HTMLElement)} />
     <Button buttonStyle="text" icon={{ name: 'edit' }} title={t('common.actions.edit')} ariaLabel={t('common.actions.edit')}
@@ -198,10 +219,11 @@
   >
     {#snippet card({ row })}
       {@const tok = row as Token}
+      {@const budget = budgetOf(tok)}
       <HStack valign="center">
         <VStack spacing="tight" grow>
           <Text variant="value">{tok.name}</Text>
-          <Text variant="caption">{fmt(tok.created_at)} · {@render lastUsed(tok)} · {n(getUsage(tok.id), 'units.api_call.one', 'units.api_call.many')}</Text>
+          <Text variant="caption">{fmt(tok.created_at)} · {@render lastUsed(tok)} · {n(getUsage(tok.id), 'units.api_call.one', 'units.api_call.many')}{budget ? ` · ${budgetText(budget)}` : ''}</Text>
         </VStack>
         {@render tokenActions(tok)}
       </HStack>
@@ -215,6 +237,16 @@
       {:else if column.key === 'used'}
         <Text size="sm">{@render lastUsed(tok)}</Text>
         <Text size="sm" foregroundStyle="secondary">{n(getUsage(tok.id), 'units.api_call.one', 'units.api_call.many')}</Text>
+      {:else if column.key === 'budget'}
+        {@const budget = budgetOf(tok)}
+        {#if budget}
+          <VStack spacing="tight">
+            <Text size="sm" lineLimit={1}>{budgetText(budget)}</Text>
+            <LevelBar percent={budgetPercent(budget)} tint={remainingTint(budgetPercent(budget))} label={budgetText(budget)} />
+          </VStack>
+        {:else}
+          <Text size="sm" foregroundStyle="tertiary">—</Text>
+        {/if}
       {:else if column.key === 'actions'}
         {@render tokenActions(tok)}
       {/if}

@@ -68,6 +68,32 @@ func TestModelOverrides_MergedView(t *testing.T) {
 	}
 }
 
+func TestViewsNameThePriceSource(t *testing.T) {
+	service, _, _ := setupGormModelInfo(t)
+	stated, listed := 1.0, 2.0
+	views := []ModelView{
+		{ModelInfo: models.ModelInfo{Name: "stated", Pricing: &models.ModelPricing{Currency: "CNY", Input: &stated}}},
+		{ModelInfo: models.ModelInfo{Name: "listed"}},
+		{ModelInfo: models.ModelInfo{Name: "unknown"}},
+	}
+	service.SetPriceCatalog(func(modelName string) *models.ModelPricing {
+		if modelName == "unknown" {
+			return nil
+		}
+		return &models.ModelPricing{Currency: "USD", Input: &listed}
+	})
+	service.priceViews(views)
+	if views[0].PriceSource != PriceSourceProvider || *views[0].Pricing.Input != stated {
+		t.Errorf("the price of the provider must win: %+v", views[0])
+	}
+	if views[1].PriceSource != PriceSourceCatalog || views[1].Pricing == nil || *views[1].Pricing.Input != listed {
+		t.Errorf("the catalog must fill a missing price: %+v", views[1])
+	}
+	if views[2].PriceSource != "" || views[2].Pricing != nil {
+		t.Errorf("an unknown model has no price: %+v", views[2])
+	}
+}
+
 func TestModelOverrides_Validation(t *testing.T) {
 	service, ctx, _ := setupGormModelInfo(t)
 	if err := service.SetOverride(ctx, models.ModelOverride{Name: "x"}); err == nil {

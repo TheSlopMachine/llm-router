@@ -308,10 +308,11 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	if err := budgetsService.Refresh(context.Background()); err != nil {
 		return nil, fmt.Errorf("load budgets: %w", err)
 	}
+	catalogPrice := func(modelName string) *models.ModelPricing { return pricingService.Current().Find(modelName) }
+	modelInfoService.SetPriceCatalog(catalogPrice)
 	accountingService := accounting.New(accounting.Dependencies{
 		Metrics: metricsService, Cards: modelInfoService, Rates: exchangeRatesService,
-		Meters: meterService, Budgets: budgetsService, Logger: logger,
-		Catalog: func(modelName string) *models.ModelPricing { return pricingService.Current().Find(modelName) },
+		Meters: meterService, Budgets: budgetsService, Logger: logger, Catalog: catalogPrice,
 	})
 
 	eventsService, err := events.New(sqliteDatabase, applicationConfig.EventsRetentionDays)

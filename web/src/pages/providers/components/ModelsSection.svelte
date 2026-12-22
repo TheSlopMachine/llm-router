@@ -107,6 +107,8 @@
     capabilities: m.capabilities,
     disabled: m.disabled,
     custom: m.custom,
+    pricing: m.pricing,
+    priceSource: m.price_source,
     source: m,
   })))
 
@@ -359,6 +361,7 @@
     <ModelsTable
       models={filteredRows}
       sortable
+      showPrices
       lazy
       maxHeight="70vh"
       loading={modelsLoading && models.length === 0}

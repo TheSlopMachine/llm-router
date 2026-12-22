@@ -6,7 +6,6 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
-	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 )
 
@@ -16,10 +15,7 @@ type providerMeter struct {
 	surfaceMeter
 	ProviderID string `json:"provider_id" example:"groq"`
 	// Exhaust is "skip" when an empty meter leaves routing until its reset.
-	Exhaust string `json:"exhaust" enums:"skip,report" example:"skip"`
-	// Overage is the price per unit beyond the limit, or null when the plan
-	// has none or the provider may not use it.
-	Overage *luaplugin.Overage  `json:"overage"`
+	Exhaust string              `json:"exhaust" enums:"skip,report" example:"skip"`
 	Scopes  []meters.ScopeState `json:"scopes"`
 }
 
@@ -82,7 +78,7 @@ func (h *Handler) apiMetersList(w http.ResponseWriter, r *http.Request) {
 		for _, status := range statuses {
 			output = append(output, providerMeter{
 				surfaceMeter: newSurfaceMeter(pluginRecord.Descriptor, status.Definition, locale),
-				ProviderID:   instance.ID, Exhaust: status.Definition.Exhaust, Overage: status.Definition.Overage, Scopes: status.Scopes,
+				ProviderID:   instance.ID, Exhaust: status.Definition.Exhaust, Scopes: status.Scopes,
 			})
 		}
 	}

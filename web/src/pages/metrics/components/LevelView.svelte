@@ -8,7 +8,7 @@
   import type { MeterScopeState, MetricsUsage, ProviderMeter, SpendMeasure } from '$lib/types'
   import { balanceLevel, budgetLevel, latestValue, shareLevel, spendLevel, type Level } from './level'
   import LevelChart from './LevelChart.svelte'
-  import { isBalance, SPEND_ONLY, type LevelSource, type Overview } from './overview.svelte'
+  import { SPEND_ONLY, type LevelSource, type Overview } from './overview.svelte'
   import ScopesChart from './ScopesChart.svelte'
   import { totalUsage, type BinRange } from './usage'
 

@@ -69,6 +69,8 @@
     capabilities: model.capabilities,
     disabled: model.disabled,
     custom: model.custom,
+    pricing: model.pricing,
+    priceSource: model.price_source,
     source: model,
   })
 
@@ -371,6 +373,7 @@
   <ModelsTable
     models={tableModels}
     sortable
+    showPrices={kind === 'real'}
     showProviderLink
     lazy
     {loading}

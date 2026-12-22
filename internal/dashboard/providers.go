@@ -380,12 +380,17 @@ type surfaceMeter struct {
 	Scope       string `json:"scope"`
 	Window      string `json:"window"`
 	Hidden      bool   `json:"hidden"`
+	// Overage is the price per unit beyond the limit, or null when the plan
+	// has none. The meter list also returns null while the provider may not
+	// use it.
+	Overage *luaplugin.Overage `json:"overage"`
 }
 
 func newSurfaceMeter(plugin *luaplugin.Descriptor, meter luaplugin.MeterDescriptor, locale string) surfaceMeter {
 	return surfaceMeter{
 		Key: meter.Key, Title: plugin.Translate(meter.Title, locale), Description: plugin.Translate(meter.Description, locale),
 		Unit: meter.Unit, UnitTitle: plugin.Translate(meter.UnitTitle, locale), Scope: meter.Scope, Window: meter.Window, Hidden: meter.Hidden,
+		Overage: meter.Overage,
 	}
 }
 

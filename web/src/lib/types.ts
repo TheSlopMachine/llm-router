@@ -48,7 +48,27 @@ export interface Credential {
   expires_at?: string
   updated_at: string
   status?: PluginStatus | null
+  /** how requests on the credential are paid */
+  billing: 'metered' | 'prepaid' | 'free' | 'subscription'
 }
+
+/** the list prices of a model, per 1M tokens unless named otherwise */
+export interface ModelPricing {
+  currency: string
+  input?: number
+  output?: number
+  cached_input?: number
+  cache_write?: number
+  audio_input?: number
+  audio_output?: number
+  request?: number
+  image_output?: number
+  second?: number
+  tiers?: { above: number; input?: number; output?: number; cached_input?: number; cache_write?: number }[]
+}
+
+/** who states the prices of a model */
+export type PriceSource = 'provider' | 'catalog'
 
 export interface Provider {
   id: string
@@ -115,6 +135,9 @@ export interface ProviderModel {
   local: boolean
   /** network nodes that offer the model under the same provider id */
   nodes: number
+  /** both are absent when no price is known */
+  pricing?: ModelPricing
+  price_source?: PriceSource
 }
 
 /** One model import: the merged list, the tests of the new models, and the models it disabled. */
@@ -403,21 +426,10 @@ export interface MeterScopeState {
 }
 
 /** a limit or balance a provider declares */
-export interface ProviderMeter {
+export interface ProviderMeter extends SurfaceMeter {
   provider_id: string
-  key: string
-  title: string
-  description: string
-  /** "requests", "tokens", "percent" and the like; a currency code for a balance */
-  unit: string
-  unit_title: string
-  scope: string
-  window: string
-  hidden: boolean
   /** "skip": an empty meter leaves routing until its reset */
   exhaust: 'skip' | 'report'
-  /** the price per unit beyond the limit */
-  overage: { amount: number; currency: string } | null
   scopes: MeterScopeState[]
 }
 
@@ -482,6 +494,9 @@ export interface AvailableModel {
   local: boolean
   /** network nodes that offer the model under the same provider id */
   nodes: number
+  /** both are absent when no price is known */
+  pricing?: ModelPricing
+  price_source?: PriceSource
 }
 
 export interface VirtualModel {
@@ -553,11 +568,14 @@ export interface SurfaceMeter {
   key: string
   title: string
   description: string
+  /** "requests", "tokens", "percent" and the like; a currency code for a balance */
   unit: string
   unit_title: string
   scope: string
   window: string
   hidden: boolean
+  /** the price per unit beyond the limit; the meter list has none while the provider may not use it */
+  overage: { amount: number; currency: string } | null
 }
 
 /** The status line a plugin set for a provider or a credential. */

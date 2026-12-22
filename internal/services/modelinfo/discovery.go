@@ -36,7 +36,9 @@ type inflightCall struct {
 // is the endpoint a model test uses, chosen from the merged modalities.
 // Rank is the model's place in the model ranking, 0 when unranked.
 // Local reports that this router serves the model itself; Nodes counts the
-// network peers that offer it under the same provider id.
+// network peers that offer it under the same provider id. PriceSource says
+// who states Pricing: the provider or the public catalog. It is empty
+// without prices.
 type ModelView struct {
 	models.ModelInfo
 	Disabled      bool   `json:"disabled"`
@@ -45,7 +47,14 @@ type ModelView struct {
 	Rank          int    `json:"rank,omitempty"`
 	Local         bool   `json:"local"`
 	Nodes         int    `json:"nodes"`
+	PriceSource   string `json:"price_source,omitempty" enums:"provider,catalog"`
 }
+
+// The values of ModelView.PriceSource.
+const (
+	PriceSourceProvider = "provider"
+	PriceSourceCatalog  = "catalog"
+)
 
 // PeerModel is a model network peers offer under a provider id, with the
 // number of nodes that offer it.
@@ -113,9 +122,35 @@ func (s *GormService) SetLogger(l *slog.Logger) { s.logger = l }
 // (called once from server.New). Without it views carry no rank.
 func (s *GormService) SetRanking(rankingService *ranking.Service) { s.ranking = rankingService }
 
-// rankViews sets each view's rank. With the provider's sort switch on, it
-// orders the views best first; unranked views follow in their order.
-func (s *GormService) rankViews(ctx context.Context, providerID string, views []ModelView) ([]ModelView, error) {
+// SetPriceCatalog sets the source of public list prices by model name (called
+// once from server.New). Without it views carry only the prices of the provider.
+func (s *GormService) SetPriceCatalog(find func(modelName string) *models.ModelPricing) {
+	s.priceCatalog = find
+}
+
+// priceViews names the source of each view's prices and fills missing ones
+// from the public catalog, in the order the accounting uses.
+func (s *GormService) priceViews(views []ModelView) {
+	for index := range views {
+		view := &views[index]
+		if view.Pricing != nil {
+			view.PriceSource = PriceSourceProvider
+			continue
+		}
+		if s.priceCatalog == nil {
+			continue
+		}
+		if view.Pricing = s.priceCatalog(view.Name); view.Pricing != nil {
+			view.PriceSource = PriceSourceCatalog
+		}
+	}
+}
+
+// finishViews sets each view's prices and rank. With the provider's sort
+// switch on, it orders the views best first; unranked views follow in their
+// order.
+func (s *GormService) finishViews(ctx context.Context, providerID string, views []ModelView) ([]ModelView, error) {
+	s.priceViews(views)
 	table := s.ranking.Current()
 	if table == nil {
 		return views, nil
@@ -616,7 +651,7 @@ func (s *GormService) MergedView(ctx context.Context, providerID string) ([]Mode
 	if err != nil {
 		return nil, err
 	}
-	return s.rankViews(ctx, providerID, mergeModelViews(modelList, s.peerModels(providerID), overrides))
+	return s.finishViews(ctx, providerID, mergeModelViews(modelList, s.peerModels(providerID), overrides))
 }
 
 // PeekMergedView is MergedView over the cache (stale entries count) with no
@@ -631,7 +666,7 @@ func (s *GormService) PeekMergedView(ctx context.Context, providerID string) ([]
 	if !s.networkBacked(ctx, providerID) {
 		modelList = s.PeekModelInfos(ctx, providerID)
 	}
-	return s.rankViews(ctx, providerID, mergeModelViews(modelList, s.peerModels(providerID), overrides))
+	return s.finishViews(ctx, providerID, mergeModelViews(modelList, s.peerModels(providerID), overrides))
 }
 
 // mergeModelViews lists the local models, then the models only peers offer,

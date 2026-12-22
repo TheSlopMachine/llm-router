@@ -1,5 +1,6 @@
 <script module lang="ts">
   import type { Snippet } from 'svelte'
+  import type { ModelPricing, PriceSource } from '$lib/types'
 
   export interface ModelsTableModel {
     kind: 'model' | 'virtual'
@@ -16,6 +17,8 @@
     capabilities?: string[]
     disabled?: boolean
     custom?: boolean
+    pricing?: ModelPricing
+    priceSource?: PriceSource
     source?: unknown
   }
 
@@ -26,6 +29,7 @@
   import { Table, type TableColumn, type TableSortDir, Chip, Icon, VStack, HStack, Text, CopyButton } from '@fuckyouryan/fui'
   import { isSortActive } from '$lib/ui-helpers'
   import { CAPABILITY_META, hasModalities, hasCapabilities } from '../../lib/capabilities'
+  import { priceHint, priceText } from '$lib/price'
   import { resolveModelId } from '../../lib/token-scope'
   import ModalitiesFlow from './ModalitiesFlow.svelte'
   import { t } from '../../lib/i18n.svelte'
@@ -36,6 +40,7 @@
     sortable = false,
     draggable = false,
     showProviderLink = false,
+    showPrices = false,
     loading = false,
     skeletonRows = 5,
     onreorder,
@@ -52,6 +57,7 @@
     sortable?: boolean
     draggable?: boolean
     showProviderLink?: boolean
+    showPrices?: boolean
     loading?: boolean
     skeletonRows?: number
     /** only the rows in view exist; the table scrolls inside maxHeight, or inside the height left in its column without it */
@@ -95,6 +101,7 @@
     if (mode === 'full') {
       return [
         { key: 'context', title: t('models.context.title'), width: '0.9fr', sortable },
+        ...(showPrices ? [{ key: 'price', title: t('models.price.title'), width: '1.1fr', sortable }] : []),
         { key: 'modalities', title: t('models.modalities.title'), width: '1.2fr', sortable, align: 'center' as const },
         { key: 'capabilities', title: t('models.capabilities.title'), width: readonly ? '1.1fr' : '1.2fr', sortable, align: 'left' as const },
       ]
@@ -135,6 +142,9 @@
       case 'context':
       case 'ctxmods':
         return model.contextWindow ?? 0
+      case 'price':
+        // unpriced models stay apart from free ones
+        return model.pricing?.input ?? model.pricing?.output ?? -1
       case 'modalities':
         return `${model.inputModalities?.join(',') ?? ''}|${model.outputModalities?.join(',') ?? ''}`
       case 'capabilities':
@@ -187,6 +197,14 @@
     >
       {model.contextWindow ? `${(model.contextWindow / 1000).toFixed(0)}k` : '—'} / {model.maxTokens ? `${(model.maxTokens / 1000).toFixed(0)}k` : '—'}
     </Text>
+  {:else}
+    <Text size="sm" foregroundStyle="tertiary">—</Text>
+  {/if}
+{/snippet}
+
+{#snippet priceBlock({ model }: { model: ModelsTableModel })}
+  {#if model.pricing && model.priceSource}
+    <Text size="sm" foregroundStyle="secondary" lineLimit={1} title={priceHint(model.pricing, model.priceSource)}>{priceText(model.pricing) || '—'}</Text>
   {:else}
     <Text size="sm" foregroundStyle="tertiary">—</Text>
   {/if}
@@ -269,6 +287,8 @@
         </VStack>
       {:else if column.key === 'context'}
         {@render ctxBlock({ model })}
+      {:else if column.key === 'price'}
+        {@render priceBlock({ model })}
       {:else if column.key === 'modalities'}
         {@render modsBlock({ model })}
       {:else if column.key === 'capabilities'}
@@ -276,11 +296,13 @@
       {:else if column.key === 'ctxmods'}
         <VStack spacing="tight" halign="start">
           {@render ctxBlock({ model })}
+          {#if showPrices}{@render priceBlock({ model })}{/if}
           {@render modsBlock({ model }, 'sm', 'horizontal')}
         </VStack>
       {:else if column.key === 'all'}
         <VStack halign="start">
           {@render ctxBlock({ model })}
+          {#if showPrices}{@render priceBlock({ model })}{/if}
           {@render modsBlock({ model }, 'sm', 'horizontal')}
           {@render capsBlock({ model }, 'sm')}
         </VStack>
@@ -307,6 +329,7 @@
           {/if}
           <HStack wrap>
             {#if model.contextWindow || model.maxTokens}<Text variant="caption">{model.contextWindow ? `${(model.contextWindow / 1000).toFixed(0)}k` : '—'} / {model.maxTokens ? `${(model.maxTokens / 1000).toFixed(0)}k` : '—'}</Text>{/if}
+            {#if showPrices && priceText(model.pricing)}<Text variant="caption">{priceText(model.pricing)}</Text>{/if}
             {#if (model.capabilities ?? []).length > 0}<Text variant="caption">{(model.capabilities ?? []).join(', ')}</Text>{/if}
           </HStack>
           {#if status}{@render status({ model })}{/if}

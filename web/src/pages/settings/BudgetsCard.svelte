@@ -2,13 +2,13 @@
   // The spend budgets with what is left of each in its current period.
   import { Banner, Button, Card, Chip, confirmAt, DeleteButton, LevelBar, List, ListRow, remainingTint, Text, toast } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
+  import { budgetPercent, budgetText } from '$lib/budget'
   import { getErrorMessage } from '$lib/errors'
-  import { formatMoney } from '$lib/format'
   import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
   import { createListResource } from '$lib/list-resource.svelte'
   import { openFormModal } from '$lib/modal-helpers'
   import type { Budget, Provider, Token } from '$lib/types'
-  import BudgetModal from './BudgetModal.svelte'
+  import BudgetModal from '../../components/domain/BudgetModal.svelte'
 
   const PERIODS: Record<Budget['period'], TranslationKey> = {
     day: 'settings.budgets.period_day.label',
@@ -36,15 +36,6 @@
     if (budget.token_id) return tx('settings.budgets.scope_token.label', { name: tokens.find((token) => token.id === budget.token_id)?.name ?? budget.token_id })
     return t('settings.budgets.scope_all.label')
   }
-
-  function leftText(budget: Budget): string {
-    const limit = formatMoney(budget.amount_usd)
-    return budget.remaining_usd < 0
-      ? tx('metrics.level.over.hint', { amount: formatMoney(-budget.remaining_usd), limit })
-      : tx('metrics.level.left_of.hint', { left: formatMoney(budget.remaining_usd), limit })
-  }
-
-  const percentLeft = (budget: Budget): number => Math.max(0, Math.min(100, (budget.remaining_usd / budget.amount_usd) * 100))
 
   function openBudget(budget: Budget | null): void {
     openFormModal(BudgetModal, {
@@ -86,8 +77,8 @@
             <Button buttonStyle="text" icon={{ name: 'edit' }} title={t('common.actions.edit')} ariaLabel={t('common.actions.edit')} onclick={() => openBudget(budget)} />
             <DeleteButton onclick={(event) => void remove(budget, event.currentTarget as HTMLElement)} />
           {/snippet}
-          <LevelBar percent={percentLeft(budget)} tint={remainingTint(percentLeft(budget))} label={leftText(budget)} />
-          <Text size="xs" foregroundStyle="secondary">{leftText(budget)}</Text>
+          <LevelBar percent={budgetPercent(budget)} tint={remainingTint(budgetPercent(budget))} label={budgetText(budget)} />
+          <Text size="xs" foregroundStyle="secondary">{budgetText(budget)}</Text>
         </ListRow>
       {/each}
     </List>

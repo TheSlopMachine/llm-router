@@ -30,6 +30,8 @@ type credentialView struct {
 	SuccessCount   int64      `json:"success_count"`
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 	UpdatedAt      time.Time  `json:"updated_at"`
+	// Billing is how requests on the credential are paid.
+	Billing string `json:"billing" enums:"metered,prepaid,free,subscription"`
 	// Status is the status line the plugin set for the credential.
 	Status *statusView `json:"status,omitempty"`
 }
@@ -51,6 +53,7 @@ func (h *Handler) toCredentialView(r *http.Request, credential *models.Credentia
 		SuccessCount:   credential.SuccessCount,
 		ExpiresAt:      credential.ExpiresAt,
 		UpdatedAt:      credential.UpdatedAt,
+		Billing:        credential.Billing,
 	}
 	if owner != nil {
 		view.ProviderName = owner.Name

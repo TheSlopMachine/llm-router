@@ -97,6 +97,8 @@ function toProviderModel(r: Record<string, unknown>): ProviderModel {
     custom: (r.custom as boolean) ?? false,
     local: r.local as boolean,
     nodes: r.nodes as number,
+    pricing: r.pricing as ProviderModel['pricing'],
+    price_source: r.price_source as ProviderModel['price_source'],
   }
 }
 
@@ -388,6 +390,8 @@ export const api = {
         rank: r.rank as number | undefined,
         local: r.local as boolean,
         nodes: r.nodes as number,
+        pricing: r.pricing as AvailableModel['pricing'],
+        price_source: r.price_source as AvailableModel['price_source'],
       }))
     },
 
@@ -486,8 +490,9 @@ export const api = {
 
   // Limits and balances the providers declare, with their current state
   meters: {
-    list: (): Promise<ProviderMeter[]> =>
-      fetch(withLocale('/api/llm-router/dashboard/meters')).then(assertOk),
+    /** of one provider, or of all */
+    list: (providerId = ''): Promise<ProviderMeter[]> =>
+      fetch(withLocale(`/api/llm-router/dashboard/meters?provider_id=${encodeURIComponent(providerId)}`)).then(assertOk),
   },
 
   // Spend budgets

@@ -4,6 +4,7 @@
 import { api } from '$lib/api'
 import { getErrorMessage } from '$lib/errors'
 import { t } from '$lib/i18n.svelte'
+import { isBalance } from '$lib/meter'
 import type { Budget, Credential, MetricsFilters, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Provider, ProviderMeter, SpendMeasure } from '$lib/types'
 
 export type UsageView = 'requests' | 'tokens' | 'cost' | 'usage'
@@ -18,9 +19,6 @@ export type LevelSource =
 
 /** the loaded history of a source, named by the source and the way it was loaded */
 type LevelHistory = { key: string } & ({ spend: MetricsSpend } | { meters: MetricsMeters })
-
-const CURRENCY = /^[A-Z]{3}$/
-export const isBalance = (meter: ProviderMeter): boolean => CURRENCY.test(meter.unit)
 
 const meterKey = (meter: ProviderMeter): string => `meter:${meter.provider_id}/${meter.key}`
 

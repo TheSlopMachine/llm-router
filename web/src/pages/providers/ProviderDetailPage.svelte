@@ -3,7 +3,8 @@
   import { api } from '../../lib/api'
   import { modal, toast, ContentUnavailable, ProgressView, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
   import { errorCode, getErrorMessage } from '../../lib/errors'
-  import type { Credential, Provider, ProviderSurface, ProxyPool, TestResult } from '../../lib/types'
+  import type { Credential, MeterScopeState, Provider, ProviderMeter, ProviderSurface, ProxyPool, TestResult } from '../../lib/types'
+  import MeterBars from '../../components/domain/MeterBars.svelte'
   import EditCredentialLabel from './components/EditCredentialLabel.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
   import ProviderCredentialWizard from './components/ProviderCredentialWizard.svelte'
@@ -12,7 +13,8 @@
   import type { DockerSectionState } from '$lib/docker'
   import PluginView from '../../components/domain/PluginView.svelte'
   import ExportWizard from '../settings/ExportWizard.svelte'
-  import { t, tx } from '$lib/i18n.svelte'
+  import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
+  import { unitTitle } from '$lib/meter'
   import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
   import { formatDisableReason, providerSubtitle } from '$lib/format'
 
@@ -83,6 +85,53 @@
     { key: 'actions', title: t('common.labels.actions'), width: 'auto', align: 'right', priority: 1 },
   ]
 
+  const BILLING: Record<Credential['billing'], TranslationKey> = {
+    metered: 'credentials.billing.metered.label',
+    prepaid: 'credentials.billing.prepaid.label',
+    free: 'credentials.billing.free.label',
+    subscription: 'credentials.billing.subscription.label',
+  }
+
+  // Limits change with every request, so they reload while the page is open.
+  const METER_REFRESH = 30_000
+  let meters = $state.raw<ProviderMeter[]>([])
+  let metersError = $state('')
+  /** a limit of the whole provider, of a model for all credentials, or of an address */
+  const isShared = (state: MeterScopeState): boolean => !state.credential_id
+  const hasSharedMeters = $derived(meters.some((meter) => !meter.hidden && meter.scopes.some(isShared)))
+  const overageMeters = $derived((surface?.meters ?? []).filter((meter) => meter.overage !== null))
+  // Writable derived, like disableFailedCredentials.
+  let allowOverage = $derived(provider?.config?.allow_overage === true)
+
+  async function loadMeters(): Promise<void> {
+    try {
+      meters = await api.meters.list(providerId)
+      metersError = ''
+    } catch (e) {
+      metersError = getErrorMessage(e)
+    }
+  }
+
+  onMount(() => {
+    const timer = setInterval(() => void loadMeters(), METER_REFRESH)
+    return () => clearInterval(timer)
+  })
+
+  async function saveOverage(allowed: boolean): Promise<void> {
+    if (!provider) return
+    allowOverage = allowed
+    error = ''
+    try {
+      await api.providers.updateInstance(provider.id, { name: provider.name, config: { ...provider.config, allow_overage: allowed } })
+      const providers = await api.providers.list()
+      provider = providers.find((p) => p.id === providerId) ?? provider
+    } catch (e) {
+      allowOverage = !allowed
+      error = getErrorMessage(e)
+    }
+    await loadMeters()
+  }
+
   // The dashboard mounts this page once per provider id (its Swap key), so everything loads once
   // here. A refetch after a toggle replaces the provider object and keeps unsaved form edits.
   // A credential test run and its result flashes end with the page: no one is left to see them.
@@ -97,6 +146,7 @@
     if (!provider) return
     void loadCapabilities()
     void reloadCredentials()
+    void loadMeters()
     initializeProxyConfig()
     void loadPools()
   })
@@ -367,6 +417,7 @@
 
   async function testCredential(cred: Credential): Promise<void> {
     const result = await probeCredential(cred)
+    void loadMeters()
     if (result.ok) toast.success(`"${cred.label || t('common.labels.unnamed')}" ${t('credentials.status.healthy')} · ${result.latency_ms}ms`)
     else toast.error(`"${cred.label || t('common.labels.unnamed')}" ${t('credentials.status.failed')}: ${result.error}`)
     flashTimer(`cred:${cred.id}`, () => {
@@ -509,6 +560,7 @@
   {:else if isPluginDisabled(cred)}
     <Text variant="caption" tint="danger">{t('providers.detail.disabled_by_plugin')}{formatDisableReason(cred.disabled_reason)}</Text>
   {/if}
+  <MeterBars {meters} belongs={(state) => state.credential_id === cred.id} />
 {/snippet}
 
 {#snippet credentialActions(cred: Credential)}
@@ -587,6 +639,7 @@
           <HStack valign="center">
             <VStack spacing="tight" grow>
               <Text variant="value">{cred.label || t('common.labels.unnamed')}</Text>
+              <Text variant="caption">{t(BILLING[cred.billing])}</Text>
               {@render credentialState(cred)}
               {#if cred.is_expired}
                 <Text variant="caption" tint="danger">{t('tokens.status.expired')}</Text>
@@ -600,6 +653,7 @@
           {#if column.key === 'name'}
             <HStack valign="center" wrap>
               <Text variant="value">{cred.label || t('common.labels.unnamed')}</Text>
+              <Chip text={t(BILLING[cred.billing])} size="sm" tint="neutral" />
               {#if cred.is_expired}
                 <Chip text={t('tokens.status.expired')} tint="danger" />
               {/if}
@@ -633,6 +687,26 @@
           <ContentUnavailable title={t('credentials.empty')} />
         {/snippet}
       </Table>
+    </Section>
+  {/if}
+
+  {#if metersError || hasSharedMeters || overageMeters.length > 0}
+    <Section title={t('meters.title')}>
+      {#if metersError}
+        <Banner tint="danger" text={metersError} />
+      {/if}
+      <MeterBars {meters} belongs={isShared} />
+      {#if overageMeters.length > 0}
+        <Field
+          orientation="horizontal"
+          label={t('meters.overage.label')}
+          description={overageMeters.map((meter) => tx('meters.overage.price.hint', {
+            meter: meter.title, unit: unitTitle(meter), price: `${meter.overage?.amount} ${meter.overage?.currency}`,
+          })).join(' ')}
+        >
+          <Toggle checked={allowOverage} ariaLabel={t('meters.overage.label')} onchange={(allowed) => void saveOverage(allowed)} />
+        </Field>
+      {/if}
     </Section>
   {/if}
 

@@ -31,6 +31,8 @@ type availableModelView struct {
 	Rank                int                    `json:"rank,omitempty"`
 	Local               bool                   `json:"local"`
 	Nodes               int                    `json:"nodes"`
+	Pricing             *models.ModelPricing   `json:"pricing,omitempty"`
+	PriceSource         string                 `json:"price_source,omitempty" enums:"provider,catalog"`
 }
 
 // apiAvailableModels documentation
@@ -39,7 +41,7 @@ type availableModelView struct {
 // @Tags         Models
 // @Produce      json
 // @Param        include_disabled query bool false "Also list disabled models, marked disabled"
-// @Success      200 {array} object{full_model_id=string,provider_id=string,provider_name=string,provider_type=string,model_name=string,display_name=string,context_window=int,max_tokens=int,disabled=bool,custom=bool,probe_endpoint=string,rank=int,local=bool,nodes=int}
+// @Success      200 {array} availableModelView
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      500 {object} models.ErrorResponse
@@ -117,6 +119,8 @@ func (h *Handler) availableModels(ctx context.Context, includeDisabled bool) ([]
 				Rank:                modelInfo.Rank,
 				Local:               modelInfo.Local,
 				Nodes:               modelInfo.Nodes,
+				Pricing:             modelInfo.Pricing,
+				PriceSource:         modelInfo.PriceSource,
 			})
 		}
 	}

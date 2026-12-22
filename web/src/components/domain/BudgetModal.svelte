@@ -6,9 +6,11 @@
   import { t, tx } from '$lib/i18n.svelte'
   import type { Budget, BudgetInput, Provider, SpendMeasure, Token } from '$lib/types'
 
-  let { budget, providers, tokens, onComplete, closeModal }: {
+  let { budget, token, providers, tokens, onComplete, closeModal }: {
     /** null adds a new one */
     budget: Budget | null
+    /** the router token a new budget starts with */
+    token?: Token
     providers: Provider[]
     tokens: Token[]
     onComplete: () => void
@@ -19,18 +21,20 @@
   const PROVIDER = 'provider:'
   const TOKEN = 'token:'
 
-  function scopeOf(entry: Budget | null): string {
-    if (entry?.provider_id) return PROVIDER + entry.provider_id
-    return entry?.token_id ? TOKEN + entry.token_id : ''
+  function scopeOf(entry: Budget | null, tokenId: string | undefined): string {
+    if (entry === null) return tokenId === undefined ? '' : TOKEN + tokenId
+    if (entry.provider_id) return PROVIDER + entry.provider_id
+    return entry.token_id ? TOKEN + entry.token_id : ''
   }
 
-  // the form starts from the budget it was opened with
+  // the form starts from what it was opened with
   const initial = (() => budget)()
-  let name = $state(initial?.name ?? '')
+  const initialToken = (() => token)()
+  let name = $state(initial?.name ?? initialToken?.name ?? '')
   let amount = $state(initial === null ? '' : String(initial.amount_usd))
   let period = $state<BudgetInput['period']>(initial?.period ?? 'month')
   let measure = $state<SpendMeasure>(initial?.measure ?? 'charge')
-  let scope = $state(scopeOf(initial))
+  let scope = $state(scopeOf(initial, initialToken?.id))
   let alerts = $state((initial?.alerts ?? [25, 10]).join(', '))
   let enforce = $state(initial?.enforce ?? false)
   let saving = $state(false)
