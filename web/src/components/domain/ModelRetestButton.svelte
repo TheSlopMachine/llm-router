@@ -24,7 +24,7 @@
 </script>
 
 <Button
-  icon={{ name: checks.testing ? 'stop' : 'network_check' }}
+  icon={{ name: checks.testing ? 'stop' : 'network_check', filled: checks.testing }}
   text={label}
   {title}
   {disabled}
