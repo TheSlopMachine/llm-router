@@ -18,8 +18,8 @@
   const VIEWS: { value: UsageView; label: TranslationKey }[] = [
     { value: 'requests', label: 'metrics.usage.requests.label' },
     { value: 'tokens', label: 'metrics.usage.tokens.label' },
-    { value: 'cost', label: 'metrics.usage.cost.label' },
     { value: 'usage', label: 'metrics.usage.limits.label' },
+    { value: 'cost', label: 'metrics.usage.cost.label' },
   ]
 
   const overview = new Overview()
