@@ -106,20 +106,19 @@ func TestMeterRoutes(t *testing.T) {
 	call(t, handler.apiMetersList, http.MethodGet, "/meters?provider_id=missing", "", "", http.StatusNotFound, nil)
 
 	path := "/metrics/meters?period=day&meter=balance&provider_id=" + instance.ID
-	for query, series := range map[string]string{"": "", "&aggregate=each": listed[0].Scopes[0].ScopeKey, "&aggregate=pooled&scope_key=" + strings.ReplaceAll(listed[0].Scopes[0].ScopeKey, "|", "%7C"): ""} {
+	for _, query := range []string{"", "&scope_key=" + strings.ReplaceAll(listed[0].Scopes[0].ScopeKey, "|", "%7C")} {
 		var history metricsMeters
 		call(t, handler.apiMetricsMeters, http.MethodGet, path+query, "", "", http.StatusOK, &history)
-		if len(history.Series) != 1 || history.Series[0].ScopeKey != series || len(history.Series[0].Points) < 23 {
+		if len(history.Points) < 23 {
 			t.Fatalf("history%s = %+v", query, history)
 		}
 		filled := false
-		for _, point := range history.Series[0].Points {
+		for _, point := range history.Points {
 			filled = filled || point.Remaining != nil && *point.Remaining == remaining
 		}
 		if !filled {
 			t.Fatalf("history%s holds no reading", query)
 		}
 	}
-	call(t, handler.apiMetricsMeters, http.MethodGet, path+"&aggregate=some", "", "", http.StatusBadRequest, nil)
 	call(t, handler.apiMetricsMeters, http.MethodGet, "/metrics/meters?meter=other&provider_id="+instance.ID, "", "", http.StatusNotFound, nil)
 }

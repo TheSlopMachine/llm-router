@@ -92,22 +92,13 @@ type Point struct {
 	Exhausted bool    `json:"exhausted" example:"false"`
 }
 
-// Series is the history of one scope, or of all scopes of a meter together.
-type Series struct {
-	// ScopeKey is empty for a pooled series.
-	ScopeKey string  `json:"scope_key"`
-	Points   []Point `json:"points"`
-}
-
 // HistoryQuery selects the history of one meter.
 type HistoryQuery struct {
 	ProviderID string
 	Meter      string
-	// ScopeKey selects one scope. Empty selects all.
+	// ScopeKey selects one scope. Empty adds all of them up.
 	ScopeKey string
-	// Each returns one series per scope instead of a pooled one.
-	Each bool
-	Span calendar.Span
+	Span     calendar.Span
 }
 
 // lookback bounds the search for the last sample before a span.
@@ -123,7 +114,7 @@ func lookback(tier calendar.Tier) time.Duration {
 }
 
 // History returns the state of a meter at the end of every bin of a span.
-func (s *Service) History(ctx context.Context, selection HistoryQuery) ([]Series, error) {
+func (s *Service) History(ctx context.Context, selection HistoryQuery) ([]Point, error) {
 	if _, err := s.definition(ctx, selection.ProviderID, selection.Meter); err != nil {
 		return nil, err
 	}
@@ -189,15 +180,11 @@ func (s *Service) History(ctx context.Context, selection HistoryQuery) ([]Series
 	}
 	s.mutex.RUnlock()
 
-	series := make([]Series, 0, len(histories))
-	for scope, target := range histories {
-		series = append(series, Series{ScopeKey: scopeKey(scope), Points: target.points(selection.ProviderID, span, now)})
+	scopes := make([][]Point, 0, len(histories))
+	for _, target := range histories {
+		scopes = append(scopes, target.points(selection.ProviderID, span, now))
 	}
-	slices.SortFunc(series, func(first, second Series) int { return cmp.Compare(first.ScopeKey, second.ScopeKey) })
-	if selection.Each {
-		return series, nil
-	}
-	return []Series{pool(series, span)}, nil
+	return pool(scopes, span), nil
 }
 
 // scopeHistory holds the stored history of one scope.
@@ -299,16 +286,17 @@ func sortConsumption(consumed []Consumption) {
 }
 
 // pool adds up the scopes of a meter: what is left over their combined
-// limit. Scopes that state only a share count equally.
-func pool(series []Series, span calendar.Span) Series {
+// limit. When a scope states no limit, every scope counts equally by its
+// share. A spent scope without amounts has nothing left.
+func pool(scopes [][]Point, span calendar.Span) []Point {
 	points := make([]Point, len(span.Bins))
 	for index, start := range span.Bins {
 		point := Point{Start: start, Consumed: []Consumption{}}
 		consumed := map[string]Consumption{}
 		fractions, shares, exhausted := 0.0, 0, 0
-		limited := true
-		for _, single := range series {
-			from := single.Points[index]
+		limited, shared := true, true
+		for _, single := range scopes {
+			from := single[index]
 			for _, entry := range from.Consumed {
 				sum := consumed[entry.Model]
 				consumed[entry.Model] = Consumption{Model: entry.Model, Amount: sum.Amount + entry.Amount, Attributed: sum.Attributed || entry.Attributed}
@@ -317,14 +305,20 @@ func pool(series []Series, span calendar.Span) Series {
 			if from.Exhausted {
 				exhausted++
 			}
-			if from.Fraction != nil {
+			switch {
+			case from.Fraction != nil:
 				fractions += *from.Fraction
 				shares++
-			}
-			if from.Remaining == nil {
+			case from.Remaining != nil:
+				shared = false
+			case from.Exhausted:
+				shares++
+			default:
 				continue
 			}
-			point.Remaining = sum(point.Remaining, *from.Remaining)
+			if from.Remaining != nil {
+				point.Remaining = sum(point.Remaining, *from.Remaining)
+			}
 			if from.Limit == nil {
 				limited = false
 				continue
@@ -335,17 +329,17 @@ func pool(series []Series, span calendar.Span) Series {
 			point.Limit = nil
 		}
 		point.Fraction = fractionOf(point.Remaining, point.Limit)
-		if point.Fraction == nil && shares > 0 {
+		if point.Fraction == nil && shared && shares > 0 {
 			point.Fraction = pointer(fractions / float64(shares))
 		}
-		point.Exhausted = len(series) > 0 && exhausted == len(series)
+		point.Exhausted = len(scopes) > 0 && exhausted == len(scopes)
 		for _, entry := range consumed {
 			point.Consumed = append(point.Consumed, entry)
 		}
 		sortConsumption(point.Consumed)
 		points[index] = point
 	}
-	return Series{Points: points}
+	return points
 }
 
 func sum(total *float64, amount float64) *float64 {

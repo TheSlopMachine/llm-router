@@ -169,11 +169,52 @@ func history(t *testing.T, service *Service, meter string, period calendar.Perio
 	if err != nil {
 		t.Fatal(err)
 	}
-	series, err := service.History(context.Background(), HistoryQuery{ProviderID: "groq", Meter: meter, Span: span})
-	if err != nil || len(series) != 1 {
-		t.Fatalf("history = %+v, %v", series, err)
+	points, err := service.History(context.Background(), HistoryQuery{ProviderID: "groq", Meter: meter, Span: span})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return series[0].Points
+	return points
+}
+
+func TestPooledHistoryCountsSpentScopes(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 30, 0, time.UTC)
+	service := consumeService(t, &now, false)
+	resets := now.Add(time.Hour)
+	pooled := func(meter string, left, spent luaplugin.MeterObservation) *float64 {
+		t.Helper()
+		for credential, observation := range map[string]luaplugin.MeterObservation{"key-a": left, "key-b": spent} {
+			scope := luaplugin.MeterScope{ProviderID: "groq", Meter: meter, CredentialID: credential}
+			if err := service.Observe(context.Background(), scope, observation); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return history(t, service, meter, calendar.Hour)[0].Fraction
+	}
+	for name, fraction := range map[string]*float64{
+		"percent":              pooled("session", luaplugin.MeterObservation{Fraction: number(1)}, luaplugin.MeterObservation{Exhausted: true, ResetsAt: &resets}),
+		"percent, no reset":    pooled("session", luaplugin.MeterObservation{Fraction: number(1)}, luaplugin.MeterObservation{Exhausted: true}),
+		"amounts beside a gap": pooled("credits", luaplugin.MeterObservation{Used: number(0), Limit: number(50)}, luaplugin.MeterObservation{Exhausted: true}),
+	} {
+		if fraction == nil || *fraction != 0.5 {
+			t.Errorf("%s: a full and a spent key must leave half, got %v", name, fraction)
+		}
+	}
+	if fraction := pooled("balance", luaplugin.MeterObservation{Remaining: number(5)}, luaplugin.MeterObservation{Exhausted: true}); fraction != nil {
+		t.Errorf("a balance without a limit has no share, got %v", *fraction)
+	}
+}
+
+func TestHistoryDropsAnEndedPause(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 30, 0, time.UTC)
+	service := consumeService(t, &now, false)
+	observe(t, service, "credits", "", luaplugin.MeterObservation{Exhausted: true})
+	if points := history(t, service, "credits", calendar.Hour); !points[0].Exhausted {
+		t.Fatal("a refused key is spent")
+	}
+	now = now.Add(5 * time.Minute)
+	if points := history(t, service, "credits", calendar.Hour); points[5].Exhausted || points[5].Fraction != nil {
+		t.Fatalf("after its pause the key must not stay spent: %+v", points[5])
+	}
 }
 
 func TestDropsSplitByTokensAndUseElsewhereStaysUnnamed(t *testing.T) {

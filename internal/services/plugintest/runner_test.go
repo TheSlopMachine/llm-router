@@ -248,6 +248,64 @@ func TestRunClicksMenuItems(t *testing.T) {
 	}
 }
 
+const settingsPlugin = `
+local plugin = require("plugin")
+local ui = require("ui")
+local errors = require("errors")
+
+plugin.manifest { id = "test/settings", name = "Settings", version = "1.0.0", api = "3.0", hosts = { "api.acme.example" } }
+
+plugin.provider("settings", {
+  settings = {
+    view = ui.settings_form {
+      ui.switch { bind = "loud", label = "Loud" },
+      ui.vstack { ui.input { bind = "greeting", label = "Greeting" } },
+    },
+    defaults = { loud = false, greeting = "hello" },
+    validate = function(ctx, values)
+      if values.greeting == "" then error(errors.invalid_request("a greeting is needed")) end
+      return values
+    end,
+  },
+  models = { { name = "echo" } },
+  chat = function(ctx, request, reply)
+    local settings = ctx.provider.settings
+    reply:text(settings.greeting .. (settings.loud and "!" or ""))
+    reply:finish("stop")
+  end,
+})
+`
+
+const settingsTests = `
+local test = require("test")
+
+test.case("a changed field saves at once", function(t)
+  local view = t:open_view("settings", "settings")
+  local function answer()
+    return t:chat("settings", { model = "echo", messages = { { role = "user", content = "hi" } } }).choices[1].message.content
+  end
+  view:set("loud", true)
+  t:equal(answer(), "hello!")
+  view:set("greeting", "hey")
+  t:equal(answer(), "hey!")
+  view:set("greeting", "")
+  t:contains(view.error, "a greeting is needed")
+  t:equal(answer(), "hey!")
+end)
+`
+
+func TestSettingsFormSavesEveryChange(t *testing.T) {
+	report, err := Run(context.Background(), Options{Source: []byte(settingsPlugin), Tests: []byte(settingsTests)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range report.Cases {
+		if result.Failure != "" {
+			t.Errorf("%s failed: %s", result.Name, result.Failure)
+		}
+	}
+}
+
 func TestRunFilters(t *testing.T) {
 	report, err := Run(context.Background(), Options{Source: []byte(rotatePlugin), Tests: []byte(rotateTests), Filter: "streams"})
 	if err != nil {

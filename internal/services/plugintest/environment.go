@@ -203,12 +203,15 @@ func (env *environment) reconfigure(key string) error {
 	if !ok {
 		return nil
 	}
-	updated, err := env.providers.Update(env.ctx, instance.ID, provider.UpdateOptions{Name: instance.Name, Config: env.config(key)})
-	if err != nil {
+	config := env.config(key)
+	if _, err := env.providers.Update(env.ctx, instance.ID, provider.UpdateOptions{Name: instance.Name, Config: config}); err != nil {
 		return fmt.Errorf("update provider %s: %w", key, err)
 	}
-	env.instances[key] = updated
-	return nil
+	if err := env.providers.Directory().SaveSettings(env.ctx, instance.ID, luaplugin.ProviderSettings(config)); err != nil {
+		return fmt.Errorf("save settings of provider %s: %w", key, err)
+	}
+	_, err := env.fresh(key)
+	return err
 }
 
 // fresh reads a provider again, for its current config and versions.

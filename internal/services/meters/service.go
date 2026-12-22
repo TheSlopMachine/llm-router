@@ -244,6 +244,9 @@ func (s *Service) Observe(ctx context.Context, scope luaplugin.MeterScope, obser
 	}
 	spent := refused || empty(row.Remaining, row.Fraction)
 	resets := row.ResetsAt != nil && row.ResetsAt.After(now) && definition.Overage == nil
+	if refused && resets && definition.Unit == unitPercent && row.Fraction == nil {
+		row.Used, row.Limit, row.Remaining, row.Fraction = pointer(100), pointer(100), pointer(0), pointer(0)
+	}
 	switch {
 	case definition.Exhaust == "report" || !spent:
 	case closedUntil != nil && !resets:

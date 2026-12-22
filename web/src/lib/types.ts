@@ -425,9 +425,9 @@ export interface MeterPoint {
   exhausted: boolean
 }
 
-/** the history of one meter over a period: one series for all scopes together, or one per scope */
+/** the history of one meter over a period, all its scopes together */
 export interface MetricsMeters extends MetricsPeriod {
-  series: { scope_key: string; points: MeterPoint[] }[]
+  points: MeterPoint[]
 }
 
 /** the newest request and the shortest period that holds it */

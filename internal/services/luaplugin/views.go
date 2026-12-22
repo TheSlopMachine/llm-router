@@ -878,9 +878,6 @@ func (inv *invocation) viewObject(session *viewSession) *lua.LTable {
 		if err := inv.saveSettings(values); err != nil {
 			inv.raiseGo(L, "view:save_settings", err)
 		}
-		session.mutex.Lock()
-		session.effects = append(session.effects, ViewEffect{Kind: "toast", Text: inv.sb.translate("router.saved", lua.LNil, session.locale), Tint: "success"})
-		session.mutex.Unlock()
 		return 0
 	})
 	return view

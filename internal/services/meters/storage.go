@@ -113,6 +113,10 @@ func (s *Service) Flush(ctx context.Context) error {
 				s.addConsumption(scope, model, now, consumedAmount{amount, amount})
 			})
 		}
+		if state.row.ExhaustedUntil != nil && !state.row.ExhaustedUntil.After(now) {
+			// The history shows a scope as spent until its next sample.
+			state.row.ExhaustedUntil, state.changed = nil, true
+		}
 		if !state.changed {
 			continue
 		}

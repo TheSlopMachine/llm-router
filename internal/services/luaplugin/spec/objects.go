@@ -194,7 +194,7 @@ var Objects = []Object{
 		{Name: "open", Type: "fun(self: ViewObject, url: string)", Doc: "Opens `url` in a new tab. The scheme must be `https`, `http` or `mailto`."},
 		{Name: "close", Type: "fun(self: ViewObject)", Doc: "Closes the host (modal or panel)."},
 		{Name: "save_credential", Type: "fun(self: ViewObject, data: table, options?: { label?: string, expires_at?: number })", Doc: "Credential slot only. Runs `validate`, then creates the credential (or updates it on reauth), then closes the modal. `expires_at` (unix seconds) is the expiry of the token in `data`, as `credentials.refresh` returns it."},
-		{Name: "save_settings", Type: "fun(self: ViewObject, values: table)", Doc: "Settings slot only. Saves, publishes `settings`, shows a toast."},
+		{Name: "save_settings", Type: "fun(self: ViewObject, values: table)", Doc: "Settings slot only. Saves and publishes `settings`."},
 	}},
 	{Name: "regex pattern", Class: "Pattern", Members: []Member{
 		{Name: "test", Type: "fun(self: Pattern, text: string): boolean", Doc: "Boolean."},

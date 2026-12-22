@@ -1734,7 +1734,7 @@ local device_login = ui.view("device_login", {
 | `view:open(url)` | Opens `url` in a new tab. The scheme must be `https`, `http` or `mailto`. |
 | `view:close()` | Closes the host (modal or panel). |
 | `view:save_credential(data, { label, expires_at })` | Credential slot only. Runs `validate`, then creates the credential (or updates it on reauth), then closes the modal. `expires_at` (unix seconds) is the expiry of the token in `data`, as `credentials.refresh` returns it. |
-| `view:save_settings(values)` | Settings slot only. Saves, publishes `settings`, shows a toast. |
+| `view:save_settings(values)` | Settings slot only. Saves and publishes `settings`. |
 
 - **Raising in an action.** When an action raises, the state is not saved. The host shows the error message in a banner and keeps the last render.
 - **Raising in `render`.** A render that raises or returns an invalid tree is a crash. The host shows the crash banner and keeps the last valid render.
@@ -1785,8 +1785,8 @@ Props share one vocabulary across widgets:
 - **The client writes only bound paths.** It may write only paths bound in the last rendered tree.
 - **Values are coerced by widget.** A switch gives a boolean, a select must be one of its options, a number must be within `min`..`max`, text is capped at `max_length` (default 4096).
 - **Anything else rejects the event.**
-- **Immediate reactions.** `on_change = "action"` runs an action as soon as the value changes. Text inputs debounce by 300 ms, other inputs fire at once.
-- **Renders follow values.** A changed value without `on_change` is sent alone, with the same debounce. The state takes it and the view renders again, so `ui.when` branches follow the inputs.
+- **Immediate reactions.** `on_change = "action"` runs an action as soon as the value changes. Text inputs fire on Enter or when they lose focus, search fields 300 ms after the last key.
+- **Renders follow values.** A changed value without `on_change` is sent alone, at the same moment. The state takes it and the view renders again, so `ui.when` branches follow the inputs.
 - **Secrets are never echoed.** `ui.secret` values are never sent back in later renders.
 
 ### Actions and arguments
@@ -1938,7 +1938,7 @@ API responses and logs show them redacted. Handlers read them in clear from
 | Builder | Result |
 |---|---|
 | `ui.credential_form { id, label, fields... }` | A method whose fields bind into the credential data and whose primary button saves it. |
-| `ui.settings_form { fields... }` | A settings view with Save. Fields bind into the settings, start from `settings.defaults` merged with saved values, and save through `settings.validate`. |
+| `ui.settings_form { fields... }` | A settings view without a Save button: every changed field saves at once through `settings.validate`. Fields bind into the settings and start from `settings.defaults` merged with saved values. A refused value returns to the saved one, and the view shows the error. |
 | `ui.device_login { id, label, start, poll, interval }` | Device-code sign-in. `start(ctx, state)` returns `{ user_code, url, expires_in, interval }`. `poll(ctx, state)` returns credential data, `nil` while pending, or raises. The view shows the code, a QR, the link and a countdown, polls on its own and saves. |
 | `ui.raw_json_form` | A method that saves pasted JSON as credential data. |
 

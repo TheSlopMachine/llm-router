@@ -1,10 +1,8 @@
 package dashboard
 
 import (
-	"fmt"
 	"net/http"
 
-	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/meters"
 )
@@ -88,7 +86,7 @@ func (h *Handler) apiMetersList(w http.ResponseWriter, r *http.Request) {
 // metricsMeters is the history of one meter over a calendar period.
 type metricsMeters struct {
 	models.MetricsPeriod
-	Series []meters.Series `json:"series"`
+	Points []meters.Point `json:"points"`
 }
 
 // apiMetricsMeters returns the history of a meter
@@ -98,8 +96,7 @@ type metricsMeters struct {
 // @Produce      json
 // @Param        provider_id query string true "Provider ID"
 // @Param        meter query string true "Meter key"
-// @Param        scope_key query string false "One scope of the meter. Empty selects all"
-// @Param        aggregate query string false "Add the scopes up or return each" Enums(pooled, each) default(pooled)
+// @Param        scope_key query string false "One scope of the meter. Empty adds all of them up"
 // @Param        period query string false "Calendar period" Enums(hour, day, week, month, year) default(hour)
 // @Param        offset query int false "Periods back from the current one, 0 or below" default(0)
 // @Success      200 {object} metricsMeters
@@ -123,18 +120,10 @@ func (h *Handler) apiMetricsMeters(w http.ResponseWriter, r *http.Request) {
 	selection := meters.HistoryQuery{
 		ProviderID: parameters.Get("provider_id"), Meter: parameters.Get("meter"), ScopeKey: parameters.Get("scope_key"), Span: span,
 	}
-	switch aggregate := parameters.Get("aggregate"); aggregate {
-	case "", "pooled":
-	case "each":
-		selection.Each = true
-	default:
-		h.failMetrics(w, "meter_history", fmt.Errorf("aggregate %q must be pooled or each: %w", aggregate, apierrors.ErrInvalidInput))
-		return
-	}
-	series, err := h.metersService.History(r.Context(), selection)
+	points, err := h.metersService.History(r.Context(), selection)
 	if err != nil {
 		h.failMetrics(w, "meter_history", err)
 		return
 	}
-	h.json(w, http.StatusOK, metricsMeters{MetricsPeriod: described, Series: series})
+	h.json(w, http.StatusOK, metricsMeters{MetricsPeriod: described, Points: points})
 }

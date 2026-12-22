@@ -5,11 +5,10 @@
   import { formatCount, formatMoney, formatPercent } from '$lib/format'
   import { locale, t, tx } from '$lib/i18n.svelte'
   import { periodMoment } from '$lib/period'
-  import type { MeterScopeState, MetricsUsage, ProviderMeter, SpendMeasure } from '$lib/types'
+  import type { MetricsUsage, SpendMeasure } from '$lib/types'
   import { balanceLevel, budgetLevel, latestValue, shareLevel, spendLevel, type Level } from './level'
   import LevelChart from './LevelChart.svelte'
   import { SPEND_ONLY, type LevelSource, type Overview } from './overview.svelte'
-  import ScopesChart from './ScopesChart.svelte'
   import { totalUsage, type BinRange } from './usage'
 
   let { overview, usage, labels, tintOf, charted, selected, onselect }: {
@@ -33,7 +32,7 @@
     if (spendOnly) return spendLevel(usage, overview.measure, charted)
     if (history === null) return null
     if ('spend' in history) return budgetLevel(history.spend)
-    const points = history.meters.series[0]?.points ?? []
+    const { points } = history.meters
     return spending ? balanceLevel(points) : shareLevel(points)
   })
   const latest = $derived(level === null ? null : latestValue(level))
@@ -86,28 +85,6 @@
       ? [{ value: SPEND_ONLY, label: t('metrics.cost.spend_only.label') }, ...overview.costSources.map((entry) => ({ value: entry.key, label: sourceLabel(entry) }))]
       : overview.meterSources.map((entry) => ({ value: entry.key, label: sourceLabel(entry) })),
   )
-
-  /** what a scope belongs to: the credential by its label, then the model, group and exit */
-  function scopeName(state: MeterScopeState | undefined, key: string): string {
-    if (state === undefined) return key
-    const credential = overview.credentials.find((entry) => entry.id === state.credential_id)?.label ?? state.credential_id
-    return [credential, state.model, state.group, state.exit].filter(Boolean).join(' / ') || key
-  }
-
-  function scopesOf(meter: ProviderMeter, series: { scope_key: string }[]): string[] {
-    const names = series.map((entry) => scopeName(meter.scopes.find((scope) => scope.scope_key === entry.scope_key), entry.scope_key))
-    // two credentials may share a label
-    return names.map((name, index) => (names.indexOf(name) === index ? name : `${name} (${names.slice(0, index).filter((other) => other === name).length + 1})`))
-  }
-
-  const scopes = $derived.by(() => {
-    if (!overview.split || source?.kind !== 'meter' || history === null || !('meters' in history)) return null
-    const names = scopesOf(source.meter, history.meters.series)
-    const lowest = (points: { fraction: number | null }[]): number => points.findLast((point) => point.fraction !== null)?.fraction ?? 1
-    return history.meters.series
-      .map((series, index) => ({ name: names[index], points: series.points }))
-      .sort((a, b) => lowest(a.points) - lowest(b.points))
-  })
 </script>
 
 {#if !overview.sourcesLoaded}
@@ -120,7 +97,7 @@
   <VStack>
     <HStack valign="center" wrap>
       <VStack spacing="tight" grow>
-        {#if scopes === null}<Text weight="medium">{status}</Text>{/if}
+        <Text weight="medium">{status}</Text>
         {#if reset}<Text size="xs" foregroundStyle="secondary">{reset}</Text>{/if}
       </VStack>
       <HStack valign="center" wrap>
@@ -132,15 +109,6 @@
             options={[{ value: 'charge', label: t('metrics.cost.charge.label') }, { value: 'value', label: t('metrics.cost.value.label') }]}
             ariaLabel={t('metrics.cost.measure.label')}
             onchange={(next) => (overview.measure = next as SpendMeasure)}
-          />
-        {:else if overview.splittable}
-          <Picker
-            pickerStyle="segmented"
-            size="sm"
-            value={overview.each ? 'each' : 'pooled'}
-            options={[{ value: 'pooled', label: t('metrics.meter.pooled.label') }, { value: 'each', label: t('metrics.meter.each.label') }]}
-            ariaLabel={t('metrics.meter.aggregate.label')}
-            onchange={(next) => void overview.splitScopes(next === 'each')}
           />
         {/if}
         <!-- also with one choice: it names what the chart follows -->
@@ -156,12 +124,10 @@
         {/if}
       </HStack>
     </HStack>
-    {#if percentLeft !== null && scopes === null}<LevelBar percent={percentLeft} {tint} label={status} />{/if}
+    {#if percentLeft !== null}<LevelBar percent={percentLeft} {tint} label={status} />{/if}
   </VStack>
   {#if !spendOnly && history === null}
     <Skeleton height="var(--app-usage-chart-h)" />
-  {:else if scopes !== null}
-    <ScopesChart {labels} {scopes} {selected} {onselect} />
   {:else if level !== null && latest !== null}
     <LevelChart
       {labels}

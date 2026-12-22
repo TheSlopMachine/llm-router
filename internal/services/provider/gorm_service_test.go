@@ -365,6 +365,27 @@ func TestGormUpdate(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsPluginSettings(t *testing.T) {
+	service, _, ctx := setupGormProvider(t)
+	stale := map[string]any{"base_url": "https://api.example.com/v1", "settings": map[string]any{"mode": "old"}}
+	created, err := service.Create(ctx, CreateOptions{Name: "Settings", TypeKey: TypeCustom, Config: stale})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Directory().SaveSettings(ctx, created.ID, map[string]any{"mode": "new"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range []map[string]any{stale, {"base_url": "https://api.example.com/v1"}} {
+		updated, err := service.Update(ctx, created.ID, UpdateOptions{Name: "Settings", Config: config})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings := luaplugin.ProviderSettings(updated.Config); settings["mode"] != "new" {
+			t.Fatalf("a provider form must not change plugin settings: %+v", settings)
+		}
+	}
+}
+
 func TestGormUpdateMissReturnsNotFound(t *testing.T) {
 	service, _, ctx := setupGormProvider(t)
 	if _, err := service.Update(ctx, "missing", UpdateOptions{Name: "Name"}); !stdErrors.Is(err, apierrors.ErrNotFound) {

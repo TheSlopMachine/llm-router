@@ -86,8 +86,9 @@
     return Array.isArray(bound) ? bound.filter((item): item is string => typeof item === 'string') : []
   }
 
+  // Fields stay open while an action runs: edits made meanwhile travel with the next event.
   function disabledOf(node: ViewNode): boolean {
-    return host.busy || node.disabled === true
+    return node.disabled === true
   }
 
   const statusTints: Record<string, 'success' | 'warning' | 'danger' | 'neutral' | 'accent'> = {
@@ -273,7 +274,7 @@
           placeholder={node.placeholder}
           required={node.required === true}
           disabled={disabledOf(node)}
-          onchange={(value) => host.edit(node, value, true)}
+          onchange={(value) => host.edit(node, value)}
         />
       {/snippet}
       {@render control(node, field)}
@@ -375,7 +376,7 @@
         role={node.tint === 'danger' ? 'destructive' : undefined}
         icon={node.icon ? { name: node.icon as IconName } : undefined}
         loading={node.busy === true && host.busy && host.busyHandle === node.on_click}
-        disabled={disabledOf(node)}
+        disabled={host.busy || disabledOf(node)}
         onclick={(event) => click(node, event)}
       >
         {node.text ?? ''}

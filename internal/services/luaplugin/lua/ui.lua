@@ -49,20 +49,26 @@ return function(ui)
     return { id = id, label = declaration.label or t"router.api_key", view = view, reauth = declaration.reauth }
   end
 
+  -- Every changed field runs the action.
+  local function run_on_change(fields, action)
+    for _, node in ipairs(fields) do
+      if type(node) == "table" then
+        if node.bind then node.on_change = action end
+        run_on_change(node.children or {}, action)
+      end
+    end
+  end
+
   function ui.settings_form(declaration)
     local fields = fields_of(declaration)
+    run_on_change(fields, "save")
     return ui.view("settings", {
       secrets = secret_binds(fields),
       init = function(ctx, props)
         return props.settings or {}
       end,
       render = function(view)
-        return ui.vstack {
-          gap = "group",
-          fields,
-          ui.hstack { justify = "end",
-            ui.button { t"router.save", style = "primary", on_click = "save", busy = true } },
-        }
+        return ui.vstack { gap = "group", fields }
       end,
       actions = {
         save = function(view)

@@ -24,7 +24,6 @@ var routerLocales = map[string]map[string]string{
 		"router.meter.requests": "Requests",
 		"router.meter.tokens":   "Tokens",
 		"router.hook_failed":    "The {hook} hook fails",
-		"router.saved":          "Saved",
 	},
 	"ru": {
 		"router.save":           "Сохранить",
@@ -40,7 +39,6 @@ var routerLocales = map[string]map[string]string{
 		"router.meter.requests": "Запросы",
 		"router.meter.tokens":   "Токены",
 		"router.hook_failed":    "Хук {hook} завершается с ошибкой",
-		"router.saved":          "Сохранено",
 	},
 }
 

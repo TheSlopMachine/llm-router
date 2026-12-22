@@ -5,7 +5,7 @@ import { api } from '$lib/api'
 import { getErrorMessage } from '$lib/errors'
 import { t } from '$lib/i18n.svelte'
 import { isBalance } from '$lib/meter'
-import type { Budget, Credential, MetricsFilters, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Provider, ProviderMeter, SpendMeasure } from '$lib/types'
+import type { Budget, MetricsFilters, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Provider, ProviderMeter, SpendMeasure } from '$lib/types'
 
 export type UsageView = 'requests' | 'tokens' | 'cost' | 'usage'
 
@@ -17,7 +17,7 @@ export type LevelSource =
   | { key: string; kind: 'budget'; budget: Budget }
   | { key: string; kind: 'meter'; meter: ProviderMeter }
 
-/** the loaded history of a source, named by the source and the way it was loaded */
+/** the loaded history of a source, named by the source and the period */
 type LevelHistory = { key: string } & ({ spend: MetricsSpend } | { meters: MetricsMeters })
 
 const meterKey = (meter: ProviderMeter): string => `meter:${meter.provider_id}/${meter.key}`
@@ -33,14 +33,11 @@ export class Overview {
   view = $state<UsageView>('requests')
   /** what "Spend only" adds up */
   measure = $state<SpendMeasure>('charge')
-  /** one line per scope of a meter, instead of all of them together */
-  each = $state(false)
   /** null while the first load for the filters runs */
   usage = $state.raw<MetricsUsage | null>(null)
   /** the bounds of the last loaded period; they stay while another one loads */
   bounds = $state.raw<MetricsPeriod | null>(null)
   providers = $state.raw<Provider[]>([])
-  credentials = $state.raw<Credential[]>([])
   error = $state('')
 
   #budgets = $state.raw<Budget[] | null>(null)
@@ -91,10 +88,6 @@ export class Overview {
     return null
   })
 
-  /** the source has several scopes with a history of their own */
-  readonly splittable = $derived(this.view === 'usage' && this.source?.kind === 'meter' && this.source.meter.scopes.length > 1)
-  readonly split = $derived(this.splittable && this.each)
-
   /** the lists behind the pickers of the shown view are loaded */
   readonly sourcesLoaded = $derived(this.view === 'cost' ? this.#budgets !== null && this.#meters !== null : this.#meters !== null)
 
@@ -107,7 +100,7 @@ export class Overview {
 
   #historyKey(source: LevelSource): string {
     const { period, offset } = this.filters
-    return `${source.key}|${this.split ? 'each' : 'pooled'}|${period}|${offset}`
+    return `${source.key}|${period}|${offset}`
   }
 
   /** loads the data, for the first time or again; a tick of the live timer waits for the one before it */
@@ -145,18 +138,12 @@ export class Overview {
     await this.refresh()
   }
 
-  async splitScopes(each: boolean): Promise<void> {
-    this.each = each
-    await this.refresh()
-  }
-
   /** A newer refresh takes over at every await: each step it repeats is still open. */
   async #load(current: () => boolean): Promise<void> {
     if (!this.#namesLoaded) {
-      const [providers, credentials] = await Promise.all([api.providers.list(), api.credentials.list()])
+      const providers = await api.providers.list()
       if (!current()) return
       this.providers = providers
-      this.credentials = credentials
       this.#namesLoaded = true
     }
     if (!this.#periodKnown) {
@@ -183,12 +170,7 @@ export class Overview {
     const { period, offset } = this.filters
     const history: LevelHistory = source.kind === 'budget'
       ? { key, spend: await api.metrics.spend(source.budget.id, period, offset) }
-      : {
-          key,
-          meters: await api.metrics.meters({
-            provider_id: source.meter.provider_id, meter: source.meter.key, aggregate: this.split ? 'each' : 'pooled', period, offset,
-          }),
-        }
+      : { key, meters: await api.metrics.meters({ provider_id: source.meter.provider_id, meter: source.meter.key, period, offset }) }
     if (current()) this.#history = history
   }
 }

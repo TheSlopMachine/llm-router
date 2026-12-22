@@ -477,7 +477,7 @@ export const api = {
       apiCall('get', '/api/llm-router/dashboard/metrics/spend', { query: { budget_id, period, offset } }) as unknown as Promise<MetricsSpend>,
 
     /** what a meter had left over one calendar period, in bins */
-    meters: (query: { provider_id: string; meter: string; aggregate: 'pooled' | 'each'; period: PeriodName; offset: number }) =>
+    meters: (query: { provider_id: string; meter: string; period: PeriodName; offset: number }) =>
       apiCall('get', '/api/llm-router/dashboard/metrics/meters', { query }) as unknown as Promise<MetricsMeters>,
 
     /** resource use of the router host, a remote Docker host and the router containers */

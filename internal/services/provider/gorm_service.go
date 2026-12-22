@@ -497,6 +497,12 @@ func (s *GormService) Update(ctx context.Context, identifier string, options Upd
 			row.ProxyFallback = proxy.Fallback
 			row.ProxyStickyTTLSeconds = proxy.StickyTTLSeconds
 			row.DisableFailedCredentials = disableFailed
+			// Plugin settings change only through SaveSettings: a form that
+			// loaded before the last save holds old ones.
+			delete(settings, pluginSettingsKey)
+			if stored, ok := beforeRow.Settings[pluginSettingsKey]; ok {
+				settings[pluginSettingsKey] = stored
+			}
 			row.Settings = settings
 		}
 		if options.Disabled != nil {
