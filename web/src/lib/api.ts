@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Budget, ProviderMeter, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Budget, BudgetInput, ProviderMeter, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -493,6 +493,21 @@ export const api = {
   // Spend budgets
   budgets: {
     list: () => apiCall('get', '/api/llm-router/dashboard/budgets') as unknown as Promise<Budget[]>,
+
+    create: (payload: BudgetInput): Promise<Budget> =>
+      postJson('/api/llm-router/dashboard/budgets', payload),
+
+    update: (id: string, payload: BudgetInput): Promise<Budget> =>
+      putJson(`/api/llm-router/dashboard/budgets/${encodeURIComponent(id)}`, payload),
+
+    delete: (id: string) =>
+      apiCall('delete', `/api/llm-router/dashboard/budgets/${encodeURIComponent(id)}` as '/api/llm-router/dashboard/budgets/{id}'),
+  },
+
+  // Public data the cost estimates use
+  prices: {
+    catalog: () => apiCall('get', '/api/llm-router/dashboard/pricing/status') as unknown as Promise<DatasetStatus>,
+    exchangeRates: () => apiCall('get', '/api/llm-router/dashboard/exchange-rates/status') as unknown as Promise<DatasetStatus>,
   },
 
   // Router configuration (instance-wide, RouterConfiguration bucket)

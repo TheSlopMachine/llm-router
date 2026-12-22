@@ -7,7 +7,9 @@
   import type { SectionStats } from '$lib/types'
   import UpdateCard from './UpdateCard.svelte'
   import AppearanceCard from './AppearanceCard.svelte'
+  import BudgetsCard from './BudgetsCard.svelte'
   import CalendarCard from './CalendarCard.svelte'
+  import PricesCard from './PricesCard.svelte'
   import DockerCard from './DockerCard.svelte'
   import DataCard from './DataCard.svelte'
 
@@ -64,6 +66,10 @@
 <AppearanceCard />
 
 <CalendarCard />
+
+<BudgetsCard />
+
+<PricesCard />
 
 {#snippet changePasswordAction()}
   <Button buttonStyle="prominent" onclick={updatePassword} disabled={!isPasswordFormValid}>

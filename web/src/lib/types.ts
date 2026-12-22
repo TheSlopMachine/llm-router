@@ -336,9 +336,8 @@ export interface MetricsFilters {
 /** what a budget counts: what the operator pays, or the list price */
 export type SpendMeasure = 'charge' | 'value'
 
-/** a spend limit with its state in the current calendar period */
-export interface Budget {
-  id: string
+/** the settings of a spend limit */
+export interface BudgetInput {
   name: string
   amount_usd: number
   period: 'day' | 'week' | 'month' | 'year' | 'none'
@@ -351,6 +350,11 @@ export interface Budget {
   alerts: number[]
   /** rejects requests of the router token once the budget is spent */
   enforce: boolean
+}
+
+/** a spend limit with its state in the current calendar period */
+export interface Budget extends BudgetInput {
+  id: string
   created_at: string
   updated_at: string
   spent_usd: number
