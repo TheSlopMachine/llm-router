@@ -45,6 +45,10 @@ Variables:
   EVENTS_PATH        Events database file for the server. Default: the development profile file
   EVENTS_RETENTION_DAYS  Event retention in days. Default: the configuration file, else "3"
   LUA_POOL_BUCKET_SIZE  Idle Lua states stored per plugin bucket. Default: the configuration file, else "16"
+  LUA_STATE_MEMORY_LIMIT  Memory one Lua state may use. Default: the configuration file, else "128MiB"
+  LUA_STATE_RETAINED_LIMIT  Memory a Lua state may keep after a call and stay in the pool. Default: the configuration file, else "16MiB"
+  LUA_PLUGIN_IDLE_MEMORY_LIMIT  Memory the idle Lua states of one plugin may keep. Default: the configuration file, else "256MiB"
+  LUA_STATE_IDLE_TIMEOUT  Time after which an unused Lua state closes. Default: the configuration file, else "5m"
   CONFIGURATION_FILE Configuration file for the server. Default: "~/.config/llm-router/.env.dev"
   PID_FILE           Pidfile of the dev frontend. Default: "~/.local/state/llm-router/llm-router-frontend.dev.pid"
   E2E_MODE           E2E mode: "mock" (default, deterministic mock plugins) or "live" (store plugins)

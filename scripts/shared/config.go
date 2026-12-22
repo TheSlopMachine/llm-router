@@ -73,7 +73,8 @@ type StartParams struct {
 	AdminPort           string `json:"admin_port"`
 	LogLevel            string `json:"log_level"`
 	EventsRetentionDays string `json:"events_retention_days"`
-	LuaPoolBucketSize   string `json:"lua_pool_bucket_size"`
+	// Lua holds the LuaVariables by name.
+	Lua map[string]string `json:"lua"`
 }
 
 // ParamsFileFor returns the params file path next to the given pidfile.
@@ -106,6 +107,10 @@ func ReadStartParams(pidFile string) (*StartParams, error) {
 // StartParamsFromEnvironment reads the start parameters from the make
 // variables. Empty paths leave the defaults of the development profile.
 func StartParamsFromEnvironment() StartParams {
+	lua := make(map[string]string, len(LuaVariables))
+	for _, name := range LuaVariables {
+		lua[name] = Getenv(name, "")
+	}
 	return StartParams{
 		DatabasePath:        GetenvPath("DB_PATH", ""),
 		CachePath:           GetenvPath("CACHE_PATH", ""),
@@ -116,7 +121,7 @@ func StartParamsFromEnvironment() StartParams {
 		AdminPort:           Getenv("ADMIN_PORT", DevAdminPort),
 		LogLevel:            NormalizeLogLevel(Getenv("LOG_LEVEL", "info")),
 		EventsRetentionDays: Getenv("EVENTS_RETENTION_DAYS", ""),
-		LuaPoolBucketSize:   Getenv("LUA_POOL_BUCKET_SIZE", ""),
+		Lua:                 lua,
 	}
 }
 

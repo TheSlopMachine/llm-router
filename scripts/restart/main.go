@@ -24,7 +24,9 @@ func main() {
 		overlay("ADMIN_PORT", parameters.AdminPort, shared.DevAdminPort)
 		overlay("LOG_LEVEL", parameters.LogLevel, "info")
 		overlay("EVENTS_RETENTION_DAYS", parameters.EventsRetentionDays, "")
-		overlay("LUA_POOL_BUCKET_SIZE", parameters.LuaPoolBucketSize, "")
+		for name, value := range parameters.Lua {
+			overlay(name, value, "")
+		}
 	}
 
 	root, err := shared.RootDir()

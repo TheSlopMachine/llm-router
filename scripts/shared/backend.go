@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +23,15 @@ const notRunningExitCode = 3
 // settingVariables are the make variables that carry router settings. The
 // backend reads each one with the LLM_ROUTER_ prefix, so the plain names
 // never reach it. CONFIGURATION_FILE is the framework's file variable.
-var settingVariables = []string{
+var settingVariables = append([]string{
 	"HOST", "PORT", "ADMIN_PORT", "LOG_LEVEL", "DB_PATH", "CACHE_PATH", "EVENTS_PATH",
-	"EVENTS_RETENTION_DAYS", "LUA_POOL_BUCKET_SIZE", "DEV_UI_REDIRECT", configuration.FileVariable,
+	"EVENTS_RETENTION_DAYS", "DEV_UI_REDIRECT", configuration.FileVariable,
+}, LuaVariables...)
+
+// LuaVariables are the make variables of the Lua runtime settings.
+var LuaVariables = []string{
+	"LUA_POOL_BUCKET_SIZE", "LUA_STATE_MEMORY_LIMIT", "LUA_STATE_RETAINED_LIMIT",
+	"LUA_PLUGIN_IDLE_MEMORY_LIMIT", "LUA_STATE_IDLE_TIMEOUT",
 }
 
 // DevelopmentBinary is the dev backend binary, in the dev state directory.
@@ -68,10 +75,10 @@ func (params StartParams) Settings(vitePort string) map[string]string {
 		"CACHE_PATH":               params.CachePath,
 		"EVENTS_PATH":              params.EventsPath,
 		"EVENTS_RETENTION_DAYS":    params.EventsRetentionDays,
-		"LUA_POOL_BUCKET_SIZE":     params.LuaPoolBucketSize,
 		"DEV_UI_REDIRECT":          fmt.Sprintf("http://%s:%s", params.Host, vitePort),
 		configuration.FileVariable: params.ConfigurationFile,
 	}
+	maps.Copy(settings, params.Lua)
 	for name, value := range settings {
 		if strings.TrimSpace(value) == "" {
 			delete(settings, name)
