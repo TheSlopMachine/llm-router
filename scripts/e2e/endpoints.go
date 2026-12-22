@@ -81,7 +81,7 @@ func runAuthAndModelSuites(client *httpClient, testConfiguration configuration, 
 		runAuthSuite(client, testConfiguration, report, allToken.token, sampleModel)
 	}
 	if testConfiguration.targets["models"] {
-		runModelDiscoverySuite(client, testConfiguration, report, allToken.token, sampleModel)
+		runModelDiscoverySuite(client, testConfiguration, report, allToken.token)
 	}
 }
 
@@ -180,7 +180,7 @@ func runAuthSuite(client *httpClient, testConfiguration configuration, report *r
 	})
 }
 
-func runModelDiscoverySuite(client *httpClient, testConfiguration configuration, report *report, allToken, sampleModel string) {
+func runModelDiscoverySuite(client *httpClient, testConfiguration configuration, report *report, allToken string) {
 	authHeaders := map[string]string{"Authorization": "Bearer " + allToken}
 	run := func(target string, check func() error) {
 		start := time.Now()
@@ -214,10 +214,24 @@ func runModelDiscoverySuite(client *httpClient, testConfiguration configuration,
 	})
 
 	run("models-retrieve-slashed", func() error {
-		if sampleModel == "" {
-			return nil
+		// The model comes from a fresh list: the import check of a new provider
+		// may have disabled a model listed at the start of the run.
+		listed, err := client.do(http.MethodGet, testConfiguration.publicURL+"/v1/models", authHeaders, nil)
+		if err != nil {
+			return err
 		}
-		resp, err := client.do(http.MethodGet, testConfiguration.publicURL+"/v1/models/"+sampleModel, authHeaders, nil)
+		var list struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := requireOK(protocolOpenAI, listed, &list); err != nil {
+			return err
+		}
+		if len(list.Data) == 0 {
+			return fmt.Errorf("/v1/models lists no model")
+		}
+		resp, err := client.do(http.MethodGet, testConfiguration.publicURL+"/v1/models/"+list.Data[0].ID, authHeaders, nil)
 		if err != nil {
 			return err
 		}
