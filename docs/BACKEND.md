@@ -82,7 +82,7 @@ web/src/pages/Dashboard.svelte sidebar and hash routing (#/<panel>/<segments>)
 web/src/pages/<panel>/         one folder per sidebar page: metrics, providers, models, plugins, tokens, network, proxy, settings
 web/src/pages/virtual-models/  virtual model editor (#/virtual/new, #/virtual/<id>); the list is the Models page
 web/src/pages/*/components/    widgets used by one page only
-web/src/components/domain/     widgets shared by pages: ModelsTable (windowed model lists), DynamicForm (plugin UI node trees), ModalitiesFlow
+web/src/components/domain/     widgets shared by pages: ModelsTable (windowed model lists), PluginView and pluginview/ (plugin views), ModalitiesFlow
 web/src/components/wizards/    CustomProviderWizard
 web/src/lib/api.ts             dashboard API client over api-client.ts and generated/ (OpenAPI types, `make init` regenerates)
 web/src/lib/types.ts           frontend wire types

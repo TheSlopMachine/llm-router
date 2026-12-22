@@ -79,7 +79,7 @@ When A depends on B, commit, push, and publish B first, wait for its CI to pass,
 |---|---|
 | `llm-router` | `../lifecycle` (Go module) |
 | `../llm-packages` | `llm-router` and `../lifecycle` |
-| `../llm-router-store` plugins | `../llm-router-asterisk-bridge` images (pin `tag@sha256:digest`), `llm-router` releases serving the declared `@plugin_api` |
+| `../llm-router-store` plugins | `../llm-router-asterisk-bridge` images (pin `tag@sha256:digest`), `llm-router` releases serving the manifest `api` |
 
 Work is not done while a dependent points at an unpublished or local-only version of its dependency. Never stop with dependency versions left unbumped or unreleased: list the whole chain (every repository, commit, tag, and version) and ask the human for permission to carry it out, then finish it.
 
@@ -97,5 +97,5 @@ Never push a commit containing a `replace` directive.
 
 1. `../llm-router-asterisk-bridge`: push `main`, wait for its CI to pass, then `git tag -a vX.Y.Z -m "Release vX.Y.Z"` and `git push origin vX.Y.Z`. Wait for the release run with `gh run watch`; it publishes one image per harness under that tag.
 2. Read the published digest: pull the image, then `docker inspect --format '{{json .RepoDigests}}' <image>:vX.Y.Z`.
-3. When a plugin declares a newer `@plugin_api`, release `llm-router` first. A plugin API major bump cuts off older plugins and requires reissuing all `../llm-router-store` plugins with a major `@version` bump and the new `@plugin_api`.
-4. `../llm-router-store`: pin `@docker.image` and the plugin's image constant to `<image>:vX.Y.Z@sha256:<digest>`, bump `@version`, commit, and push.
+3. When a plugin declares a newer `api`, release `llm-router` first. A plugin API major bump cuts off older plugins and requires reissuing all `../llm-router-store` plugins with a major `version` bump and the new `api`.
+4. `../llm-router-store`: pin the manifest `docker.images` entry to `<image>:vX.Y.Z@sha256:<digest>`, bump `version`, commit, and push.
