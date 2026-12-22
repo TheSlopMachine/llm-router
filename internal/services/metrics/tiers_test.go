@@ -39,7 +39,7 @@ func TestFlushAddsLateRequestsToStoredRows(t *testing.T) {
 			t.Fatalf("%s tier: got %d buckets, want 1", granularity, len(stored))
 		}
 		bucket := stored[0]
-		if bucket.TotalRequests != 9 || bucket.TokensInput != 90 || bucket.ByModel["demo/chat-a"].Requests != 9 {
+		if bucket.Requests != 9 || bucket.TokensInput != 90 || bucket.ByModel["demo/chat-a"].Requests != 9 {
 			t.Fatalf("%s totals: %+v", granularity, bucket)
 		}
 		// The busiest minute had 3+2 requests over two flushes.
@@ -50,7 +50,7 @@ func TestFlushAddsLateRequestsToStoredRows(t *testing.T) {
 			t.Fatalf("%s dimension peaks differ from 5", granularity)
 		}
 	}
-	if minutes := storedBuckets(t, service, tierMinute); len(minutes) != 2 || minutes[0].TotalRequests != 5 {
+	if minutes := storedBuckets(t, service, tierMinute); len(minutes) != 2 || minutes[0].Requests != 5 {
 		t.Fatalf("minute tier: %+v", minutes)
 	}
 }
@@ -78,7 +78,7 @@ func TestFailedFlushKeepsBuckets(t *testing.T) {
 	}
 	for _, granularity := range []string{tierMinute, tierHour, tierDay} {
 		stored := storedBuckets(t, service, granularity)
-		if len(stored) != 1 || stored[0].TotalRequests != 5 || stored[0].PeakRequests != 5 {
+		if len(stored) != 1 || stored[0].Requests != 5 || stored[0].PeakRequests != 5 {
 			t.Fatalf("%s tier: %+v, want 5 requests once", granularity, stored)
 		}
 	}
@@ -136,7 +136,7 @@ func TestTiersFollowTheRouterZone(t *testing.T) {
 		t.Fatalf("flush: %v", err)
 	}
 	days := storedBuckets(t, service, tierDay)
-	if len(days) != 2 || days[0].TotalRequests != 1 || days[1].TotalRequests != 2 {
+	if len(days) != 2 || days[0].Requests != 1 || days[1].Requests != 2 {
 		t.Fatalf("day tier: %+v", days)
 	}
 	if want := time.Date(2026, 6, 16, 0, 0, 0, 0, kolkata); !days[1].Timestamp.Equal(want) {

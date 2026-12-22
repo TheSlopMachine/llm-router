@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
@@ -15,7 +16,7 @@ func TestQueryUsage(t *testing.T) {
 	for _, bucketStamp := range []time.Time{stamp, stamp.Add(time.Minute)} {
 		bucket := buildDimensionBucket(bucketStamp)
 		// a virtual request no member answered: usage leaves it out
-		bucket.ByModel["virtual/fallback"] = &ModelMetrics{Requests: 1, Errors: 1}
+		bucket.ByModel["virtual/fallback"] = &record.UsageCounters{Requests: 1, Errors: 1}
 		storeBuckets(t, service, bucket)
 	}
 	distinct, err := service.GetDistinctModels()
@@ -28,22 +29,16 @@ func TestQueryUsage(t *testing.T) {
 		}
 	}
 
+	chatA := models.MetricsModelUsage{Model: "demo/chat-a", MetricsCounters: models.MetricsCounters{Requests: 6, TokensInput: 160, TokensOutput: 80}}
+	chatB := models.MetricsModelUsage{Model: "demo/chat-b", MetricsCounters: models.MetricsCounters{Requests: 2, Errors: 2, TokensInput: 40, TokensOutput: 20}}
 	tests := []struct {
 		name    string
 		filters models.MetricsFilters
 		want    []models.MetricsModelUsage
 	}{
-		{name: "unfiltered", filters: models.MetricsFilters{}, want: []models.MetricsModelUsage{
-			{Model: "demo/chat-a", Requests: 6, TokensInput: 160, TokensOutput: 80},
-			{Model: "demo/chat-b", Requests: 2, Errors: 2, TokensInput: 40, TokensOutput: 20},
-		}},
-		{name: "provider", filters: models.MetricsFilters{ProviderID: "demo"}, want: []models.MetricsModelUsage{
-			{Model: "demo/chat-a", Requests: 6, TokensInput: 160, TokensOutput: 80},
-			{Model: "demo/chat-b", Requests: 2, Errors: 2, TokensInput: 40, TokensOutput: 20},
-		}},
-		{name: "model", filters: models.MetricsFilters{Model: "demo/chat-b"}, want: []models.MetricsModelUsage{
-			{Model: "demo/chat-b", Requests: 2, Errors: 2, TokensInput: 40, TokensOutput: 20},
-		}},
+		{name: "unfiltered", filters: models.MetricsFilters{}, want: []models.MetricsModelUsage{chatA, chatB}},
+		{name: "provider", filters: models.MetricsFilters{ProviderID: "demo"}, want: []models.MetricsModelUsage{chatA, chatB}},
+		{name: "model", filters: models.MetricsFilters{Model: "demo/chat-b"}, want: []models.MetricsModelUsage{chatB}},
 		{name: "other provider", filters: models.MetricsFilters{ProviderID: "other"}, want: nil},
 		{name: "virtual model", filters: models.MetricsFilters{Model: "virtual/fallback"}, want: nil},
 	}
@@ -164,9 +159,9 @@ func TestQueryLastActivity(t *testing.T) {
 	storeBuckets(t, service, buildDimensionBucket(expired))
 	// Requests the usage chart leaves out never count as activity.
 	hidden := newMetricBucket(testNow.Add(-30 * time.Minute))
-	hidden.TotalRequests = 2
-	hidden.ByProviderID["demo"] = &ProviderMetrics{Requests: 2}
-	hidden.ByModel["virtual/auto"] = &ModelMetrics{Requests: 2}
+	hidden.Requests = 2
+	hidden.ByProviderID["demo"] = &record.UsageCounters{Requests: 2}
+	hidden.ByModel["virtual/auto"] = &record.UsageCounters{Requests: 2}
 	storeBuckets(t, service, newMetricBucket(testNow.Add(-time.Hour)), hidden)
 
 	check := func(name string, filters models.MetricsFilters, want *time.Time) {

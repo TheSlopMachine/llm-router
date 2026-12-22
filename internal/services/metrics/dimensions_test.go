@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
@@ -51,22 +52,19 @@ func buildDimensionBucket(stamp time.Time) *MetricBucket {
 	lastUsed := stamp.Add(time.Minute)
 	return &MetricBucket{
 		Timestamp:     stamp,
-		TotalRequests: 4,
-		TotalErrors:   1,
-		TokensInput:   100,
-		TokensOutput:  50,
-		ByProviderID: map[string]*ProviderMetrics{
+		UsageCounters: record.UsageCounters{Requests: 4, Errors: 1, TokensInput: 100, TokensOutput: 50},
+		ByProviderID: map[string]*record.UsageCounters{
 			"demo": {Requests: 4, Errors: 1, TokensInput: 100, TokensOutput: 50},
 		},
-		ByProviderType: map[string]*ProviderMetrics{
+		ByProviderType: map[string]*record.UsageCounters{
 			"mock": {Requests: 4, Errors: 1, TokensInput: 100, TokensOutput: 50},
 		},
-		ByModel: map[string]*ModelMetrics{
+		ByModel: map[string]*record.UsageCounters{
 			"demo/chat-a": {Requests: 3, TokensInput: 80, TokensOutput: 40},
 			"demo/chat-b": {Requests: 1, Errors: 1, TokensInput: 20, TokensOutput: 10},
 		},
 		ByTokenID: map[string]*TokenMetrics{
-			"tok-1": {Requests: 4, TokensInput: 100, TokensOutput: 50, LastUsed: &lastUsed},
+			"tok-1": {UsageCounters: record.UsageCounters{Requests: 4, TokensInput: 100, TokensOutput: 50}, LastUsed: &lastUsed},
 		},
 		ErrorsByType: map[string]int64{"rate_limit": 1},
 	}
@@ -82,7 +80,7 @@ func TestDimensionsRoundTripThroughSQLite(t *testing.T) {
 			t.Fatalf("%s tier: got %d buckets, want 1", granularity, len(stored))
 		}
 		loaded := stored[0]
-		if loaded.TotalRequests != 4 || loaded.TokensInput != 100 {
+		if loaded.Requests != 4 || loaded.TokensInput != 100 {
 			t.Fatalf("%s base row: %+v", granularity, loaded)
 		}
 		if loaded.ByProviderID["demo"] == nil || loaded.ByProviderID["demo"].Requests != 4 {
@@ -127,11 +125,16 @@ func TestRecordRequestSurfacesInUsage(t *testing.T) {
 		ProviderID:  "demo",
 		Model:       "demo/chat-a",
 		TokenID:     "tok-1",
-		TokensInput: 10,
+		TokensInput: 10, TokensCachedInput: 4, TokensCacheWrite: 1, TokensReasoning: 2,
+		Amounts: models.RequestAmounts{Priced: true, Reported: true, ValueMicroUSD: 1_500_000, ChargeMicroUSD: 500_000, OverageMicroUSD: 250_000},
 	})
 	service.drainEvents()
 
-	want := models.MetricsModelUsage{Model: "demo/chat-a", Requests: 1, TokensInput: 10}
+	counters := models.MetricsCounters{
+		Requests: 1, TokensInput: 10, TokensCachedInput: 4, TokensCacheWrite: 1, TokensReasoning: 2,
+		ValueUSD: 1.5, ChargeUSD: 0.5, OverageUSD: 0.25, PricedRequests: 1, ReportedRequests: 1,
+	}
+	want := models.MetricsModelUsage{Model: "demo/chat-a", MetricsCounters: counters}
 	check := func(place string) {
 		t.Helper()
 		for _, period := range []calendar.Period{calendar.Hour, calendar.Day, calendar.Week, calendar.Month, calendar.Year} {
@@ -142,6 +145,9 @@ func TestRecordRequestSurfacesInUsage(t *testing.T) {
 			var found []models.MetricsModelUsage
 			for _, bin := range usage.Bins {
 				found = append(found, bin.Models...)
+			}
+			if usage.Total != counters {
+				t.Fatalf("%s %s: total %+v, want %+v", place, period, usage.Total, counters)
 			}
 			if len(found) != 1 || found[0] != want {
 				t.Fatalf("%s %s: %+v, want %+v", place, period, found, want)

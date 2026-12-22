@@ -33,7 +33,7 @@ type Service struct {
 	// sqliteDatabase is the cache SQLite handle. Only the base handle is
 	// stored, never a chained query.
 	sqliteDatabase *gorm.DB
-	// bucketRepository serves typed base-bucket reads and retention deletes.
+	// bucketRepository serves retention deletes.
 	bucketRepository *repository.GormRepository[record.MetricBucket]
 	logger           *slog.Logger
 	calendar         CalendarSource
@@ -57,62 +57,34 @@ type Service struct {
 	eventChannel chan models.MetricEvent
 }
 
-// MetricBucket represents aggregated metrics for a time window.
+// MetricBucket holds the counters of a time window, in total and split by
+// provider, provider type, model and router token.
 type MetricBucket struct {
-	Timestamp        time.Time                   `json:"timestamp"`
-	TotalRequests    int64                       `json:"total_requests"`
-	TotalErrors      int64                       `json:"total_errors"`
-	TokensInput      int64                       `json:"tokens_input"`
-	TokensOutput     int64                       `json:"tokens_output"`
-	PeakRequests     int64                       `json:"peak_requests"`
-	PeakInputTokens  int64                       `json:"peak_input_tokens"`
-	PeakOutputTokens int64                       `json:"peak_output_tokens"`
-	DurationSum      int64                       `json:"duration_sum"`   // microseconds
-	DurationCount    int64                       `json:"duration_count"` // number of requests with duration
-	ByProviderID     map[string]*ProviderMetrics `json:"by_provider_id"`
-	ByProviderType   map[string]*ProviderMetrics `json:"by_provider_type"`
-	ByModel          map[string]*ModelMetrics    `json:"by_model"`
-	ByTokenID        map[string]*TokenMetrics    `json:"by_token_id"`
-	ErrorsByType     map[string]int64            `json:"errors_by_type"`
+	Timestamp time.Time
+	record.UsageCounters
+	DurationSum    int64 // microseconds
+	DurationCount  int64 // number of requests with duration
+	ByProviderID   map[string]*record.UsageCounters
+	ByProviderType map[string]*record.UsageCounters
+	ByModel        map[string]*record.UsageCounters
+	ByTokenID      map[string]*TokenMetrics
+	ErrorsByType   map[string]int64
 	// Approximate marks counters split from a wider bucket of an older
 	// version.
-	Approximate bool `json:"approximate"`
-}
-
-// ProviderMetrics tracks metrics for a specific provider.
-type ProviderMetrics struct {
-	Requests         int64 `json:"requests"`
-	Errors           int64 `json:"errors"`
-	TokensInput      int64 `json:"tokens_input"`
-	TokensOutput     int64 `json:"tokens_output"`
-	PeakRequests     int64 `json:"peak_requests"`
-	PeakInputTokens  int64 `json:"peak_input_tokens"`
-	PeakOutputTokens int64 `json:"peak_output_tokens"`
-	DurationSum      int64 `json:"duration_sum"`
-	DurationCount    int64 `json:"duration_count"`
-}
-
-// ModelMetrics tracks metrics for a specific model.
-type ModelMetrics struct {
-	Requests         int64 `json:"requests"`
-	Errors           int64 `json:"errors"`
-	TokensInput      int64 `json:"tokens_input"`
-	TokensOutput     int64 `json:"tokens_output"`
-	PeakRequests     int64 `json:"peak_requests"`
-	PeakInputTokens  int64 `json:"peak_input_tokens"`
-	PeakOutputTokens int64 `json:"peak_output_tokens"`
+	Approximate bool
 }
 
 // TokenMetrics tracks metrics for a specific token.
 type TokenMetrics struct {
-	Requests         int64      `json:"requests"`
-	Errors           int64      `json:"errors"`
-	TokensInput      int64      `json:"tokens_input"`
-	TokensOutput     int64      `json:"tokens_output"`
-	PeakRequests     int64      `json:"peak_requests"`
-	PeakInputTokens  int64      `json:"peak_input_tokens"`
-	PeakOutputTokens int64      `json:"peak_output_tokens"`
-	LastUsed         *time.Time `json:"last_used,omitempty"`
+	record.UsageCounters
+	LastUsed *time.Time
+}
+
+// usedAt keeps the latest use.
+func (metrics *TokenMetrics) usedAt(moment time.Time) {
+	if metrics.LastUsed == nil || moment.After(*metrics.LastUsed) {
+		metrics.LastUsed = &moment
+	}
 }
 
 // New constructs a new metrics Service on the cache SQLite handle. It uses
@@ -206,115 +178,69 @@ func (s *Service) processEvents() {
 	}
 }
 
-// recordEvent updates the appropriate bucket with the event data.
+// eventCounters returns the counters one request adds.
+func eventCounters(event models.MetricEvent) record.UsageCounters {
+	counters := record.UsageCounters{
+		Requests:          1,
+		TokensInput:       event.TokensInput,
+		TokensOutput:      event.TokensOutput,
+		TokensCachedInput: event.TokensCachedInput,
+		TokensCacheWrite:  event.TokensCacheWrite,
+		TokensReasoning:   event.TokensReasoning,
+	}
+	if event.ErrorType != "" {
+		counters.Errors = 1
+	}
+	if event.Amounts.Priced {
+		counters.PricedRequests = 1
+		if event.Amounts.Reported {
+			counters.ReportedRequests = 1
+		}
+		counters.ValueMicroUSD = event.Amounts.ValueMicroUSD
+		counters.ChargeMicroUSD = event.Amounts.ChargeMicroUSD
+		counters.OverageMicroUSD = event.Amounts.OverageMicroUSD
+	}
+	return counters
+}
+
+// recordEvent adds one request to the bucket of its minute.
 func (s *Service) recordEvent(event models.MetricEvent) {
-	// Round timestamp to minute boundary
-	bucketTime := event.Timestamp.UTC().Truncate(time.Minute)
+	start := event.Timestamp.UTC().Truncate(time.Minute)
+	addition := eventCounters(event)
+	// A bucket covers one minute, so its peaks are its totals.
+	add := func(counters *record.UsageCounters) {
+		counters.Add(addition)
+		raiseCounterPeaks(counters)
+	}
 
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-
-	bucket, exists := s.recentBuckets[bucketTime]
-	if !exists {
-		bucket = newMetricBucket(bucketTime)
-		s.recentBuckets[bucketTime] = bucket
+	bucket := s.recentBuckets[start]
+	if bucket == nil {
+		bucket = newMetricBucket(start)
+		s.recentBuckets[start] = bucket
 	}
-
-	// Update totals
-	bucket.TotalRequests++
-	bucket.TokensInput += event.TokensInput
-	bucket.TokensOutput += event.TokensOutput
+	add(&bucket.UsageCounters)
 	if event.Duration > 0 {
 		bucket.DurationSum += event.Duration.Microseconds()
 		bucket.DurationCount++
 	}
-	// Peak per-minute = max per-minute bucket totals within window (1m buckets: peak == total)
-	bucket.PeakRequests = max(bucket.PeakRequests, bucket.TotalRequests)
-	bucket.PeakInputTokens = max(bucket.PeakInputTokens, bucket.TokensInput)
-	bucket.PeakOutputTokens = max(bucket.PeakOutputTokens, bucket.TokensOutput)
-
-	// Track errors
 	if event.ErrorType != "" {
-		bucket.TotalErrors++
 		bucket.ErrorsByType[event.ErrorType]++
 	}
-
-	// Update provider ID metrics
 	if event.ProviderID != "" {
-		providerMetrics := bucket.ByProviderID[event.ProviderID]
-		if providerMetrics == nil {
-			providerMetrics = &ProviderMetrics{}
-			bucket.ByProviderID[event.ProviderID] = providerMetrics
-		}
-		s.updateProviderMetrics(providerMetrics, event)
+		add(entryOf(bucket.ByProviderID, event.ProviderID))
 	}
-
-	// Update provider type metrics
 	if event.ProviderType != "" {
-		providerMetrics := bucket.ByProviderType[event.ProviderType]
-		if providerMetrics == nil {
-			providerMetrics = &ProviderMetrics{}
-			bucket.ByProviderType[event.ProviderType] = providerMetrics
-		}
-		s.updateProviderMetrics(providerMetrics, event)
+		add(entryOf(bucket.ByProviderType, event.ProviderType))
 	}
-
-	// Update model metrics
 	if event.Model != "" {
-		modelMetrics := bucket.ByModel[string(event.Model)]
-		if modelMetrics == nil {
-			modelMetrics = &ModelMetrics{}
-			bucket.ByModel[string(event.Model)] = modelMetrics
-		}
-		modelMetrics.Requests++
-		modelMetrics.TokensInput += event.TokensInput
-		modelMetrics.TokensOutput += event.TokensOutput
-		modelMetrics.PeakRequests = max(modelMetrics.PeakRequests, modelMetrics.Requests)
-		modelMetrics.PeakInputTokens = max(modelMetrics.PeakInputTokens, modelMetrics.TokensInput)
-		modelMetrics.PeakOutputTokens = max(modelMetrics.PeakOutputTokens, modelMetrics.TokensOutput)
-		if event.ErrorType != "" {
-			modelMetrics.Errors++
-		}
+		add(entryOf(bucket.ByModel, string(event.Model)))
 	}
-
-	// Update token metrics
 	if event.TokenID != "" {
-		tokenMetrics := bucket.ByTokenID[event.TokenID]
-		if tokenMetrics == nil {
-			tokenMetrics = &TokenMetrics{}
-			bucket.ByTokenID[event.TokenID] = tokenMetrics
-		}
-		tokenMetrics.Requests++
-		tokenMetrics.TokensInput += event.TokensInput
-		tokenMetrics.TokensOutput += event.TokensOutput
-		tokenMetrics.PeakRequests = max(tokenMetrics.PeakRequests, tokenMetrics.Requests)
-		tokenMetrics.PeakInputTokens = max(tokenMetrics.PeakInputTokens, tokenMetrics.TokensInput)
-		tokenMetrics.PeakOutputTokens = max(tokenMetrics.PeakOutputTokens, tokenMetrics.TokensOutput)
-
-		// Update last used timestamp
-		eventTime := event.Timestamp
-		tokenMetrics.LastUsed = &eventTime
-
-		if event.ErrorType != "" {
-			tokenMetrics.Errors++
-		}
-	}
-}
-
-// updateProviderMetrics updates provider metrics with event data.
-func (s *Service) updateProviderMetrics(providerMetrics *ProviderMetrics, event models.MetricEvent) {
-	providerMetrics.Requests++
-	providerMetrics.TokensInput += event.TokensInput
-	providerMetrics.TokensOutput += event.TokensOutput
-	providerMetrics.PeakRequests = max(providerMetrics.PeakRequests, providerMetrics.Requests)
-	providerMetrics.PeakInputTokens = max(providerMetrics.PeakInputTokens, providerMetrics.TokensInput)
-	providerMetrics.PeakOutputTokens = max(providerMetrics.PeakOutputTokens, providerMetrics.TokensOutput)
-	if event.Duration > 0 {
-		providerMetrics.DurationSum += event.Duration.Microseconds()
-		providerMetrics.DurationCount++
-	}
-	if event.ErrorType != "" {
-		providerMetrics.Errors++
+		metrics := entryOf(bucket.ByTokenID, event.TokenID)
+		add(&metrics.UsageCounters)
+		metrics.usedAt(event.Timestamp)
 	}
 }
 

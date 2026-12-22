@@ -40,6 +40,7 @@ var RegistryCache = []migrate.Migration{
 	{Version: 13, Name: "meter_states", Up: upCacheMeterStates},
 	{Version: 14, Name: "calendar_metric_buckets", Up: upCacheCalendarMetricBuckets},
 	{Version: 15, Name: "datasets", Up: upCacheDatasets},
+	{Version: 16, Name: "usage_amounts", Up: upCacheUsageAmounts},
 }
 
 type cacheSession struct {
@@ -462,7 +463,7 @@ func CopyLegacyCacheTables(ctx context.Context, primary, cache *gorm.DB) error {
 	if err := copyCacheTableWhere[cachePluginStorage](ctx, primary, cache, clause.Neq{Column: "expires_at", Value: nil}); err != nil {
 		return err
 	}
-	if err := copyCacheTable[cacheMetricBucket](ctx, primary, cache); err != nil {
+	if err := copyCacheTableAs(ctx, primary, cache, renamedMetricBucket, clause.OnConflict{UpdateAll: true}); err != nil {
 		return err
 	}
 	if err := copyCacheTable[cacheMetricBucketProvider](ctx, primary, cache); err != nil {
@@ -508,6 +509,11 @@ func copyCacheTableWhere[Row any](ctx context.Context, primary, cache *gorm.DB, 
 
 // copyCacheTableOnConflict streams one table with an explicit upsert target.
 func copyCacheTableOnConflict[Row any](ctx context.Context, primary, cache *gorm.DB, conflict clause.OnConflict, conditions ...clause.Expression) error {
+	return copyCacheTableAs(ctx, primary, cache, func(row Row) Row { return row }, conflict, conditions...)
+}
+
+// copyCacheTableAs streams one table whose columns changed since the split.
+func copyCacheTableAs[Row, Current any](ctx context.Context, primary, cache *gorm.DB, convert func(Row) Current, conflict clause.OnConflict, conditions ...clause.Expression) error {
 	var batch []Row
 	query := primary.WithContext(ctx)
 	if len(conditions) > 0 {
@@ -517,7 +523,10 @@ func copyCacheTableOnConflict[Row any](ctx context.Context, primary, cache *gorm
 		if len(batch) == 0 {
 			return nil
 		}
-		rows := batch
+		rows := make([]Current, len(batch))
+		for index, row := range batch {
+			rows[index] = convert(row)
+		}
 		if err := dbquery.CreateInBatches(ctx, cache, &rows, 500, conflict); err != nil {
 			return fmt.Errorf("copy cache table: %w", err)
 		}

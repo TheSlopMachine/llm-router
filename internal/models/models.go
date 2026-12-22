@@ -1930,8 +1930,31 @@ type MetricEvent struct {
 	StatusCode   int
 	TokensInput  int64
 	TokensOutput int64
-	ErrorType    string
+	// TokensCachedInput and TokensCacheWrite are parts of TokensInput,
+	// TokensReasoning is a part of TokensOutput.
+	TokensCachedInput int64
+	TokensCacheWrite  int64
+	TokensReasoning   int64
+	Amounts           RequestAmounts
+	ErrorType         string
 }
+
+// RequestAmounts is what one request is worth and what it costs the
+// operator, in millionths of a US dollar.
+type RequestAmounts struct {
+	// Priced is false when no price is known: the amounts say nothing then.
+	Priced bool
+	// Reported marks a value the upstream reported. The router estimated
+	// any other value from a price list.
+	Reported       bool
+	ValueMicroUSD  int64
+	ChargeMicroUSD int64
+	// OverageMicroUSD is the part of the charge beyond a plan allowance.
+	OverageMicroUSD int64
+}
+
+// USDFromMicro converts millionths of a US dollar to dollars.
+func USDFromMicro(amount int64) float64 { return float64(amount) / 1e6 }
 
 // MetricsFilters for querying metrics.
 type MetricsFilters struct {
@@ -1976,7 +1999,9 @@ func NewMetricsPeriod(zone calendar.Calendar, span calendar.Span, offset int, no
 // whole period in time order, empty and future ones included.
 type MetricsUsage struct {
 	MetricsPeriod
-	Bins []MetricsUsageBin `json:"bins"`
+	// Total sums every bin and model.
+	Total MetricsCounters   `json:"total"`
+	Bins  []MetricsUsageBin `json:"bins"`
 }
 
 // MetricsUsageBin is the usage of each model that served requests in one bin.
@@ -1990,11 +2015,32 @@ type MetricsUsageBin struct {
 
 // MetricsModelUsage is the usage of one model.
 type MetricsModelUsage struct {
-	Model        ModelId `json:"model" example:"opencode-zen/gpt-5"`
-	Requests     int64   `json:"requests" example:"42"`
-	Errors       int64   `json:"errors" example:"1"`
-	TokensInput  int64   `json:"tokens_input" example:"12000"`
-	TokensOutput int64   `json:"tokens_output" example:"3500"`
+	Model ModelId `json:"model" example:"opencode-zen/gpt-5"`
+	MetricsCounters
+}
+
+// MetricsCounters are the sums over a set of requests.
+type MetricsCounters struct {
+	Requests     int64 `json:"requests" example:"42"`
+	Errors       int64 `json:"errors" example:"1"`
+	TokensInput  int64 `json:"tokens_input" example:"12000"`
+	TokensOutput int64 `json:"tokens_output" example:"3500"`
+	// TokensCachedInput and TokensCacheWrite are parts of TokensInput,
+	// TokensReasoning is a part of TokensOutput.
+	TokensCachedInput int64 `json:"tokens_cached_input" example:"8000"`
+	TokensCacheWrite  int64 `json:"tokens_cache_write" example:"0"`
+	TokensReasoning   int64 `json:"tokens_reasoning" example:"900"`
+	// ValueUSD is the list price of the requests. ChargeUSD is what the
+	// operator pays, and OverageUSD the part of it beyond a plan allowance.
+	ValueUSD   float64 `json:"value_usd" example:"0.42"`
+	ChargeUSD  float64 `json:"charge_usd" example:"0.42"`
+	OverageUSD float64 `json:"overage_usd" example:"0"`
+	// PricedRequests counts the requests the amounts cover. The upstream
+	// reported the amount of ReportedRequests, the router estimated the
+	// amount of EstimatedRequests.
+	PricedRequests    int64 `json:"priced_requests" example:"40"`
+	EstimatedRequests int64 `json:"estimated_requests" example:"30"`
+	ReportedRequests  int64 `json:"reported_requests" example:"10"`
 }
 
 // MetricsLastActivity reports when the newest request happened.

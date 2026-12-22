@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
@@ -49,40 +50,34 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 
 	count := len(span.Bins)
 	approximate := make([]bool, count)
-	binModels := make([]map[models.ModelId]*models.MetricsModelUsage, count)
+	binModels := make([]map[string]*record.UsageCounters, count)
+	var total record.UsageCounters
 	for _, bucket := range buckets {
 		// The bin before the first one that starts later. Every bucket
 		// starts at or after From, where the first bin starts.
 		index := sort.Search(count, func(i int) bool { return span.Bins[i].After(bucket.Timestamp) }) - 1
-		for name, metrics := range bucket.ByModel {
-			model := models.ModelId(name)
-			if !usageMatches(model, filters) {
+		for name, counters := range bucket.ByModel {
+			if !usageMatches(models.ModelId(name), filters) {
 				continue
 			}
 			approximate[index] = approximate[index] || coarse || bucket.Approximate
 			if binModels[index] == nil {
-				binModels[index] = make(map[models.ModelId]*models.MetricsModelUsage)
+				binModels[index] = make(map[string]*record.UsageCounters)
 			}
-			usage := binModels[index][model]
-			if usage == nil {
-				usage = &models.MetricsModelUsage{Model: model}
-				binModels[index][model] = usage
-			}
-			usage.Requests += metrics.Requests
-			usage.Errors += metrics.Errors
-			usage.TokensInput += metrics.TokensInput
-			usage.TokensOutput += metrics.TokensOutput
+			entryOf(binModels[index], name).Add(*counters)
+			total.Add(*counters)
 		}
 	}
 
 	result := &models.MetricsUsage{
 		MetricsPeriod: models.NewMetricsPeriod(zone, span, filters.Offset, now),
+		Total:         toMetricsCounters(total),
 		Bins:          make([]models.MetricsUsageBin, count),
 	}
 	for index := range count {
 		usages := make([]models.MetricsModelUsage, 0, len(binModels[index]))
-		for _, usage := range binModels[index] {
-			usages = append(usages, *usage)
+		for name, counters := range binModels[index] {
+			usages = append(usages, models.MetricsModelUsage{Model: models.ModelId(name), MetricsCounters: toMetricsCounters(*counters)})
 		}
 		sort.Slice(usages, func(i, j int) bool {
 			if usages[i].Requests != usages[j].Requests {
@@ -93,6 +88,25 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 		result.Bins[index] = models.MetricsUsageBin{Start: span.Bins[index], Approximate: approximate[index], Models: usages}
 	}
 	return result, nil
+}
+
+// toMetricsCounters converts stored counters to the wire form.
+func toMetricsCounters(counters record.UsageCounters) models.MetricsCounters {
+	return models.MetricsCounters{
+		Requests:          counters.Requests,
+		Errors:            counters.Errors,
+		TokensInput:       counters.TokensInput,
+		TokensOutput:      counters.TokensOutput,
+		TokensCachedInput: counters.TokensCachedInput,
+		TokensCacheWrite:  counters.TokensCacheWrite,
+		TokensReasoning:   counters.TokensReasoning,
+		ValueUSD:          models.USDFromMicro(counters.ValueMicroUSD),
+		ChargeUSD:         models.USDFromMicro(counters.ChargeMicroUSD),
+		OverageUSD:        models.USDFromMicro(counters.OverageMicroUSD),
+		PricedRequests:    counters.PricedRequests,
+		EstimatedRequests: counters.PricedRequests - counters.ReportedRequests,
+		ReportedRequests:  counters.ReportedRequests,
+	}
 }
 
 // usageMatches reports whether a model passes the provider and model filters.
@@ -258,52 +272,6 @@ func (s *Service) fetchBuckets(ctx context.Context, granularity string, start, e
 		return buckets[i].Timestamp.Before(buckets[j].Timestamp)
 	})
 	return buckets, nil
-}
-
-// cloneMetricBucket deep-copies an in-memory bucket for lock-free reading.
-func cloneMetricBucket(source *MetricBucket) *MetricBucket {
-	copied := &MetricBucket{
-		Timestamp:        source.Timestamp,
-		TotalRequests:    source.TotalRequests,
-		TotalErrors:      source.TotalErrors,
-		TokensInput:      source.TokensInput,
-		TokensOutput:     source.TokensOutput,
-		PeakRequests:     source.PeakRequests,
-		PeakInputTokens:  source.PeakInputTokens,
-		PeakOutputTokens: source.PeakOutputTokens,
-		DurationSum:      source.DurationSum,
-		DurationCount:    source.DurationCount,
-		Approximate:      source.Approximate,
-		ByProviderID:     make(map[string]*ProviderMetrics, len(source.ByProviderID)),
-		ByProviderType:   make(map[string]*ProviderMetrics, len(source.ByProviderType)),
-		ByModel:          make(map[string]*ModelMetrics, len(source.ByModel)),
-		ByTokenID:        make(map[string]*TokenMetrics, len(source.ByTokenID)),
-		ErrorsByType:     make(map[string]int64, len(source.ErrorsByType)),
-	}
-	for key, value := range source.ByProviderID {
-		entry := *value
-		copied.ByProviderID[key] = &entry
-	}
-	for key, value := range source.ByProviderType {
-		entry := *value
-		copied.ByProviderType[key] = &entry
-	}
-	for key, value := range source.ByModel {
-		entry := *value
-		copied.ByModel[key] = &entry
-	}
-	for key, value := range source.ByTokenID {
-		entry := *value
-		if value.LastUsed != nil {
-			lastUsed := *value.LastUsed
-			entry.LastUsed = &lastUsed
-		}
-		copied.ByTokenID[key] = &entry
-	}
-	for key, value := range source.ErrorsByType {
-		copied.ErrorsByType[key] = value
-	}
-	return copied
 }
 
 // TokenUsageInfo contains usage statistics for a token.

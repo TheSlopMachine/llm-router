@@ -2,15 +2,11 @@ package metrics
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
-	"github.com/TheSlopMachine/llm-router/internal/db"
-	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
-	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -114,7 +110,7 @@ func (s *Service) addToTiers(ctx context.Context, zone calendar.Calendar, bucket
 		addition := cloneMetricBucket(bucket)
 		for _, granularity := range []string{tierMinute, tierHour, tierDay} {
 			start := tierStart(zone, granularity, bucket.Timestamp).UTC()
-			stored, err := s.loadTierBucket(ctx, transaction, start, granularity)
+			stored, err := loadTierBucket(ctx, transaction, start, granularity)
 			if err != nil {
 				return err
 			}
@@ -135,23 +131,18 @@ func (s *Service) addToTiers(ctx context.Context, zone calendar.Calendar, bucket
 }
 
 // loadTierBucket loads one stored bucket, or an empty one.
-func (s *Service) loadTierBucket(ctx context.Context, transaction *gorm.DB, start time.Time, granularity string) (*MetricBucket, error) {
-	row, err := query.First[record.MetricBucket](ctx, transaction,
+func loadTierBucket(ctx context.Context, transaction *gorm.DB, start time.Time, granularity string) (*MetricBucket, error) {
+	buckets, err := loadBuckets(ctx, transaction,
 		clause.Eq{Column: "granularity", Value: granularity},
 		clause.Eq{Column: "timestamp", Value: start},
 	)
 	if err != nil {
-		translated := db.Translate(err)
-		if errors.Is(translated, apierrors.ErrNotFound) {
-			return newMetricBucket(start), nil
-		}
-		return nil, fmt.Errorf("load %s bucket: %w", granularity, translated)
+		return nil, fmt.Errorf("load %s bucket: %w", granularity, err)
 	}
-	bucket := toMetricBucket(row)
-	if err := s.attachBucketDimensions(ctx, transaction, []record.MetricBucket{row}, []*MetricBucket{bucket}); err != nil {
-		return nil, fmt.Errorf("load %s bucket dimensions: %w", granularity, err)
+	if len(buckets) == 0 {
+		return newMetricBucket(start), nil
 	}
-	return bucket, nil
+	return buckets[0], nil
 }
 
 // cleanup deletes rows past the retention of their tier.
@@ -176,12 +167,20 @@ func (s *Service) cleanup() error {
 func newMetricBucket(start time.Time) *MetricBucket {
 	return &MetricBucket{
 		Timestamp:      start,
-		ByProviderID:   make(map[string]*ProviderMetrics),
-		ByProviderType: make(map[string]*ProviderMetrics),
-		ByModel:        make(map[string]*ModelMetrics),
+		ByProviderID:   make(map[string]*record.UsageCounters),
+		ByProviderType: make(map[string]*record.UsageCounters),
+		ByModel:        make(map[string]*record.UsageCounters),
 		ByTokenID:      make(map[string]*TokenMetrics),
 		ErrorsByType:   make(map[string]int64),
 	}
+}
+
+// cloneMetricBucket copies a bucket, so readers never share its maps with
+// recordEvent.
+func cloneMetricBucket(source *MetricBucket) *MetricBucket {
+	copied := newMetricBucket(source.Timestamp)
+	mergeBucket(copied, source)
+	return copied
 }
 
 // entryOf returns the entry of a key and creates it when missing.
@@ -197,103 +196,68 @@ func entryOf[T any](entries map[string]*T, key string) *T {
 // mergeBucket adds the counters of source to destination and keeps the
 // higher peaks. The timestamp of destination stays.
 func mergeBucket(destination, source *MetricBucket) {
-	destination.TotalRequests += source.TotalRequests
-	destination.TotalErrors += source.TotalErrors
-	destination.TokensInput += source.TokensInput
-	destination.TokensOutput += source.TokensOutput
-	destination.PeakRequests = max(destination.PeakRequests, source.PeakRequests)
-	destination.PeakInputTokens = max(destination.PeakInputTokens, source.PeakInputTokens)
-	destination.PeakOutputTokens = max(destination.PeakOutputTokens, source.PeakOutputTokens)
+	destination.UsageCounters.Add(source.UsageCounters)
 	destination.DurationSum += source.DurationSum
 	destination.DurationCount += source.DurationCount
 	destination.Approximate = destination.Approximate || source.Approximate
-	for key, metrics := range source.ByProviderID {
-		mergeProviderMetrics(entryOf(destination.ByProviderID, key), metrics)
+	for key, counters := range source.ByProviderID {
+		entryOf(destination.ByProviderID, key).Add(*counters)
 	}
-	for key, metrics := range source.ByProviderType {
-		mergeProviderMetrics(entryOf(destination.ByProviderType, key), metrics)
+	for key, counters := range source.ByProviderType {
+		entryOf(destination.ByProviderType, key).Add(*counters)
 	}
-	for key, metrics := range source.ByModel {
-		mergeModelMetrics(entryOf(destination.ByModel, key), metrics)
+	for key, counters := range source.ByModel {
+		entryOf(destination.ByModel, key).Add(*counters)
 	}
 	for key, metrics := range source.ByTokenID {
-		mergeTokenMetrics(entryOf(destination.ByTokenID, key), metrics)
+		entry := entryOf(destination.ByTokenID, key)
+		entry.UsageCounters.Add(metrics.UsageCounters)
+		if metrics.LastUsed != nil {
+			entry.usedAt(*metrics.LastUsed)
+		}
 	}
 	for errorType, count := range source.ErrorsByType {
 		destination.ErrorsByType[errorType] += count
 	}
 }
 
-func mergeProviderMetrics(destination, source *ProviderMetrics) {
-	destination.Requests += source.Requests
-	destination.Errors += source.Errors
-	destination.TokensInput += source.TokensInput
-	destination.TokensOutput += source.TokensOutput
-	destination.PeakRequests = max(destination.PeakRequests, source.PeakRequests)
-	destination.PeakInputTokens = max(destination.PeakInputTokens, source.PeakInputTokens)
-	destination.PeakOutputTokens = max(destination.PeakOutputTokens, source.PeakOutputTokens)
-	destination.DurationSum += source.DurationSum
-	destination.DurationCount += source.DurationCount
-}
+// counterKey names one set of counters in a bucket. The bucket's own
+// counters have the zero key.
+type counterKey struct{ dimension, key string }
 
-func mergeModelMetrics(destination, source *ModelMetrics) {
-	destination.Requests += source.Requests
-	destination.Errors += source.Errors
-	destination.TokensInput += source.TokensInput
-	destination.TokensOutput += source.TokensOutput
-	destination.PeakRequests = max(destination.PeakRequests, source.PeakRequests)
-	destination.PeakInputTokens = max(destination.PeakInputTokens, source.PeakInputTokens)
-	destination.PeakOutputTokens = max(destination.PeakOutputTokens, source.PeakOutputTokens)
-}
-
-func mergeTokenMetrics(destination, source *TokenMetrics) {
-	destination.Requests += source.Requests
-	destination.Errors += source.Errors
-	destination.TokensInput += source.TokensInput
-	destination.TokensOutput += source.TokensOutput
-	destination.PeakRequests = max(destination.PeakRequests, source.PeakRequests)
-	destination.PeakInputTokens = max(destination.PeakInputTokens, source.PeakInputTokens)
-	destination.PeakOutputTokens = max(destination.PeakOutputTokens, source.PeakOutputTokens)
-	if source.LastUsed != nil && (destination.LastUsed == nil || source.LastUsed.After(*destination.LastUsed)) {
-		lastUsed := *source.LastUsed
-		destination.LastUsed = &lastUsed
+// counters returns every set of counters in the bucket.
+func (bucket *MetricBucket) counters() map[counterKey]*record.UsageCounters {
+	all := map[counterKey]*record.UsageCounters{{}: &bucket.UsageCounters}
+	for dimension, entries := range map[string]map[string]*record.UsageCounters{
+		dimensionProviderID: bucket.ByProviderID, dimensionProviderType: bucket.ByProviderType, "model": bucket.ByModel,
+	} {
+		for key, counters := range entries {
+			all[counterKey{dimension, key}] = counters
+		}
 	}
+	for key, metrics := range bucket.ByTokenID {
+		all[counterKey{"token", key}] = &metrics.UsageCounters
+	}
+	return all
 }
 
 // raisePeaks sets the peaks of a one-minute bucket to its totals.
 func raisePeaks(bucket *MetricBucket) {
-	bucket.PeakRequests, bucket.PeakInputTokens, bucket.PeakOutputTokens = bucket.TotalRequests, bucket.TokensInput, bucket.TokensOutput
-	for _, entries := range []map[string]*ProviderMetrics{bucket.ByProviderID, bucket.ByProviderType} {
-		for _, metrics := range entries {
-			metrics.PeakRequests, metrics.PeakInputTokens, metrics.PeakOutputTokens = metrics.Requests, metrics.TokensInput, metrics.TokensOutput
-		}
+	for _, counters := range bucket.counters() {
+		raiseCounterPeaks(counters)
 	}
-	for _, metrics := range bucket.ByModel {
-		metrics.PeakRequests, metrics.PeakInputTokens, metrics.PeakOutputTokens = metrics.Requests, metrics.TokensInput, metrics.TokensOutput
-	}
-	for _, metrics := range bucket.ByTokenID {
-		metrics.PeakRequests, metrics.PeakInputTokens, metrics.PeakOutputTokens = metrics.Requests, metrics.TokensInput, metrics.TokensOutput
-	}
+}
+
+func raiseCounterPeaks(counters *record.UsageCounters) {
+	counters.PeakRequests, counters.PeakInputTokens, counters.PeakOutputTokens = counters.Requests, counters.TokensInput, counters.TokensOutput
 }
 
 // copyPeaks gives destination the peaks source has for the same entries.
 // Source must hold every entry of destination.
 func copyPeaks(destination, source *MetricBucket) {
-	destination.PeakRequests, destination.PeakInputTokens, destination.PeakOutputTokens = source.PeakRequests, source.PeakInputTokens, source.PeakOutputTokens
-	copyProviders := func(destination, source map[string]*ProviderMetrics) {
-		for key, metrics := range destination {
-			from := source[key]
-			metrics.PeakRequests, metrics.PeakInputTokens, metrics.PeakOutputTokens = from.PeakRequests, from.PeakInputTokens, from.PeakOutputTokens
-		}
-	}
-	copyProviders(destination.ByProviderID, source.ByProviderID)
-	copyProviders(destination.ByProviderType, source.ByProviderType)
-	for key, metrics := range destination.ByModel {
-		from := source.ByModel[key]
-		metrics.PeakRequests, metrics.PeakInputTokens, metrics.PeakOutputTokens = from.PeakRequests, from.PeakInputTokens, from.PeakOutputTokens
-	}
-	for key, metrics := range destination.ByTokenID {
-		from := source.ByTokenID[key]
-		metrics.PeakRequests, metrics.PeakInputTokens, metrics.PeakOutputTokens = from.PeakRequests, from.PeakInputTokens, from.PeakOutputTokens
+	from := source.counters()
+	for key, counters := range destination.counters() {
+		peaks := from[key]
+		counters.PeakRequests, counters.PeakInputTokens, counters.PeakOutputTokens = peaks.PeakRequests, peaks.PeakInputTokens, peaks.PeakOutputTokens
 	}
 }
