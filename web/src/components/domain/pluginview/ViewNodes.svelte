@@ -248,8 +248,14 @@
           {/if}
           <Progress value={node.value / maximum} tint={node.tint === 'success' || node.tint === 'warning' || node.tint === 'danger' ? node.tint : 'accent'} />
         </VStack>
+      {:else if node.text}
+        <!-- a line of the form it waits with, not a stand-in for missing content -->
+        <HStack spacing="tight" valign="center" role="status">
+          <Icon name="progress_activity" spin foregroundStyle="secondary" />
+          <Text foregroundStyle="secondary" text={node.text} />
+        </HStack>
       {:else}
-        <ProgressView label={node.text} />
+        <ProgressView />
       {/if}
     {:else if node.type === 'stat'}
       <Stat label={node.label ?? ''} value={`${numberText(node.value)}${node.unit ? ` ${node.unit}` : ''}`} hint={node.trend} />

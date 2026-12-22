@@ -102,11 +102,11 @@ return function(ui)
         return ui.vstack {
           gap = "group",
           ui.hstack { gap = "section", align = "center",
+            ui.qr { value = url, size = 144 },
             ui.vstack { gap = "group",
               ui.code { state.user_code, label = t"router.device_code", copy = true },
               ui.link { t"router.open_link", url = url, style = "button" },
             },
-            ui.qr { value = url, size = 144 },
           },
           ui.progress { t("router.waiting", { seconds = state.interval }) },
           ui.interval { key = "poll", every = state.interval, on_tick = "poll" },
