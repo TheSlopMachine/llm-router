@@ -57,6 +57,16 @@
   let proxiesEnabled = $state(false)
   let allowAutoPool = $state(true)
   let savingProxy = $state(false)
+  let retryingMigration = $state(false)
+  // The open plugin page; '' is the page's own content.
+  let pageTab = $state('')
+
+  const pageOptions = $derived([
+    { value: '', label: t('providers.detail.overview') },
+    ...(surface?.pages ?? []).map((page) => ({ value: page.id, label: page.title })),
+  ])
+  const openPage = $derived(surface?.pages.find((page) => page.id === pageTab))
+  const canSignInAgain = $derived(surface?.credential_methods.some((method) => method.reauth) === true)
 
   const availablePoolOptions = $derived.by(() => [
     ...(allowAutoPool ? [{ value: 'auto', label: t('providers.detail.auto_pool') }] : []),
@@ -64,9 +74,6 @@
   ])
   const autoPoolRejected = $derived(proxyEnabled && !allowAutoPool && proxyPool === 'auto')
   const noSelectablePools = $derived(!allowAutoPool && poolsLoaded && poolOptions.length === 0)
-
-  let settingsValues = $state<Record<string, unknown>>({})
-  let savingSettings = $state(false)
 
   const providerIdValue = $derived(provider?.id ?? '')
 
@@ -246,6 +253,38 @@
     })
   }
 
+  function openSignInAgain(cred: Credential): void {
+    if (!provider) return
+    modal.open({
+      title: t('credentials.sign_in_again'),
+      content: ProviderCredentialWizard,
+      severity: 'medium',
+      size: 'md',
+      props: {
+        provider,
+        credentialId: cred.id,
+        onComplete: async () => {
+          modal.close()
+          await reloadCredentials()
+        },
+      },
+    })
+  }
+
+  async function retryMigration(): Promise<void> {
+    if (!provider) return
+    retryingMigration = true
+    try {
+      await api.providers.retryMigration(provider.id)
+      await reloadCredentials()
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    } finally {
+      await loadCapabilities()
+      retryingMigration = false
+    }
+  }
+
   async function deleteCredential(cred: Credential, anchor: HTMLElement): Promise<void> {
     error = ''
     try {
@@ -381,7 +420,6 @@
       credentialsEnabled = loaded.credentials_enabled
       proxiesEnabled = loaded.proxies_enabled
       allowAutoPool = loaded.allow_auto_pool
-      settingsValues = { ...((provider.config?.settings ?? {}) as Record<string, unknown>) }
     } catch (failure) {
       error = getErrorMessage(failure)
     }
@@ -460,27 +498,12 @@
       savingProxy = false
     }
   }
-
-  async function saveSettings(): Promise<void> {
-    if (!provider) return
-    savingSettings = true
-    error = ''
-    try {
-      await api.providers.updateInstance(provider.id, {
-        name: provider.name,
-        config: { ...(provider.config ?? {}), settings: settingsValues },
-      })
-      const providers = await api.providers.list()
-      provider = (providers as Provider[]).find((p) => p.id === providerId) ?? provider
-    } catch (e) {
-      error = getErrorMessage(e)
-    } finally {
-      savingSettings = false
-    }
-  }
 </script>
 
 {#snippet credentialState(cred: Credential)}
+  {#if cred.status}
+    <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>{cred.status.text}</Text>
+  {/if}
   {#if isAutoDisabled(cred)}
     <Text variant="caption" tint="danger">{t('providers.detail.disabled_auto')}{formatDisableReason(cred.disabled_reason)}</Text>
   {:else if isPluginDisabled(cred)}
@@ -489,6 +512,9 @@
 {/snippet}
 
 {#snippet credentialActions(cred: Credential)}
+  {#if canSignInAgain}
+    <Button buttonStyle="text" icon={{ name: 'login' }} ariaLabel={t('credentials.sign_in_again')} title={t('credentials.sign_in_again')} onclick={() => openSignInAgain(cred)} />
+  {/if}
   <Button buttonStyle="text" icon={{ name: 'edit' }} ariaLabel={t('credentials.edit')} title={t('credentials.edit')} onclick={() => openEditCredential(cred)} />
   <DeleteButton label={t('credentials.delete')} onclick={(e) => void deleteCredential(cred, e.currentTarget as HTMLElement)} />
   <Toggle checked={!cred.disabled} ariaLabel={t('common.labels.enabled')} onchange={(v) => toggleCredential(cred, v)} />
@@ -508,7 +534,32 @@
   {#if error}
     <Banner tint="danger" text={error} />
   {/if}
+  {#if surface?.migration_failure}
+    <Banner tint="danger" text={surface.migration_failure} />
+    <HStack>
+      <Button icon={{ name: 'refresh' }} loading={retryingMigration} onclick={() => void retryMigration()}>{t('providers.detail.migration_retry')}</Button>
+    </HStack>
+  {:else if surface?.migrating}
+    <Banner tint="info" text={t('providers.detail.migrating_text')} />
+  {/if}
+  {#if surface?.status}
+    <Banner tint={surface.status.tint} text={[surface.status.text, surface.status.detail].filter(Boolean).join(' · ')} />
+  {/if}
+  {#if surface && surface.pending_delete_hooks > 0}
+    <Banner tint="warning" text={tx('providers.detail.pending_delete_hooks', { count: String(surface.pending_delete_hooks) })} />
+  {/if}
 
+  {#if pageOptions.length > 1}
+    <Picker pickerStyle="segmented" value={openPage?.id ?? ''} options={pageOptions} onchange={(next) => { pageTab = next }} ariaLabel={p.name} />
+  {/if}
+
+  {#if openPage}
+    {#key openPage.id}
+      <Section>
+        <PluginView request={{ slot: 'page', provider_id: p.id, page: openPage.id, view: openPage.view }} />
+      </Section>
+    {/key}
+  {:else}
   {#if credentialsEnabled}
     {#snippet addCredentialAction()}
       <Button buttonStyle="prominent" onclick={openAddCredential} icon={{ name: 'add' }}>{t('credentials.add')}</Button>
@@ -664,17 +715,8 @@
     </Section>
   {/if}
 
-  {#if surface && surface.pages.length > 0}
-    {#each surface.pages as page (page.id)}
-      <Section title={page.title}>
-        <PluginView
-          request={{ slot: 'page', provider_id: provider.id, page: page.id, view: page.view }}
-        />
-      </Section>
-    {/each}
-  {/if}
-
   <DockerSection providerId={provider.id} onstate={onDockerState} />
 
   <ModelsSection bind:this={modelsSection} bind:provider={() => p, (next) => { provider = next }} waitingText={dockerWait} />
+  {/if}
 {/if}

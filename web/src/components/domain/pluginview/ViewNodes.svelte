@@ -221,12 +221,7 @@
       <Image src={node.src} alt={node.alt} width={node.width} height={node.height} />
     {:else if node.type === 'code'}
       {#snippet code()}
-        <HStack spacing="tight" valign="center">
-          <CodeBlock text={node.text ?? ''} lang={node.language} />
-          {#if node.copy}
-            <CopyButton text={node.text ?? ''} />
-          {/if}
-        </HStack>
+        <CodeBlock text={node.text ?? ''} lang={node.language} />
       {/snippet}
       {@render control(node, code)}
     {:else if node.type === 'link' && node.url}

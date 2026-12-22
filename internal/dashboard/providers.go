@@ -30,11 +30,18 @@ type providerView struct {
 	DisabledAt     *time.Time     `json:"disabled_at,omitempty"`
 	// NetworkNodes counts the network peers that offer this provider id.
 	NetworkNodes int `json:"network_nodes"`
+	// Status is the status line the plugin set for the provider.
+	Status *statusView `json:"status,omitempty"`
+	// Migrating is set while data migrations run or after one failed.
+	Migrating        bool   `json:"migrating,omitempty"`
+	MigrationFailure string `json:"migration_failure,omitempty"`
 }
 
-// providerView renders a provider with the count of peers that offer it.
-func (h *Handler) providerView(instance *models.ProviderInstance) providerView {
+// providerView renders a provider with its plugin status and the count of
+// peers that offer it.
+func (h *Handler) providerView(r *http.Request, instance *models.ProviderInstance) providerView {
 	view := toProviderView(instance, h.gormProviderService)
+	view.Status = h.pluginStatus(instance.TypeKey, instance.StatusJSON, requestLocale(r))
 	if h.networkService != nil {
 		view.NetworkNodes = h.networkService.NodesOffering(instance.ID)
 	}
@@ -52,7 +59,7 @@ func toProviderView(provider *models.ProviderInstance, providerService *provider
 		Qualifier: provider.Qualifier, Config: config, BaseURL: baseURL, IconURL: providerService.Icon(provider),
 		IsUIReadonly: provider.IsUIReadonly, IsUIHidden: provider.IsUIHidden,
 		Disabled: provider.Disabled, DisabledBy: provider.DisabledBy, DisabledReason: provider.DisabledReason,
-		DisabledAt: provider.DisabledAt,
+		DisabledAt: provider.DisabledAt, Migrating: provider.Migrating, MigrationFailure: provider.MigrationFailure,
 	}
 }
 
@@ -85,7 +92,8 @@ func (h *Handler) loadVisibleProvider(ctx context.Context, id string) (*models.P
 // @Description  Returns all configured provider instances.
 // @Tags         Providers
 // @Produce      json
-// @Success      200 {array} object{id=string,name=string,type_key=string,type=string,qualifier=string,config=object,base_url=string,icon_url=string}
+// @Param        locale query string false "Locale"
+// @Success      200 {array} providerView
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      500 {object} models.ErrorResponse
 // @Security     SessionAuth
@@ -100,7 +108,7 @@ func (h *Handler) apiProvidersList(w http.ResponseWriter, r *http.Request) {
 	providers = h.visibleProviders(providers)
 	out := make([]providerView, 0, len(providers))
 	for _, provider := range providers {
-		out = append(out, h.providerView(provider))
+		out = append(out, h.providerView(r, provider))
 	}
 	h.json(w, http.StatusOK, out)
 }
@@ -191,7 +199,7 @@ func (h *Handler) apiProvidersCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.logInfo("Provider created", "provider_id", instance.ID)
-	h.json(w, http.StatusOK, h.providerView(instance))
+	h.json(w, http.StatusOK, h.providerView(r, instance))
 }
 
 // apiProvidersUpdate updates an existing provider instance.
@@ -268,7 +276,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.syncUpdatedProvider(r.Context(), id, body.Disabled)
-		h.json(w, http.StatusOK, h.providerView(instance))
+		h.json(w, http.StatusOK, h.providerView(r, instance))
 		return
 	}
 
@@ -280,7 +288,7 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.syncUpdatedProvider(r.Context(), id, body.Disabled)
-	h.json(w, http.StatusOK, h.providerView(instance))
+	h.json(w, http.StatusOK, h.providerView(r, instance))
 }
 
 // syncUpdatedProvider logs a provider update and rebuilds its managed
@@ -374,11 +382,29 @@ type surfaceMeter struct {
 	Hidden      bool   `json:"hidden"`
 }
 
-// surfaceStatus is the status line a plugin set.
-type surfaceStatus struct {
+// statusView is the status line a plugin set for a provider or a credential.
+type statusView struct {
 	Text   string `json:"text"`
 	Tint   string `json:"tint"`
 	Detail string `json:"detail"`
+}
+
+// pluginStatus translates a stored status line for display. It returns nil
+// without a status and for providers without an enabled plugin.
+func (h *Handler) pluginStatus(typeKey, statusJSON, locale string) *statusView {
+	if statusJSON == "" || h.luaService == nil {
+		return nil
+	}
+	pluginRecord, err := h.luaService.Lookup(typeKey)
+	if err != nil {
+		return nil
+	}
+	status, err := credential.DecodeStatus(statusJSON)
+	if err != nil {
+		h.logError("Plugin status read fails", "type_key", typeKey, "error", err)
+		return nil
+	}
+	return &statusView{Text: pluginRecord.Descriptor.Translate(status.Text, locale), Tint: status.Tint, Detail: status.Detail}
 }
 
 // providerSurface is what the provider page renders: the views a plugin
@@ -392,7 +418,7 @@ type providerSurface struct {
 	ProxyView          string          `json:"proxy_view"`
 	Pages              []surfacePage   `json:"pages"`
 	Meters             []surfaceMeter  `json:"meters"`
-	Status             *surfaceStatus  `json:"status"`
+	Status             *statusView     `json:"status"`
 	Migrating          bool            `json:"migrating"`
 	MigrationFailure   string          `json:"migration_failure"`
 	PendingDeleteHooks int64           `json:"pending_delete_hooks"`
@@ -425,12 +451,6 @@ func (h *Handler) apiProviderSurface(w http.ResponseWriter, r *http.Request) {
 		AllowAutoPool:      h.gormProviderService.ProxyHints(instance.TypeKey).AutoPoolAllowed(),
 		Migrating:          instance.Migrating, MigrationFailure: instance.MigrationFailure,
 	}
-	status, err := credential.DecodeStatus(instance.StatusJSON)
-	if err != nil {
-		h.logError("Provider surface read fails", "provider_id", instance.ID, "operation", "status", "error", err)
-		h.jsonErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
 	if _, goBacked := h.gormProviderService.GoAdapterFor(instance.TypeKey); goBacked {
 		h.json(w, http.StatusOK, surface)
 		return
@@ -443,9 +463,7 @@ func (h *Handler) apiProviderSurface(w http.ResponseWriter, r *http.Request) {
 	}
 	locale := requestLocale(r)
 	translate := func(text luaplugin.Text) string { return pluginRecord.Descriptor.Translate(text, locale) }
-	if status != nil {
-		surface.Status = &surfaceStatus{Text: translate(status.Text), Tint: status.Tint, Detail: status.Detail}
-	}
+	surface.Status = h.pluginStatus(instance.TypeKey, instance.StatusJSON, locale)
 	if descriptor.Credentials != nil {
 		for _, method := range descriptor.Credentials.Methods {
 			surface.CredentialMethods = append(surface.CredentialMethods, surfaceMethod{

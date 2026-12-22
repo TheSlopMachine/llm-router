@@ -2,8 +2,8 @@ import { apiCall as _apiCall, requestError } from './api-client'
 import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
-import type { CredentialScope } from './types'
-import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { Credential, CredentialScope } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, TimeRange, MetricsUsage, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, RankingStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -27,6 +27,9 @@ function toProvider(raw: Record<string, unknown>): Provider {
     icon_url: (r.icon_url as string) ?? '',
     is_ui_readonly: (r.is_ui_readonly as boolean) ?? false,
     is_ui_hidden: (r.is_ui_hidden as boolean) ?? false,
+    status: (r.status as PluginStatus | undefined) ?? null,
+    migrating: (r.migrating as boolean) ?? false,
+    migration_failure: (r.migration_failure as string) ?? '',
     disabled: (r.disabled as boolean) ?? false,
     network_nodes: r.network_nodes as number,
   }
@@ -123,7 +126,7 @@ export const api = {
   // Providers
   providers: {
     list: async (): Promise<Provider[]> => {
-      const raw = (await apiCall('get', '/api/llm-router/dashboard/providers')) as unknown
+      const raw = (await fetch(withLocale('/api/llm-router/dashboard/providers')).then(assertOk)) as unknown
       const records = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []
       return records.map(toProvider)
     },
@@ -312,8 +315,8 @@ export const api = {
 
   // Credentials
   credentials: {
-    list: () =>
-      apiCall('get', '/api/llm-router/dashboard/credentials'),
+    list: (): Promise<Credential[]> =>
+      fetch(withLocale('/api/llm-router/dashboard/credentials')).then(assertOk),
 
     create: (payload: { provider_id: string; label?: string; data: Record<string, unknown> }) =>
       postJson('/api/llm-router/dashboard/credentials', payload),

@@ -25,6 +25,10 @@
   const host = getViewHost()
 
   const pageSize = 100
+  // A loaded table scrolls inside this height and loads the next page near its end.
+  const loadedHeight = '32rem'
+  let requests = 0
+  let scroller: HTMLElement | null = null
 
   let loaded = $state.raw<ViewRow[]>([])
   let total = $state(0)
@@ -42,6 +46,10 @@
       sortable: column.sortable === true,
       align: column.align === 'end' ? 'right' : column.align === 'center' ? 'center' : 'left',
     })),
+  )
+
+  const tableScroll = $derived<{ lazy: true; maxHeight: string } | { lazy?: false }>(
+    node.loader ? { lazy: true, maxHeight: loadedHeight } : {},
   )
 
   function cellText(value: unknown): string {
@@ -70,6 +78,7 @@
 
   async function load(offset: number): Promise<void> {
     if (!node.key) return
+    const request = ++requests
     loading = true
     failure = ''
     try {
@@ -81,12 +90,15 @@
         direction: sortDir ?? undefined,
         search: search.trim() || undefined,
       })
+      if (request !== requests) return
+      // New rows start at the top.
+      if (offset === 0 && scroller) scroller.scrollTop = 0
       loaded = offset === 0 ? page.rows : [...loaded, ...page.rows]
       total = page.total
     } catch (e) {
-      failure = getErrorMessage(e)
+      if (request === requests) failure = getErrorMessage(e)
     } finally {
-      loading = false
+      if (request === requests) loading = false
     }
   }
 
@@ -98,6 +110,13 @@
     void host.reloads(node.key ?? '')
     untrack(() => void load(0))
   })
+
+  function loadNearEnd(event: Event): void {
+    if (!node.loader) return
+    scroller = event.target as HTMLElement
+    if (loading || failure || loaded.length >= total) return
+    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < scroller.clientHeight) void load(loaded.length)
+  }
 
   function sort(key: string): void {
     if (sortKey !== key) {
@@ -128,7 +147,7 @@
   <Text foregroundStyle="secondary" text={node.empty ?? ''} />
 {/snippet}
 
-<VStack spacing="tight">
+<VStack spacing="tight" onscrollcapture={loadNearEnd}>
   {#if node.search}
     <SearchField bind:value={search} placeholder={node.placeholder} />
   {/if}
@@ -137,6 +156,7 @@
   {/if}
   {#if node.type === 'table'}
     <Table
+      {...tableScroll}
       {columns}
       {rows}
       {rowKey}
@@ -153,6 +173,7 @@
     </Table>
   {:else}
     <List
+      maxHeight={node.loader ? loadedHeight : undefined}
       items={rows}
       itemKey={rowKey}
       loading={loading && rows.length === 0}

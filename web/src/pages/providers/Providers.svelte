@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Text, Toggle, Banner, SearchField, Section, Table, Header, ListRow, type TableColumn, ContentUnavailable } from '@fuckyouryan/fui'
+  import { Chip, Text, Toggle, Banner, SearchField, Section, Table, Header, ListRow, type TableColumn, ContentUnavailable } from '@fuckyouryan/fui'
   import { PROVIDERS_ICON } from '$lib/subsystems'
   import { openFormModal } from '$lib/modal-helpers'
   import { api } from '$lib/api'
@@ -63,11 +63,22 @@
 <!-- the table row and the phone card show the provider the same way; the toggle is the card's own control -->
 {#snippet identity(provider: Provider, withToggle: boolean)}
   {#snippet providerToggle()}{@render toggle(provider)}{/snippet}
+  {#snippet providerStatus()}
+    {#if provider.migration_failure}
+      <Chip text={t('providers.detail.migration_failed')} tint="danger" />
+    {:else if provider.migrating}
+      <Chip text={t('providers.detail.migrating')} tint="info" />
+    {/if}
+    {#if provider.status}
+      <Chip text={provider.status.text} tint={provider.status.tint} />
+    {/if}
+  {/snippet}
   <ListRow
     title={provider.name}
     subtitle={providerSubtitle(provider)}
     image={provider.icon_url}
     icon={PROVIDERS_ICON}
+    accessories={providerStatus}
     trailing={withToggle ? providerToggle : undefined}
   />
 {/snippet}

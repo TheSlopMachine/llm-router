@@ -22,12 +22,13 @@
   let loading = $state(true)
   let error = $state('')
   let methods = $state<SurfaceMethod[]>([])
-  let selectedView = $state('')
+  let selectedId = $state('')
   let label = $state('')
   let rawJson = $state('{}')
   let savingRaw = $state(false)
 
-  const methodOptions = $derived(methods.map((method) => ({ value: method.view, label: method.label })))
+  const methodOptions = $derived(methods.map((method) => ({ value: method.id, label: method.label })))
+  const selectedMethod = $derived(methods.find((method) => method.id === selectedId))
 
   // A plugin view declares its own footer: Cancel plus its trailing buttons.
   const footerButtons = $derived<ModalButton[] | undefined>(
@@ -52,7 +53,7 @@
         : surface.credential_methods
       methods = available
       if (available.length > 0) {
-        selectedView = available[0].view
+        selectedId = available[0].id
       }
     } catch (e) {
       error = getErrorMessage(e)
@@ -86,7 +87,7 @@
   }
 </script>
 
-<ModalChrome title={t('credentials.add')} buttons={footerButtons} />
+<ModalChrome title={credentialId ? t('credentials.sign_in_again') : t('credentials.add')} buttons={footerButtons} />
 
 <VStack spacing="default">
   {#if error}
@@ -94,14 +95,14 @@
   {/if}
   {#if loading}
     <ProgressView />
-  {:else if methods.length > 0}
+  {:else if selectedMethod}
     {#if methods.length > 1}
       <Picker
         pickerStyle="segmented"
         options={methodOptions}
-        value={selectedView}
+        value={selectedId}
         onchange={(next) => {
-          selectedView = next
+          selectedId = next
         }}
       />
     {/if}
@@ -110,12 +111,12 @@
         <TextField bind:value={label} placeholder={provider.name} />
       </Field>
     {/if}
-    {#key selectedView}
+    {#key selectedId}
       <PluginView
         request={{
           slot: 'credential',
           provider_id: provider.id,
-          view: selectedView,
+          view: selectedMethod.view,
           credential_id: credentialId || undefined,
         }}
         label={label.trim()}

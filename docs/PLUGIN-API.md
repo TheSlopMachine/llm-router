@@ -1910,7 +1910,7 @@ where the tree puts it. Other buttons render in place.
 | Credential method | `credentials[i].view` | "Add credential" modal tab, and "Sign in again" with `reauth` | `{ provider, credential? }` |
 | Settings | `settings.view` | "Plugin settings" section of the provider page | `{ provider, settings }` |
 | Proxy fields | `proxy.view` | Below the proxy switch | `{ provider, settings }` |
-| Provider page | `pages = { { id, title, icon, view } }` | Section of the provider page | `{ provider }` |
+| Provider page | `pages = { { id, title, icon, view } }` | Tab of the provider page | `{ provider }` |
 | Plugin page | `plugin.page(id, { title, icon, view })` | Button in the plugin details that opens the view in a modal | `{ plugin }` |
 
 Settings bound to a `ui.secret` are stored encrypted, like credential data.

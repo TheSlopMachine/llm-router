@@ -73,6 +73,8 @@
           break
         }
         case 'close':
+          // The server has closed the session already.
+          session = ''
           onClose?.()
           break
         default:
@@ -221,6 +223,7 @@
     source.addEventListener('closed', () => {
       source.close()
       stream = null
+      session = ''
       if (!destroyed) onClose?.()
     })
     stream = source

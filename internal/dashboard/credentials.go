@@ -30,13 +30,16 @@ type credentialView struct {
 	SuccessCount   int64      `json:"success_count"`
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 	UpdatedAt      time.Time  `json:"updated_at"`
+	// Status is the status line the plugin set for the credential.
+	Status *statusView `json:"status,omitempty"`
 }
 
-func (h *Handler) toCredentialView(ctx context.Context, credential *models.Credential, providerName string) credentialView {
+// toCredentialView renders a credential of owner, which is nil when the
+// provider is gone.
+func (h *Handler) toCredentialView(r *http.Request, credential *models.Credential, owner *models.ProviderInstance) credentialView {
 	view := credentialView{
 		ID:             credential.ID,
 		ProviderID:     credential.ProviderID,
-		ProviderName:   providerName,
 		Label:          credential.Label,
 		IsExpired:      credential.IsExpired(),
 		Disabled:       credential.Disabled,
@@ -49,7 +52,11 @@ func (h *Handler) toCredentialView(ctx context.Context, credential *models.Crede
 		ExpiresAt:      credential.ExpiresAt,
 		UpdatedAt:      credential.UpdatedAt,
 	}
-	if park, err := h.gormCredentialService.Parked(ctx, credential.ID); err == nil && park != nil {
+	if owner != nil {
+		view.ProviderName = owner.Name
+		view.Status = h.pluginStatus(owner.TypeKey, credential.StatusJSON, requestLocale(r))
+	}
+	if park, err := h.gormCredentialService.Parked(r.Context(), credential.ID); err == nil && park != nil {
 		view.Parked = true
 		view.ParkedUntil = &park.Until
 		view.ParkReason = park.Reason
@@ -62,16 +69,17 @@ func (h *Handler) toCredentialView(ctx context.Context, credential *models.Crede
 // @Description  Returns all stored provider credentials.
 // @Tags         Credentials
 // @Produce      json
-// @Success      200 {array} object{id=string,provider_id=string,provider_name=string,label=string,is_expired=bool,expires_at=string,updated_at=string}
+// @Param        locale query string false "Locale"
+// @Success      200 {array} credentialView
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      500 {object} models.ErrorResponse
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/credentials [get]
 func (h *Handler) apiCredentialsList(w http.ResponseWriter, r *http.Request) {
 	providers, _ := h.gormProviderService.List(r.Context())
-	providerMap := make(map[string]string, len(providers))
+	owners := make(map[string]*models.ProviderInstance, len(providers))
 	for _, provider := range providers {
-		providerMap[provider.ID] = provider.Name
+		owners[provider.ID] = provider
 	}
 	credentials, err := h.gormCredentialService.ListAll(r.Context())
 	if err != nil {
@@ -81,7 +89,7 @@ func (h *Handler) apiCredentialsList(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]credentialView, len(credentials))
 	for i, credential := range credentials {
-		out[i] = h.toCredentialView(r.Context(), credential, providerMap[credential.ProviderID])
+		out[i] = h.toCredentialView(r, credential, owners[credential.ProviderID])
 	}
 	h.json(w, http.StatusOK, out)
 }
@@ -131,7 +139,7 @@ func (h *Handler) apiCredentialsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.logInfo("Credential created", "credential_id", credential.ID, "provider_id", body.ProviderID)
-	h.json(w, http.StatusOK, h.toCredentialView(r.Context(), credential, provider.Name))
+	h.json(w, http.StatusOK, h.toCredentialView(r, credential, provider))
 }
 
 // apiCredentialsUpdate edits label, enable/disable state or data of a credential
@@ -176,11 +184,11 @@ func (h *Handler) apiCredentialsUpdate(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.logInfo("Credential updated", "credential_id", id)
 	}
-	name := ""
-	if provider, err := h.gormProviderService.Get(r.Context(), credential.ProviderID); err == nil {
-		name = provider.Name
+	owner, err := h.gormProviderService.Get(r.Context(), credential.ProviderID)
+	if err != nil {
+		owner = nil
 	}
-	h.json(w, http.StatusOK, h.toCredentialView(r.Context(), credential, name))
+	h.json(w, http.StatusOK, h.toCredentialView(r, credential, owner))
 }
 
 // apiCredentialsTest verifies a credential through the provider's check_health
