@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 // fakeMeters answers with fixed readings and notes the keys it was asked for.
 type fakeMeters struct {
+	mu       sync.Mutex
 	readings map[string]meters.Capacity
 	// closures close whole keys, by credential.
 	closures map[string]*luaplugin.Closure
@@ -20,11 +22,24 @@ type fakeMeters struct {
 }
 
 func (fake *fakeMeters) Closed(_, credentialID, _, _ string) *luaplugin.Closure {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
 	return fake.closures[credentialID]
 }
 
+func (fake *fakeMeters) setClosure(credentialID string, closure *luaplugin.Closure) {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if fake.closures == nil {
+		fake.closures = map[string]*luaplugin.Closure{}
+	}
+	fake.closures[credentialID] = closure
+}
+
 func (fake *fakeMeters) Capacity(_ context.Context, _ string, credentialIDs []string, modelGroups map[string]string) (map[string]meters.Capacity, error) {
-	fake.keys = credentialIDs
+	fake.mu.Lock()
+	fake.keys = append([]string(nil), credentialIDs...)
+	fake.mu.Unlock()
 	output := map[string]meters.Capacity{}
 	for model := range modelGroups {
 		if reading, ok := fake.readings[model]; ok {
@@ -34,17 +49,23 @@ func (fake *fakeMeters) Capacity(_ context.Context, _ string, credentialIDs []st
 	return output, nil
 }
 
+func (fake *fakeMeters) lastKeys() []string {
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	return append([]string(nil), fake.keys...)
+}
+
 func TestOffersCarryCapacityWithoutKeys(t *testing.T) {
 	node := newTestNode(t, "alpha", false)
 	ctx := context.Background()
+	resetsAt := time.Now().Add(time.Hour)
+	reader := &fakeMeters{readings: map[string]meters.Capacity{"model": {Fraction: 0.421, ResetsAt: &resetsAt}}}
+	node.service.meters = reader
 	created, err := node.service.Create(ctx, models.NetworkCreateInput{Name: "Lab"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	node.share(t, created.ID, "pool", "model", 0)
-	resetsAt := time.Now().Add(time.Hour)
-	reader := &fakeMeters{readings: map[string]meters.Capacity{"model": {Fraction: 0.421, ResetsAt: &resetsAt}}}
-	node.service.meters = reader
 	offers, _, err := node.service.runtime(created.ID).buildOffers(ctx)
 	if err != nil || len(offers) != 1 {
 		t.Fatalf("offers = %+v, %v", offers, err)
@@ -53,8 +74,8 @@ func TestOffersCarryCapacityWithoutKeys(t *testing.T) {
 	if capacity == nil || capacity.Remaining != 0.43 || capacity.Exhausted || !capacity.ResetsAt.Equal(resetsAt.UTC().Truncate(time.Second)) {
 		t.Fatalf("capacity = %+v", capacity)
 	}
-	if len(reader.keys) != 1 {
-		t.Fatalf("keys = %v, want the usable key", reader.keys)
+	if keys := reader.lastKeys(); len(keys) != 1 {
+		t.Fatalf("keys = %v, want the usable key", keys)
 	}
 	body, err := json.Marshal(offers[0].Capacity)
 	if err != nil {

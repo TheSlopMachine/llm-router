@@ -74,7 +74,7 @@
   }
 
   function versionDisabled(ver: PluginVersion): boolean {
-    return ver.installed || ver.compatibility?.compatible === false || ver.permissions === null
+    return ver.compatibility?.compatible === false || ver.permissions === null
   }
 
   function versionTitle(ver: PluginVersion): string | undefined {
@@ -199,6 +199,7 @@
           skeletonRows={3}
           ariaLabel={t('plugins.versions')}
           onselect={(ver) => {
+            if (ver.installed) return
             const loc = repoLocation(currentRow)
             if (!loc) return
             close()

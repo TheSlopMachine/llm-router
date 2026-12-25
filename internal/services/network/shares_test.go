@@ -105,12 +105,14 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	credentials := credential.NewGorm(database, providers)
 	modelInfo := modelinfo.NewGorm(database, providers, credentials, time.Hour)
 	health := healthcheck.NewGormService(database, nil, credentials)
+	reader := &fakeMeters{}
 	service := New(Dependencies{
 		Database:      database,
 		Providers:     providers,
 		Credentials:   credentials,
 		Health:        health,
 		ModelInfo:     modelInfo,
+		Meters:        reader,
 		RouterVersion: "test",
 	})
 	if err := service.Start(ctx); err != nil {
@@ -166,8 +168,7 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 		t.Fatalf("add blocked: %v", err)
 	}
 	until := time.Now().Add(time.Hour)
-	reader := &fakeMeters{closures: map[string]*luaplugin.Closure{blocked.ID: {Reason: "rate limited", Until: until}}}
-	service.meters = reader
+	reader.setClosure(blocked.ID, &luaplugin.Closure{Reason: "rate limited", Until: until})
 	unhealthy, err := credentials.Add(ctx, credential.AddOptions{ProviderID: instance.ID, Label: "unhealthy", Data: map[string]any{"api_key": "sk-test-0123456789abcdef0013"}})
 	if err != nil {
 		t.Fatalf("add unhealthy: %v", err)
