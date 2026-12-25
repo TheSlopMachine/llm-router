@@ -43,7 +43,7 @@ export class Overview {
   #budgets = $state.raw<Budget[] | null>(null)
   #meters = $state.raw<ProviderMeter[] | null>(null)
   #history = $state.raw<LevelHistory | null>(null)
-  #pickedCost = $state('')
+  #pickedCost = $state(SPEND_ONLY)
   #pickedMeter = $state('')
 
   #latestRequest = 0
@@ -80,10 +80,7 @@ export class Overview {
 
   /** the source of the shown view; null for "Spend only" and for a view without one */
   readonly source = $derived.by<LevelSource | null>(() => {
-    if (this.view === 'cost') {
-      if (this.#pickedCost === SPEND_ONLY) return null
-      return this.costSources.find((source) => source.key === this.#pickedCost) ?? this.costSources[0] ?? null
-    }
+    if (this.view === 'cost') return this.costSources.find((source) => source.key === this.#pickedCost) ?? null
     if (this.view === 'usage') return this.meterSources.find((source) => source.key === this.#pickedMeter) ?? this.meterSources[0] ?? null
     return null
   })
