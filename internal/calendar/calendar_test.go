@@ -93,8 +93,8 @@ func TestClockChangeDays(t *testing.T) {
 		{"Europe/Berlin", time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC), 25, 25 * time.Hour},
 		// Midnight is skipped: the day starts at 01:00.
 		{"America/Santiago", time.Date(2026, 9, 6, 15, 0, 0, 0, time.UTC), 23, 23 * time.Hour},
-		// 00:00 to 01:00 happens twice.
-		{"America/Havana", time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC), 25, 25 * time.Hour},
+		// 00:00 to 01:00 happens twice. Cuba canceled the 2026-11-01 fall-back (tzdata 2026f).
+		{"America/Havana", time.Date(2025, 11, 2, 15, 0, 0, 0, time.UTC), 25, 25 * time.Hour},
 		// The clock moves by 30 minutes at 02:00.
 		{"Australia/Lord_Howe", time.Date(2026, 10, 4, 3, 0, 0, 0, time.UTC), 24, 23*time.Hour + 30*time.Minute},
 	}
