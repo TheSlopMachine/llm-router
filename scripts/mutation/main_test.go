@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -114,5 +116,62 @@ func TestFilterDiffFilesToPackages_IntersectsExplicitPackages(t *testing.T) {
 	want := []string{"./internal/services/admin"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("packages = %v, want %v", got, want)
+	}
+}
+
+func TestBalanceShardsIsolatesLargestPackage(t *testing.T) {
+	packages := []string{"./a", "./b", "./c", "./d"}
+	weights := map[string]int{"./a": 100, "./b": 10, "./c": 10, "./d": 10}
+	got := balanceShards(packages, weights, 2)
+	want := []string{"./a", "./b ./c ./d"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("shards = %v, want %v", got, want)
+	}
+	if empty := balanceShards(nil, nil, 8); empty == nil || len(empty) != 0 {
+		t.Fatalf("empty gave %#v, want non-nil empty slice", empty)
+	}
+}
+
+func TestSubpackageExclusionsSkipOnlyUnrequestedChildren(t *testing.T) {
+	root := t.TempDir()
+	for _, directory := range []string{
+		"internal/pkg/child_a",
+		"internal/pkg/child_b/grandchild",
+		"internal/pkg/child_c",
+		"internal/pkg/testdata",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(directory)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := subpackageExclusions(root, []string{"./internal/pkg", "./internal/pkg/child_b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"^internal/pkg/child_a/",
+		"^internal/pkg/child_b/grandchild/",
+		"^internal/pkg/child_c/",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("exclusions = %v, want %v", got, want)
+	}
+}
+
+func TestReadBaseExclusionsMatchesRepoConfig(t *testing.T) {
+	root := filepath.Join("..", "..")
+	got, err := readBaseExclusions(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"internal/db/record/.*",
+		"internal/testutil/.*",
+		"internal/i18n/messages_.*",
+		"cmd/.*",
+		".*_test\\.go$",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("base exclusions = %v, want %v", got, want)
 	}
 }
