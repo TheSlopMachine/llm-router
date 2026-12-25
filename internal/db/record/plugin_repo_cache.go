@@ -5,14 +5,15 @@ import "time"
 // PluginRepoSyncState stores the latest sync metadata and cached index/docs
 // for one plugin repository in cache.db.
 type PluginRepoSyncState struct {
-	RepoID        string     `gorm:"primaryKey"`
-	HeadCommit    string     `gorm:"not null;default:''"`
-	DefaultBranch string     `gorm:"not null;default:''"`
-	SyncedAt      *time.Time `gorm:""`
-	LastError     string     `gorm:"not null;default:''"`
-	IndexJSON     []byte     `gorm:""`
-	Readme        string     `gorm:"not null;default:''"`
-	License       string     `gorm:"not null;default:''"`
+	RepoID           string     `gorm:"primaryKey"`
+	HeadCommit       string     `gorm:"not null;default:''"`
+	DefaultBranch    string     `gorm:"not null;default:''"`
+	IndexedRouterAPI string     `gorm:"not null;default:''"`
+	SyncedAt         *time.Time `gorm:""`
+	LastError        string     `gorm:"not null;default:''"`
+	IndexJSON        []byte     `gorm:""`
+	Readme           string     `gorm:"not null;default:''"`
+	License          string     `gorm:"not null;default:''"`
 }
 
 // TableName pins the plugin_repo_sync_states table name.

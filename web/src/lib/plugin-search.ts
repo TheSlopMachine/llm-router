@@ -65,6 +65,24 @@ export function describeCompatibility(compat: APICompatibility): string {
   }
 }
 
+/** reports whether target is an older MAJOR.MINOR[.PATCH] version than current */
+export function isVersionDowngrade(current: string, target: string): boolean {
+  const parse = (value: string): [number, number, number] | null => {
+    const parts = value.trim().split('.')
+    if (parts.length < 2 || parts.length > 3) return null
+    const numbers = [parts[0], parts[1], parts[2] ?? '0'].map((part) => (/^\d+$/.test(part) ? Number(part) : NaN))
+    if (numbers.some(Number.isNaN)) return null
+    return [numbers[0], numbers[1], numbers[2]]
+  }
+  const a = parse(current)
+  const b = parse(target)
+  if (!a || !b) return false
+  for (let i = 0; i < 3; i++) {
+    if (b[i] !== a[i]) return b[i] < a[i]
+  }
+  return false
+}
+
 /** the version step of an update: of the plugin, or of its shared libraries */
 export function describeUpdate(update: PluginUpdate): string {
   if (update.libraries.length === 0) return `v${update.current} -> v${update.latest}`
@@ -124,7 +142,7 @@ function catalogRow(file: StoreFile, repo: PluginRepo | null): PluginRow {
     update: null,
     installedCompatibility: null,
     upstreamCompatibility,
-    incompatible: incompatibleDetail !== null,
+    incompatible: incompatibleDetail !== null || file.permissions === null,
     incompatibleDetail,
     repo,
   }

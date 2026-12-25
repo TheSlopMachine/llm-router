@@ -1163,5 +1163,8 @@ export type TranslationKey =
   | 'plugins.incompatible.too_old'
   | 'plugins.incompatible.no_api_version'
   | 'plugins.incompatible.invalid'
+  | 'plugins.outdated.status'
+  | 'plugins.versions.empty'
+  | 'plugins.downgrade.warning'
 
 export type TranslationRecord = Record<TranslationKey, string>

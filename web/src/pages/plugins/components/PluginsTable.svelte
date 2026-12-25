@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { Table, type TableColumn, Button, Chip, DeleteButton, FloatingView, HStack, ListRow, Menu, ProgressView, SplitButton, type SplitButtonItem, Text } from '@fuckyouryan/fui'
+  import { Table, type TableColumn, Button, Chip, DeleteButton, FloatingView, HStack, List, ListRow, RowText, Text, VStack } from '@fuckyouryan/fui'
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
   import { api } from '$lib/api'
-  import { describeUpdate, type PluginRow } from '$lib/plugin-search'
+  import { describeCompatibility, describeUpdate, type PluginRow } from '$lib/plugin-search'
   import { subsystemIcon } from '$lib/subsystems'
-  import type { PluginVersion } from '$lib/types'
+  import type { APICompatibility, PluginVersion } from '$lib/types'
   import { viewport } from '$lib/viewport.svelte'
   import { t } from '$lib/i18n.svelte'
 
@@ -48,7 +48,7 @@
     loadingVersions = { ...loadingVersions, [cacheKey]: true }
     try {
       const res = await api.repos.versions(loc.repoId, loc.path)
-      const loaded = (res.versions ?? []).filter((ver) => ver.permissions !== null)
+      const loaded = (res.versions ?? []).filter((ver) => ver.version !== '')
       versionCache = { ...versionCache, [cacheKey]: loaded }
     } catch {
       versionCache = { ...versionCache, [cacheKey]: [] }
@@ -57,30 +57,29 @@
     }
   }
 
-  function versionItems(row: PluginRow): SplitButtonItem[] {
+  function versionList(row: PluginRow): PluginVersion[] {
     const loc = repoLocation(row)
     if (!loc) return []
-    const cacheKey = `${loc.repoId}:${loc.path}`
-    const versions = versionCache[cacheKey] ?? []
-    return versions.map((ver) => {
-      const incompatible = ver.compatibility?.compatible === false
-      return {
-        id: ver.commit,
-        label: `v${ver.version || '?'}`,
-        detail: ver.commit.slice(0, 7),
-        badge: ver.installed ? t('plugins.version_current') : undefined,
-        title: incompatible ? t('plugins.incompatible.status') : undefined,
-        selected: ver.installed,
-        disabled: ver.installed || incompatible,
-        onclick: () => pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, row.plugin),
-      }
-    })
+    return versionCache[`${loc.repoId}:${loc.path}`] ?? []
   }
 
   function isLoadingVersions(row: PluginRow): boolean {
     const loc = repoLocation(row)
     if (!loc) return false
     return Boolean(loadingVersions[`${loc.repoId}:${loc.path}`])
+  }
+
+  function compatibilityLabel(detail: APICompatibility | null | undefined): string {
+    return detail?.reason === 'too_old' ? t('plugins.outdated.status') : t('plugins.incompatible.status')
+  }
+
+  function versionDisabled(ver: PluginVersion): boolean {
+    return ver.installed || ver.compatibility?.compatible === false || ver.permissions === null
+  }
+
+  function versionTitle(ver: PluginVersion): string | undefined {
+    if (ver.compatibility && !ver.compatibility.compatible) return describeCompatibility(ver.compatibility)
+    return ver.error || undefined
   }
 
   let versionsMenu = $state<{ row: PluginRow; anchor: HTMLElement } | null>(null)
@@ -93,6 +92,9 @@
 
 {#snippet chips(row: PluginRow)}
   <HStack spacing="tight" valign="center">
+    {#if row.incompatible}
+      <Chip text={compatibilityLabel(row.incompatibleDetail)} tint="danger" size="sm" />
+    {/if}
     {#if row.permissions?.docker}<Chip text={t('plugins.docker.label')} tint="warning" size="sm" />{/if}
     {#if row.permissions?.unsafe}<Chip text={t('plugins.network.unrestricted')} tint="danger" size="sm" />{/if}
     {#if row.version}
@@ -118,22 +120,17 @@
         <Button buttonStyle="neutral" icon={{ name: 'history' }} title={t('plugins.versions')} ariaLabel={t('plugins.versions')}
           disabled={!repoLocation(row)} onclick={(e) => openVersions(row, e.currentTarget as HTMLElement)} />
       {/if}
-      <PluginToggle disabled={plugin.disabled} busy={pluginState.isToggling(plugin.id)} onchange={(enabled) => pluginState.togglePlugin(plugin, enabled)} />
-    {:else if !row.incompatible}
+      <PluginToggle disabled={plugin.disabled} busy={pluginState.isToggling(plugin.id)} locked={row.incompatible}
+        onchange={(enabled) => pluginState.togglePlugin(plugin, enabled)} />
+    {:else if !row.incompatible && row.permissions}
       {@const installing = pluginState.isInstalling(row.key)}
-      <SplitButton
+      <Button
         buttonStyle="neutral"
         icon={{ name: 'download' }}
         text={viewport.narrow ? '' : (installing ? t('plugins.installing') : t('plugins.install'))}
         ariaLabel={t('plugins.install')}
-        menuAriaLabel={t('plugins.versions')}
         loading={installing}
-        disabled={installing || !row.permissions}
-        hasMenu
-        menuDisabled={!repoLocation(row)}
-        items={versionItems(row)}
-        menuLoading={isLoadingVersions(row)}
-        onMenuOpen={() => loadVersions(row)}
+        disabled={installing}
         onclick={() => pluginState.reviewOrApply(row)}
       />
     {/if}
@@ -152,16 +149,12 @@
   {/snippet}
   <ListRow
     title={plugin.name}
-    subtitle={plugin.file?.error ? undefined : (plugin.description || '-')}
+    subtitle={plugin.description || '-'}
     image={plugin.iconUrl || undefined}
     icon={subsystemIcon(plugin.subsystems)}
     {accessories}
     {trailing}
-  >
-    {#if plugin.file?.error}
-      <Text size="sm" tint="danger" lineLimit={1}>{plugin.file.error}</Text>
-    {/if}
-  </ListRow>
+  />
 {/snippet}
 
 <Table
@@ -185,27 +178,63 @@
 <FloatingView
   open={Boolean(versionsMenu)}
   anchor={versionsMenu?.anchor}
-  width="sm"
-  role="menu"
+  width="md"
   onclose={() => { versionsMenu = null }}
   label={t('plugins.versions')}
 >
   {#snippet children({ close })}
     {#if versionsMenu}
-      {@const row = versionsMenu.row}
-      {@const items = versionItems(row)}
-      {#if isLoadingVersions(row)}
-        <HStack halign="center"><ProgressView size="sm" /></HStack>
-      {:else if items.length === 0}
-        <Text size="sm" foregroundStyle="secondary">{t('plugins.versions')}</Text>
-      {:else}
-        <Menu>
-          {#each items as item (item.id)}
-            <Button text={item.badge ? `${item.label} ${item.detail} (${item.badge})` : `${item.label} ${item.detail}`}
-              title={item.title} disabled={item.disabled} onclick={() => { close(); item.onclick() }} />
-          {/each}
-        </Menu>
-      {/if}
+      {@const currentRow = versionsMenu.row}
+      {@const versions = versionList(currentRow)}
+      <VStack spacing="tight">
+        <Text size="sm" weight="medium">{t('plugins.versions')}</Text>
+        <List
+          items={versions}
+          itemKey={(ver) => ver.commit}
+          selection={versions.find((ver) => ver.installed)?.commit}
+          disabled={versionDisabled}
+          maxHeight="50vh"
+          dividers
+          loading={isLoadingVersions(currentRow)}
+          skeletonRows={3}
+          ariaLabel={t('plugins.versions')}
+          onselect={(ver) => {
+            const loc = repoLocation(currentRow)
+            if (!loc) return
+            close()
+            pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, currentRow.plugin)
+          }}
+        >
+          {#snippet row(ver)}
+            <span class="version-row" title={versionTitle(ver)}>
+              <RowText
+                title={`v${ver.version}`}
+                subtitle={ver.commit_message || undefined}
+              >
+                {#snippet accessories()}
+                  <Text size="xs" mono foregroundStyle="tertiary">{ver.commit.slice(0, 7)}</Text>
+                  {#if ver.installed}
+                    <Chip text={t('plugins.version_current')} tint="accent" size="sm" />
+                  {:else if ver.compatibility && !ver.compatibility.compatible}
+                    <Chip text={compatibilityLabel(ver.compatibility)} tint="danger" size="sm" />
+                  {/if}
+                {/snippet}
+              </RowText>
+            </span>
+          {/snippet}
+          {#snippet empty()}
+            <Text size="sm" foregroundStyle="secondary">{t('plugins.versions.empty')}</Text>
+          {/snippet}
+        </List>
+      </VStack>
     {/if}
   {/snippet}
 </FloatingView>
+
+<style>
+  .version-row {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+  }
+</style>

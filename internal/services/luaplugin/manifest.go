@@ -117,9 +117,44 @@ func validateIcon(value string) error {
 	return nil
 }
 
+// readIncompatibleManifest reads identity fields from a manifest targeting
+// another router API version without rejecting fields added in newer APIs.
+func readIncompatibleManifest(table *lua.LTable, api string) (*Manifest, bool) {
+	readString := func(key string) string {
+		if value, ok := table.RawGetString(key).(lua.LString); ok {
+			return string(value)
+		}
+		return ""
+	}
+	version, err := normalizeVersion(readString("version"))
+	if err != nil {
+		return nil, false
+	}
+	id := readString("id")
+	if !ValidID(id) {
+		return nil, false
+	}
+	name := readString("name")
+	if name == "" || len(name) > 80 {
+		return nil, false
+	}
+	return &Manifest{
+		ID:          id,
+		Name:        name,
+		Version:     version,
+		API:         api,
+		Description: readString("description"),
+		License:     readString("license"),
+		Homepage:    readString("homepage"),
+	}, true
+}
+
 // readManifest validates a manifest table. Every fault raises a crash
-// that names the field.
-func readManifest(L *lua.LState, value lua.LValue, library bool) *Manifest {
+// that names the field. When metadataOnly is true, manifests declaring an
+// incompatible API version return their identity fields leniently so newer
+// plugin APIs with extra fields report structured incompatibility instead of
+// parse errors.
+func readManifest(L *lua.LState, value lua.LValue, library, metadataOnly bool) *Manifest {
 	caller := "plugin.manifest"
 	allowed := spec.Manifest.Names()
 	if library {
@@ -129,6 +164,15 @@ func readManifest(L *lua.LState, value lua.LValue, library bool) *Manifest {
 	table, ok := value.(*lua.LTable)
 	if !ok {
 		L.RaiseError("%s: expected a table", caller)
+	}
+	if metadataOnly && !library {
+		if rawAPI, ok := table.RawGetString("api").(lua.LString); ok {
+			if api, err := normalizeVersion(string(rawAPI)); err == nil && CheckAPI(api) != nil {
+				if manifest, ok := readIncompatibleManifest(table, api); ok {
+					return manifest
+				}
+			}
+		}
 	}
 	options := luavalue.CheckOptions(L, table, caller, allowed...)
 	manifest := &Manifest{Library: library}

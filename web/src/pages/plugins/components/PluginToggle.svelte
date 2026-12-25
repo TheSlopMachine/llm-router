@@ -5,10 +5,12 @@
   let {
     disabled,
     busy = false,
+    locked = false,
     onchange
   }: {
     disabled: boolean
     busy?: boolean
+    locked?: boolean
     /** resolves false when the plugin keeps its state */
     onchange: (enabled: boolean) => Promise<boolean>
   } = $props()
@@ -21,4 +23,4 @@
   }
 </script>
 
-<Toggle bind:checked={enabled} disabled={busy} ariaLabel={t('plugins.toggle_active')} onchange={(next) => void toggle(next)} />
+<Toggle bind:checked={enabled} disabled={busy || locked} ariaLabel={t('plugins.toggle_active')} onchange={(next) => void toggle(next)} />

@@ -1163,6 +1163,9 @@ export const ru: TranslationRecord = {
   'plugins.incompatible.status': 'Несовместим',
   'plugins.incompatible.too_new': 'Требует API плагинов {plugin_api} (роутер: {router_api}). Обновите роутер.',
   'plugins.incompatible.too_old': 'Собран для старого API плагинов {plugin_api} (роутер: {router_api}).',
-  'plugins.incompatible.no_api_version': 'Отсутствует обязательный тег @plugin_api.',
-  'plugins.incompatible.invalid': 'Некорректная версия @plugin_api ({plugin_api}).'
+  'plugins.incompatible.no_api_version': 'Отсутствует обязательная версия API плагинов.',
+  'plugins.incompatible.invalid': 'Некорректная версия API плагинов ({plugin_api}).',
+  'plugins.outdated.status': 'Устарел',
+  'plugins.versions.empty': 'Нет доступных версий.',
+  'plugins.downgrade.warning': 'Установка более старой версии может быть несовместима с мигрированными данными плагина.'
 }

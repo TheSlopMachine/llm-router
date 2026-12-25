@@ -244,7 +244,7 @@ func (sb *sandbox) openPlugin() lua.LValue {
 		if d.currentLibrary != nil {
 			L.RaiseError("plugin.manifest: a library uses library.manifest")
 		}
-		d.manifest = readManifest(L, L.Get(1), false)
+		d.manifest = readManifest(L, L.Get(1), false, sb.mode == loadManifest)
 		d.manifestSeen = true
 		if sb.mode == loadManifest {
 			panic(&lua.ApiError{Type: lua.ApiErrorRun, Object: lua.LString(errManifestRead.Error()), Cause: errManifestRead})
@@ -379,7 +379,7 @@ func (sb *sandbox) openLibraryModule() lua.LValue {
 		if library.manifestSeen {
 			L.RaiseError("library.manifest: runs once")
 		}
-		manifest := readManifest(L, L.Get(1), true)
+		manifest := readManifest(L, L.Get(1), true, sb.mode == loadManifest)
 		if library.id != "" && manifest.ID != library.id {
 			L.RaiseError("library.manifest: id %q does not match the required id %q", manifest.ID, library.id)
 		}

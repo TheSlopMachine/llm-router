@@ -461,3 +461,68 @@ func readGitBlob(ctx context.Context, cache *gorm.DB, repoID, path, commitHash s
 	}
 	return readGitFileBytes(file, maxGitBlobBytes)
 }
+
+// readGitTreeLibraries reads the shared libraries present in a cached Git
+// commit tree so older compatible plugin commits keep resolving their
+// dependencies even after HEAD moves to a newer plugin API.
+func readGitTreeLibraries(ctx context.Context, cache *gorm.DB, repoID, commitHash, repositoryTitle string) ([]luaplugin.Library, error) {
+	storer := newSQLiteGitStorer(ctx, cache, repoID)
+	repo, err := git.Open(storer, nil)
+	if err != nil {
+		return nil, fmt.Errorf("open cached git repository %q: %w", repoID, err)
+	}
+	var targetHash plumbing.Hash
+	if commitHash == "" {
+		headRef, err := repo.Head()
+		if err != nil {
+			return nil, fmt.Errorf("resolve git head: %w", err)
+		}
+		targetHash = headRef.Hash()
+	} else {
+		targetHash = plumbing.NewHash(commitHash)
+	}
+	commit, err := repo.CommitObject(targetHash)
+	if err != nil {
+		return nil, fmt.Errorf("commit %q not found: %w", targetHash.String(), err)
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, fmt.Errorf("tree for commit %q: %w", targetHash.String(), err)
+	}
+	return treeLibraries(tree, repositoryTitle), nil
+}
+
+// reindexCachedGitRepository re-parses every cached commit under the current
+// router plugin API without touching the network.
+func reindexCachedGitRepository(
+	ctx context.Context,
+	cache *gorm.DB,
+	repoRecord *RepoRecord,
+	describer DescribeFunc,
+	logger *slog.Logger,
+) error {
+	storer := newSQLiteGitStorer(ctx, cache, repoRecord.ID)
+	repo, err := git.Open(storer, nil)
+	if err != nil {
+		return fmt.Errorf("open cached git repository: %w", err)
+	}
+	headRef, err := repo.Head()
+	if err != nil {
+		return fmt.Errorf("resolve git head: %w", err)
+	}
+	headHash := headRef.Hash()
+	headCommit, err := repo.CommitObject(headHash)
+	if err != nil {
+		return fmt.Errorf("read head commit %s: %w", headHash.String(), err)
+	}
+	headTree, err := headCommit.Tree()
+	if err != nil {
+		return fmt.Errorf("read head tree %s: %w", headHash.String(), err)
+	}
+	indexDir, _, indexDoc, err := readGitIndex(headTree)
+	if err != nil {
+		return err
+	}
+	paths := resolveGitPluginPaths(indexDoc, indexDir)
+	return indexGitVersions(ctx, cache, repo, repoRecord.ID, headHash, "", paths, describer, logger)
+}

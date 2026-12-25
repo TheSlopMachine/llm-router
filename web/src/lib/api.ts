@@ -228,8 +228,11 @@ export const api = {
       }).then(assertOk),
 
     /** installs when the file requests the permissions with this digest */
-    installFromRepo: (repo_id: string, path: string, permissionsDigest: string, commit?: string): Promise<Plugin> =>
-      postJson('/api/llm-router/dashboard/plugins/install-from-repo', { repo_id, path, commit, permissions_digest: permissionsDigest }),
+    installFromRepo: (repo_id: string, path: string, permissionsDigest: string, commit?: string, options?: { force?: boolean }): Promise<Plugin> =>
+      postJson(
+        `/api/llm-router/dashboard/plugins/install-from-repo${options?.force ? '?force=true' : ''}`,
+        { repo_id, path, commit, permissions_digest: permissionsDigest },
+      ),
 
     remove: (id: string): Promise<void> =>
       fetch(`/api/llm-router/dashboard/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(assertOkVoid),

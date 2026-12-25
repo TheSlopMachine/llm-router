@@ -51,10 +51,15 @@ func (h *Handler) pluginView(record *luaplugin.PluginRecord, locale string) (plu
 			pages = append(pages, surfacePage{ID: page.ID, Title: record.Descriptor.Translate(page.Title, locale), Icon: page.Icon, View: page.View})
 		}
 	}
+	compatibility := luaplugin.Compatibility(record.PluginAPI)
+	if compatibility.Compatible && record.Descriptor == nil {
+		compatibility.Compatible = false
+		compatibility.Reason = "too_old"
+	}
 	return pluginView{
 		ID: record.ID, DisplayName: record.DisplayName, Author: record.Manifest().Author(),
 		Version: record.Version, PluginAPI: record.PluginAPI,
-		Compatibility: luaplugin.Compatibility(record.PluginAPI),
+		Compatibility: compatibility,
 		Description:   record.Description, License: record.License,
 		Permissions: permissions, Disabled: record.Disabled,
 		TypeKeys: typeKeys, Subsystems: record.Subsystems(), IconURL: record.Icon(), Origin: record.Origin,

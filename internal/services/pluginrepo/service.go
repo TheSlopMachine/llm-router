@@ -511,9 +511,81 @@ func (s *Service) ensureSynced(ctx context.Context, rec *RepoRecord) error {
 		clause.Eq{Column: "repo_id", Value: rec.ID},
 	)
 	if err == nil && state.SyncedAt != nil {
-		return nil
+		if state.IndexedRouterAPI == luaplugin.PluginAPIVersion.String() {
+			return nil
+		}
+		if reindexErr := s.reindexCachedRepo(ctx, rec); reindexErr == nil {
+			return nil
+		}
 	}
 	return s.Sync(ctx, rec.ID)
+}
+
+func (s *Service) reindexCachedRepo(ctx context.Context, rec *RepoRecord) error {
+	lock := s.repoLock(rec.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	cache, err := s.requireCache()
+	if err != nil {
+		return err
+	}
+	state, err := query.First[record.PluginRepoSyncState](
+		ctx, cache,
+		clause.Eq{Column: "repo_id", Value: rec.ID},
+	)
+	if err != nil || state.SyncedAt == nil {
+		return fmt.Errorf("repository %q has no cached sync state", rec.ID)
+	}
+	routerAPI := luaplugin.PluginAPIVersion.String()
+	if state.IndexedRouterAPI == routerAPI {
+		return nil
+	}
+	if rec.Kind == RepoKindGit {
+		if err := reindexCachedGitRepository(ctx, cache, rec, s.describer, s.logger); err != nil {
+			return err
+		}
+	} else {
+		if err := s.reindexCachedIndexRepo(ctx, cache, rec, state); err != nil {
+			return err
+		}
+	}
+	state.IndexedRouterAPI = routerAPI
+	return query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true})
+}
+
+func (s *Service) reindexCachedIndexRepo(ctx context.Context, cache *gorm.DB, rec *RepoRecord, state record.PluginRepoSyncState) error {
+	var idx repositoryIndex
+	if err := json.Unmarshal(state.IndexJSON, &idx); err != nil {
+		return err
+	}
+	libraries := []luaplugin.Library{}
+	for _, path := range libraryPaths(idx.Libraries) {
+		blob, err := query.First[record.PluginRepoBlob](
+			ctx, cache,
+			clause.Eq{Column: "repo_id", Value: rec.ID},
+			clause.Eq{Column: "path", Value: path},
+		)
+		if err != nil {
+			return err
+		}
+		libraries = append(libraries, luaplugin.Library{Source: blob.Source, Origin: idx.Title + ": " + path})
+	}
+	for _, file := range buildRepoFilesFromIndex(&idx, rec) {
+		blob, err := query.First[record.PluginRepoBlob](
+			ctx, cache,
+			clause.Eq{Column: "repo_id", Value: rec.ID},
+			clause.Eq{Column: "path", Value: file.Path},
+		)
+		if err != nil {
+			continue
+		}
+		verRow := buildIndexVersionRow(ctx, rec.ID, file.Path, blob.Source, blob.FetchedAt, libraries, s.describer, s.logger)
+		if err := query.Create(ctx, cache, &verRow, clause.OnConflict{UpdateAll: true}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) syncGitRepoRecord(ctx context.Context, rec *RepoRecord) error {
@@ -521,8 +593,9 @@ func (s *Service) syncGitRepoRecord(ctx context.Context, rec *RepoRecord) error 
 	if err != nil {
 		return err
 	}
+	routerAPI := luaplugin.PluginAPIVersion.String()
 	previousHead := ""
-	if prev, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: rec.ID}); err == nil {
+	if prev, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: rec.ID}); err == nil && prev.IndexedRouterAPI == routerAPI {
 		previousHead = prev.HeadCommit
 	}
 	res, err := syncGitRepository(ctx, cache, rec, previousHead, s.describer, s.logger)
@@ -531,14 +604,15 @@ func (s *Service) syncGitRepoRecord(ctx context.Context, rec *RepoRecord) error 
 	}
 	now := time.Now().UTC()
 	state := record.PluginRepoSyncState{
-		RepoID:        rec.ID,
-		HeadCommit:    res.HeadCommit,
-		DefaultBranch: res.DefaultBranch,
-		SyncedAt:      &now,
-		LastError:     "",
-		IndexJSON:     res.IndexJSON,
-		Readme:        res.Readme,
-		License:       res.License,
+		RepoID:           rec.ID,
+		HeadCommit:       res.HeadCommit,
+		DefaultBranch:    res.DefaultBranch,
+		IndexedRouterAPI: routerAPI,
+		SyncedAt:         &now,
+		LastError:        "",
+		IndexJSON:        res.IndexJSON,
+		Readme:           res.Readme,
+		License:          res.License,
 	}
 	if err := query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true}); err != nil {
 		return err
@@ -598,12 +672,13 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 	readme, _, _ := s.index.ReadMe(ctx, ref)
 	license, _, _ := s.index.License(ctx, ref)
 	state := record.PluginRepoSyncState{
-		RepoID:    rec.ID,
-		SyncedAt:  &now,
-		LastError: "",
-		IndexJSON: indexJSON,
-		Readme:    readme,
-		License:   license,
+		RepoID:           rec.ID,
+		IndexedRouterAPI: luaplugin.PluginAPIVersion.String(),
+		SyncedAt:         &now,
+		LastError:        "",
+		IndexJSON:        indexJSON,
+		Readme:           readme,
+		License:          license,
 	}
 	if err := query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true}); err != nil {
 		return err
@@ -761,15 +836,26 @@ func (s *Service) Libraries(ctx context.Context, id string) ([]luaplugin.Library
 	return libraries, nil
 }
 
-// ResolveLibrary finds the newest library version in the plugin's
-// repository that satisfies a range.
+// ResolveLibrary finds the newest compatible library version in the plugin's
+// repository that satisfies a range. For Git repositories it considers both
+// HEAD and the plugin commit's tree so historical compatible commits keep
+// resolving dependencies after HEAD moves to a newer plugin API.
 func (s *Service) ResolveLibrary(ctx context.Context, origin luaplugin.PluginOrigin, id string, versionRange luaplugin.VersionRange) (luaplugin.Library, error) {
 	if origin.RepoID == "" {
 		return luaplugin.Library{}, fmt.Errorf("a manual install brings its libraries with it")
 	}
-	libraries, err := s.Libraries(ctx, origin.RepoID)
-	if err != nil {
-		return luaplugin.Library{}, err
+	libraries, headErr := s.Libraries(ctx, origin.RepoID)
+	if origin.Commit != "" {
+		if rec, err := s.getRecord(origin.RepoID); err == nil && rec.Kind == RepoKindGit {
+			if cache, cacheErr := s.requireCache(); cacheErr == nil {
+				if commitLibraries, treeErr := readGitTreeLibraries(ctx, cache, origin.RepoID, origin.Commit, rec.Title); treeErr == nil {
+					libraries = append(libraries, commitLibraries...)
+				}
+			}
+		}
+	}
+	if len(libraries) == 0 && headErr != nil {
+		return luaplugin.Library{}, headErr
 	}
 	return BestLibrary(libraries, id, versionRange)
 }
@@ -887,6 +973,17 @@ func (s *Service) ListCachedVersions(ctx context.Context, id, path string) ([]Re
 	for _, row := range rows {
 		out = append(out, toRepoVersion(row))
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].CommittedAt.Equal(out[j].CommittedAt) {
+			return out[i].CommittedAt.After(out[j].CommittedAt)
+		}
+		if out[i].Version != "" && out[j].Version != "" && out[i].Version != out[j].Version {
+			if cmp, err := luaplugin.CompareVersions(out[i].Version, out[j].Version); err == nil && cmp != 0 {
+				return cmp > 0
+			}
+		}
+		return out[i].CommitHash > out[j].CommitHash
+	})
 	return out, rec.Kind == RepoKindGit, nil
 }
 

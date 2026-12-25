@@ -202,6 +202,7 @@ func (h *Handler) apiStoreSearch(w http.ResponseWriter, r *http.Request) {
 type storeFileView struct {
 	RepoID           string                      `json:"repo_id"`
 	Path             string                      `json:"path"`
+	Commit           string                      `json:"commit,omitempty"`
 	DisplayName      string                      `json:"display_name"`
 	Author           string                      `json:"author"`
 	Version          string                      `json:"version"`
@@ -249,17 +250,17 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 	out := make([]storeFileView, len(files))
 	runBounded(len(files), maxConcurrentStoreFetches, func(index int) {
 		file := files[index]
-		head := h.storeHead(r.Context(), repoID, file.Path)
+		target := h.latestCompatible(r.Context(), repoID, file.Path)
 		view := storeFileView{
-			RepoID: repoID, Path: file.Path, DisplayName: head.DisplayName, Author: head.Author, Version: head.Version,
-			Description: head.Description, Permissions: head.Permissions, Compatibility: head.Compatibility,
-			Subsystems: head.Subsystems, IconURL: head.IconURL, Error: head.Error,
+			RepoID: repoID, Path: file.Path, Commit: target.CommitHash, DisplayName: target.DisplayName, Author: target.Author, Version: target.Version,
+			Description: target.Description, Permissions: target.Permissions, Compatibility: target.Compatibility,
+			Subsystems: target.Subsystems, IconURL: target.IconURL, Error: target.Error,
 		}
-		if head.PluginID != "" {
-			if existing, err := h.luaService.GetSQLite(r.Context(), head.PluginID); err == nil && existing != nil {
+		if target.PluginID != "" {
+			if existing, err := h.luaService.GetSQLite(r.Context(), target.PluginID); err == nil && existing != nil {
 				view.Installed = true
 				view.InstalledVersion = existing.Version
-				available, _, err := h.pluginUpdate(r.Context(), existing, head)
+				available, _, err := h.pluginUpdate(r.Context(), existing, target)
 				if err != nil {
 					h.logDebug("Library update check fails", "plugin_id", existing.ID, "repository_id", repoID, "error", err)
 				}
@@ -272,11 +273,46 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 	return out
 }
 
-// storeHead describes the plugin at the head of a repository with the
-// permissions an install asks for now. A version whose libraries do not
-// resolve cannot be installed, so it has no permissions and says why.
-func (h *Handler) storeHead(ctx context.Context, repoID, path string) pluginrepo.RepoVersion {
-	return h.withResolvedPermissions(ctx, h.repositoryService.Head(ctx, repoID, path))
+// latestCompatible picks the newest cached version of a plugin that matches
+// this router's plugin API and resolves its library dependencies. Newer
+// commits for future router APIs or unparseable formats are skipped so older
+// routers keep installing and updating cleanly. When no version is compatible,
+// a structured incompatibility entry is preferred over a raw parse error.
+func (h *Handler) latestCompatible(ctx context.Context, repoID, path string) pluginrepo.RepoVersion {
+	versions, _, err := h.repositoryService.ListCachedVersions(ctx, repoID, path)
+	if err != nil || len(versions) == 0 {
+		return h.withResolvedPermissions(ctx, h.repositoryService.Head(ctx, repoID, path))
+	}
+	var incompatibleFallback *pluginrepo.RepoVersion
+	var resolveFailure *pluginrepo.RepoVersion
+	for index := range versions {
+		candidate := versions[index]
+		if candidate.Error != "" {
+			continue
+		}
+		if candidate.Compatibility == nil || !candidate.Compatibility.Compatible {
+			if incompatibleFallback == nil && candidate.Compatibility != nil {
+				copied := candidate
+				incompatibleFallback = &copied
+			}
+			continue
+		}
+		resolved := h.withResolvedPermissions(ctx, candidate)
+		if resolved.Error == "" && resolved.Permissions != nil {
+			return resolved
+		}
+		if resolveFailure == nil {
+			copied := resolved
+			resolveFailure = &copied
+		}
+	}
+	if resolveFailure != nil {
+		return *resolveFailure
+	}
+	if incompatibleFallback != nil {
+		return *incompatibleFallback
+	}
+	return versions[0]
 }
 
 func (h *Handler) withResolvedPermissions(ctx context.Context, version pluginrepo.RepoVersion) pluginrepo.RepoVersion {
@@ -293,22 +329,31 @@ func (h *Handler) withResolvedPermissions(ctx context.Context, version pluginrep
 	return version
 }
 
-// pluginUpdate reports whether the head of a repository updates an
-// installed plugin: with a newer plugin version, or with newer libraries for
-// the installed one, which it lists.
-func (h *Handler) pluginUpdate(ctx context.Context, installed *luaplugin.PluginRecord, head pluginrepo.RepoVersion) (bool, []luaplugin.LibraryUpdate, error) {
+// pluginUpdate reports whether target updates an installed plugin: replacing
+// an incompatible installed plugin with a compatible version, upgrading to a
+// newer plugin version, or locking newer shared libraries for the same version.
+func (h *Handler) pluginUpdate(ctx context.Context, installed *luaplugin.PluginRecord, target pluginrepo.RepoVersion) (bool, []luaplugin.LibraryUpdate, error) {
 	none := []luaplugin.LibraryUpdate{}
-	if head.Error != "" || head.Compatibility == nil || !head.Compatibility.Compatible {
+	if target.Error != "" || target.Compatibility == nil || !target.Compatibility.Compatible {
 		return false, none, nil
 	}
-	comparison, err := luaplugin.CompareVersions(head.Version, installed.Version)
+	if installed.Descriptor == nil || luaplugin.CheckAPI(installed.PluginAPI) != nil {
+		return true, none, nil
+	}
+	comparison, err := luaplugin.CompareVersions(target.Version, installed.Version)
 	if err != nil {
 		return false, none, err
 	}
-	if comparison != 0 || installed.Origin.Manual || installed.Origin.RepoID != head.RepoID {
+	if comparison != 0 || installed.Origin.Manual || installed.Origin.RepoID != target.RepoID {
 		return comparison > 0, none, nil
 	}
-	libraries, err := h.luaService.LibraryUpdates(ctx, installed)
+	candidate := installed
+	if installed.Origin.Commit == "" && target.CommitHash != "" {
+		copied := *installed
+		copied.Origin.Commit = target.CommitHash
+		candidate = &copied
+	}
+	libraries, err := h.luaService.LibraryUpdates(ctx, candidate)
 	if err != nil {
 		return false, none, err
 	}
@@ -317,11 +362,12 @@ func (h *Handler) pluginUpdate(ctx context.Context, installed *luaplugin.PluginR
 
 // apiPluginsInstallFromRepo downloads a file and installs it.
 // @Summary      Install plugin from repository
-// @Description  Downloads a plugin file and installs it. With permissions_digest set, the file must request exactly the permissions the operator approved.
+// @Description  Downloads a plugin file at the requested commit, or the latest compatible commit when omitted, and installs it. With permissions_digest set, the file must request exactly the permissions the operator approved.
 // @Tags         Plugins
 // @Accept       json
 // @Produce      json
-// @Param        body body object{repo_id=string,path=string,permissions_digest=string} true "Plugin location and approved permissions"
+// @Param        body body object{repo_id=string,path=string,commit=string,permissions_digest=string} true "Plugin location and approved permissions"
+// @Param        force query bool false "Allow installing a version older than the installed one"
 // @Success      200 {object} object{id=string,version=string}
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
@@ -342,14 +388,14 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 		h.jsonErr(w, http.StatusBadRequest, "repo_id and path are required")
 		return
 	}
-	source, err := h.repositoryService.FetchFileAtCommit(r.Context(), body.RepoID, body.Path, body.Commit)
+	resolvedCommit := body.Commit
+	if resolvedCommit == "" {
+		resolvedCommit = h.latestCompatible(r.Context(), body.RepoID, body.Path).CommitHash
+	}
+	source, err := h.repositoryService.FetchFileAtCommit(r.Context(), body.RepoID, body.Path, resolvedCommit)
 	if err != nil {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
-	}
-	resolvedCommit := body.Commit
-	if resolvedCommit == "" {
-		resolvedCommit = h.repositoryService.Head(r.Context(), body.RepoID, body.Path).CommitHash
 	}
 	record, ok := h.installPlugin(w, r, luaplugin.InstallRequest{
 		Source:         source,
@@ -363,10 +409,10 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 	h.writePluginView(w, r, record)
 }
 
-// apiStoreUpdates compares the installed repository plugins with their
-// repositories.
+// apiStoreUpdates compares the installed repository plugins with the latest
+// compatible version in their repositories.
 // @Summary      Check plugin updates
-// @Description  Lists installed repository plugins with their latest upstream version. An update has a newer plugin version, or newer shared libraries for the installed one: libraries lists those.
+// @Description  Lists installed repository plugins with their latest compatible upstream version. An update replaces an outdated incompatible plugin, installs a newer version, or locks newer shared libraries for the installed one.
 // @Tags         PluginStore
 // @Produce      json
 // @Success      200 {object} object{updates=array}
@@ -384,6 +430,7 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 		PluginID        string                      `json:"plugin_id"`
 		Current         string                      `json:"current"`
 		Latest          string                      `json:"latest"`
+		Commit          string                      `json:"commit,omitempty"`
 		RepoID          string                      `json:"repo_id"`
 		Path            string                      `json:"path"`
 		NewPermissions  *luaplugin.Permissions      `json:"new_permissions"`
@@ -402,11 +449,11 @@ func (h *Handler) apiStoreUpdates(w http.ResponseWriter, r *http.Request) {
 	out := make([]updateView, len(candidates))
 	runBounded(len(candidates), maxConcurrentStoreFetches, func(index int) {
 		record := candidates[index]
-		head := h.storeHead(r.Context(), record.Origin.RepoID, record.Origin.Path)
-		available, libraries, err := h.pluginUpdate(r.Context(), record, head)
+		target := h.latestCompatible(r.Context(), record.Origin.RepoID, record.Origin.Path)
+		available, libraries, err := h.pluginUpdate(r.Context(), record, target)
 		view := updateView{
-			PluginID: record.ID, Current: record.Version, Latest: head.Version, RepoID: record.Origin.RepoID, Path: record.Origin.Path,
-			NewPermissions: head.Permissions, Compatibility: head.Compatibility, UpdateAvailable: available, Libraries: libraries, Error: head.Error,
+			PluginID: record.ID, Current: record.Version, Latest: target.Version, Commit: target.CommitHash, RepoID: record.Origin.RepoID, Path: record.Origin.Path,
+			NewPermissions: target.Permissions, Compatibility: target.Compatibility, UpdateAvailable: available, Libraries: libraries, Error: target.Error,
 		}
 		if err != nil {
 			view.Error = err.Error()
@@ -509,14 +556,20 @@ func (h *Handler) apiRepoVersions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := make([]pluginVersionView, 0, len(versions))
+	installedMatched := false
 	for _, ver := range versions {
-		ver = h.withResolvedPermissions(r.Context(), ver)
+		if ver.Error == "" && ver.Compatibility != nil && ver.Compatibility.Compatible {
+			ver = h.withResolvedPermissions(r.Context(), ver)
+		}
 		isInstalled := false
-		if installedPlugin != nil {
+		if installedPlugin != nil && !installedMatched {
 			if installedPlugin.Origin.Commit != "" && ver.CommitHash != "" {
 				isInstalled = installedPlugin.Origin.Commit == ver.CommitHash
-			} else {
+			} else if ver.Version != "" {
 				isInstalled = installedPlugin.Version == ver.Version
+			}
+			if isInstalled {
+				installedMatched = true
 			}
 		}
 		out = append(out, pluginVersionView{

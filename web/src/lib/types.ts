@@ -1037,6 +1037,7 @@ export interface PluginVersionsResponse {
 export interface StoreFile {
   repo_id: string
   path: string
+  commit?: string
   display_name: string
   author: string
   version: string
@@ -1063,6 +1064,7 @@ export interface PluginUpdate {
   plugin_id: string
   current: string
   latest: string
+  commit?: string
   repo_id: string
   path: string
   /** null when the upstream file failed to load */

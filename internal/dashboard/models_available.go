@@ -78,7 +78,7 @@ func (h *Handler) availableModels(ctx context.Context, includeDisabled bool) ([]
 
 	items := make([]availableModelView, 0)
 	for _, providerRecord := range providers {
-		if providerRecord.TypeKey == provider.TypeVirtual || providerRecord.Disabled {
+		if providerRecord.TypeKey == provider.TypeVirtual || providerRecord.Disabled || !h.gormProviderService.IsTypeAvailable(providerRecord.TypeKey) {
 			continue
 		}
 

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,11 +15,15 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"gorm.io/gorm/clause"
 )
 
 // seedPluginRepo inserts one plugin_repositories row directly through the
@@ -362,7 +368,7 @@ plugin.provider("shared", { chat = function(ctx, request, reply) reply:finish("s
 		}
 	}
 
-	install(h.storeHead(context.Background(), "index/shared", "llm-router-plugins/a.lua").Permissions.Digest)
+	install(h.latestCompatible(context.Background(), "index/shared", "llm-router-plugins/a.lua").Permissions.Digest)
 	if update := checkUpdate(); update.Available || update.Libraries == nil || len(update.Libraries) != 0 {
 		t.Fatalf("fresh install: %+v", update)
 	}
@@ -432,5 +438,195 @@ func TestDescribeFilesBoundsConcurrency(t *testing.T) {
 	}
 	if peak.Load() > maxConcurrentStoreFetches {
 		t.Fatalf("peak concurrent fetches = %d, want <= %d", peak.Load(), maxConcurrentStoreFetches)
+	}
+}
+
+// A repository whose HEAD moved to a future plugin API or unparseable format
+// must still serve the latest compatible commit for search, install, updates
+// of outdated plugins, and version history.
+func TestStoreForwardCompatPicksLatestCompatibleCommit(t *testing.T) {
+	repoDir := t.TempDir()
+	gitRepo, err := git.PlainInit(repoDir, false)
+	if err != nil {
+		t.Fatalf("init git repo: %v", err)
+	}
+	worktree, err := gitRepo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	commitFile := func(relPath, content, message string, when time.Time) string {
+		t.Helper()
+		full := filepath.Join(repoDir, filepath.FromSlash(relPath))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if _, err := worktree.Add(relPath); err != nil {
+			t.Fatalf("add: %v", err)
+		}
+		hash, err := worktree.Commit(message, &git.CommitOptions{
+			Author: &object.Signature{Name: "Tester", Email: "tester@example.com", When: when},
+		})
+		if err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+		return hash.String()
+	}
+
+	baseTime := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	commitFile("llm-router-plugins/index.json", `{"title":"Compat Git","description":"Git store","plugins":["demo.lua","futureonly.lua"]}`, "index", baseTime)
+	c1 := commitFile("llm-router-plugins/demo.lua", testPluginSource("tester/demo", "Demo", "1.0.0", "demo-type", []string{"example.com"}, ""), "v1.0.0", baseTime.Add(time.Minute))
+	c2 := commitFile("llm-router-plugins/demo.lua", testPluginSource("tester/demo", "Demo", "1.1.0", "demo-type", []string{"example.com"}, ""), "v1.1.0", baseTime.Add(2*time.Minute))
+	// Future API 4.0 with an extra unknown manifest field.
+	c3 := commitFile("llm-router-plugins/demo.lua", `local plugin = require("plugin")
+plugin.manifest { id = "tester/demo", name = "Demo", version = "2.0.0", api = "4.0", hosts = { "example.com" }, future_flag = true }
+`, "v2.0.0 api 4.0", baseTime.Add(3*time.Minute))
+	// Future format that fails ParseManifest completely.
+	commitFile("llm-router-plugins/demo.lua", `-- future syntax without plugin.manifest`, "v3.0.0 new syntax", baseTime.Add(4*time.Minute))
+	// Plugin that only exists for future API 4.0.
+	commitFile("llm-router-plugins/futureonly.lua", `local plugin = require("plugin")
+plugin.manifest { id = "tester/futureonly", name = "Future Only", version = "1.0.0", api = "4.0", hosts = { "example.com" }, future_flag = true }
+`, "future only", baseTime.Add(5*time.Minute))
+
+	database := testutil.SetupTestSQLite(t)
+	repositoryService := pluginrepo.New(database)
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("lua service: %v", err)
+	}
+	ctx := context.Background()
+	repoID := "git/local-compat"
+	if err := repository.NewGormRepository[record.PluginRepository](database.Handle, "id").Upsert(ctx, record.PluginRepository{
+		ID:        repoID,
+		Kind:      pluginrepo.RepoKindGit,
+		SourceURL: repoDir,
+		AddedAt:   baseTime,
+	}); err != nil {
+		t.Fatalf("seed git repo: %v", err)
+	}
+	if err := repositoryService.Sync(ctx, repoID); err != nil {
+		t.Fatalf("sync local git repo: %v", err)
+	}
+
+	h := &Handler{repositoryService: repositoryService, luaService: luaService}
+
+	// 1. Search picks c2 (v1.1.0) cleanly with no error spam, and marks futureonly as too_new without error.
+	searchRec := httptest.NewRecorder()
+	h.apiStoreSearch(searchRec, httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/search", nil))
+	var searchBody struct {
+		Repos []struct {
+			Files []storeFileView `json:"files"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(searchRec.Body.Bytes(), &searchBody); err != nil {
+		t.Fatalf("decode search: %v", err)
+	}
+	filesByPath := map[string]storeFileView{}
+	for _, f := range searchBody.Repos[0].Files {
+		filesByPath[f.Path] = f
+	}
+	demoFile := filesByPath["llm-router-plugins/demo.lua"]
+	if demoFile.Version != "1.1.0" || demoFile.Commit != c2 || demoFile.Error != "" || demoFile.Permissions == nil || demoFile.Compatibility == nil || !demoFile.Compatibility.Compatible {
+		t.Fatalf("expected c2 v1.1.0 compatible, got %+v", demoFile)
+	}
+	futureFile := filesByPath["llm-router-plugins/futureonly.lua"]
+	if futureFile.Error != "" || futureFile.Compatibility == nil || futureFile.Compatibility.Compatible || futureFile.Compatibility.Reason != "too_new" {
+		t.Fatalf("expected structured too_new for futureonly, got %+v", futureFile)
+	}
+
+	// 2. Seed an outdated (API 2.0) installed copy of tester/demo pointing to this repo.
+	legacyRow := record.Plugin{
+		ID:                 "tester/demo",
+		DisplayName:        "Demo",
+		Author:             "tester",
+		Version:            "0.9.0",
+		PluginAPIVersion:   "2.0.0",
+		Description:        "Old",
+		License:            "MIT",
+		OriginRepositoryID: &repoID,
+		OriginPath:         "llm-router-plugins/demo.lua",
+		Declarations:       map[string]any{"handlers": map[string][]string{"demo-type": {"chat"}}},
+		Source:             []byte("-- old 2.0 plugin"),
+		InstalledAt:        baseTime,
+		UpdatedAt:          baseTime,
+	}
+	if err := query.Create(ctx, database.Handle, &legacyRow, clause.OnConflict{UpdateAll: true}); err != nil {
+		t.Fatalf("seed legacy plugin: %v", err)
+	}
+
+	// Updates must offer c2 (v1.1.0) to replace the outdated plugin.
+	updatesRec := httptest.NewRecorder()
+	h.apiStoreUpdates(updatesRec, httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/updates", nil))
+	var updatesBody struct {
+		Updates []struct {
+			PluginID        string                      `json:"plugin_id"`
+			Latest          string                      `json:"latest"`
+			Commit          string                      `json:"commit"`
+			UpdateAvailable bool                        `json:"update_available"`
+			Compatibility   *luaplugin.APICompatibility `json:"compatibility"`
+			NewPermissions  *luaplugin.Permissions      `json:"new_permissions"`
+			Error           string                      `json:"error"`
+		} `json:"updates"`
+	}
+	if err := json.Unmarshal(updatesRec.Body.Bytes(), &updatesBody); err != nil {
+		t.Fatalf("decode updates: %v", err)
+	}
+	if len(updatesBody.Updates) != 1 {
+		t.Fatalf("updates len = %d, want 1", len(updatesBody.Updates))
+	}
+	upd := updatesBody.Updates[0]
+	if !upd.UpdateAvailable || upd.Latest != "1.1.0" || upd.Commit != c2 || upd.Error != "" || upd.NewPermissions == nil {
+		t.Fatalf("expected compatible update to c2 for outdated plugin, got %+v", upd)
+	}
+
+	// 3. Installing without explicit commit resolves to c2 (not HEAD).
+	installBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua","permissions_digest":%q}`, repoID, demoFile.Permissions.Digest)
+	installRec := httptest.NewRecorder()
+	installReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo", strings.NewReader(installBody))
+	installReq.Header.Set("Content-Type", "application/json")
+	h.apiPluginsInstallFromRepo(installRec, installReq)
+	if installRec.Code != http.StatusOK {
+		t.Fatalf("install without commit failed: %d %s", installRec.Code, installRec.Body.String())
+	}
+	installed, err := luaService.GetSQLite(ctx, "tester/demo")
+	if err != nil || installed.Version != "1.1.0" || installed.Origin.Commit != c2 {
+		t.Fatalf("unexpected installed plugin: %+v (err=%v)", installed, err)
+	}
+
+	// 4. Versions list shows c3 as structured too_new, c2 as installed, and c1 as rollbackable with force=true.
+	verReq := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-repos/"+repoID+"/versions?path=llm-router-plugins/demo.lua", nil)
+	verReq.SetPathValue("id", repoID)
+	verRec := httptest.NewRecorder()
+	h.apiRepoVersions(verRec, verReq)
+	var verBody struct {
+		Versions []pluginVersionView `json:"versions"`
+	}
+	if err := json.Unmarshal(verRec.Body.Bytes(), &verBody); err != nil {
+		t.Fatalf("decode versions: %v", err)
+	}
+	verByCommit := map[string]pluginVersionView{}
+	for _, v := range verBody.Versions {
+		verByCommit[v.Commit] = v
+	}
+	if v3 := verByCommit[c3]; v3.Version != "2.0.0" || v3.Compatibility == nil || v3.Compatibility.Reason != "too_new" || v3.Error != "" {
+		t.Fatalf("expected c3 structured too_new, got %+v", v3)
+	}
+	if v2 := verByCommit[c2]; !v2.Installed {
+		t.Fatalf("expected c2 installed, got %+v", v2)
+	}
+	v1 := verByCommit[c1]
+	if v1.Installed || v1.Permissions == nil {
+		t.Fatalf("expected c1 installable, got %+v", v1)
+	}
+
+	rollbackBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua","commit":%q,"permissions_digest":%q}`, repoID, c1, v1.Permissions.Digest)
+	rollbackRec := httptest.NewRecorder()
+	rollbackReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo?force=true", strings.NewReader(rollbackBody))
+	rollbackReq.Header.Set("Content-Type", "application/json")
+	h.apiPluginsInstallFromRepo(rollbackRec, rollbackReq)
+	if rollbackRec.Code != http.StatusOK {
+		t.Fatalf("forced rollback to c1 failed: %d %s", rollbackRec.Code, rollbackRec.Body.String())
 	}
 }

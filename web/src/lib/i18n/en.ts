@@ -1163,6 +1163,9 @@ export const en: TranslationRecord = {
   'plugins.incompatible.status': 'Incompatible',
   'plugins.incompatible.too_new': 'Requires plugin API {plugin_api} (router serves {router_api}). Update the router.',
   'plugins.incompatible.too_old': 'Built for older plugin API {plugin_api} (router serves {router_api}).',
-  'plugins.incompatible.no_api_version': 'Missing required @plugin_api version.',
-  'plugins.incompatible.invalid': 'Invalid @plugin_api version ({plugin_api}).'
+  'plugins.incompatible.no_api_version': 'Missing required plugin API version.',
+  'plugins.incompatible.invalid': 'Invalid plugin API version ({plugin_api}).',
+  'plugins.outdated.status': 'Outdated',
+  'plugins.versions.empty': 'No versions available.',
+  'plugins.downgrade.warning': 'Installing an older version may be incompatible with migrated plugin data.'
 }

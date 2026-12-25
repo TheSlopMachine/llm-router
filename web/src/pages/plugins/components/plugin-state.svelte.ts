@@ -6,7 +6,7 @@ import BatchUpdateModal, { type BatchPermissionChangeItem, type BatchUnchangedIt
 import { errorCode, getErrorMessage } from '$lib/errors'
 import { t, tx } from '$lib/i18n.svelte'
 import { diffPermissions, permissionsChanged } from '$lib/plugin-permissions'
-import { describeUpdate, type PluginRow } from '$lib/plugin-search'
+import { describeUpdate, isVersionDowngrade, type PluginRow } from '$lib/plugin-search'
 import type { Plugin, PluginPreview, PluginUpdate, PluginVersion } from '$lib/types'
 
 /**
@@ -89,7 +89,7 @@ export function createPluginState(options: {
     if (!file || installingKeys.includes(row.key)) return false
     installingKeys = [...installingKeys, row.key]
     try {
-      options.onPluginSaved(await api.plugins.installFromRepo(file.repo_id, file.path, approvedDigest))
+      options.onPluginSaved(await api.plugins.installFromRepo(file.repo_id, file.path, approvedDigest, file.commit))
       await options.onUpdatesRefresh()
       return true
     } catch (e) {
@@ -106,7 +106,7 @@ export function createPluginState(options: {
     if (!plugin || !update || updatingKeys.includes(row.key)) return false
     updatingKeys = [...updatingKeys, row.key]
     try {
-      const rec = await api.plugins.installFromRepo(update.repo_id, update.path, approvedDigest)
+      const rec = await api.plugins.installFromRepo(update.repo_id, update.path, approvedDigest, update.commit)
       toast.success(
         update.libraries.length > 0
           ? tx('plugins.toast.libraries_updated', { name: plugin.display_name })
@@ -195,7 +195,7 @@ export function createPluginState(options: {
     try {
       for (const { plugin, update, digest } of items) {
         try {
-          const rec = await api.plugins.installFromRepo(update.repo_id, update.path, digest)
+          const rec = await api.plugins.installFromRepo(update.repo_id, update.path, digest, update.commit)
           options.onPluginSaved(rec)
           succeeded++
         } catch (e) {
@@ -340,12 +340,13 @@ export function createPluginState(options: {
     version: PluginVersion,
     approvedDigest: string,
     plugin: Plugin | null,
+    force: boolean,
   ): Promise<boolean> {
     const key = `${repoId}:${path}:${version.commit}`
     if (updatingKeys.includes(key)) return false
     updatingKeys = [...updatingKeys, key]
     try {
-      const rec = await api.plugins.installFromRepo(repoId, path, approvedDigest, version.commit)
+      const rec = await api.plugins.installFromRepo(repoId, path, approvedDigest, version.commit, { force })
       toast.success(tx('plugins.toast.updated', { name: plugin?.display_name ?? rec.display_name, version: version.version }))
       options.onPluginSaved(rec)
       await options.onUpdatesRefresh()
@@ -366,7 +367,9 @@ export function createPluginState(options: {
   ): void {
     const permissions = version.permissions
     if (!permissions || version.compatibility?.compatible === false) return
-    if (!plugin || permissionsChanged(plugin.permissions, permissions)) {
+    const downgrade = Boolean(plugin && plugin.compatibility.compatible && isVersionDowngrade(plugin.version, version.version))
+    const confirmLabel = !plugin ? t('plugins.install') : downgrade ? t('plugins.rollback') : t('common.actions.update')
+    if (!plugin || downgrade || permissionsChanged(plugin.permissions, permissions)) {
       modal.open({
         title: plugin?.display_name ?? path,
         subtitle: plugin ? `v${plugin.version} -> v${version.version}` : `v${version.version}`,
@@ -376,13 +379,14 @@ export function createPluginState(options: {
         props: {
           permissions,
           diff: plugin ? diffPermissions(plugin.permissions, permissions) : null,
-          confirmLabel: plugin ? t('plugins.rollback') : t('plugins.install'),
-          onConfirm: () => installVersion(repoId, path, version, permissions.digest, plugin),
+          warning: downgrade ? t('plugins.downgrade.warning') : undefined,
+          confirmLabel,
+          onConfirm: () => installVersion(repoId, path, version, permissions.digest, plugin, downgrade),
         },
       })
       return
     }
-    void installVersion(repoId, path, version, plugin.permissions.digest, plugin)
+    void installVersion(repoId, path, version, plugin.permissions.digest, plugin, false)
   }
 
   return {

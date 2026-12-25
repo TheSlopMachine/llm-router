@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
@@ -24,6 +27,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/server"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+	"gorm.io/gorm/clause"
 )
 
 func commitTestFile(t *testing.T, worktree *git.Worktree, dir, relPath, content, message string, when time.Time) string {
@@ -208,5 +212,90 @@ func TestGitRepoAddSyncCacheAndRollback(t *testing.T) {
 	}
 	if !strings.Contains(string(rolledBack), `version = "1.0.0"`) {
 		t.Fatalf("expected v1.0.0 content, got %q", string(rolledBack))
+	}
+}
+
+func TestGitRepoResolveLibraryFallsBackToCommitAndAutoReindexesOnAPIChange(t *testing.T) {
+	repoDir := t.TempDir()
+	repo, err := git.PlainInit(repoDir, false)
+	if err != nil {
+		t.Fatalf("init git repo: %v", err)
+	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+
+	baseTime := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/index.json", `{"title":"Git Store","description":"Compat","plugins":["demo.lua"],"libraries":["helper.lua"]}`, "add index", baseTime)
+	commitTestFile(t, worktree, repoDir, "llm-router-libraries/helper.lua", librarySource("1.0.0"), "library 1.0.0", baseTime.Add(time.Minute))
+	c1 := commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua",
+		`local plugin = require("plugin")
+plugin.manifest { id = "tester/demo", name = "Demo", version = "1.0.0", api = "3.0", hosts = { "example.com" }, libraries = { ["tester/helper"] = "^1.0" } }
+local helper = require("tester/helper")
+plugin.provider("demo", { chat = function(ctx, request, reply) reply:finish("stop") end })
+`, "release 1.0.0", baseTime.Add(2*time.Minute))
+
+	// Move HEAD to a future API 4.0 library and plugin.
+	commitTestFile(t, worktree, repoDir, "llm-router-libraries/helper.lua",
+		`local library = require("library")
+library.manifest { id = "tester/helper", version = "2.0.0", api = "4.0" }
+return {}
+`, "library 2.0.0 for api 4.0", baseTime.Add(3*time.Minute))
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua",
+		`-- future API 4.0 format without plugin.manifest`, "future plugin", baseTime.Add(4*time.Minute))
+
+	httpSrv := newGitHTTPServer(t, repoDir)
+	defer httpSrv.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	svc := New(database)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	rec, err := svc.AddRepo(ctx, httpSrv.URL+"/repo.git")
+	if err != nil {
+		t.Fatalf("AddRepo: %v", err)
+	}
+	httpSrv.Close()
+
+	// Resolving library for c1 must succeed using c1's tree even though HEAD is API 4.0.
+	versionRange, err := luaplugin.ParseVersionRange("^1.0")
+	if err != nil {
+		t.Fatalf("ParseVersionRange: %v", err)
+	}
+	resolved, err := svc.ResolveLibrary(ctx, luaplugin.PluginOrigin{RepoID: rec.ID, Path: "llm-router-plugins/demo.lua", Commit: c1}, "tester/helper", versionRange)
+	if err != nil {
+		t.Fatalf("ResolveLibrary at c1: %v", err)
+	}
+	if resolved.Version != "1.0.0" {
+		t.Fatalf("resolved version = %q, want 1.0.0", resolved.Version)
+	}
+
+	// Simulate stale cache indexed by an older router plugin API and corrupt the version row.
+	if _, err := query.Update[record.PluginRepoSyncState](ctx, database.Cache, "indexed_router_api", "2.4.0", clause.Eq{Column: "repo_id", Value: rec.ID}); err != nil {
+		t.Fatalf("mark stale indexed_router_api: %v", err)
+	}
+	if _, err := query.Update[record.PluginRepoVersion](ctx, database.Cache, "parse_error", "stale error", clause.Eq{Column: "repo_id", Value: rec.ID}, clause.Eq{Column: "commit_hash", Value: c1}); err != nil {
+		t.Fatalf("poison cached row: %v", err)
+	}
+
+	// Reading versions offline must reindex locally from cached git objects.
+	versions, _, err := svc.ListCachedVersions(ctx, rec.ID, "llm-router-plugins/demo.lua")
+	if err != nil {
+		t.Fatalf("ListCachedVersions after API bump: %v", err)
+	}
+	var foundC1 *RepoVersion
+	for i := range versions {
+		if versions[i].CommitHash == c1 {
+			foundC1 = &versions[i]
+		}
+	}
+	if foundC1 == nil || foundC1.Error != "" || foundC1.Version != "1.0.0" {
+		t.Fatalf("expected c1 to be reindexed cleanly offline, got %+v", foundC1)
+	}
+	state, err := query.First[record.PluginRepoSyncState](ctx, database.Cache, clause.Eq{Column: "repo_id", Value: rec.ID})
+	if err != nil || state.IndexedRouterAPI != luaplugin.PluginAPIVersion.String() {
+		t.Fatalf("expected indexed_router_api = %q, got %q (err=%v)", luaplugin.PluginAPIVersion.String(), state.IndexedRouterAPI, err)
 	}
 }

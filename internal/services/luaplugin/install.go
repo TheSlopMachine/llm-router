@@ -488,7 +488,8 @@ func (s *Service) Install(ctx context.Context, request InstallRequest) (*PluginR
 		return nil, ErrPermissionsChanged
 	}
 	existing := prepared.existing
-	if existing != nil && isDowngrade(existing.Version, manifest.Version) && !request.Force {
+	existingCompatible := existing != nil && existing.Descriptor != nil && CheckAPI(existing.PluginAPI) == nil
+	if existingCompatible && isDowngrade(existing.Version, manifest.Version) && !request.Force {
 		return nil, fmt.Errorf("%w: installed %s, new %s", ErrDowngrade, existing.Version, manifest.Version)
 	}
 	if err := s.checkKeyConflicts(ctx, manifest.ID, prepared.descriptor); err != nil {

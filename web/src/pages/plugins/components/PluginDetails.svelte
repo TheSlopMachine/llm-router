@@ -35,7 +35,9 @@
 <VStack controlSize="sm">
   <Text weight="medium" size="md">{row.name}</Text>
   {#if row.incompatible && row.incompatibleDetail}
-    <Banner tint="warning" text={describeCompatibility(row.incompatibleDetail)} />
+    <Banner tint="danger" text={describeCompatibility(row.incompatibleDetail)} />
+  {:else if row.file?.error}
+    <Banner tint="danger" text={row.file.error} />
   {/if}
   {#if row.description}<Text size="sm" foregroundStyle="secondary">{row.description}</Text>{/if}
   {#if row.author}{@render fact(t('plugins.author'), row.author)}{/if}
