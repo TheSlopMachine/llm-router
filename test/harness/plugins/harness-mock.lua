@@ -1,5 +1,4 @@
 local plugin = require("plugin")
-local ui = require("ui")
 local errors = require("errors")
 local json = require("json")
 
@@ -483,8 +482,6 @@ local function harness_model(name, display_name)
 end
 
 plugin.provider("harness-mock", {
-  credentials = { ui.raw_json_form },
-
   models = {
     harness_model("claude-sonnet-4-5", "Harness Mock Claude"),
     harness_model("codex-harness", "Harness Mock Codex"),
@@ -494,10 +491,6 @@ plugin.provider("harness-mock", {
   },
 
   chat = chat,
-
-  test_credential = function(ctx, credential)
-    return "healthy"
-  end,
 
   test_model = function(ctx, model)
     if model.name == "limited" then
