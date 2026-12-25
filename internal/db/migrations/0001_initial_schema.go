@@ -43,6 +43,7 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 27, Name: "calendar_settings", Up: upCalendarSettings},
 	{Version: 28, Name: "budgets", Up: upBudgets},
 	{Version: 29, Name: "direct_ipv6", Up: upDirectIPv6},
+	{Version: 30, Name: "orphan_credentials", Up: upOrphanCredentials},
 }
 
 type instanceSettingSnapshot struct {

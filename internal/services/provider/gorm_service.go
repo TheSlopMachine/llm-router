@@ -558,9 +558,10 @@ func (s *GormService) validateProviderProxyConfig(typeKey string, configuration 
 	return nil
 }
 
-// DeleteByTypes removes every provider of the given types through Delete.
-// The plugin service calls it when a plugin stops serving types: on plugin
-// delete and on an update that drops a type. It stops at the first failure.
+// DeleteByTypes removes every provider of the given types while keeping
+// their credentials as orphans. The plugin service calls it when a plugin
+// stops serving types: on plugin delete and on an update that drops a type.
+// It stops at the first failure.
 func (s *GormService) DeleteByTypes(ctx context.Context, typeKeys []string) error {
 	for _, typeKey := range typeKeys {
 		instances, err := s.GetByType(ctx, typeKey)
@@ -568,7 +569,7 @@ func (s *GormService) DeleteByTypes(ctx context.Context, typeKeys []string) erro
 			return err
 		}
 		for _, instance := range instances {
-			if err := s.Delete(ctx, instance.ID); err != nil {
+			if err := s.deleteProvider(ctx, instance.ID, true); err != nil {
 				return err
 			}
 		}
@@ -614,24 +615,28 @@ func (s *GormService) DeleteWithoutBackend(ctx context.Context) ([]string, error
 	return deleted, nil
 }
 
-// Delete removes a provider in one delete. Credential, model override,
-// managed virtual model, virtual member and token allow-list rows cascade
-// from the foreign keys; cached health and model info rows reference the provider
-// softly across files and clear explicitly after the durable delete
-// succeeds. A zero-row delete reports the not-found sentinel.
+// Delete removes a provider and its credentials. Model override, managed
+// virtual model, virtual member and token allow-list rows cascade from the
+// foreign keys; credentials and cached rows clear explicitly. A zero-row
+// delete reports the not-found sentinel.
 //
 // A provider a network peer still offers keeps its row: a local row loses
 // its keys and configuration and turns network-backed, so the rules that
 // reference it stay. A network-backed row a peer offers cannot be deleted.
 func (s *GormService) Delete(ctx context.Context, identifier string) error {
+	return s.deleteProvider(ctx, identifier, false)
+}
+
+func (s *GormService) deleteProvider(ctx context.Context, identifier string, keepCredentials bool) error {
 	if _, err := s.requireHandle(); err != nil {
 		return err
 	}
 	trimmed := strings.TrimSpace(identifier)
 	offered := s.offeredByNetwork(trimmed)
 	// on_delete hooks see every credential while it still exists: the
-	// plugin removes the accounts it made for them.
-	if s.luaService != nil {
+	// plugin removes the accounts it made for them. Skip when keeping
+	// credentials as orphans on plugin removal.
+	if !keepCredentials && s.luaService != nil {
 		if instance, err := s.Get(ctx, trimmed); err == nil {
 			s.luaService.RunDeleteHooks(ctx, instance)
 		}
@@ -661,6 +666,11 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 			released = true
 			return releaseInTransaction(ctx, transaction, row)
 		}
+		if !keepCredentials {
+			if _, err := query.Delete[record.Credential](ctx, transaction, clause.Eq{Column: "provider_id", Value: trimmed}); err != nil {
+				return db.Translate(err)
+			}
+		}
 		affected, err := query.Delete[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
 			return db.Translate(err)
@@ -674,6 +684,9 @@ func (s *GormService) Delete(ctx context.Context, identifier string) error {
 			s.logger.Debug("Provider delete fails", "provider_id", trimmed, "error", err)
 		}
 		return err
+	}
+	if keepCredentials {
+		credentialIDs = nil
 	}
 	s.clearProviderCache(ctx, trimmed, credentialIDs)
 	if s.logger != nil {

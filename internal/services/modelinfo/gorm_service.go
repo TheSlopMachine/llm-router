@@ -736,6 +736,33 @@ func (s *GormService) DueModelRechecks(ctx context.Context, now time.Time, limit
 	return rechecks, nil
 }
 
+// ClearCache drops the in-memory model catalog and every cached model
+// snapshot, info, and pending re-check row in cache.db.
+func (s *GormService) ClearCache(ctx context.Context) error {
+	s.mu.Lock()
+	s.cache = make(map[string]cacheEntry)
+	s.mu.Unlock()
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	return s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		everything := transaction.Session(&gorm.Session{AllowGlobalUpdate: true})
+		for _, model := range []any{
+			&record.ModelInfoCapability{},
+			&record.ModelInfoModality{},
+			&record.ModelInfoEndpoint{},
+			&record.ModelInfo{},
+			&record.ModelInfoSnapshot{},
+			&record.ModelRecheck{},
+		} {
+			if err := everything.Delete(model).Error; err != nil {
+				return db.Translate(err)
+			}
+		}
+		return nil
+	})
+}
+
 // deleteOverrideChildren removes the capability and modality rows of one
 // override on the transaction handle. Every delete carries both key
 // columns.

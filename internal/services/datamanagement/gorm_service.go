@@ -1,7 +1,7 @@
 // Package datamanagement owns router backups (export, import preview,
-// import), the record counts of the data page and the clearing of a
-// section. It owns no tables and issues no storage statements: every read
-// and write goes through the owning service behind a narrow interface.
+// import), orphan credential management, and clearing disposable caches.
+// It owns no tables and issues no storage statements: every read and write
+// goes through the owning service behind a narrow interface.
 package datamanagement
 
 import (
@@ -12,11 +12,9 @@ import (
 
 	stdErrors "errors"
 
-	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	configsvc "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
-	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
@@ -26,7 +24,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/virtual"
 )
 
-// ProviderBackend is the provider surface backups and clears need.
+// ProviderBackend is the provider surface backups and purges need.
 type ProviderBackend interface {
 	Get(ctx context.Context, identifier string) (*models.ProviderInstance, error)
 	List(ctx context.Context) ([]*models.ProviderInstance, error)
@@ -35,14 +33,18 @@ type ProviderBackend interface {
 	SyncDefaultProviders(ctx context.Context) error
 }
 
-// CredentialBackend is the credential surface backups need.
+// CredentialBackend is the credential surface backups, orphan cleanup, and
+// cache clear need.
 type CredentialBackend interface {
 	ListAll(ctx context.Context) ([]*models.Credential, error)
+	ListOrphans(ctx context.Context) ([]models.OrphanCredential, error)
 	Restore(ctx context.Context, credential *models.Credential) error
 	Delete(ctx context.Context, identifier string) error
+	DeleteOrphan(ctx context.Context, identifier string) error
+	ClearHealthCache(ctx context.Context) error
 }
 
-// VirtualBackend is the virtual model surface backups and clears need.
+// VirtualBackend is the virtual model surface backups need.
 type VirtualBackend interface {
 	List(ctx context.Context) ([]*models.VirtualModel, error)
 	Restore(ctx context.Context, virtualModel *models.VirtualModel) error
@@ -51,63 +53,60 @@ type VirtualBackend interface {
 	RestoreProviderVirtualSettings(ctx context.Context, providerID string, backup virtual.ProviderVirtualBackup) error
 }
 
-// TokenBackend is the router token surface backups and clears need.
+// TokenBackend is the router token surface backups need.
 type TokenBackend interface {
 	List(ctx context.Context) ([]*models.RouterToken, error)
 	Restore(ctx context.Context, token *models.RouterToken) error
 	Delete(ctx context.Context, identifier string) error
 }
 
-// PluginBackend is the plugin surface backups and clears need. Storage rows
-// cascade from the plugin delete in the owning service.
+// PluginBackend is the plugin surface backups and cache clear need. Storage
+// rows cascade from the plugin delete in the owning service.
 type PluginBackend interface {
 	ListSQLite(ctx context.Context) ([]*luaplugin.PluginRecord, error)
 	Install(ctx context.Context, request luaplugin.InstallRequest) (*luaplugin.PluginRecord, error)
 	SetDisabled(ctx context.Context, pluginID string, disabled bool) (*luaplugin.PluginRecord, error)
 	DeleteSQLite(ctx context.Context, pluginID string) error
+	ClearCache(ctx context.Context) error
 }
 
 // RepositoryBackend is the plugin store repository surface backups and
-// clears need. FetchFile downloads a store plugin an import installs.
+// cache clear need. FetchFile downloads a store plugin an import installs.
 type RepositoryBackend interface {
 	List() ([]*pluginrepo.RepoRecord, error)
 	Restore(repository *pluginrepo.RepoRecord) error
 	Remove(identifier string) error
 	FetchFile(ctx context.Context, identifier, path string) ([]byte, error)
 	FetchFileAtCommit(ctx context.Context, identifier, path, commit string) ([]byte, error)
+	ClearCache(ctx context.Context) error
 }
 
-// ModelInfoBackend is the model override surface backups need.
+// ModelInfoBackend is the model override and cache surface needed here.
 type ModelInfoBackend interface {
 	ListOverrides(ctx context.Context, providerID string) ([]*models.ModelOverride, error)
 	SetOverride(ctx context.Context, override models.ModelOverride) error
 	DeleteOverride(ctx context.Context, providerID, modelName string) error
+	ClearCache(ctx context.Context) error
 }
 
-// ProxyBackend is the proxy surface backups and clears need.
+// ProxyBackend is the proxy surface backups and cache clear need.
 type ProxyBackend interface {
 	DataCounts(ctx context.Context) (pools, proxies int, err error)
 	ExportPools(ctx context.Context) (*models.ProxyPoolsBundle, error)
 	ImportPools(ctx context.Context, bundle *models.ProxyPoolsBundle) error
 	DeleteCustomPool(ctx context.Context, identifier string) error
-	ClearPools(ctx context.Context) error
-	ExportProxies(ctx context.Context) (*models.DiscoveredProxiesBundle, error)
-	ImportProxies(ctx context.Context, bundle *models.DiscoveredProxiesBundle) error
 	ClearProxies(ctx context.Context) error
-}
-
-// DockerBackend is the Docker settings surface backups need.
-type DockerBackend interface {
-	Backup(ctx context.Context) (dockerhost.Backup, error)
-	PutConnection(ctx context.Context, update dockerhost.ConnectionUpdate, objects dockerhost.HostObjects) (dockerhost.ConnectionSettings, error)
-	PutRegistryCredential(ctx context.Context, host string, update dockerhost.RegistryCredentialUpdate) (dockerhost.RegistryCredential, error)
-	DeleteRegistryCredential(ctx context.Context, host string) error
 }
 
 // SettingsBackend is the instance settings surface backups need.
 type SettingsBackend interface {
 	GetSettings(ctx context.Context) (models.RouterConfiguration, error)
 	PutSettings(ctx context.Context, configuration models.RouterConfiguration) error
+}
+
+// CacheClearer clears one disposable cache (such as a downloaded dataset).
+type CacheClearer interface {
+	ClearCache(ctx context.Context) error
 }
 
 // Compile-time proof that the services plug into the narrow interfaces.
@@ -120,13 +119,12 @@ var (
 	_ PluginBackend     = (*luaplugin.Service)(nil)
 	_ RepositoryBackend = (*pluginrepo.Service)(nil)
 	_ ProxyBackend      = (*proxypool.Service)(nil)
-	_ DockerBackend     = (*dockerhost.Service)(nil)
 	_ SettingsBackend   = (*configsvc.Service)(nil)
 )
 
 // Dependencies are the services the data service works through. A nil
-// plugin, repository, proxy, Docker or settings backend makes its sections
-// unavailable: exports and imports of them fail, counts leave them out.
+// plugin, repository, proxy, or settings backend makes its sections
+// unavailable: exports omit them and counts leave them out.
 type Dependencies struct {
 	Providers     ProviderBackend
 	Credentials   CredentialBackend
@@ -136,14 +134,14 @@ type Dependencies struct {
 	Plugins       PluginBackend
 	Repositories  RepositoryBackend
 	Proxy         ProxyBackend
-	Docker        DockerBackend
 	Settings      SettingsBackend
+	Datasets      []CacheClearer
 	RouterVersion string
 	Logger        *slog.Logger
 }
 
-// GormService runs backups, counts and clears over its dependencies.
-// Construction performs no I/O.
+// GormService runs backups, orphan credential management, and cache clears
+// over its dependencies. Construction performs no I/O.
 type GormService struct {
 	dependencies Dependencies
 }
@@ -163,40 +161,38 @@ func (s *GormService) log() *slog.Logger {
 // errSectionUnavailable reports a section whose backend is not configured.
 var errSectionUnavailable = stdErrors.New("section is not available on this router")
 
+func (s *GormService) sectionAvailable(section Section) bool {
+	switch section {
+	case SectionSettings:
+		return s.dependencies.Settings != nil
+	case SectionPlugins:
+		return s.dependencies.Plugins != nil && s.dependencies.Repositories != nil
+	case SectionProxy:
+		return s.dependencies.Proxy != nil
+	default:
+		return true
+	}
+}
+
 // requireSections fails when a section's backend is missing.
 func (s *GormService) requireSections(sections []Section) error {
 	for _, section := range sections {
-		available := true
-		switch section {
-		case SectionSettings:
-			available = s.dependencies.Settings != nil
-		case SectionDocker:
-			available = s.dependencies.Docker != nil
-		case SectionPlugins:
-			available = s.dependencies.Plugins != nil && s.dependencies.Repositories != nil
-		case SectionProxy, SectionDiscoveredProxies:
-			available = s.dependencies.Proxy != nil
-		}
-		if !available {
+		if !s.sectionAvailable(section) {
 			return fmt.Errorf("%s: %w", section, errSectionUnavailable)
 		}
 	}
 	return nil
 }
 
-// SectionStats is one section on the data page: its record count, the
-// sections an export of it carries along, whether it exists only in a
-// backup with secrets, and whether the page clears it.
+// SectionStats is one backup section summary: its record count and whether
+// it exists only in a backup with secrets.
 type SectionStats struct {
-	Section      Section   `json:"section"`
-	Count        int       `json:"count"`
-	Requires     []Section `json:"requires"`
-	NeedsSecrets bool      `json:"needs_secrets"`
-	Clearable    bool      `json:"clearable"`
+	Section      Section `json:"section"`
+	Count        int     `json:"count"`
+	NeedsSecrets bool    `json:"needs_secrets"`
 }
 
-// Stats counts the records of every available section. A failed count
-// fails the call.
+// Stats counts the records of every available backup section.
 func (s *GormService) Stats(ctx context.Context) ([]SectionStats, error) {
 	statistics := []SectionStats{}
 	add := func(section Section, count int, err error) error {
@@ -207,24 +203,12 @@ func (s *GormService) Stats(ctx context.Context) ([]SectionStats, error) {
 		statistics = append(statistics, SectionStats{
 			Section:      section,
 			Count:        count,
-			Requires:     append([]Section{}, sectionRequirements[section]...),
 			NeedsSecrets: slices.Contains(secretSections, section),
-			Clearable:    slices.Contains(ClearableSections, section),
 		})
 		return nil
 	}
 	if s.dependencies.Settings != nil {
 		if err := add(SectionSettings, 1, nil); err != nil {
-			return nil, err
-		}
-	}
-	if s.dependencies.Docker != nil {
-		backup, err := s.dependencies.Docker.Backup(ctx)
-		count := len(backup.Registries)
-		if backup.Connection.Endpoint != "" {
-			count++
-		}
-		if err := add(SectionDocker, count, err); err != nil {
 			return nil, err
 		}
 	}
@@ -240,18 +224,15 @@ func (s *GormService) Stats(ctx context.Context) ([]SectionStats, error) {
 	if err := add(SectionTokens, len(tokens), err); err != nil {
 		return nil, err
 	}
-	if s.requireSections([]Section{SectionPlugins}) == nil {
+	if s.sectionAvailable(SectionPlugins) {
 		plugins, err := s.dependencies.Plugins.ListSQLite(ctx)
 		if err := add(SectionPlugins, len(plugins), err); err != nil {
 			return nil, err
 		}
 	}
 	if s.dependencies.Proxy != nil {
-		pools, proxies, err := s.dependencies.Proxy.DataCounts(ctx)
+		pools, _, err := s.dependencies.Proxy.DataCounts(ctx)
 		if err := add(SectionProxy, pools, err); err != nil {
-			return nil, err
-		}
-		if err := add(SectionDiscoveredProxies, proxies, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -303,38 +284,62 @@ func (s *GormService) manualVirtualModels(ctx context.Context) ([]*models.Virtua
 	return manual, nil
 }
 
-// ClearableSections are the sections the data page clears.
-var ClearableSections = []Section{SectionPlugins, SectionProxy, SectionProviders, SectionVirtualModels, SectionTokens, SectionDiscoveredProxies}
+// ListOrphanCredentials returns stored credentials whose provider instance
+// no longer exists.
+func (s *GormService) ListOrphanCredentials(ctx context.Context) ([]models.OrphanCredential, error) {
+	return s.dependencies.Credentials.ListOrphans(ctx)
+}
 
-// Clear deletes every record of a section. Clearing providers restores the
-// default provider rows of the served types; clearing plugins keeps the
-// built-in repositories.
-func (s *GormService) Clear(ctx context.Context, section Section) error {
-	if err := s.requireSections([]Section{section}); err != nil {
+// DeleteOrphanCredential removes one orphaned credential by identifier.
+func (s *GormService) DeleteOrphanCredential(ctx context.Context, identifier string) error {
+	return s.dependencies.Credentials.DeleteOrphan(ctx, identifier)
+}
+
+// ClearCache wipes every rebuildable cache: discovered proxies, model
+// catalog snapshots and re-checks, plugin repository indexes and Git
+// objects, credential health verdicts, ephemeral plugin caches, and
+// downloaded datasets. Sessions, metrics, events, meters, and durable
+// configuration stay intact.
+func (s *GormService) ClearCache(ctx context.Context) error {
+	var errs []error
+	if s.dependencies.Proxy != nil {
+		if err := s.dependencies.Proxy.ClearProxies(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("clear discovered proxies: %w", err))
+		}
+	}
+	if s.dependencies.ModelInfo != nil {
+		if err := s.dependencies.ModelInfo.ClearCache(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("clear model cache: %w", err))
+		}
+	}
+	if s.dependencies.Credentials != nil {
+		if err := s.dependencies.Credentials.ClearHealthCache(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("clear credential health cache: %w", err))
+		}
+	}
+	if s.dependencies.Plugins != nil {
+		if err := s.dependencies.Plugins.ClearCache(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("clear plugin cache: %w", err))
+		}
+	}
+	if s.dependencies.Repositories != nil {
+		if err := s.dependencies.Repositories.ClearCache(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("clear plugin repository cache: %w", err))
+		}
+	}
+	for _, dataset := range s.dependencies.Datasets {
+		if dataset == nil {
+			continue
+		}
+		if err := dataset.ClearCache(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("clear dataset cache: %w", err))
+		}
+	}
+	if err := stdErrors.Join(errs...); err != nil {
+		s.log().Error("Cache clear fails", "subsystem", "cache", "error", err)
 		return err
 	}
-	var err error
-	switch section {
-	case SectionProviders:
-		err = stdErrors.Join(s.deleteProviders(ctx), s.restoreDefaultProviders(ctx))
-	case SectionVirtualModels:
-		err = s.clearVirtualModels(ctx)
-	case SectionPlugins:
-		err = s.clearPlugins(ctx)
-	case SectionTokens:
-		err = s.clearTokens(ctx)
-	case SectionProxy:
-		err = s.dependencies.Proxy.ClearPools(ctx)
-	case SectionDiscoveredProxies:
-		err = s.dependencies.Proxy.ClearProxies(ctx)
-	default:
-		return fmt.Errorf("section %q cannot be cleared: %w", section, apierrors.ErrInvalidInput)
-	}
-	if err != nil {
-		s.log().Error("Clear section fails", "subsystem", string(section), "error", err)
-		return err
-	}
-	s.log().Info("Clear section completed", "subsystem", string(section))
+	s.log().Info("Cache cleared", "subsystem", "cache")
 	return nil
 }
 
@@ -362,79 +367,12 @@ func (s *GormService) restoreDefaultProviders(ctx context.Context) error {
 
 // deleteProviderData removes a provider and its data. Credentials, model
 // overrides and snapshots, managed virtual models and token join rows
-// cascade from the provider foreign keys.
+// clear through the provider service.
 func (s *GormService) deleteProviderData(ctx context.Context, identifier string) error {
 	if err := s.dependencies.Providers.Delete(ctx, identifier); err != nil {
 		s.log().Error("Purge provider fails", "subsystem", "providers", "provider_id", identifier, "error", err)
 		return err
 	}
 	s.log().Info("Purge provider completed", "subsystem", "providers", "provider_id", identifier)
-	return nil
-}
-
-// deleteProviders deletes every provider instance with its data.
-func (s *GormService) deleteProviders(ctx context.Context) error {
-	providers, err := s.dependencies.Providers.List(ctx)
-	if err != nil {
-		return err
-	}
-	for _, instance := range providers {
-		if err := s.deleteProviderData(ctx, instance.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *GormService) clearVirtualModels(ctx context.Context) error {
-	virtualModels, err := s.dependencies.Virtual.List(ctx)
-	if err != nil {
-		return err
-	}
-	for _, virtualModel := range virtualModels {
-		if err := s.dependencies.Virtual.Delete(ctx, virtualModel.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// clearPlugins deletes every plugin and every repository except the
-// built-in ones.
-func (s *GormService) clearPlugins(ctx context.Context) error {
-	plugins, err := s.dependencies.Plugins.ListSQLite(ctx)
-	if err != nil {
-		return err
-	}
-	for _, plugin := range plugins {
-		if err := s.dependencies.Plugins.DeleteSQLite(ctx, plugin.ID); err != nil {
-			return err
-		}
-	}
-	repositories, err := s.dependencies.Repositories.List()
-	if err != nil {
-		return err
-	}
-	for _, repository := range repositories {
-		if repository.Builtin {
-			continue
-		}
-		if err := s.dependencies.Repositories.Remove(repository.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *GormService) clearTokens(ctx context.Context) error {
-	tokens, err := s.dependencies.Tokens.List(ctx)
-	if err != nil {
-		return err
-	}
-	for _, tokenRecord := range tokens {
-		if err := s.dependencies.Tokens.Delete(ctx, tokenRecord.ID); err != nil {
-			return err
-		}
-	}
 	return nil
 }

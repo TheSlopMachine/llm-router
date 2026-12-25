@@ -387,11 +387,22 @@ func (s *GormService) ListByProvider(ctx context.Context, providerID string) ([]
 	return items, nil
 }
 
-// ListAll returns every credential across all providers ordered by
-// identifier.
+// ListAll returns every credential belonging to an existing provider,
+// ordered by identifier. Orphan credentials whose provider was removed
+// are excluded; use ListOrphans to inspect them.
 func (s *GormService) ListAll(ctx context.Context) ([]*models.Credential, error) {
 	if _, err := s.requireHandle(); err != nil {
 		return nil, err
+	}
+	providers, err := query.Find[record.ProviderInstance](ctx, s.database.Handle)
+	if err != nil {
+		translated := db.Translate(err)
+		s.log().Debug("Credential listing fails", "operation", "list_all", "error", translated)
+		return nil, translated
+	}
+	activeProviders := make(map[string]bool, len(providers))
+	for _, instance := range providers {
+		activeProviders[instance.ID] = true
 	}
 	rows, err := query.Find[record.Credential](ctx, s.database.Handle, orderCredentialsByIdentifier())
 	if err != nil {
@@ -402,10 +413,88 @@ func (s *GormService) ListAll(ctx context.Context) ([]*models.Credential, error)
 	items := make([]*models.Credential, 0, len(rows))
 	convert := s.converter(ctx)
 	for _, row := range rows {
+		if !activeProviders[row.ProviderID] {
+			continue
+		}
 		items = append(items, convert(row))
 	}
 	s.log().Debug("Credential listing succeeds", "count", len(items))
 	return items, nil
+}
+
+// ListOrphans returns credentials whose provider instance no longer exists,
+// ordered by provider identifier and creation time. Secret data is omitted.
+func (s *GormService) ListOrphans(ctx context.Context) ([]models.OrphanCredential, error) {
+	if _, err := s.requireHandle(); err != nil {
+		return nil, err
+	}
+	providers, err := query.Find[record.ProviderInstance](ctx, s.database.Handle)
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	activeProviders := make(map[string]bool, len(providers))
+	for _, instance := range providers {
+		activeProviders[instance.ID] = true
+	}
+	rows, err := query.Find[record.Credential](ctx, s.database.Handle, clause.OrderBy{Columns: []clause.OrderByColumn{
+		{Column: clause.Column{Name: "provider_id"}},
+		{Column: clause.Column{Name: "created_at"}, Desc: true},
+		{Column: clause.Column{Name: "id"}},
+	}})
+	if err != nil {
+		return nil, db.Translate(err)
+	}
+	orphans := []models.OrphanCredential{}
+	for _, row := range rows {
+		if activeProviders[row.ProviderID] {
+			continue
+		}
+		orphans = append(orphans, models.OrphanCredential{
+			ID:           row.ID,
+			ProviderID:   row.ProviderID,
+			Label:        row.Label,
+			CreatedAt:    row.CreatedAt,
+			LastUsedAt:   row.LastUsedAt,
+			RequestCount: row.RequestCount,
+		})
+	}
+	return orphans, nil
+}
+
+// DeleteOrphan removes one orphaned credential. Fails with ErrNotFound when
+// missing and ErrInvalidInput when its provider still exists.
+func (s *GormService) DeleteOrphan(ctx context.Context, identifier string) error {
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		row, err := query.First[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
+		if err != nil {
+			translated := db.Translate(err)
+			if stdErrors.Is(translated, apierrors.ErrNotFound) {
+				return apierrors.NewNotFoundError("credential", identifier)
+			}
+			return translated
+		}
+		if _, err := query.First[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "id", Value: row.ProviderID}); err == nil {
+			return fmt.Errorf("credential %q belongs to active provider %q: %w", identifier, row.ProviderID, apierrors.ErrInvalidInput)
+		} else if !stdErrors.Is(db.Translate(err), apierrors.ErrNotFound) {
+			return db.Translate(err)
+		}
+		affected, err := query.Delete[record.Credential](ctx, transaction, clause.Eq{Column: "id", Value: identifier})
+		if err != nil {
+			return db.Translate(err)
+		}
+		if affected == 0 {
+			return apierrors.NewNotFoundError("credential", identifier)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.clearCachedCredentialRows(ctx, []string{identifier})
+	s.log().Info("Orphan credential deletion succeeds", "credential_id", identifier)
+	return nil
 }
 
 // Update replaces a credential mutable fields (data, expiry). One
@@ -760,6 +849,16 @@ func (s *GormService) DeleteByProvider(ctx context.Context, providerID string) (
 		s.publishChange(ctx, providerID)
 	}
 	return int(removed), nil
+}
+
+// ClearHealthCache drops every cached credential health verdict.
+func (s *GormService) ClearHealthCache(ctx context.Context) error {
+	if _, err := s.requireHandle(); err != nil {
+		return err
+	}
+	return s.database.Cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		return db.Translate(transaction.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&record.CredentialHealth{}).Error)
+	})
 }
 
 // clearCachedCredentialRows removes the cached health rows of the given

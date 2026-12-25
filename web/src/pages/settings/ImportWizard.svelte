@@ -1,14 +1,14 @@
 <script lang="ts">
   // Backup import in three steps: the file (and its password), the review of what changes, the result.
-  // Every review change asks the server for a new preview; the import itself applies the same plan.
-  import { Banner, Button, Checkbox, ChoiceList, Field, FilePicker, Form, HStack, List, ListRow, ModalChrome, ProgressView, RelativeTime, Swap, Text, TextField, reveal, type ModalButton, type StepperConfig } from '@fuckyouryan/fui'
+  // Switching between merge and restore asks the server for a fresh preview; the import applies the same plan.
+  import { Banner, Button, ChoiceList, Field, FilePicker, Form, HStack, List, ListRow, ModalChrome, ProgressView, RelativeTime, Swap, Text, TextField, reveal, type ModalButton, type StepperConfig } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { errorCode, getErrorMessage } from '$lib/errors'
   import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
-  import type { BackupImportMode, BackupImportResult, BackupPreview, BackupSecrets, BackupSection, SectionStats } from '$lib/types'
+  import type { BackupImportMode, BackupImportResult, BackupPreview, BackupSecrets } from '$lib/types'
   import { countsSummary, removedCount, sectionTitle, warningText } from './backup'
 
-  let { stats, onComplete, closeModal }: { stats: SectionStats[]; onComplete: () => void; closeModal: () => void } = $props()
+  let { onComplete, closeModal }: { onComplete: () => void; closeModal: () => void } = $props()
 
   type Step = 'file' | 'review' | 'done'
   const steps: Step[] = ['file', 'review', 'done']
@@ -20,7 +20,6 @@
   let checking = $state(false)
   let fileError = $state('')
   let preview = $state<BackupPreview | null>(null)
-  let selected = $state<BackupSection[]>([])
   let mode = $state<BackupImportMode>('merge')
   let previewing = $state(false)
   let reviewError = $state('')
@@ -28,14 +27,6 @@
   let result = $state<BackupImportResult | null>(null)
 
   const removing = $derived(preview && mode === 'restore' ? removedCount(preview.sections) : 0)
-  /** the unchecked sections a checked one requires, each with the section requiring it: the import brings what it needs from them */
-  const requiredBy = $derived(
-    new Map(
-      stats.flatMap((entry) =>
-        selected.includes(entry.section) ? entry.requires.filter((required) => !selected.includes(required)).map((required) => [required, entry.section] as const) : []
-      )
-    )
-  )
 
   const secretsStatus: Record<BackupSecrets, { key: TranslationKey; tint: 'success' | 'warning' | 'info' }> = {
     router_key: { key: 'data.import.secrets_router_key.status', tint: 'success' },
@@ -51,7 +42,6 @@
     void open()
   }
 
-  /** reads the file: a preview of every section in merge mode */
   async function open(): Promise<void> {
     if (!file || checking) return
     checking = true
@@ -59,7 +49,6 @@
     try {
       const opened = await api.data.previewImport(file, password, { mode: 'merge' })
       preview = opened
-      selected = opened.backup.sections
       mode = 'merge'
       step = 'review'
     } catch (e) {
@@ -87,17 +76,12 @@
     previewing = true
     reviewError = ''
     try {
-      preview = await api.data.previewImport(file, password, { mode, sections: selected })
+      preview = await api.data.previewImport(file, password, { mode })
     } catch (e) {
       reviewError = getErrorMessage(e)
     } finally {
       previewing = false
     }
-  }
-
-  function toggle(section: BackupSection, on: boolean): void {
-    selected = on ? [...selected, section] : selected.filter((entry) => entry !== section)
-    if (selected.length > 0) void refresh()
   }
 
   function chooseMode(next: string): void {
@@ -106,11 +90,11 @@
   }
 
   async function runImport(): Promise<void> {
-    if (!file || importing || selected.length === 0) return
+    if (!file || importing || !preview || preview.sections.length === 0) return
     importing = true
     reviewError = ''
     try {
-      result = await api.data.importBackup(file, password, { mode, sections: selected })
+      result = await api.data.importBackup(file, password, { mode })
       step = 'done'
       onComplete()
     } catch (e) {
@@ -147,7 +131,7 @@
             buttonStyle: 'prominent',
             role: removing > 0 ? 'destructive' : undefined,
             onclick: () => void runImport(),
-            disabled: selected.length === 0 || previewing || importing,
+            disabled: !preview || preview.sections.length === 0 || previewing || importing,
             loading: importing,
           },
         ]
@@ -191,23 +175,8 @@
         <Banner tint="danger" text={reviewError} />
       {/if}
       <List loading={previewing}>
-        {#each preview.backup.sections as section (section)}
-          {@const counts = preview.sections.find((entry) => entry.section === section)}
-          {@const requiring = requiredBy.get(section)}
-          {@const summary = counts && (selected.includes(section) || requiring) ? countsSummary(counts) : undefined}
-          <ListRow
-            title={sectionTitle(section)}
-            subtitle={requiring ? `${tx('data.backup.required.hint', { section: sectionTitle(requiring) })}. ${summary ?? ''}` : summary}
-          >
-            {#snippet trailing()}
-              <Checkbox
-                ariaLabel={sectionTitle(section)}
-                checked={selected.includes(section) || requiring !== undefined}
-                disabled={requiring !== undefined || previewing || importing}
-                onchange={(on) => toggle(section, on)}
-              />
-            {/snippet}
-          </ListRow>
+        {#each preview.sections as counts (counts.section)}
+          <ListRow title={sectionTitle(counts.section)} subtitle={countsSummary(counts)} />
         {/each}
       </List>
       {#each preview.warnings as warning, index (index)}

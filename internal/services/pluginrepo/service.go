@@ -753,6 +753,30 @@ func (s *Service) purgeRepoCache(ctx context.Context, repoID string) {
 	_, _ = query.Delete[record.PluginRepoBlob](ctx, s.cache, cond)
 }
 
+// ClearCache removes every cached repository index, Git object, version,
+// and blob from cache.db. Repository records themselves stay intact.
+func (s *Service) ClearCache(ctx context.Context) error {
+	if s.cache == nil {
+		return nil
+	}
+	return s.cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		everything := transaction.Session(&gorm.Session{AllowGlobalUpdate: true})
+		for _, model := range []any{
+			&record.PluginRepoSyncState{},
+			&record.PluginRepoGitRef{},
+			&record.PluginRepoGitObject{},
+			&record.PluginRepoGitShallow{},
+			&record.PluginRepoVersion{},
+			&record.PluginRepoBlob{},
+		} {
+			if err := everything.Delete(model).Error; err != nil {
+				return db.Translate(err)
+			}
+		}
+		return nil
+	})
+}
+
 // GetIndex returns the cached index document with display info and files.
 func (s *Service) GetIndex(ctx context.Context, id string) (IndexDoc, error) {
 	rec, err := s.getRecord(id)

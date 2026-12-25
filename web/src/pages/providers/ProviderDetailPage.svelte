@@ -201,13 +201,8 @@
   }
 
   // the backup export of this provider, its plugin and its proxy pool
-  async function openExport(p: Provider): Promise<void> {
-    try {
-      const stats = await api.data.stats()
-      modal.open({ title: t('data.export.title'), size: 'md', content: ExportWizard, props: { stats, providerIds: [p.id] } })
-    } catch (e) {
-      toast.error(getErrorMessage(e))
-    }
+  function openExport(p: Provider): void {
+    modal.open({ title: t('data.export.title'), size: 'md', content: ExportWizard, props: { providerIds: [p.id] } })
   }
 
   function detailActions(p: Provider): HeaderAction[] {

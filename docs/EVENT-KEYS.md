@@ -61,7 +61,7 @@ failures (`APIError.LogLevel`).
 
 | Key | Meaning | Example filter |
 |---|---|---|
-| `subsystem` | Part of the server that logged the event (`providers`, `virtual_models`, `plugins`, `plugin_repos`, `tokens`, `credentials`, `proxy`, `docker`, `settings`, `discovered_proxies`, `backup`) | `EVENT_FILTERS="subsystem=backup"` |
+| `subsystem` | Part of the server that logged the event (`providers`, `virtual_models`, `plugins`, `plugin_repos`, `tokens`, `credentials`, `proxy`, `docker`, `settings`, `cache`, `backup`) | `EVENT_FILTERS="subsystem=backup"` |
 | `provider_id` | Provider instance serving the call | `EVENT_FILTERS="provider_id=google"` |
 | `type` | Plugin type key (`google`, `groq`, ...) | `EVENT_FILTERS="type=google"` |
 | `model` | Full router model id (`provider/model`) | `EVENT_FILTERS="model=google/gemini-2.5-flash"` |

@@ -173,26 +173,63 @@ func (h *Handler) apiBackupImport(w http.ResponseWriter, r *http.Request) {
 	h.json(w, http.StatusOK, result)
 }
 
-// apiDataClear deletes every record of a section.
-// @Summary      Clear a section
+// apiOrphanCredentialsList returns credentials whose provider no longer exists.
+// @Summary      List orphaned credentials
 // @Tags         Data
 // @Produce      json
-// @Param        section path string true "Section (plugins, proxy, providers, virtual_models, tokens, discovered_proxies)"
+// @Success      200 {array} models.OrphanCredential
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/data/orphans/credentials [get]
+func (h *Handler) apiOrphanCredentialsList(w http.ResponseWriter, r *http.Request) {
+	orphans, err := h.dataGormService.ListOrphanCredentials(r.Context())
+	if err != nil {
+		h.logError("Orphan credentials list fails", "error", err)
+		h.jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.json(w, http.StatusOK, orphans)
+}
+
+// apiOrphanCredentialDelete deletes one orphaned credential.
+// @Summary      Delete an orphaned credential
+// @Tags         Data
+// @Produce      json
+// @Param        id path string true "Credential ID"
 // @Success      200 {object} object{ok=bool}
 // @Security     SessionAuth
-// @Router       /api/llm-router/dashboard/data/{section}/clear [post]
-func (h *Handler) apiDataClear(w http.ResponseWriter, r *http.Request) {
-	section := datamanagement.Section(r.PathValue("section"))
-	if err := h.dataGormService.Clear(r.Context(), section); err != nil {
+// @Router       /api/llm-router/dashboard/data/orphans/credentials/{id} [delete]
+func (h *Handler) apiOrphanCredentialDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := h.dataGormService.DeleteOrphanCredential(r.Context(), id); err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, apierrors.ErrInvalidInput) {
+		switch {
+		case errors.Is(err, apierrors.ErrNotFound):
+			status = http.StatusNotFound
+		case errors.Is(err, apierrors.ErrInvalidInput):
 			status = http.StatusBadRequest
 		}
-		h.logFailure(status, "Section clear fails", "subsystem", string(section), "error", err)
+		h.logFailure(status, "Orphan credential delete fails", "credential_id", id, "error", err)
 		h.jsonErr(w, status, err.Error())
 		return
 	}
-	h.logInfo("Section cleared", "subsystem", string(section))
+	h.json(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// apiCacheClear removes rebuildable caches (discovered proxies, model
+// catalogs, repository indexes, health verdicts, ephemeral plugin cache,
+// and downloaded datasets).
+// @Summary      Clear rebuildable caches
+// @Tags         Data
+// @Produce      json
+// @Success      200 {object} object{ok=bool}
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/data/cache/clear [post]
+func (h *Handler) apiCacheClear(w http.ResponseWriter, r *http.Request) {
+	if err := h.dataGormService.ClearCache(r.Context()); err != nil {
+		h.logError("Cache clear fails", "error", err)
+		h.jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	h.json(w, http.StatusOK, map[string]any{"ok": true})
 }
 

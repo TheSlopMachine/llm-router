@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Budget, BudgetInput, ProviderMeter, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Budget, BudgetInput, ProviderMeter, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, OrphanCredential, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -509,12 +509,6 @@ export const api = {
       apiCall('delete', `/api/llm-router/dashboard/budgets/${encodeURIComponent(id)}` as '/api/llm-router/dashboard/budgets/{id}'),
   },
 
-  // Public data the cost estimates use
-  prices: {
-    catalog: () => apiCall('get', '/api/llm-router/dashboard/pricing/status') as unknown as Promise<DatasetStatus>,
-    exchangeRates: () => apiCall('get', '/api/llm-router/dashboard/exchange-rates/status') as unknown as Promise<DatasetStatus>,
-  },
-
   // Router configuration (instance-wide, RouterConfiguration bucket)
   config: {
     get: () => apiCall('get', '/api/llm-router/dashboard/config') as unknown as Promise<RouterConfiguration>,
@@ -644,8 +638,14 @@ export const api = {
     importBackup: (file: File, password: string, options: BackupImportOptions): Promise<BackupImportResult> =>
       postBackup('/api/llm-router/dashboard/data/import', file, password, options),
 
-    clearSection: (section: BackupSection): Promise<{ ok: boolean }> =>
-      postJson(`/api/llm-router/dashboard/data/${encodeURIComponent(section)}/clear`, {}),
+    listOrphanCredentials: (): Promise<OrphanCredential[]> =>
+      fetch('/api/llm-router/dashboard/data/orphans/credentials').then(assertOk),
+
+    deleteOrphanCredential: (id: string): Promise<{ ok: boolean }> =>
+      fetch(`/api/llm-router/dashboard/data/orphans/credentials/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(assertOk),
+
+    clearCache: (): Promise<{ ok: boolean }> =>
+      postJson('/api/llm-router/dashboard/data/cache/clear', {}),
   },
 }
 

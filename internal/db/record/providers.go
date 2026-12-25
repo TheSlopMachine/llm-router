@@ -45,12 +45,13 @@ func (ProviderInstance) TableName() string {
 
 // Credential holds one provider authentication row. Data is a JSON object
 // (the shape is plugin-owned through the credential schema), encrypted at
-// rest.
+// rest. ProviderID is a soft reference so uninstalling a plugin leaves its
+// credentials intact as orphans until the plugin returns or the
+// administrator deletes them.
 type Credential struct {
-	ID         string           `gorm:"primaryKey"`
-	ProviderID string           `gorm:"not null;index"`
-	Provider   ProviderInstance `gorm:"foreignKey:ProviderID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
-	Label      string           `gorm:"not null"`
+	ID         string `gorm:"primaryKey"`
+	ProviderID string `gorm:"not null;index"`
+	Label      string `gorm:"not null"`
 	// Data is sealed at rest by the credentialcipher serializer
 	// (AES-256-GCM); the column holds "llmr-enc:v1:<base64>" text.
 	Data           map[string]any `gorm:"serializer:credential_cipher"`

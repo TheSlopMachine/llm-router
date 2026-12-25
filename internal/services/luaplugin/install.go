@@ -854,8 +854,8 @@ func (d *declarations) migrationFunction(version, part string) *lua.LFunction {
 	return nil
 }
 
-// DeleteSQLite removes a plugin: provider stop hooks and credential
-// on_delete hooks first, then the providers, the uninstall hook, the
+// DeleteSQLite removes a plugin: provider stop hooks first, then the
+// providers (keeping credentials as orphans), the uninstall hook, the
 // Docker objects and the row.
 func (s *Service) DeleteSQLite(ctx context.Context, pluginID string) error {
 	existing, err := s.GetSQLite(ctx, pluginID)
@@ -873,12 +873,6 @@ func (s *Service) applyDelete(ctx context.Context, existing *PluginRecord) error
 	active := !existing.Disabled && existing.Descriptor != nil && CheckAPI(existing.PluginAPI) == nil
 	if active {
 		s.stopProviders(ctx, existing, ReasonUninstall)
-		instances, err := s.enabledInstances(ctx, existing)
-		if err == nil {
-			for _, instance := range instances {
-				s.RunDeleteHooks(ctx, instance)
-			}
-		}
 	}
 	s.closePluginViews(existing.ID)
 	if err := s.removeTypes(ctx, existing.TypeKeys()); err != nil {

@@ -113,8 +113,10 @@ func TestProviderDeleteCascades(t *testing.T) {
 		t.Fatalf("delete provider: %v", err)
 	}
 
-	if got := countRows[record.Credential](t, ctx, database.Handle, "id"); got != 0 {
-		t.Errorf("credentials hold %d rows, want 0 cascade", got)
+	// Credentials reference providers softly so removing a plugin leaves
+	// them as orphans; explicit provider Delete clears them in the service.
+	if got := countRows[record.Credential](t, ctx, database.Handle, "id"); got != 1 {
+		t.Errorf("credentials hold %d rows, want 1 surviving orphan reference", got)
 	}
 	// Cached rows reference the provider softly across files: a raw delete
 	// leaves them behind. The provider service Delete clears them

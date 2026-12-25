@@ -108,6 +108,39 @@ func TestPluginDeleteRemovesItsProviders(t *testing.T) {
 	}
 }
 
+func TestPluginDeleteKeepsCredentialsAsOrphansUntilReinstalled(t *testing.T) {
+	service, luaService, database, pluginID, ctx := setupRemoval(t)
+	now := util.Now()
+	if err := service.SyncDefaultProviders(ctx); err != nil {
+		t.Fatalf("sync default providers: %v", err)
+	}
+	cred := record.Credential{ID: "cred-keep", ProviderID: "removal-type", Label: "Kept", Data: map[string]any{"api_key": "k"}, CreatedAt: now, UpdatedAt: now}
+	if err := query.Create(ctx, database.Handle, &cred); err != nil {
+		t.Fatalf("seed credential: %v", err)
+	}
+
+	if err := luaService.DeleteSQLite(ctx, pluginID); err != nil {
+		t.Fatalf("delete plugin: %v", err)
+	}
+	requireProviderGone(t, ctx, service, "removal-type")
+	if _, err := query.First[record.Credential](ctx, database.Handle, clause.Eq{Column: "id", Value: "cred-keep"}); err != nil {
+		t.Fatalf("credential must survive plugin removal as an orphan: %v", err)
+	}
+
+	if _, err := luaService.InstallSQLite(ctx, []byte(removalPluginSource), luaplugin.PluginOrigin{Manual: true}); err != nil {
+		t.Fatalf("reinstall plugin: %v", err)
+	}
+	if err := service.SyncDefaultProviders(ctx); err != nil {
+		t.Fatalf("resync default providers: %v", err)
+	}
+	if _, err := service.Get(ctx, "removal-type"); err != nil {
+		t.Fatalf("default provider must return after reinstall: %v", err)
+	}
+	if _, err := query.First[record.Credential](ctx, database.Handle, clause.Eq{Column: "id", Value: "cred-keep"}); err != nil {
+		t.Fatalf("credential must remain attached after reinstall: %v", err)
+	}
+}
+
 func TestPluginUpdateDroppingTypeRemovesItsProviders(t *testing.T) {
 	service, luaService, _, _, ctx := setupRemoval(t)
 	owned, err := service.Create(ctx, CreateOptions{Name: "Owned", TypeKey: "removal-type", Qualifier: "owned"})

@@ -275,3 +275,18 @@ func (s *Service[T]) fail(err error) error {
 	s.lastError = err.Error()
 	return err
 }
+
+// ClearCache removes the cached download row and reloads the embedded
+// snapshot so the service stays operational until the next refresh.
+func (s *Service[T]) ClearCache(ctx context.Context) error {
+	if s == nil || s.database == nil || s.database.Cache == nil {
+		return nil
+	}
+	if _, err := query.Delete[record.Dataset](ctx, s.database.Cache, clause.Eq{Column: "name", Value: s.definition.Name}); err != nil {
+		return fmt.Errorf("clear dataset %s: %w", s.definition.Name, db.Translate(err))
+	}
+	s.mutex.Lock()
+	s.attemptedAt = time.Time{}
+	s.mutex.Unlock()
+	return s.Load(ctx)
+}

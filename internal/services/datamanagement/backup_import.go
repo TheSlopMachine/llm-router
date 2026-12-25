@@ -9,7 +9,6 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
-	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -59,8 +58,7 @@ func (s *GormService) Import(ctx context.Context, archive []byte, password strin
 	return result, nil
 }
 
-// prepareImport reads the backup and plans the chosen sections with the
-// sections they require.
+// prepareImport reads the backup and plans every section it carries.
 func (s *GormService) prepareImport(ctx context.Context, archive []byte, password string, options ImportOptions) (*backupContent, *importPlan, error) {
 	content, err := readBackupArchive(archive, password)
 	if err != nil {
@@ -69,28 +67,11 @@ func (s *GormService) prepareImport(ctx context.Context, archive []byte, passwor
 	if options.Mode != ImportMerge && options.Mode != ImportRestore {
 		return nil, nil, fmt.Errorf("unknown import mode %q: %w", options.Mode, apierrors.ErrInvalidInput)
 	}
-	chosen := content.sections
-	if len(options.Sections) > 0 {
-		for _, section := range options.Sections {
-			if !content.has(section) {
-				return nil, nil, fmt.Errorf("the backup has no section %q: %w", section, apierrors.ErrInvalidInput)
-			}
-		}
-		chosen = orderedSections(options.Sections)
-	}
-	sections := append([]Section{}, chosen...)
-	for _, section := range chosen {
-		for _, required := range sectionRequirements[section] {
-			if content.has(required) {
-				sections = append(sections, required)
-			}
-		}
-	}
-	sections = orderedSections(sections)
+	sections := orderedSections(content.sections)
 	if err := s.requireSections(sections); err != nil {
 		return nil, nil, err
 	}
-	planner := &importPlanner{service: s, content: content, restore: options.Mode == ImportRestore, chosen: chosen, plan: &importPlan{sections: sections, warnings: []ImportWarning{}}}
+	planner := &importPlanner{service: s, content: content, restore: options.Mode == ImportRestore, chosen: sections, plan: &importPlan{sections: sections, warnings: []ImportWarning{}}}
 	if err := planner.build(ctx); err != nil {
 		s.log().Error("Backup import plan fails", "error", err)
 		return nil, nil, err
@@ -236,13 +217,11 @@ func (planner *importPlanner) build(ctx context.Context) error {
 		skip    func(ctx context.Context) error
 	}{
 		{SectionSettings, planner.planSettings, nil},
-		{SectionDocker, planner.planDocker, nil},
 		{SectionPlugins, planner.planPlugins, planner.keepPlugins},
 		{SectionProxy, planner.planProxy, planner.keepProxy},
 		{SectionProviders, planner.planProviders, planner.keepProviders},
 		{SectionVirtualModels, planner.planVirtualModels, nil},
 		{SectionTokens, planner.planTokens, nil},
-		{SectionDiscoveredProxies, planner.planDiscoveredProxies, nil},
 	}
 	for _, builder := range builders {
 		run := builder.skip
@@ -279,7 +258,7 @@ func changeAction(exists, same bool) stepAction {
 }
 
 // ─────────────────────────────────────────────
-// Settings and Docker
+// Settings
 // ─────────────────────────────────────────────
 
 func (planner *importPlanner) planSettings(ctx context.Context) error {
@@ -296,47 +275,6 @@ func (planner *importPlanner) planSettings(ctx context.Context) error {
 	planner.step(SectionSettings, KindSettings, changeAction(true, sameJSON(current, settings)), "settings", func(ctx context.Context) error {
 		return planner.dependencies().Settings.PutSettings(ctx, settings)
 	})
-	return nil
-}
-
-func (planner *importPlanner) planDocker(ctx context.Context) error {
-	backup := planner.content.docker
-	if backup == nil {
-		return nil
-	}
-	current, err := planner.dependencies().Docker.Backup(ctx)
-	if err != nil {
-		return err
-	}
-	connection := backup.Connection
-	compared := current.Connection
-	if !planner.content.hasSecrets() {
-		compared.TLSCA, compared.TLSCertificate, compared.TLSKey, compared.SSHPrivateKey, compared.SSHPassphrase = nil, nil, nil, nil, nil
-	}
-	planner.step(SectionDocker, KindDockerConnection, changeAction(true, sameJSON(compared, connection)), connection.Endpoint, func(ctx context.Context) error {
-		_, err := planner.dependencies().Docker.PutConnection(ctx, connection, dockerhost.RemoveHostObjects)
-		return err
-	})
-	if !planner.content.hasSecrets() {
-		return nil
-	}
-	for _, registry := range backup.Registries {
-		index := slices.IndexFunc(current.Registries, func(stored dockerhost.RegistryBackup) bool { return stored.Host == registry.Host })
-		action := changeAction(index >= 0, index >= 0 && current.Registries[index] == registry)
-		planner.step(SectionDocker, KindRegistries, action, registry.Host, func(ctx context.Context) error {
-			_, err := planner.dependencies().Docker.PutRegistryCredential(ctx, registry.Host, dockerhost.RegistryCredentialUpdate{Username: registry.Username, Secret: registry.Secret})
-			return err
-		})
-	}
-	if planner.removes(SectionDocker) {
-		for _, stored := range current.Registries {
-			if !slices.ContainsFunc(backup.Registries, func(registry dockerhost.RegistryBackup) bool { return registry.Host == stored.Host }) {
-				planner.step(SectionDocker, KindRegistries, actionRemove, stored.Host, func(ctx context.Context) error {
-					return planner.dependencies().Docker.DeleteRegistryCredential(ctx, stored.Host)
-				})
-			}
-		}
-	}
 	return nil
 }
 
@@ -1081,62 +1019,4 @@ func normalizedRules(rules models.AccessRules) models.AccessRules {
 		return 0
 	})
 	return normalized
-}
-
-// ─────────────────────────────────────────────
-// Discovered proxies
-// ─────────────────────────────────────────────
-
-// planDiscoveredProxies queues the backup proxies that are not healthy here
-// for a check. A restore first drops the discovered proxies.
-func (planner *importPlanner) planDiscoveredProxies(ctx context.Context) error {
-	backup := planner.content.discoveredProxies
-	if backup == nil {
-		return nil
-	}
-	current, err := planner.dependencies().Proxy.ExportProxies(ctx)
-	if err != nil {
-		return err
-	}
-	alive := func(url string) bool {
-		return slices.ContainsFunc(current.Proxies, func(entry models.ProxyDataEntry) bool { return entry.URL == url })
-	}
-	inBackup := func(url string) bool {
-		return slices.ContainsFunc(backup.Proxies, func(entry models.ProxyDataEntry) bool { return entry.URL == url })
-	}
-	fresh := models.DiscoveredProxiesBundle{Version: models.ProxyDataVersion, Proxies: []models.ProxyDataEntry{}}
-	for _, entry := range backup.Proxies {
-		if !alive(entry.URL) {
-			fresh.Proxies = append(fresh.Proxies, entry)
-		}
-	}
-	removed := 0
-	for _, entry := range current.Proxies {
-		if !inBackup(entry.URL) {
-			removed++
-		}
-	}
-	queue := func(bundle *models.DiscoveredProxiesBundle) func(ctx context.Context) error {
-		return func(ctx context.Context) error { return planner.dependencies().Proxy.ImportProxies(ctx, bundle) }
-	}
-	add := func(action stepAction, count int, run func(ctx context.Context) error) {
-		planner.plan.steps = append(planner.plan.steps, importStep{section: SectionDiscoveredProxies, kind: KindDiscoveredProxies, action: action, item: "proxies", count: count, run: run})
-	}
-	createRun := queue(&fresh)
-	if planner.removes(SectionDiscoveredProxies) && removed > 0 {
-		// Clearing drops the healthy proxies the backup holds too, so the
-		// whole backup list goes back into the queue.
-		add(actionRemove, removed, func(ctx context.Context) error {
-			if err := planner.dependencies().Proxy.ClearProxies(ctx); err != nil {
-				return err
-			}
-			return queue(backup)(ctx)
-		})
-		createRun = nil
-	}
-	add(actionUnchanged, len(backup.Proxies)-len(fresh.Proxies), nil)
-	if len(fresh.Proxies) > 0 {
-		add(actionCreate, len(fresh.Proxies), createRun)
-	}
-	return nil
 }

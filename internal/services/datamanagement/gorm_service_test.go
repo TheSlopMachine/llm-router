@@ -1,11 +1,12 @@
 package datamanagement
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 
@@ -162,9 +163,6 @@ func TestStatsReflectsCountsAndAvailability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
-	if _, ok := findSectionStats(stats, SectionDocker); ok {
-		t.Error("docker section must be omitted when docker backend is nil")
-	}
 	if providersStats, ok := findSectionStats(stats, SectionProviders); !ok || providersStats.Count != 1 {
 		t.Errorf("providers stats = %+v (ok=%v), want count 1 (built-in virtual excluded)", providersStats, ok)
 	}
@@ -184,14 +182,8 @@ func TestExportValidationAndProviderSelection(t *testing.T) {
 	stack := newDataStack(t)
 	ctx := context.Background()
 
-	if _, _, err := stack.service.Export(ctx, ExportOptions{Secrets: SecretsNone, Sections: []Section{SectionTokens}}); !errors.Is(err, apierrors.ErrInvalidInput) {
-		t.Errorf("tokens-only with SecretsNone: want ErrInvalidInput, got %v", err)
-	}
-	if _, _, err := stack.service.Export(ctx, ExportOptions{Secrets: SecretsPlain, Sections: []Section{"unknown"}}); !errors.Is(err, apierrors.ErrInvalidInput) {
-		t.Errorf("unknown section: want ErrInvalidInput, got %v", err)
-	}
-	if _, _, err := stack.service.Export(ctx, ExportOptions{Secrets: SecretsPlain, Sections: []Section{SectionDocker}}); !errors.Is(err, errSectionUnavailable) {
-		t.Errorf("unavailable section: want errSectionUnavailable, got %v", err)
+	if _, _, err := stack.service.Export(ctx, ExportOptions{Secrets: SecretsMode("unknown")}); !errors.Is(err, apierrors.ErrInvalidInput) {
+		t.Errorf("unknown secrets mode: want ErrInvalidInput, got %v", err)
 	}
 
 	first, _ := installCustomProvider(t, stack, "first")
@@ -254,10 +246,7 @@ func TestFullExportPreviewAndImportMergeRestore(t *testing.T) {
 		t.Fatalf("create token: %v", err)
 	}
 
-	archive, _, err := source.service.Export(ctx, ExportOptions{
-		Sections: []Section{SectionSettings, SectionPlugins, SectionProxy, SectionProviders, SectionVirtualModels, SectionTokens},
-		Secrets:  SecretsPlain,
-	})
+	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsPlain})
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
@@ -402,7 +391,7 @@ func TestImportRejectsTamperedStorePluginPermissions(t *testing.T) {
 	if _, err := source.plugins.InstallSQLite(ctx, []byte(mockplugin.Chat().Source), luaplugin.PluginOrigin{RepoID: repo.ID, Path: "llm-router-plugins/chat.lua"}); err != nil {
 		t.Fatalf("install store plugin: %v", err)
 	}
-	archive, _, err := source.service.Export(ctx, ExportOptions{Sections: []Section{SectionPlugins}, Secrets: SecretsNone})
+	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone})
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
@@ -451,7 +440,7 @@ func TestImportStorePluginPermissionMismatchFailsStep(t *testing.T) {
 	if _, err := source.plugins.InstallSQLite(ctx, []byte(mockplugin.Chat().Source), luaplugin.PluginOrigin{RepoID: repo.ID, Path: "llm-router-plugins/chat.lua"}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	archive, _, err := source.service.Export(ctx, ExportOptions{Sections: []Section{SectionPlugins}, Secrets: SecretsNone})
+	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone})
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
@@ -508,17 +497,49 @@ func TestClearAndPurgeProvider(t *testing.T) {
 	if _, err := stack.providers.Get(ctx, "mockplugin-chat"); err != nil {
 		t.Errorf("default plugin provider row must be restored after purge: %v", err)
 	}
+	if err := stack.service.ClearCache(ctx); err != nil {
+		t.Errorf("clear cache: %v", err)
+	}
+}
 
-	for _, section := range ClearableSections {
-		if err := stack.service.Clear(ctx, section); err != nil {
-			t.Errorf("clear %s: %v", section, err)
-		}
+func TestLegacyBackupIgnoresDockerAndDiscoveredProxies(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	target := newDataStack(t)
+
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	manifest := Manifest{
+		Format:        backupFormat,
+		Version:       backupFormatVersion,
+		RouterVersion: "1.0.0",
+		Sections:      []Section{SectionSettings, "docker", "discovered_proxies"},
+		Secrets:       SecretsManifest{Mode: SecretsNone},
 	}
-	if err := stack.service.Clear(ctx, SectionSettings); !errors.Is(err, apierrors.ErrInvalidInput) {
-		t.Errorf("clear settings: want ErrInvalidInput, got %v", err)
+	if err := writeJSONEntry(writer, manifestFileName, manifest); err != nil {
+		t.Fatalf("write manifest: %v", err)
 	}
-	if !slices.Contains(ClearableSections, SectionTokens) {
-		t.Error("expected tokens in ClearableSections")
+	if err := writeJSONEntry(writer, dataFileName, map[string]any{
+		"settings":           map[string]any{"models_filter": "enabled"},
+		"docker":             map[string]any{"endpoint": "unix:///var/run/docker.sock"},
+		"discovered_proxies": map[string]any{"version": 1, "proxies": []any{}},
+	}); err != nil {
+		t.Fatalf("write data: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+
+	preview, err := target.service.Preview(ctx, buffer.Bytes(), "", ImportOptions{Mode: ImportMerge})
+	if err != nil {
+		t.Fatalf("preview legacy archive: %v", err)
+	}
+	if len(preview.Backup.Sections) != 1 || preview.Backup.Sections[0] != SectionSettings {
+		t.Fatalf("legacy sections = %v, want only [settings]", preview.Backup.Sections)
+	}
+	result, err := target.service.Import(ctx, buffer.Bytes(), "", ImportOptions{Mode: ImportMerge})
+	if err != nil || result.Failure != nil {
+		t.Fatalf("import legacy archive: err=%v failure=%+v", err, result.Failure)
 	}
 }
 
@@ -577,9 +598,6 @@ func TestImportPluginConflictAndOlderVersionWarnings(t *testing.T) {
 	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMode("invalid")}); !errors.Is(err, apierrors.ErrInvalidInput) {
 		t.Errorf("invalid mode: want ErrInvalidInput, got %v", err)
 	}
-	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge, Sections: []Section{SectionTokens}}); !errors.Is(err, apierrors.ErrInvalidInput) {
-		t.Errorf("missing section: want ErrInvalidInput, got %v", err)
-	}
 }
 
 func TestImportReplacePreservesNetworkProvider(t *testing.T) {
@@ -588,7 +606,7 @@ func TestImportReplacePreservesNetworkProvider(t *testing.T) {
 	if _, err := source.providers.Create(ctx, provider.CreateOptions{Name: "Custom", TypeKey: provider.TypeCustom, Config: map[string]any{"base_url": "https://example.com/v1"}}); err != nil {
 		t.Fatalf("create custom: %v", err)
 	}
-	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone, Sections: []Section{SectionProviders}})
+	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone})
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
@@ -597,7 +615,7 @@ func TestImportReplacePreservesNetworkProvider(t *testing.T) {
 	if err := target.providers.EnsureNetworkBacked(ctx, "kiro", "Kiro"); err != nil {
 		t.Fatalf("ensure network-backed provider: %v", err)
 	}
-	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportRestore, Sections: []Section{SectionProviders}}); err != nil {
+	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportRestore}); err != nil {
 		t.Fatalf("restore import: %v", err)
 	}
 	if _, err := target.providers.Get(ctx, "kiro"); err != nil {
@@ -613,12 +631,12 @@ func TestBackupCarriesNetworkBackedProvider(t *testing.T) {
 	if err := source.providers.EnsureNetworkBacked(ctx, "kiro", "Kiro"); err != nil {
 		t.Fatalf("ensure network-backed provider: %v", err)
 	}
-	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone, Sections: []Section{SectionProviders}})
+	archive, _, err := source.service.Export(ctx, ExportOptions{Secrets: SecretsNone})
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
 	target := newDataStack(t)
-	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge, Sections: []Section{SectionProviders}}); err != nil {
+	if _, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge}); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	restored, err := target.providers.Get(ctx, "kiro")

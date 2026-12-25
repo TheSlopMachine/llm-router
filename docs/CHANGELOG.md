@@ -1,6 +1,8 @@
 # Changelog
 
-## Done (2026-12-21, v4.0.0)
+## Done (2026-12-25, v4.0.0)
+
+- **Simplified backups, orphaned credentials, and cache cleanup.** Settings -> Data now groups full backups (excluding Docker settings and cache), orphaned credentials left behind after removing plugins, and a Clear Cache button for rebuildable caches. Removing a plugin keeps its credentials as orphans so reinstalling the plugin restores them automatically; unwanted orphaned credentials can be deleted individually. Single-provider export remains on the provider page.
 
 - **Plugin API 3.0.** Plugins use a new contract (`docs/PLUGIN-API.md`). Plugins written for 2.x stop serving requests: the Plugins page lists them as incompatible until a 3.0 version is installed. Every plugin of the official store has a 3.0 version. Plugin ids are lowercase now, and installed plugins move to the new ids by themselves, with their providers and keys.
 - **Forward-compatible plugin catalog and updates.** The catalog, Install button, and Update all now pick the newest version in each Git repository that matches this router's plugin API and resolves its shared libraries, skipping newer commits built for future router APIs instead of showing parse errors. Outdated installed plugins show a red Outdated badge and update through the standard Updates tab and Update all flow when a compatible version exists. The Install split button is now a plain button, and the Versions popover uses a scrollable list with working rollback confirmation.
@@ -26,7 +28,7 @@
 - **Performance tab is always current.** The router measures its load while any dashboard page is open, so the Performance tab opens on fresh numbers. Measuring pauses while the browser tab is hidden.
 - **Budgets in the dashboard.** Settings has a Budgets card that adds, changes and deletes budgets and shows what is left of each. The Tokens page shows the budget of each token and can set one.
 - **Limits on the provider page.** Each key shows what is left of its limits, when they reset and how its requests are paid. Limits of the whole provider have their own section. For plans that sell use beyond the limit, a switch there allows it. It is off by default.
-- **Model prices.** The Models page and the provider page show the price of each model per 1M input and output tokens. The tooltip says whether the provider or the public price catalog states it. Settings shows how old the catalog and the exchange rates are.
+- **Model prices.** The Models page and the provider page show the price of each model per 1M input and output tokens. The tooltip says whether the provider or the public price catalog states it.
 - **Time zone and week start.** Settings has a Calendar card with the current server time, the time zone of the router and the first day of the week. Every viewer sees the same periods.
 - **Two years of usage history.** Daily usage totals are kept for two years instead of 90 days. The setting `METRICS_RETENTION` changes it. Existing history is converted on the first start. Hours split from wider old records are marked approximate.
 - **Metrics API.** `GET /api/llm-router/dashboard/metrics/usage` takes `period` and `offset`, or custom `from` and `to` bounds, instead of `time_range`, and answers with the bounds of the range. `GET /api/llm-router/dashboard/metrics/period` returns the bounds alone.

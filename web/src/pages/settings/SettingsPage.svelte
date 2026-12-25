@@ -1,16 +1,13 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { t } from '$lib/i18n.svelte'
   import { getErrorMessage } from '$lib/errors'
-  import { Button, Card, TextField, Banner, Header, Field, Form, List } from '@fuckyouryan/fui'
-  import type { SectionStats } from '$lib/types'
+  import { Button, Card, TextField, Banner, Header, Field, Form } from '@fuckyouryan/fui'
   import UpdateCard from './UpdateCard.svelte'
   import AppearanceCard from './AppearanceCard.svelte'
   import BudgetsCard from './BudgetsCard.svelte'
   import CalendarCard from './CalendarCard.svelte'
   import ConnectionsCard from './ConnectionsCard.svelte'
-  import PricesCard from './PricesCard.svelte'
   import DockerCard from './DockerCard.svelte'
   import DataCard from './DataCard.svelte'
 
@@ -21,21 +18,6 @@
   let passwordSaving = $state(false)
   let passwordError = $state('')
   let isPasswordFormValid = $derived(!!currentPassword && !!newPassword && !passwordSaving)
-
-  // Data
-  let sectionStats = $state<SectionStats[] | null>(null)
-  let sectionStatsError = $state('')
-
-  onMount(loadDataStats)
-
-  async function loadDataStats(): Promise<void> {
-    sectionStatsError = ''
-    try {
-      sectionStats = await api.data.stats()
-    } catch (e) {
-      sectionStatsError = getErrorMessage(e)
-    }
-  }
 
   async function updatePassword(): Promise<void> {
     if (passwordSaving) return
@@ -70,8 +52,6 @@
 
 <BudgetsCard />
 
-<PricesCard />
-
 <ConnectionsCard />
 
 {#snippet changePasswordAction()}
@@ -101,11 +81,4 @@
 
 <DockerCard />
 
-{#if sectionStatsError}
-  <Banner tint="danger" text={sectionStatsError} />
-{:else if sectionStats}
-  <DataCard stats={sectionStats} onchanged={loadDataStats} />
-{:else}
-  <List loading />
-{/if}
-
+<DataCard />

@@ -92,7 +92,7 @@ Run every long-running command (tests, builds, type checks, installs, linters, f
 - Review `git diff` of every modified file before moving on. Leave zero `TODO`s, draft notes, or reasoning asides.
 - Verify changes before finishing (on Windows run every `make` target natively, never through WSL's `C:\Windows\System32\bash.exe`):
   - Go changes: `make check-go` (plus `make go-test-race` for concurrency changes).
-  - Frontend changes: `make check-frontend`.
+  - Frontend changes: `make check-frontend`. When a browser tool is available, also open `localhost:38080` (start the dev stack if stopped), try signing in with dev password `123`, and verify the rendered UI. Skip browser verification only if `123` does not work, and explicitly tell the user you could not verify it in the browser.
   - Workflow changes (`.github/`): `make check-actions`.
   - Cross-stack changes: `make check`.
   - Handler/wire-type changes: `make init`.

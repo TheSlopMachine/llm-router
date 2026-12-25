@@ -95,6 +95,9 @@ func provision(client *httpClient, testConfiguration configuration, pluginType s
 	cleanup = func() {}
 	if testConfiguration.mode == modeMock && installed {
 		cleanup = func() {
+			if providerID != "" {
+				_, _ = client.doJSON(http.MethodDelete, testConfiguration.adminURL+"/api/llm-router/dashboard/providers/"+url.PathEscape(providerID)+"/purge", nil, nil)
+			}
 			_, _ = client.doJSON(http.MethodDelete, testConfiguration.adminURL+"/api/llm-router/dashboard/plugins/"+url.PathEscape(preview.ID), nil, nil)
 		}
 	}

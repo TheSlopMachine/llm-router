@@ -1087,24 +1087,29 @@ export { apiCall } from './api-client'
 export type { ModalButton, ModalMenu, ModalMenuAction } from '@fuckyouryan/fui'
 
 /** A part of a router backup (internal/services/datamanagement/backup.go), in restore order. */
-export type BackupSection = 'settings' | 'docker' | 'plugins' | 'proxy' | 'providers' | 'virtual_models' | 'tokens' | 'discovered_proxies'
+export type BackupSection = 'settings' | 'plugins' | 'proxy' | 'providers' | 'virtual_models' | 'tokens'
 export type BackupSecrets = 'router_key' | 'password' | 'plain' | 'none'
 export type BackupImportMode = 'merge' | 'restore'
-export type BackupItemKind = 'settings' | 'docker_connection' | 'registries' | 'repositories' | 'plugins' | 'proxy_settings' | 'proxy_pools' | 'providers' | 'credentials' | 'virtual_models' | 'tokens' | 'discovered_proxies'
+export type BackupItemKind = 'settings' | 'repositories' | 'plugins' | 'proxy_settings' | 'proxy_pools' | 'providers' | 'credentials' | 'virtual_models' | 'tokens'
 export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin' | 'plugin_type_taken'
 
 export interface SectionStats {
   section: BackupSection
   count: number
-  /** sections an export of this one always carries */
-  requires: BackupSection[]
   /** exported only with secrets */
   needs_secrets: boolean
-  clearable: boolean
+}
+
+export interface OrphanCredential {
+  id: string
+  provider_id: string
+  label: string
+  created_at: string
+  last_used_at?: string
+  request_count: number
 }
 
 export interface BackupExportOptions {
-  sections: BackupSection[]
   provider_ids?: string[]
   secrets: BackupSecrets
   password?: string
@@ -1112,7 +1117,6 @@ export interface BackupExportOptions {
 
 export interface BackupImportOptions {
   mode: BackupImportMode
-  sections?: BackupSection[]
 }
 
 export interface BackupItemCounts {

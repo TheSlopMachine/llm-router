@@ -120,11 +120,17 @@ func New(parameters Params) (*Handler, error) {
 	if parameters.ProxySvc != nil {
 		dataDependencies.Proxy = parameters.ProxySvc
 	}
-	if parameters.DockerSvc != nil {
-		dataDependencies.Docker = parameters.DockerSvc
-	}
 	if parameters.ConfigSvc != nil {
 		dataDependencies.Settings = parameters.ConfigSvc
+	}
+	if parameters.PricingSvc != nil {
+		dataDependencies.Datasets = append(dataDependencies.Datasets, parameters.PricingSvc)
+	}
+	if parameters.RankingSvc != nil {
+		dataDependencies.Datasets = append(dataDependencies.Datasets, parameters.RankingSvc)
+	}
+	if parameters.ExchangeRatesSvc != nil {
+		dataDependencies.Datasets = append(dataDependencies.Datasets, parameters.ExchangeRatesSvc)
 	}
 	dataGormService := datamanagement.NewGorm(dataDependencies)
 	return &Handler{

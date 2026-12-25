@@ -14,7 +14,7 @@ import (
 
 // Export builds a backup archive and returns it with its file name.
 func (s *GormService) Export(ctx context.Context, options ExportOptions) ([]byte, string, error) {
-	sections, err := exportSections(options)
+	sections, err := s.exportSections(options)
 	if err != nil {
 		return nil, "", err
 	}
@@ -40,26 +40,26 @@ func (s *GormService) Export(ctx context.Context, options ExportOptions) ([]byte
 	return archive, "llm-router-backup-" + createdAt.Format("2006-01-02") + ".zip", nil
 }
 
-// exportSections resolves the requested sections: provider IDs imply the
-// providers section, every section brings the ones it requires, and a backup
-// without secrets carries no tokens.
-func exportSections(options ExportOptions) ([]Section, error) {
-	requested := append([]Section{}, options.Sections...)
+// exportSections resolves the sections to include: provider IDs scope to
+// providers plus their plugins and proxy pools; otherwise every available
+// backup section is included. A backup without secrets carries no tokens.
+func (s *GormService) exportSections(options ExportOptions) ([]Section, error) {
+	var requested []Section
 	if len(options.ProviderIDs) > 0 {
-		requested = append(requested, SectionProviders)
-	}
-	for _, section := range requested {
-		if !slices.Contains(sectionOrder, section) {
-			return nil, fmt.Errorf("unknown section %q: %w", section, apierrors.ErrInvalidInput)
+		requested = append([]Section{SectionProviders}, sectionRequirements[SectionProviders]...)
+	} else {
+		for _, section := range sectionOrder {
+			if s.sectionAvailable(section) {
+				requested = append(requested, section)
+			}
 		}
-		requested = append(requested, sectionRequirements[section]...)
 	}
 	if options.Secrets == SecretsNone {
 		requested = slices.DeleteFunc(requested, func(section Section) bool { return slices.Contains(secretSections, section) })
 	}
 	sections := orderedSections(requested)
 	if len(sections) == 0 {
-		return nil, fmt.Errorf("choose at least one section to export: %w", apierrors.ErrInvalidInput)
+		return nil, fmt.Errorf("no sections available to export: %w", apierrors.ErrInvalidInput)
 	}
 	return sections, nil
 }
@@ -93,16 +93,6 @@ func (s *GormService) collect(ctx context.Context, content *backupContent, provi
 		settings.ProxyMaxChecks, settings.ProxyEnabled, settings.ProxyPoolEnabled = nil, nil, nil
 		content.settings = &settings
 	}
-	if content.has(SectionDocker) {
-		backup, err := s.dependencies.Docker.Backup(ctx)
-		if err != nil {
-			return err
-		}
-		if !content.hasSecrets() {
-			backup.Registries = nil
-		}
-		content.docker = &backup
-	}
 	if content.has(SectionPlugins) {
 		if err := s.collectPlugins(ctx, content, typeKeys); err != nil {
 			return err
@@ -132,13 +122,6 @@ func (s *GormService) collect(ctx context.Context, content *backupContent, provi
 			return err
 		}
 		content.tokens = tokens
-	}
-	if content.has(SectionDiscoveredProxies) {
-		bundle, err := s.dependencies.Proxy.ExportProxies(ctx)
-		if err != nil {
-			return err
-		}
-		content.discoveredProxies = bundle
 	}
 	return nil
 }

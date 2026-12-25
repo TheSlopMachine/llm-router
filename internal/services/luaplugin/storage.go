@@ -279,6 +279,33 @@ func (service *Service) PruneExpiredStorageSQLite(ctx context.Context) (int64, e
 	return removed, err
 }
 
+// ClearCache clears ephemeral plugin caches: in-memory ctx.cache entries,
+// cached provider catalog metadata, and TTL storage rows in cache.db.
+// Durable plugin storage in the primary database is untouched.
+func (service *Service) ClearCache(ctx context.Context) error {
+	if service.caches != nil {
+		service.caches.dropAll()
+	}
+	if service.catalogs != nil {
+		service.catalogs.mutex.Lock()
+		service.catalogs.providers = map[string]providerCatalog{}
+		service.catalogs.mutex.Unlock()
+	}
+	if service.cache == nil {
+		return nil
+	}
+	return service.cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		everything := transaction.Session(&gorm.Session{AllowGlobalUpdate: true})
+		if err := everything.Delete(&record.PluginCatalog{}).Error; err != nil {
+			return db.Translate(err)
+		}
+		if err := everything.Delete(&record.PluginStorage{}).Error; err != nil {
+			return db.Translate(err)
+		}
+		return nil
+	})
+}
+
 // luaStorage serves ctx.storage(namespace).
 func (inv *invocation) luaStorage(L *lua.LState) int {
 	// ctx.storage(namespace) is a plain function, never a method.

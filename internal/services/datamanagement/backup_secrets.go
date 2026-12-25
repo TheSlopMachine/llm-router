@@ -10,6 +10,7 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
+	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 )
 
 // secretsCheckValue is the known value sealed into the manifest check.
@@ -89,7 +90,7 @@ func newExportSecrets(mode SecretsMode, password string) (secretCodec, SecretsMa
 		codec.cipher = current
 	case SecretsPassword:
 		if password == "" {
-			return codec, manifest, fmt.Errorf("a password is required to encrypt with a password")
+			return codec, manifest, fmt.Errorf("a password is required to encrypt with a password: %w", apierrors.ErrInvalidInput)
 		}
 		salt := make([]byte, keyDerivationSaltBytes)
 		if _, err := rand.Read(salt); err != nil {
@@ -108,7 +109,7 @@ func newExportSecrets(mode SecretsMode, password string) (secretCodec, SecretsMa
 		}
 		codec.cipher = derived
 	default:
-		return codec, manifest, fmt.Errorf("unknown secrets mode %q", mode)
+		return codec, manifest, fmt.Errorf("unknown secrets mode %q: %w", mode, apierrors.ErrInvalidInput)
 	}
 	check, err := codec.seal(secretsCheckValue)
 	if err != nil {

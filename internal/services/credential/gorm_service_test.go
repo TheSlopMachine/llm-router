@@ -90,13 +90,43 @@ func TestGormAddValidation(t *testing.T) {
 	}
 }
 
-func TestGormCredentialForeignKey(t *testing.T) {
+func TestGormOrphanCredentials(t *testing.T) {
 	service, ctx := setupGormCredential(t)
+	active := addGormKey(t, service, ctx, "active")
 	now := util.Now()
-	dangling := record.Credential{ID: "dangling", ProviderID: "missing-provider", Label: "dangling", CreatedAt: now, UpdatedAt: now}
-	database := service.database
-	if err := query.Create(ctx, database.Handle, &dangling); !stdErrors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
-		t.Fatalf("dangling provider insert: got %v want invalid input", err)
+	orphan := record.Credential{ID: "orphan-1", ProviderID: "missing-provider", Label: "Orphan Key", Data: map[string]any{"api_key": "k"}, CreatedAt: now, UpdatedAt: now}
+	if err := query.Create(ctx, service.database.Handle, &orphan); err != nil {
+		t.Fatalf("seed orphan credential: %v", err)
+	}
+
+	all, err := service.ListAll(ctx)
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	if len(all) != 1 || all[0].ID != active.ID {
+		t.Fatalf("ListAll = %+v, want only active credential %s", all, active.ID)
+	}
+
+	orphans, err := service.ListOrphans(ctx)
+	if err != nil {
+		t.Fatalf("list orphans: %v", err)
+	}
+	if len(orphans) != 1 || orphans[0].ID != "orphan-1" || orphans[0].ProviderID != "missing-provider" || orphans[0].Label != "Orphan Key" {
+		t.Fatalf("ListOrphans = %+v, want orphan-1", orphans)
+	}
+
+	if err := service.DeleteOrphan(ctx, active.ID); !stdErrors.Is(err, apierrors.ErrInvalidInput) {
+		t.Fatalf("delete active as orphan: got %v, want ErrInvalidInput", err)
+	}
+	if err := service.DeleteOrphan(ctx, "does-not-exist"); !stdErrors.Is(err, apierrors.ErrNotFound) {
+		t.Fatalf("delete missing orphan: got %v, want ErrNotFound", err)
+	}
+	if err := service.DeleteOrphan(ctx, "orphan-1"); err != nil {
+		t.Fatalf("delete orphan: %v", err)
+	}
+	remaining, err := service.ListOrphans(ctx)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("orphans after delete = %+v (%v), want empty", remaining, err)
 	}
 }
 

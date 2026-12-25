@@ -17,32 +17,30 @@ import (
 type Section string
 
 const (
-	SectionSettings          Section = "settings"
-	SectionDocker            Section = "docker"
-	SectionPlugins           Section = "plugins"
-	SectionProxy             Section = "proxy"
-	SectionProviders         Section = "providers"
-	SectionVirtualModels     Section = "virtual_models"
-	SectionTokens            Section = "tokens"
-	SectionDiscoveredProxies Section = "discovered_proxies"
+	SectionSettings      Section = "settings"
+	SectionPlugins       Section = "plugins"
+	SectionProxy         Section = "proxy"
+	SectionProviders     Section = "providers"
+	SectionVirtualModels Section = "virtual_models"
+	SectionTokens        Section = "tokens"
 )
 
 // sectionOrder is the restore order and the order of every section list.
 var sectionOrder = []Section{
 	SectionSettings,
-	SectionDocker,
 	SectionPlugins,
 	SectionProxy,
 	SectionProviders,
 	SectionVirtualModels,
 	SectionTokens,
-	SectionDiscoveredProxies,
 }
 
+// ignoredLegacySections are sections from older backup archives that are
+// accepted on read and skipped on import.
+var ignoredLegacySections = []Section{"docker", "discovered_proxies"}
+
 // sectionRequirements lists the sections a section needs: a provider needs
-// the plugin serving its type and the proxy pool it routes through. An export
-// of a section carries them. An import of a section brings from them what it
-// needs.
+// the plugin serving its type and the proxy pool it routes through.
 var sectionRequirements = map[Section][]Section{
 	SectionProviders: {SectionPlugins, SectionProxy},
 }
@@ -124,41 +122,13 @@ type SecretValue = json.RawMessage
 // uploaded by hand travels as a separate archive entry. A store plugin
 // travels as a reference and installs from its repository.
 type archiveData struct {
-	Settings          *models.RouterConfiguration     `json:"settings,omitempty"`
-	Docker            *dockerEntry                    `json:"docker,omitempty"`
-	Repositories      []*pluginrepo.RepoRecord        `json:"repositories,omitempty"`
-	Plugins           []pluginEntry                   `json:"plugins,omitempty"`
-	Proxy             *models.ProxyPoolsBundle        `json:"proxy,omitempty"`
-	Providers         []providerEntry                 `json:"providers,omitempty"`
-	VirtualModels     []*models.VirtualModel          `json:"virtual_models,omitempty"`
-	Tokens            []tokenEntry                    `json:"tokens,omitempty"`
-	DiscoveredProxies *models.DiscoveredProxiesBundle `json:"discovered_proxies,omitempty"`
-}
-
-type dockerEntry struct {
-	Endpoint        string          `json:"endpoint"`
-	Namespace       string          `json:"namespace"`
-	DialMode        string          `json:"dial_mode"`
-	GatewayImage    string          `json:"gateway_image"`
-	SSHHostKey      string          `json:"ssh_host_key"`
-	WSLDistribution string          `json:"wsl_distribution"`
-	Secrets         SecretValue     `json:"secrets,omitempty"`
-	Registries      []registryEntry `json:"registries,omitempty"`
-}
-
-type registryEntry struct {
-	Host     string      `json:"host"`
-	Username string      `json:"username"`
-	Secret   SecretValue `json:"secret"`
-}
-
-// dockerSecrets is the sealed part of dockerEntry.
-type dockerSecrets struct {
-	TLSCA          string `json:"tls_ca"`
-	TLSCertificate string `json:"tls_certificate"`
-	TLSKey         string `json:"tls_key"`
-	SSHPrivateKey  string `json:"ssh_private_key"`
-	SSHPassphrase  string `json:"ssh_passphrase"`
+	Settings      *models.RouterConfiguration `json:"settings,omitempty"`
+	Repositories  []*pluginrepo.RepoRecord    `json:"repositories,omitempty"`
+	Plugins       []pluginEntry               `json:"plugins,omitempty"`
+	Proxy         *models.ProxyPoolsBundle    `json:"proxy,omitempty"`
+	Providers     []providerEntry             `json:"providers,omitempty"`
+	VirtualModels []*models.VirtualModel      `json:"virtual_models,omitempty"`
+	Tokens        []tokenEntry                `json:"tokens,omitempty"`
 }
 
 // pluginEntry is one plugin in data.json. A store plugin installs from
@@ -204,40 +174,34 @@ type tokenEntry struct {
 	CreatedAt time.Time          `json:"created_at"`
 }
 
-// ExportOptions selects what an export holds. ProviderIDs limits the
-// providers section and the plugins and proxy pools it needs to those
-// providers.
+// ExportOptions configures a backup export. Empty ProviderIDs exports the
+// entire router configuration (excluding cache and Docker); ProviderIDs
+// limits the backup to those providers and the plugins and proxy pools they
+// need.
 type ExportOptions struct {
-	Sections    []Section   `json:"sections"`
 	ProviderIDs []string    `json:"provider_ids,omitempty"`
 	Secrets     SecretsMode `json:"secrets"`
 	Password    string      `json:"password,omitempty"`
 }
 
-// ImportOptions selects what an import applies. Empty Sections means every
-// section of the backup. A chosen section brings from the sections it
-// requires only the items it needs, and those are never removed.
+// ImportOptions selects how a backup import applies to existing state.
 type ImportOptions struct {
-	Mode     ImportMode `json:"mode"`
-	Sections []Section  `json:"sections,omitempty"`
+	Mode ImportMode `json:"mode"`
 }
 
 // ItemKind names what an import counts inside a section.
 type ItemKind string
 
 const (
-	KindSettings          ItemKind = "settings"
-	KindDockerConnection  ItemKind = "docker_connection"
-	KindRegistries        ItemKind = "registries"
-	KindRepositories      ItemKind = "repositories"
-	KindPlugins           ItemKind = "plugins"
-	KindProxySettings     ItemKind = "proxy_settings"
-	KindProxyPools        ItemKind = "proxy_pools"
-	KindProviders         ItemKind = "providers"
-	KindCredentials       ItemKind = "credentials"
-	KindVirtualModels     ItemKind = "virtual_models"
-	KindTokens            ItemKind = "tokens"
-	KindDiscoveredProxies ItemKind = "discovered_proxies"
+	KindSettings      ItemKind = "settings"
+	KindRepositories  ItemKind = "repositories"
+	KindPlugins       ItemKind = "plugins"
+	KindProxySettings ItemKind = "proxy_settings"
+	KindProxyPools    ItemKind = "proxy_pools"
+	KindProviders     ItemKind = "providers"
+	KindCredentials   ItemKind = "credentials"
+	KindVirtualModels ItemKind = "virtual_models"
+	KindTokens        ItemKind = "tokens"
 )
 
 // ItemCounts counts what an import does with the items of one kind.

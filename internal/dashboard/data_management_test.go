@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 
@@ -205,22 +204,72 @@ func seedRouter(test *testing.T, handler *Handler) seededRouter {
 	return seededRouter{pluginID: pluginID, customID: custom.ID, credentialID: added.ID, tokenID: minted.ID, tokenSecret: minted.Token, virtualModelID: virtualModel.ID}
 }
 
-func clearEverything(test *testing.T, mux *http.ServeMux) {
+func clearEverything(test *testing.T, handler *Handler) {
 	test.Helper()
-	for _, section := range datamanagement.ClearableSections {
-		if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/"+string(section)+"/clear", "", nil); got.Code != http.StatusOK {
-			test.Fatalf("clear %s: got %d (%s)", section, got.Code, got.Body.String())
+	ctx := context.Background()
+	plugins, err := handler.luaService.ListSQLite(ctx)
+	if err != nil {
+		test.Fatalf("list plugins: %v", err)
+	}
+	for _, plugin := range plugins {
+		if err := handler.luaService.DeleteSQLite(ctx, plugin.ID); err != nil {
+			test.Fatalf("delete plugin %s: %v", plugin.ID, err)
 		}
 	}
-}
-
-var allSections = []datamanagement.Section{
-	datamanagement.SectionSettings,
-	datamanagement.SectionPlugins,
-	datamanagement.SectionProxy,
-	datamanagement.SectionProviders,
-	datamanagement.SectionVirtualModels,
-	datamanagement.SectionTokens,
+	repositories, err := handler.repositoryService.List()
+	if err != nil {
+		test.Fatalf("list repositories: %v", err)
+	}
+	for _, repository := range repositories {
+		if repository.Builtin {
+			continue
+		}
+		if err := handler.repositoryService.Remove(repository.ID); err != nil {
+			test.Fatalf("remove repository %s: %v", repository.ID, err)
+		}
+	}
+	providers, err := handler.gormProviderService.List(ctx)
+	if err != nil {
+		test.Fatalf("list providers: %v", err)
+	}
+	for _, instance := range providers {
+		if err := handler.gormProviderService.Delete(ctx, instance.ID); err != nil {
+			test.Fatalf("delete provider %s: %v", instance.ID, err)
+		}
+	}
+	if err := handler.gormProviderService.SyncDefaultProviders(ctx); err != nil {
+		test.Fatalf("sync default providers: %v", err)
+	}
+	orphans, err := handler.gormCredentialService.ListOrphans(ctx)
+	if err != nil {
+		test.Fatalf("list orphan credentials: %v", err)
+	}
+	for _, orphan := range orphans {
+		if err := handler.gormCredentialService.DeleteOrphan(ctx, orphan.ID); err != nil {
+			test.Fatalf("delete orphan credential %s: %v", orphan.ID, err)
+		}
+	}
+	virtualModels, err := handler.gormVirtualService.List(ctx)
+	if err != nil {
+		test.Fatalf("list virtual models: %v", err)
+	}
+	for _, virtualModel := range virtualModels {
+		if err := handler.gormVirtualService.Delete(ctx, virtualModel.ID); err != nil {
+			test.Fatalf("delete virtual model %s: %v", virtualModel.ID, err)
+		}
+	}
+	tokens, err := handler.gormTokenService.List(ctx)
+	if err != nil {
+		test.Fatalf("list tokens: %v", err)
+	}
+	for _, tokenRecord := range tokens {
+		if err := handler.gormTokenService.Delete(ctx, tokenRecord.ID); err != nil {
+			test.Fatalf("delete token %s: %v", tokenRecord.ID, err)
+		}
+	}
+	if err := handler.proxyService.ClearPools(ctx); err != nil {
+		test.Fatalf("clear proxy pools: %v", err)
+	}
 }
 
 // TestBackupRoundTripRestoresEverything exports everything encrypted with the
@@ -231,7 +280,7 @@ func TestBackupRoundTripRestoresEverything(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	ctx := context.Background()
 	seeded := seedRouter(test, handler)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsRouterKey})
 	entries := archiveEntries(test, archive)
 	if strings.Contains(string(entries["data.json"]), "custom-secret") {
 		test.Fatal("an encrypted backup carries the credential in plain text")
@@ -240,7 +289,7 @@ func TestBackupRoundTripRestoresEverything(test *testing.T) {
 		test.Fatalf("archived plugin source: got %q", got)
 	}
 
-	clearEverything(test, mux)
+	clearEverything(test, handler)
 	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
 
 	plugin, err := handler.luaService.GetSQLite(ctx, seeded.pluginID)
@@ -274,7 +323,7 @@ func TestBackupReimportChangesNothing(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	ctx := context.Background()
 	seedRouter(test, handler)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsPlain})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsPlain})
 	before, err := handler.gormCredentialService.ListAll(ctx)
 	if err != nil {
 		test.Fatalf("list credentials: %v", err)
@@ -304,7 +353,7 @@ func TestBackupMatchesCredentialsByData(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	ctx := context.Background()
 	seeded := seedRouter(test, handler)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsPlain})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsPlain})
 	if err := handler.gormCredentialService.Delete(ctx, seeded.credentialID); err != nil {
 		test.Fatalf("delete credential: %v", err)
 	}
@@ -329,7 +378,7 @@ func TestBackupRestoreRemovesWhatTheFileLacks(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	ctx := context.Background()
 	seedRouter(test, handler)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsRouterKey})
 	extra, err := handler.gormProviderService.Create(ctx, provider.CreateOptions{Name: "Added Later", TypeKey: "custom", Config: customProviderConfig()})
 	if err != nil {
 		test.Fatalf("create provider: %v", err)
@@ -355,7 +404,7 @@ func TestBackupWithoutSecretsKeepsStoredSecrets(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	ctx := context.Background()
 	seeded := seedRouter(test, handler)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsNone})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsNone})
 	data := string(archiveEntries(test, archive)["data.json"])
 	if strings.Contains(data, "custom-secret") || strings.Contains(data, `"tokens"`) {
 		test.Fatalf("a backup without secrets carries secrets: %s", data)
@@ -374,7 +423,7 @@ func TestBackupWithoutSecretsKeepsStoredSecrets(test *testing.T) {
 func TestBackupPasswordProtectsSecrets(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	seedRouter(test, handler)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsPassword, Password: "correct horse"})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsPassword, Password: "correct horse"})
 	options := datamanagement.ImportOptions{Mode: datamanagement.ImportMerge}
 	for password, code := range map[string]string{"": errorCodeBackupPasswordRequired, "wrong": errorCodeBackupPasswordWrong} {
 		response := uploadBackup(test, mux, "import/preview", archive, password, options)
@@ -451,7 +500,7 @@ func TestBackupOfOneProviderCarriesItsPlugin(test *testing.T) {
 func TestBackupRestoreRemovesAPluginWithItsProviders(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	ctx := context.Background()
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsRouterKey})
 	pluginID := seedConfiguredPluginProvider(test, handler)
 	preview := previewBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportRestore})
 	if removed := countOf(preview.Sections, func(item datamanagement.ItemCounts) int { return item.Removed }); removed != 2 {
@@ -526,7 +575,7 @@ func TestBackupStorePluginInstallsFromItsStore(test *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore(test)
 	repositoryID := installFromStore(test, handler, store)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsRouterKey})
 	entries := archiveEntries(test, archive)
 	if len(entries) != 2 {
 		test.Fatalf("a store plugin travels with its source: %d entries", len(entries))
@@ -535,7 +584,7 @@ func TestBackupStorePluginInstallsFromItsStore(test *testing.T) {
 		test.Fatalf("the backup lacks the store: %s", entries["data.json"])
 	}
 
-	clearEverything(test, mux)
+	clearEverything(test, handler)
 	importBackup(test, mux, archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
 	plugins, err := handler.luaService.ListSQLite(ctx)
 	if err != nil || len(plugins) != 1 || plugins[0].Origin.RepoID != repositoryID || plugins[0].Origin.Path != fakeStorePluginPath {
@@ -554,8 +603,8 @@ func TestBackupStorePluginNeedsItsApprovedPermissions(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	store := newFakeStore(test)
 	installFromStore(test, handler, store)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
-	clearEverything(test, mux)
+	archive := exportBackup(test, mux, datamanagement.ExportOptions{Secrets: datamanagement.SecretsRouterKey})
+	clearEverything(test, handler)
 	store.source = strings.Replace(archivePluginSource, `hosts = { "example.com" }`, `hosts = { "example.com", "other.example.com" }`, 1)
 	response := uploadBackup(test, mux, "import", archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
 	var result datamanagement.ImportResult
@@ -567,33 +616,54 @@ func TestBackupStorePluginNeedsItsApprovedPermissions(test *testing.T) {
 	}
 }
 
-// TestBackupProvidersImportBringsTheirPlugin imports only the providers of a
-// full backup: the plugin a provider needs installs first, and restore mode
-// removes no plugin.
-func TestBackupProvidersImportBringsTheirPlugin(test *testing.T) {
+// TestOrphanCredentialsEndpoints verifies that uninstalling a plugin leaves
+// its credentials as orphans that can be listed and deleted through the
+// data endpoints, while active credentials cannot be deleted there.
+func TestOrphanCredentialsEndpoints(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	ctx := context.Background()
 	seeded := seedRouter(test, handler)
-	archive := exportBackup(test, mux, datamanagement.ExportOptions{Sections: allSections, Secrets: datamanagement.SecretsRouterKey})
-	clearEverything(test, mux)
-	other, err := handler.luaService.InstallSQLite(ctx, []byte(strings.NewReplacer("Archive Test", "Other Test", "archive-type", "other-type", "archive-test", "other-test").Replace(archivePluginSource)), luaplugin.PluginOrigin{Manual: true})
-	if err != nil {
-		test.Fatalf("install other plugin: %v", err)
+
+	if err := handler.luaService.DeleteSQLite(ctx, seeded.pluginID); err != nil {
+		test.Fatalf("delete plugin: %v", err)
 	}
-	options := datamanagement.ImportOptions{Mode: datamanagement.ImportRestore, Sections: []datamanagement.Section{datamanagement.SectionProviders}}
-	preview := previewBackup(test, mux, archive, "", options)
-	if len(preview.Warnings) != 0 || !slices.ContainsFunc(preview.Sections, func(counts datamanagement.SectionCounts) bool { return counts.Section == datamanagement.SectionPlugins }) {
-		test.Fatalf("providers preview: %+v", preview)
+
+	listed := serveData(test, mux, http.MethodGet, "/api/llm-router/dashboard/data/orphans/credentials", "", nil)
+	if listed.Code != http.StatusOK {
+		test.Fatalf("list orphans: got %d (%s)", listed.Code, listed.Body.String())
 	}
-	importBackup(test, mux, archive, "", options)
-	if _, err := handler.luaService.GetSQLite(ctx, seeded.pluginID); err != nil {
-		test.Fatalf("the plugin of a provider was not installed: %v", err)
+	var orphans []models.OrphanCredential
+	if err := json.Unmarshal(listed.Body.Bytes(), &orphans); err != nil {
+		test.Fatalf("decode orphans: %v", err)
 	}
-	if _, err := handler.luaService.GetSQLite(ctx, other.ID); err != nil {
-		test.Fatalf("a providers import removed a plugin: %v", err)
+	if len(orphans) != 1 || orphans[0].ProviderID != "archive-type" || orphans[0].Label != "key" {
+		test.Fatalf("orphans = %+v, want 1 orphan for archive-type", orphans)
 	}
-	if pluginProvider, err := handler.gormProviderService.Get(ctx, "archive-type"); err != nil || pluginProvider.Config["region"] != "eu" {
-		test.Fatalf("restored plugin provider: %+v, %v", pluginProvider, err)
+
+	// Active credential cannot be deleted via orphan endpoint.
+	if got := serveData(test, mux, http.MethodDelete, "/api/llm-router/dashboard/data/orphans/credentials/"+url.PathEscape(seeded.credentialID), "", nil); got.Code != http.StatusBadRequest {
+		test.Fatalf("delete active credential as orphan: got %d, want 400", got.Code)
+	}
+	// Missing credential returns 404.
+	if got := serveData(test, mux, http.MethodDelete, "/api/llm-router/dashboard/data/orphans/credentials/missing", "", nil); got.Code != http.StatusNotFound {
+		test.Fatalf("delete missing orphan: got %d, want 404", got.Code)
+	}
+	// Deleting the orphan succeeds.
+	if got := serveData(test, mux, http.MethodDelete, "/api/llm-router/dashboard/data/orphans/credentials/"+url.PathEscape(orphans[0].ID), "", nil); got.Code != http.StatusOK {
+		test.Fatalf("delete orphan: got %d (%s)", got.Code, got.Body.String())
+	}
+	after := serveData(test, mux, http.MethodGet, "/api/llm-router/dashboard/data/orphans/credentials", "", nil)
+	var remaining []models.OrphanCredential
+	if err := json.Unmarshal(after.Body.Bytes(), &remaining); err != nil || len(remaining) != 0 {
+		test.Fatalf("orphans after delete: %+v (%v)", remaining, err)
+	}
+}
+
+// TestCacheClearEndpoint clears rebuildable caches without failing.
+func TestCacheClearEndpoint(test *testing.T) {
+	_, mux := wiredDataMux(test)
+	if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/cache/clear", "", nil); got.Code != http.StatusOK {
+		test.Fatalf("clear cache: got %d (%s)", got.Code, got.Body.String())
 	}
 }
 
@@ -695,29 +765,6 @@ func TestProviderPurgeRemovesCustomProvider(test *testing.T) {
 	}
 	if _, err := handler.gormProviderService.Get(ctx, instance.ID); err == nil {
 		test.Fatal("custom provider after purge still present, want it removed")
-	}
-}
-
-// TestProvidersClearKeepsDefaultProviders clears the providers section:
-// custom providers leave, the plugin and virtual default rows stay with
-// default settings.
-func TestProvidersClearKeepsDefaultProviders(test *testing.T) {
-	handler, mux := wiredDataMux(test)
-	ctx := context.Background()
-	seedConfiguredPluginProvider(test, handler)
-	custom, err := handler.gormProviderService.Create(ctx, provider.CreateOptions{Name: "Cleared Custom", TypeKey: "custom", Config: customProviderConfig()})
-	if err != nil {
-		test.Fatalf("create provider: %v", err)
-	}
-	if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/providers/clear", "", nil); got.Code != http.StatusOK {
-		test.Fatalf("clear: got %d (%s)", got.Code, got.Body.String())
-	}
-	requireDefaultPluginProvider(test, handler, mux)
-	if _, err := handler.gormProviderService.Get(ctx, provider.TypeVirtual); err != nil {
-		test.Fatalf("virtual provider row after clear: %v", err)
-	}
-	if _, err := handler.gormProviderService.Get(ctx, custom.ID); err == nil {
-		test.Fatal("custom provider after clear still present, want it removed")
 	}
 }
 

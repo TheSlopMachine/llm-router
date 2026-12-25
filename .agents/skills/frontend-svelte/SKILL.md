@@ -11,9 +11,13 @@ Frontend layout and module map live in [docs/BACKEND.md](../../../docs/BACKEND.m
 
 ## Visual consistency and UX restraint
 
-- Inspect sibling pages in `web/src/pages/` before designing a new view. Match existing page hierarchy (`Header` -> `Section` -> `Card`/`List`/`Table`/`Form`), action placement, loading/empty states, `confirmAt` usage, and error banners.
-- **Anti-cramming**: Headings, tabs, buttons, and subtitles name the single primary concept (`Models`, `Add provider`), never a feature checklist (`"Models with Search, Auto-Sort, and Virtual Routing"`). Secondary features reveal themselves through controls inside the view.
-- **No leaked mechanics**: Never explain backend side effects in UI labels or hints (`"Refresh"`, never `"Refresh also resyncs virtual models"`), unless warning about an irreversible action. Never add instructional filler (`"Use this page to manage..."`, `"Press 'Done' to close"`).
+- Inspect clean sibling cards before designing a view (for Settings: `AppearanceCard`, `CalendarCard`, `BudgetsCard`, `UpdateCard`, `DataCard`, `DockerCard`). Match their hierarchy, label scale, action placement, loading/empty states, `confirmAt` usage, and error banners.
+- **Two layout levels (never mix them)**:
+  - Top-level page regions use `Header` -> `Section` -> `Card`/`List`/`Table`. Use `Section` `count` only when the number is actionable (like pending updates), never as decoration.
+  - Groups inside a `Card` (such as Settings cards) use `Form` -> `Field` with small field labels and controls left-aligned directly under each label. Never nest `Section` or collapsible `Card` inside another `Card`, and never stack extra subtitles under a heading.
+- **Keep one item's status and actions together**: Put an item's status `Chip` in `ListRow` `accessories` and all of its actions together in `ListRow` `trailing`. Never scatter status in one corner and actions in another.
+- **Zero filler copy**: Headings, field labels, and buttons name the single primary concept (`Backup`, `Cache`, `Clear Cache`), never a feature checklist (`"Models with Search and Auto-Sort"`). Never add explanatory sentences beside self-explanatory labels and buttons (`"Save or restore..."`, `"Remove cached..."`, `"Use this page to..."`), and never add filler text just to push a button to the right edge.
+- **No leaked mechanics**: Never explain backend side effects in UI labels or hints (`"Refresh"`, never `"Refresh also resyncs virtual models"`), unless warning about an irreversible action inside a confirmation dialog.
 - Never mask broken backend `null` contracts with `??` or `?.` chains. Fix the backend response shape instead.
 - Code comments explain why (non-obvious state lifetimes, DOM invariants), never what the markup or runes obviously do.
 
@@ -59,9 +63,9 @@ Use `@fuckyouryan/fui` parts before writing custom markup or CSS:
 | Loading content | `Table loading` or `List loading` to keep shape; `ProgressView` when shapeless; never "Loading..." text |
 | Confirm destructive or costly action | `confirmAt(anchor, { title, run })` at the clicked control |
 | Delete a row or card | `DeleteButton` |
-| Row with glyph, title, subtitle, trailing actions | `ListRow` inside `List` |
-| Titled section with count and actions | `Section` |
-| Fields and inline pairs | `Form`, `FormRow`, `Field` |
+| Row with glyph, title, subtitle, status, trailing actions | `ListRow` inside `List` |
+| Top-level page section (not inside `Card`) | `Section` |
+| Sub-groups and labelled controls inside `Card` | `Form`, `FormRow`, `Field` |
 | Status with glyph | `Label` |
 | Described single choice | `ChoiceList` |
 | Bulk actions over picked rows | `SelectionBar` |
@@ -69,7 +73,9 @@ Use `@fuckyouryan/fui` parts before writing custom markup or CSS:
 | Relative timestamp | `RelativeTime` inside `Text` |
 
 - Adding an item to a list opens a modal (`openFormModal`) with only an Add button on the page. Never place an inline form under a list.
-- Right-align action buttons: `Header primary`, `Section actions`, `CardGroup actions`, `Card` `footer`, or `HStack halign="end"`.
+- Action alignment depends on where the action lives:
+  - Right-align slot-owned actions (`Header primary`, `Section actions`, `Card` `footer`, `ListRow trailing`).
+  - Left-align controls inside a `Field` directly under their `Field` label (including button groups like `Import`/`Export` or `Clear Cache`). Never push `Field` buttons to the right edge with a `<Text grow>` spacer.
 - Put picker item counts in the option `badge`, never in the label text.
 - Use `TextField secure` for masked non-login fields so browsers do not autofill. Only the login form uses `type="password"`.
 - Generic reusable UI primitives belong in FUI. Components that know `llm-router` domain types stay in `web/src/components/domain/` or the page's `components/` folder.
@@ -101,4 +107,5 @@ Report the new FUI version and pinned commit in your final message.
 
 ## Verification
 
-Run `make check-frontend` after every frontend change.
+- Run `make check-frontend` after every frontend change.
+- When a browser tool is available, open `localhost:38080` (start the dev stack if stopped), try signing in with dev password `123`, and visually verify the changed views against sibling cards instead of trusting `svelte-check` alone. Skip browser verification only if `123` does not work, and explicitly report to the user that you could not verify the UI in the browser.

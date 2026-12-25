@@ -4,19 +4,15 @@ import type { BackupItemCounts, BackupSection, BackupSectionCounts, BackupWarnin
 
 const sectionTitleKeys: Record<BackupSection, TranslationKey> = {
   settings: 'data.section.settings.title',
-  docker: 'data.section.docker.title',
   plugins: 'data.section.plugins.title',
   proxy: 'data.section.proxy.title',
   providers: 'data.section.providers.title',
   virtual_models: 'data.section.virtual_models.title',
   tokens: 'data.section.tokens.title',
-  discovered_proxies: 'data.section.discovered_proxies.title',
 }
 
 const kindLabelKeys: Record<BackupItemCounts['kind'], TranslationKey> = {
   settings: 'data.kind.settings.label',
-  docker_connection: 'data.kind.docker_connection.label',
-  registries: 'data.kind.registries.label',
   repositories: 'data.kind.repositories.label',
   plugins: 'data.kind.plugins.label',
   proxy_settings: 'data.kind.proxy_settings.label',
@@ -25,7 +21,6 @@ const kindLabelKeys: Record<BackupItemCounts['kind'], TranslationKey> = {
   credentials: 'data.kind.credentials.label',
   virtual_models: 'data.kind.virtual_models.label',
   tokens: 'data.kind.tokens.label',
-  discovered_proxies: 'data.kind.discovered_proxies.label',
 }
 
 const warningKeys: Record<BackupWarning['code'], TranslationKey> = {

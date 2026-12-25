@@ -224,6 +224,13 @@ func (caches *pluginCaches) drop(pluginID string) {
 	delete(caches.caches, pluginID)
 }
 
+// dropAll clears every in-memory plugin cache.
+func (caches *pluginCaches) dropAll() {
+	caches.mutex.Lock()
+	defer caches.mutex.Unlock()
+	caches.caches = map[string]*pluginCache{}
+}
+
 // cacheValue builds ctx.cache.
 func (inv *invocation) cacheValue() lua.LValue {
 	L := inv.sb.L

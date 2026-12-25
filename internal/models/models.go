@@ -1828,6 +1828,17 @@ type Credential struct {
 	MigratedVersion string `json:"-"`
 }
 
+// OrphanCredential is a stored credential whose provider instance no longer
+// exists (for example, after uninstalling its plugin). Secret data is omitted.
+type OrphanCredential struct {
+	ID           string     `json:"id"`
+	ProviderID   string     `json:"provider_id"`
+	Label        string     `json:"label"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastUsedAt   *time.Time `json:"last_used_at,omitempty"`
+	RequestCount int64      `json:"request_count"`
+}
+
 // IsExpired reports whether the credential is past its expiry time and its
 // provider cannot renew it. ExpiresAt is the expiry of the current token: a
 // provider with credentials.refresh renews the token on the next use, so
