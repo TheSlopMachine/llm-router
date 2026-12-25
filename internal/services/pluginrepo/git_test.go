@@ -299,3 +299,52 @@ return {}
 		t.Fatalf("expected indexed_router_api = %q, got %q (err=%v)", luaplugin.PluginAPIVersion.String(), state.IndexedRouterAPI, err)
 	}
 }
+
+func TestGitRepoListCachedVersionsSkipsDuplicateVersions(t *testing.T) {
+	repoDir := t.TempDir()
+	repo, err := git.PlainInit(repoDir, false)
+	if err != nil {
+		t.Fatalf("init git repo: %v", err)
+	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+
+	baseTime := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/index.json", `{"title":"Git Store","description":"Dedup","plugins":["demo.lua"]}`, "add index", baseTime)
+	v1Commit := commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("1.0.0"), "release 1.0.0", baseTime.Add(time.Minute))
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("2.0")+"\n-- edit 1\n", "release 2.0", baseTime.Add(2*time.Minute))
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("2.0.0")+"\n-- edit 2\n", "fix 2.0.0", baseTime.Add(3*time.Minute))
+	latestV2Commit := commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("2.0.0")+"\n-- edit 3\n", "polish 2.0.0", baseTime.Add(4*time.Minute))
+
+	httpSrv := newGitHTTPServer(t, repoDir)
+	defer httpSrv.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	service := New(database)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	repositoryRecord, err := service.AddRepo(ctx, httpSrv.URL+"/repo.git")
+	if err != nil {
+		t.Fatalf("AddRepo: %v", err)
+	}
+
+	versions, historySupported, err := service.ListCachedVersions(ctx, repositoryRecord.ID, "llm-router-plugins/demo.lua")
+	if err != nil {
+		t.Fatalf("ListCachedVersions: %v", err)
+	}
+	if !historySupported {
+		t.Fatalf("expected historySupported=true")
+	}
+	if len(versions) != 2 {
+		t.Fatalf("expected 2 deduplicated versions, got %d: %+v", len(versions), versions)
+	}
+	if versions[0].Version != "2.0.0" || versions[0].CommitHash != latestV2Commit {
+		t.Fatalf("expected latest v2.0.0 commit %s first, got %+v", latestV2Commit, versions[0])
+	}
+	if versions[1].Version != "1.0.0" || versions[1].CommitHash != v1Commit {
+		t.Fatalf("expected v1.0.0 commit %s second, got %+v", v1Commit, versions[1])
+	}
+}

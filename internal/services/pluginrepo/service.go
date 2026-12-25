@@ -971,7 +971,8 @@ func (s *Service) ListPluginFiles(ctx context.Context, id string) ([]RepoFile, e
 }
 
 // ListCachedVersions returns cached version entries for one plugin path in a repo,
-// ordered newest first.
+// ordered newest first. Multiple commits declaring the same version collapse to
+// the newest commit for that version.
 func (s *Service) ListCachedVersions(ctx context.Context, id, path string) ([]RepoVersion, bool, error) {
 	rec, err := s.getRecord(id)
 	if err != nil {
@@ -1008,7 +1009,41 @@ func (s *Service) ListCachedVersions(ctx context.Context, id, path string) ([]Re
 		}
 		return out[i].CommitHash > out[j].CommitHash
 	})
-	return out, rec.Kind == RepoKindGit, nil
+	return deduplicateRepoVersions(out), rec.Kind == RepoKindGit, nil
+}
+
+// deduplicateRepoVersions keeps only the newest commit per declared version so
+// repeated edits that do not bump the manifest version do not appear as
+// duplicate entries. Rows without a version (such as manifest parse errors) are
+// preserved untouched.
+func deduplicateRepoVersions(versions []RepoVersion) []RepoVersion {
+	if len(versions) <= 1 {
+		return versions
+	}
+	seen := make(map[string]struct{}, len(versions))
+	deduplicated := make([]RepoVersion, 0, len(versions))
+	for _, version := range versions {
+		key := versionDeduplicationKey(version.Version)
+		if key != "" {
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+		}
+		deduplicated = append(deduplicated, version)
+	}
+	return deduplicated
+}
+
+func versionDeduplicationKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if parsed, err := luaplugin.ParseSemVer(trimmed); err == nil {
+		return parsed.String()
+	}
+	return trimmed
 }
 
 // Head describes the plugin at the HEAD of a repository. A repository that

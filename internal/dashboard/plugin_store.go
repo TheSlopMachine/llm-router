@@ -331,7 +331,8 @@ func (h *Handler) withResolvedPermissions(ctx context.Context, version pluginrep
 
 // pluginUpdate reports whether target updates an installed plugin: replacing
 // an incompatible installed plugin with a compatible version, upgrading to a
-// newer plugin version, or locking newer shared libraries for the same version.
+// newer plugin version, moving to a newer commit of the same version, or
+// locking newer shared libraries for the same commit.
 func (h *Handler) pluginUpdate(ctx context.Context, installed *luaplugin.PluginRecord, target pluginrepo.RepoVersion) (bool, []luaplugin.LibraryUpdate, error) {
 	none := []luaplugin.LibraryUpdate{}
 	if target.Error != "" || target.Compatibility == nil || !target.Compatibility.Compatible {
@@ -346,6 +347,9 @@ func (h *Handler) pluginUpdate(ctx context.Context, installed *luaplugin.PluginR
 	}
 	if comparison != 0 || installed.Origin.Manual || installed.Origin.RepoID != target.RepoID {
 		return comparison > 0, none, nil
+	}
+	if installed.Origin.Commit != "" && target.CommitHash != "" && installed.Origin.Commit != target.CommitHash {
+		return true, none, nil
 	}
 	candidate := installed
 	if installed.Origin.Commit == "" && target.CommitHash != "" {

@@ -630,3 +630,150 @@ plugin.manifest { id = "tester/futureonly", name = "Future Only", version = "1.0
 		t.Fatalf("forced rollback to c1 failed: %d %s", rollbackRec.Code, rollbackRec.Body.String())
 	}
 }
+
+func TestPluginStoreSameVersionCommitUpdate(t *testing.T) {
+	repoDir := t.TempDir()
+	gitRepo, err := git.PlainInit(repoDir, false)
+	if err != nil {
+		t.Fatalf("init git repo: %v", err)
+	}
+	worktree, err := gitRepo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	commitFile := func(relPath, content, message string, when time.Time) string {
+		full := filepath.Join(repoDir, filepath.FromSlash(relPath))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if _, err := worktree.Add(relPath); err != nil {
+			t.Fatalf("add: %v", err)
+		}
+		hash, err := worktree.Commit(message, &git.CommitOptions{
+			Author: &object.Signature{Name: "Tester", Email: "tester@example.com", When: when},
+		})
+		if err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+		return hash.String()
+	}
+
+	baseTime := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	commitFile("llm-router-plugins/index.json", `{"title":"Local Store","description":"Same version","plugins":["demo.lua"]}`, "add index", baseTime)
+	firstCommit := commitFile("llm-router-plugins/demo.lua", testPluginSource("tester/demo", "Demo", "2.0.0", "demo-type", []string{"example.com"}, ""), "v2.0.0 first", baseTime.Add(time.Minute))
+
+	database := testutil.SetupTestSQLite(t)
+	repositoryService := pluginrepo.New(database)
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("lua service: %v", err)
+	}
+	ctx := context.Background()
+	repoID := "git/local-same-version"
+	if err := repository.NewGormRepository[record.PluginRepository](database.Handle, "id").Upsert(ctx, record.PluginRepository{
+		ID:        repoID,
+		Kind:      pluginrepo.RepoKindGit,
+		SourceURL: repoDir,
+		AddedAt:   baseTime,
+	}); err != nil {
+		t.Fatalf("seed git repo: %v", err)
+	}
+	if err := repositoryService.Sync(ctx, repoID); err != nil {
+		t.Fatalf("initial sync: %v", err)
+	}
+
+	handler := &Handler{repositoryService: repositoryService, luaService: luaService}
+
+	installRec := httptest.NewRecorder()
+	installBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua"}`, repoID)
+	installReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo", strings.NewReader(installBody))
+	installReq.Header.Set("Content-Type", "application/json")
+	handler.apiPluginsInstallFromRepo(installRec, installReq)
+	if installRec.Code != http.StatusOK {
+		t.Fatalf("initial install failed: %d %s", installRec.Code, installRec.Body.String())
+	}
+
+	// Mutate demo.lua twice while keeping version = "2.0.0".
+	commitFile("llm-router-plugins/demo.lua", testPluginSource("tester/demo", "Demo", "2.0.0", "demo-type", []string{"example.com"}, "")+"\n-- second\n", "v2.0.0 second", baseTime.Add(2*time.Minute))
+	latestCommit := commitFile("llm-router-plugins/demo.lua", testPluginSource("tester/demo", "Demo", "2.0.0", "demo-type", []string{"example.com"}, "")+"\n-- third\n", "v2.0.0 third", baseTime.Add(3*time.Minute))
+	if err := repositoryService.Sync(ctx, repoID); err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+
+	// Versions list collapses the three v2.0.0 commits to latestCommit and leaves it unmarked because firstCommit is installed.
+	versionsReq := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-repos/"+repoID+"/versions?path=llm-router-plugins/demo.lua", nil)
+	versionsReq.SetPathValue("id", repoID)
+	versionsRec := httptest.NewRecorder()
+	handler.apiRepoVersions(versionsRec, versionsReq)
+	var versionsBody struct {
+		Versions []pluginVersionView `json:"versions"`
+	}
+	if err := json.Unmarshal(versionsRec.Body.Bytes(), &versionsBody); err != nil {
+		t.Fatalf("decode versions: %v", err)
+	}
+	if len(versionsBody.Versions) != 1 || versionsBody.Versions[0].Commit != latestCommit || versionsBody.Versions[0].Installed {
+		t.Fatalf("expected single unmarked latest v2.0.0 (%s), got %+v", latestCommit, versionsBody.Versions)
+	}
+
+	// Updates reports update_available=true with the same version tag and the newer commit.
+	updatesRec := httptest.NewRecorder()
+	handler.apiStoreUpdates(updatesRec, httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/updates", nil))
+	var updatesBody struct {
+		Updates []struct {
+			PluginID        string `json:"plugin_id"`
+			Current         string `json:"current"`
+			Latest          string `json:"latest"`
+			Commit          string `json:"commit"`
+			UpdateAvailable bool   `json:"update_available"`
+		} `json:"updates"`
+	}
+	if err := json.Unmarshal(updatesRec.Body.Bytes(), &updatesBody); err != nil {
+		t.Fatalf("decode updates: %v", err)
+	}
+	if len(updatesBody.Updates) != 1 {
+		t.Fatalf("updates len = %d, want 1", len(updatesBody.Updates))
+	}
+	update := updatesBody.Updates[0]
+	if !update.UpdateAvailable || update.Current != "2.0.0" || update.Latest != "2.0.0" || update.Commit != latestCommit {
+		t.Fatalf("expected same-version update from %s to %s, got %+v", firstCommit, latestCommit, update)
+	}
+
+	// Applying the update without force installs latestCommit and clears update_available.
+	applyRec := httptest.NewRecorder()
+	applyBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua","commit":%q}`, repoID, latestCommit)
+	applyReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo", strings.NewReader(applyBody))
+	applyReq.Header.Set("Content-Type", "application/json")
+	handler.apiPluginsInstallFromRepo(applyRec, applyReq)
+	if applyRec.Code != http.StatusOK {
+		t.Fatalf("apply update failed: %d %s", applyRec.Code, applyRec.Body.String())
+	}
+
+	afterUpdatesRec := httptest.NewRecorder()
+	handler.apiStoreUpdates(afterUpdatesRec, httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugin-store/updates", nil))
+	var afterUpdatesBody struct {
+		Updates []struct {
+			UpdateAvailable bool `json:"update_available"`
+		} `json:"updates"`
+	}
+	if err := json.Unmarshal(afterUpdatesRec.Body.Bytes(), &afterUpdatesBody); err != nil {
+		t.Fatalf("decode after updates: %v", err)
+	}
+	if len(afterUpdatesBody.Updates) != 1 || afterUpdatesBody.Updates[0].UpdateAvailable {
+		t.Fatalf("expected update_available=false after updating to latest commit, got %+v", afterUpdatesBody.Updates)
+	}
+
+	afterVersionsRec := httptest.NewRecorder()
+	handler.apiRepoVersions(afterVersionsRec, versionsReq)
+	var afterVersionsBody struct {
+		Versions []pluginVersionView `json:"versions"`
+	}
+	if err := json.Unmarshal(afterVersionsRec.Body.Bytes(), &afterVersionsBody); err != nil {
+		t.Fatalf("decode after versions: %v", err)
+	}
+	if len(afterVersionsBody.Versions) != 1 || !afterVersionsBody.Versions[0].Installed {
+		t.Fatalf("expected latestCommit marked installed after update, got %+v", afterVersionsBody.Versions)
+	}
+}
