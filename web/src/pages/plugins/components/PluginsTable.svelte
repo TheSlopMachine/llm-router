@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { Table, type TableColumn, Button, Chip, DeleteButton, FloatingView, HStack, List, ListRow, RowText, Text, VStack } from '@fuckyouryan/fui'
+  import { Table, type TableColumn, Button, Chip, DeleteButton, FloatingView, HStack, List, ListRow, Text } from '@fuckyouryan/fui'
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
   import { api } from '$lib/api'
@@ -79,7 +79,7 @@
 
   function versionTitle(ver: PluginVersion): string | undefined {
     if (ver.compatibility && !ver.compatibility.compatible) return describeCompatibility(ver.compatibility)
-    return ver.error || undefined
+    return ver.error || ver.commit_message || undefined
   }
 
   let versionsMenu = $state<{ row: PluginRow; anchor: HTMLElement } | null>(null)
@@ -178,7 +178,6 @@
 <FloatingView
   open={Boolean(versionsMenu)}
   anchor={versionsMenu?.anchor}
-  width="md"
   onclose={() => { versionsMenu = null }}
   label={t('plugins.versions')}
 >
@@ -186,48 +185,42 @@
     {#if versionsMenu}
       {@const currentRow = versionsMenu.row}
       {@const versions = versionList(currentRow)}
-      <VStack spacing="tight">
-        <Text size="sm" weight="medium">{t('plugins.versions')}</Text>
-        <List
-          items={versions}
-          itemKey={(ver) => ver.commit}
-          selection={versions.find((ver) => ver.installed)?.commit}
-          disabled={versionDisabled}
-          maxHeight="50vh"
-          dividers
-          loading={isLoadingVersions(currentRow)}
-          skeletonRows={3}
-          ariaLabel={t('plugins.versions')}
-          onselect={(ver) => {
-            if (ver.installed) return
-            const loc = repoLocation(currentRow)
-            if (!loc) return
-            close()
-            pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, currentRow.plugin)
-          }}
-        >
-          {#snippet row(ver)}
-            <span class="version-row" title={versionTitle(ver)}>
-              <RowText
-                title={`v${ver.version}`}
-                subtitle={ver.commit_message || undefined}
-              >
-                {#snippet accessories()}
-                  <Text size="xs" mono foregroundStyle="tertiary">{ver.commit.slice(0, 7)}</Text>
-                  {#if ver.installed}
-                    <Chip text={t('plugins.version_current')} tint="accent" size="sm" />
-                  {:else if ver.compatibility && !ver.compatibility.compatible}
-                    <Chip text={compatibilityLabel(ver.compatibility)} tint="danger" size="sm" />
-                  {/if}
-                {/snippet}
-              </RowText>
-            </span>
-          {/snippet}
-          {#snippet empty()}
-            <Text size="sm" foregroundStyle="secondary">{t('plugins.versions.empty')}</Text>
-          {/snippet}
-        </List>
-      </VStack>
+      <List
+        items={versions}
+        itemKey={(ver) => ver.commit}
+        selection={versions.find((ver) => ver.installed)?.commit}
+        disabled={versionDisabled}
+        maxHeight="40vh"
+        elev={false}
+        dividers={false}
+        loading={isLoadingVersions(currentRow)}
+        skeletonRows={3}
+        ariaLabel={t('plugins.versions')}
+        onselect={(ver) => {
+          if (ver.installed) return
+          const loc = repoLocation(currentRow)
+          if (!loc) return
+          close()
+          pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, currentRow.plugin)
+        }}
+      >
+        {#snippet row(ver)}
+          <span class="version-row" title={versionTitle(ver)}>
+            <HStack valign="center">
+              <Text size="sm" mono weight="medium">v{ver.version}</Text>
+              <Text size="xs" mono foregroundStyle="tertiary">{ver.commit.slice(0, 7)}</Text>
+              {#if ver.installed}
+                <Chip text={t('plugins.version_current')} tint="accent" size="sm" />
+              {:else if ver.compatibility && !ver.compatibility.compatible}
+                <Chip text={compatibilityLabel(ver.compatibility)} tint="danger" size="sm" />
+              {/if}
+            </HStack>
+          </span>
+        {/snippet}
+        {#snippet empty()}
+          <Text size="sm" foregroundStyle="secondary">{t('plugins.versions.empty')}</Text>
+        {/snippet}
+      </List>
     {/if}
   {/snippet}
 </FloatingView>
