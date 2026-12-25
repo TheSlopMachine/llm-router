@@ -52,8 +52,6 @@
 
 <BudgetsCard />
 
-<ConnectionsCard />
-
 {#snippet changePasswordAction()}
   <Button buttonStyle="prominent" onclick={updatePassword} disabled={!isPasswordFormValid}>
     {passwordSaving ? t('common.actions.saving') : t('settings.password.change')}
@@ -78,6 +76,8 @@
     </Field>
   </Form>
 </Card>
+
+<ConnectionsCard />
 
 <DockerCard />
 
