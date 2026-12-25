@@ -15,9 +15,7 @@
 <VStack>
   {#each groups as group (group.key)}
     <HStack valign="start">
-      <HStack width={112} minWidth={0}>
-        <Text size="sm" foregroundStyle="secondary" lineLimit={1} title={group.key}>{keyLabel(group.key)}</Text>
-      </HStack>
+      <Text width={112} size="sm" foregroundStyle="secondary" lineLimit={1} title={group.key}>{keyLabel(group.key)}</Text>
       <HStack grow spacing="tight" wrap>
         {#each group.values as facet (facet.value)}
           <Chip

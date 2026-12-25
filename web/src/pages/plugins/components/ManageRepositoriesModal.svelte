@@ -79,7 +79,7 @@
 
 <Field label={t('plugins.repo.url_label')} hint={t('plugins.repo.url_hint')}>
   <HStack valign="center">
-    <TextField bind:value={url} fill="md" placeholder="https://github.com/..." autocomplete="off" onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') void add() }} />
+    <TextField bind:value={url} fill="md" placeholder="https://github.com/..." autocomplete="off" onsubmit={() => void add()} />
     <Button buttonStyle="prominent" icon={{ name: 'add' }} text={t('common.actions.add')} disabled={!url.trim()} loading={adding} onclick={() => void add()} />
   </HStack>
 </Field>

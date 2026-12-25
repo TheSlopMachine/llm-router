@@ -36,6 +36,6 @@
 <Form>
   <Field label={t('network.create.name_label')}>
     <TextField bind:value={name} placeholder={t('network.create.name_placeholder')}
-      onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') void create() }} />
+      onsubmit={() => void create()} />
   </Field>
 </Form>

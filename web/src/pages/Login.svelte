@@ -43,7 +43,7 @@
       {#if error}
         <Banner tint="danger" text={error} />
       {/if}
-      <HStack spacing="tight">
+      <HStack>
         <TextField
           id="password"
           type="password"
@@ -53,7 +53,7 @@
           placeholder={t('auth.password.label')}
           ariaLabel={t('auth.password.label')}
           bind:value={password}
-          onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && submit()}
+          onsubmit={submit}
         />
         <Button
           buttonStyle="prominent"

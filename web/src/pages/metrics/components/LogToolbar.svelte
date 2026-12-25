@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { Button, Field, HStack, Picker, SearchField, Text, TextField, VStack } from '@fuckyouryan/fui'
+  import { Button, HStack, Picker, SearchField, Spacer, VStack } from '@fuckyouryan/fui'
   import { SEVERITY_LEVELS } from '$lib/events'
-  import { t, tx } from '$lib/i18n.svelte'
-  import { zoneTitle } from '$lib/period'
+  import { t } from '$lib/i18n.svelte'
   import type { MetricsPeriod, PeriodName } from '$lib/types'
   import LiveToggle from '../../../components/LiveToggle.svelte'
-  import PeriodPicker from './PeriodPicker.svelte'
+  import PeriodPicker, { type PeriodChoice } from './PeriodPicker.svelte'
 
   let {
     part = 'full',
@@ -15,15 +14,16 @@
     severity,
     period,
     offset,
+    from,
+    to,
+    fromTime,
+    toTime,
     bounds,
-    customStart = $bindable(''),
-    customEnd = $bindable(''),
     search = $bindable(''),
     loading,
     onlive,
     onseverity,
     onperiod,
-    oncustomrange,
     onrefresh,
     onfilters,
   }: {
@@ -40,16 +40,16 @@
     /** null: the custom range */
     period: PeriodName | null
     offset: number
+    from: string
+    to: string
+    fromTime: string
+    toTime: string
     bounds: MetricsPeriod | null
-    customStart?: string
-    customEnd?: string
     search?: string
     loading: boolean
     onlive: (next: boolean) => void
     onseverity: (next: number) => void
-    onperiod: (period: PeriodName, offset: number) => void
-    /** the custom range was picked or changed */
-    oncustomrange: () => void
+    onperiod: (choice: PeriodChoice) => void
     onrefresh: () => void
   } = $props()
 
@@ -78,8 +78,6 @@
 {:else}
 <VStack>
   <HStack valign="center" wrap>
-    {#if part === 'full'}{@render liveButton(false)}{/if}
-    <PeriodPicker {period} {offset} {bounds} onchange={onperiod} oncustom={oncustomrange} />
     <Picker
       pickerStyle="segmented"
       value={String(severity)}
@@ -87,6 +85,8 @@
       onchange={(next) => onseverity(Number(next))}
       ariaLabel={t('metrics.logs.severity.label')}
     />
+    <PeriodPicker {period} {offset} {from} {to} {fromTime} {toTime} {bounds} autoWidth={part === 'full'} onchange={onperiod} />
+    <Spacer />
     <Button
       buttonStyle="neutral"
       icon={{ name: 'refresh' }}
@@ -95,21 +95,8 @@
       disabled={loading}
       onclick={onrefresh}
     />
-    {#if bounds !== null}
-      <Text size="sm" foregroundStyle="secondary">{tx('metrics.period.zone.hint', { zone: zoneTitle(bounds) })}</Text>
-    {/if}
+    {#if part === 'full'}{@render liveButton(false)}{/if}
   </HStack>
-
-  {#if period === null}
-    <HStack spacing="group" wrap>
-      <Field label={t('metrics.logs.range_from.label')}>
-        <TextField type="datetime-local" bind:value={customStart} onchange={() => oncustomrange()} />
-      </Field>
-      <Field label={t('metrics.logs.range_to.label')}>
-        <TextField type="datetime-local" bind:value={customEnd} onchange={() => oncustomrange()} />
-      </Field>
-    </HStack>
-  {/if}
 
   {#if part === 'full'}
     <SearchField bind:value={search} placeholder={t('metrics.logs.search.placeholder')} />

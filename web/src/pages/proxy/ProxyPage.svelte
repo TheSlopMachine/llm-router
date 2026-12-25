@@ -336,10 +336,7 @@
   <Swap key={openTab}>
   {#if openTab === 'auto'}
     <Card>
-      <VStack spacing="tight">
-        <Toggle label={t('proxy.switch.pool')} ariaLabel={t('proxy.switch.pool')} checked={poolEnabled} disabled={!routerConfig || savingSwitch} onchange={(value: boolean) => void setSwitch({ proxy_pool_enabled: value })} />
-        <Text variant="caption">{poolEnabled ? t('proxy.pool.auto_refresh') : t('proxy.switch.pool_hint')}</Text>
-      </VStack>
+      <Toggle label={t('proxy.switch.pool')} ariaLabel={t('proxy.switch.pool')} checked={poolEnabled} disabled={!routerConfig || savingSwitch} onchange={(value: boolean) => void setSwitch({ proxy_pool_enabled: value })} />
     </Card>
   {/if}
 
@@ -389,7 +386,7 @@
         {/if}
       </Card>
 
-      <Section title={t('proxy.sources.title')} subtitle={t('proxy.sources.desc')}>
+      <Section title={t('proxy.sources.title')}>
         <Table
           columns={sourceColumns}
           rows={mergedSources}
@@ -466,7 +463,6 @@
     {/if}
   {:else}
     <Section>
-      <Text variant="caption">{t('proxy.custom_pools.desc')}</Text>
       <Table
         columns={poolColumns}
         rows={pools}

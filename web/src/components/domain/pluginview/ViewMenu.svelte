@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Divider, FloatingView, VStack, confirmAt, type IconName } from '@fuckyouryan/fui'
+  import { Button, Divider, FloatingView, Menu, confirmAt, type IconName } from '@fuckyouryan/fui'
   import type { ViewMenuItem, ViewNode } from '$lib/types'
   import { getViewHost, isNode } from './host'
 
@@ -23,29 +23,26 @@
   }
 </script>
 
-<span bind:this={anchor}>
-  <Button
-    buttonStyle="text"
-    icon={node.icon ? { name: node.icon as IconName } : undefined}
-    ariaLabel={node.text ?? node.icon}
-    ariaExpanded={open}
-    disabled={host.busy || node.disabled === true}
-    onclick={() => {
-      open = !open
-    }}
-  >
-    {node.text ?? ''}
-  </Button>
-</span>
+<Button
+  bind:element={anchor}
+  buttonStyle="text"
+  icon={node.icon ? { name: node.icon as IconName } : undefined}
+  ariaLabel={node.text ?? node.icon}
+  disabled={host.busy || node.disabled === true}
+  onclick={() => {
+    open = !open
+  }}
+>
+  {node.text ?? ''}
+</Button>
 
 <FloatingView {open} {anchor} width="sm" role="menu" label={node.text ?? node.icon} onclose={() => (open = false)}>
-  <VStack spacing="tight">
+  <Menu>
     {#each node.children ?? [] as item, index (index)}
       {#if isNode(item)}
         <Divider />
       {:else}
         <Button
-          buttonStyle="text"
           text={item.text}
           icon={item.icon ? { name: item.icon as IconName } : undefined}
           role={item.tint === 'danger' ? 'destructive' : undefined}
@@ -53,5 +50,5 @@
         />
       {/if}
     {/each}
-  </VStack>
+  </Menu>
 </FloatingView>

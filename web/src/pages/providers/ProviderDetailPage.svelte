@@ -592,10 +592,12 @@
     <Banner tint="danger" text={error} />
   {/if}
   {#if surface?.migration_failure}
-    <Banner tint="danger" text={surface.migration_failure} />
-    <HStack>
-      <Button icon={{ name: 'refresh' }} loading={retryingMigration} onclick={() => void retryMigration()}>{t('providers.detail.migration_retry')}</Button>
-    </HStack>
+    <VStack>
+      <Banner tint="danger" text={surface.migration_failure} />
+      <HStack>
+        <Button icon={{ name: 'refresh' }} loading={retryingMigration} onclick={() => void retryMigration()}>{t('providers.detail.migration_retry')}</Button>
+      </HStack>
+    </VStack>
   {:else if surface?.migrating}
     <Banner tint="info" text={t('providers.detail.migrating_text')} />
   {/if}
@@ -637,7 +639,7 @@
         rows={credentials}
         rowKey={(cred) => cred.id}
         loading={credentialsLoading}
-        rowClass={(cred) => cred.disabled ? 'row-off' : ''}
+        rowDisabled={(cred) => Boolean(cred.disabled)}
       >
         {#snippet card({ row })}
           {@const cred = row as Credential}
@@ -656,14 +658,16 @@
         {#snippet cell({ column, row })}
           {@const cred = row as Credential}
           {#if column.key === 'name'}
-            <HStack valign="center" wrap>
-              <Text variant="value">{cred.label || t('common.labels.unnamed')}</Text>
-              <Chip text={t(BILLING[cred.billing])} size="sm" tint="neutral" />
-              {#if cred.is_expired}
-                <Chip text={t('tokens.status.expired')} tint="danger" />
-              {/if}
-            </HStack>
-            {@render credentialState(cred)}
+            <VStack spacing="default">
+              <HStack valign="center" wrap>
+                <Text variant="value">{cred.label || t('common.labels.unnamed')}</Text>
+                <Chip text={t(BILLING[cred.billing])} size="sm" tint="neutral" />
+                {#if cred.is_expired}
+                  <Chip text={t('tokens.status.expired')} tint="danger" />
+                {/if}
+              </HStack>
+              {@render credentialState(cred)}
+            </VStack>
           {:else}
             {@const ti = testIcon(credentialTestResults[cred.id], t('credentials.test'))}
             <HStack halign="end">
@@ -693,30 +697,27 @@
       {/if}
       <MeterBars {meters} belongs={isShared} />
       {#if overageMeters.length > 0}
-        <Field
-          orientation="horizontal"
+        <Toggle
+          checked={allowOverage}
           label={t('meters.overage.label')}
           description={overageMeters.map((meter) => tx('meters.overage.price.hint', {
             meter: meter.title, unit: unitTitle(meter), price: `${meter.overage?.amount} ${meter.overage?.currency}`,
           })).join(' ')}
-        >
-          <Toggle checked={allowOverage} ariaLabel={t('meters.overage.label')} onchange={(allowed) => void saveOverage(allowed)} />
-        </Field>
+          onchange={(allowed) => void saveOverage(allowed)}
+        />
       {/if}
     </Section>
   {/if}
 
   {#if proxiesEnabled}
     <Section title={t('proxy.title_singular')}>
-        <HStack valign="center">
-          <Text>{t('providers.detail.route_pool')}</Text>
-          <Toggle
-            checked={proxyEnabled}
-            disabled={savingProxy || (!proxyEnabled && !allowAutoPool && (!poolsLoaded || poolOptions.length === 0))}
-            ariaLabel={t('providers.detail.route_pool')}
-            onchange={handleProxyToggle}
-          />
-        </HStack>
+      <VStack spacing="group">
+        <Toggle
+          checked={proxyEnabled}
+          disabled={savingProxy || (!proxyEnabled && !allowAutoPool && (!poolsLoaded || poolOptions.length === 0))}
+          label={t('providers.detail.route_pool')}
+          onchange={handleProxyToggle}
+        />
         {#if autoPoolRejected}
           <Banner tint="danger" text={t('providers.detail.auto_pool_rejected_active')} />
         {:else if !proxyEnabled && noSelectablePools}
@@ -774,6 +775,7 @@
             request={{ slot: 'proxy', provider_id: provider.id, view: surface.proxy_view }}
           />
         {/if}
+      </VStack>
     </Section>
   {/if}
 

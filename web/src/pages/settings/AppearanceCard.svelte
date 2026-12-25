@@ -1,6 +1,6 @@
 <script lang="ts">
   // Per-browser look: language, theme, accent, widget shape. Every choice applies and persists at once.
-  import { Card, ColorPicker, Field, Picker } from '@fuckyouryan/fui'
+  import { Card, ColorPicker, Field, Form, Picker } from '@fuckyouryan/fui'
   import { t } from '$lib/i18n.svelte'
   import { language, type Language } from '$lib/language.svelte'
   import { theme, type Theme } from '$lib/theme.svelte'
@@ -30,28 +30,30 @@
 </script>
 
 <Card title={t('settings.preferences')}>
-  <Field label={t('settings.language.label')}>
-    <Picker value={language.value} options={languageOptions} onchange={(value) => (language.value = value as Language)} />
-  </Field>
+  <Form>
+    <Field label={t('settings.language.label')}>
+      <Picker value={language.value} options={languageOptions} onchange={(value) => (language.value = value as Language)} />
+    </Field>
 
-  <Field label={t('settings.theme.label')}>
-    <Picker pickerStyle="segmented" value={theme.value} options={themeOptions} onchange={(value) => (theme.value = value as Theme)} />
-  </Field>
+    <Field label={t('settings.theme.label')}>
+      <Picker pickerStyle="segmented" value={theme.value} options={themeOptions} onchange={(value) => (theme.value = value as Theme)} />
+    </Field>
 
-  <Field label={t('settings.accent')}>
-    <ColorPicker
-      label={t('settings.accent')}
-      colors={accents.map((preset) => preset.bg)}
-      value={accent.value.bg}
-      onchange={(bg) => (accent.value = accentOf(bg))}
-    />
-  </Field>
+    <Field label={t('settings.accent')}>
+      <ColorPicker
+        label={t('settings.accent')}
+        colors={accents.map((preset) => preset.bg)}
+        value={accent.value.bg}
+        onchange={(bg) => (accent.value = accentOf(bg))}
+      />
+    </Field>
 
-  <Field label={t('settings.shape.label')}>
-    <Picker pickerStyle="segmented" value={shape.value} options={shapeOptions} onchange={(value) => (shape.value = value as Shape)} />
-  </Field>
+    <Field label={t('settings.shape.label')}>
+      <Picker pickerStyle="segmented" value={shape.value} options={shapeOptions} onchange={(value) => (shape.value = value as Shape)} />
+    </Field>
 
-  <Field label={t('settings.surface.label')} hint={t('settings.surface.hint')}>
-    <Picker pickerStyle="segmented" value={String(surfaceLevel.value)} options={levelOptions} onchange={(value) => (surfaceLevel.value = Number(value) as SurfaceLevel)} />
-  </Field>
+    <Field label={t('settings.surface.label')}>
+      <Picker pickerStyle="segmented" value={String(surfaceLevel.value)} options={levelOptions} onchange={(value) => (surfaceLevel.value = Number(value) as SurfaceLevel)} />
+    </Field>
+  </Form>
 </Card>

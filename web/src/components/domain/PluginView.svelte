@@ -267,7 +267,7 @@
     {/if}
     <ViewNodes nodes={layout.body} />
     {#if !modalButtons && layout.footer.length > 0}
-      <HStack spacing="tight" halign="end">
+      <HStack halign="end">
         <ViewNodes nodes={layout.footer} />
       </HStack>
     {/if}

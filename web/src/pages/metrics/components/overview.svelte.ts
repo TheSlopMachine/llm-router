@@ -5,7 +5,7 @@ import { api } from '$lib/api'
 import { getErrorMessage } from '$lib/errors'
 import { t } from '$lib/i18n.svelte'
 import { isBalance } from '$lib/meter'
-import type { Budget, MetricsFilters, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Provider, ProviderMeter, SpendMeasure } from '$lib/types'
+import type { Budget, MetricsFilters, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Provider, ProviderMeter, SpendMeasure } from '$lib/types'
 
 export type UsageView = 'requests' | 'tokens' | 'cost' | 'usage'
 
@@ -98,9 +98,14 @@ export class Overview {
     return (this.#meters ?? []).filter((meter) => !meter.hidden && this.#inScope(meter.provider_id))
   }
 
+  #rangeQuery(): PeriodRangeQuery {
+    if (this.filters.from && this.filters.to) return { from: this.filters.from, to: this.filters.to }
+    return { period: this.filters.period, offset: this.filters.offset }
+  }
+
   #historyKey(source: LevelSource): string {
-    const { period, offset } = this.filters
-    return `${source.key}|${period}|${offset}`
+    const { period, offset, from, to } = this.filters
+    return from && to ? `${source.key}|${from}|${to}` : `${source.key}|${period}|${offset}`
   }
 
   /** loads the data, for the first time or again; a tick of the live timer waits for the one before it */
@@ -122,7 +127,7 @@ export class Overview {
   async filter(change: Partial<MetricsFilters>): Promise<void> {
     this.filters = { ...this.filters, ...change }
     this.usage = null
-    if (change.period !== undefined) this.#periodPicked = true
+    if (change.period !== undefined || change.from !== undefined) this.#periodPicked = true
     this.#periodKnown = this.#periodPicked
     await this.refresh()
   }
@@ -149,12 +154,13 @@ export class Overview {
     if (!this.#periodKnown) {
       const { period, offset } = await api.metrics.lastActivity(this.filters.provider_id)
       if (!current()) return
-      this.filters = { ...this.filters, period, offset }
+      this.filters = { ...this.filters, period, offset, from: undefined, to: undefined }
       this.#periodKnown = true
     }
     const view = this.view
+    const range = this.#rangeQuery()
     const [usage, budgets, meters] = await Promise.all([
-      api.metrics.usage(this.filters),
+      api.metrics.usage({ provider_id: this.filters.provider_id, ...range }),
       view === 'cost' ? api.budgets.list() : this.#budgets,
       view === 'cost' || view === 'usage' ? api.meters.list() : this.#meters,
     ])
@@ -167,10 +173,9 @@ export class Overview {
     const source = this.source
     if (source === null) return
     const key = this.#historyKey(source)
-    const { period, offset } = this.filters
     const history: LevelHistory = source.kind === 'budget'
-      ? { key, spend: await api.metrics.spend(source.budget.id, period, offset) }
-      : { key, meters: await api.metrics.meters({ provider_id: source.meter.provider_id, meter: source.meter.key, period, offset }) }
+      ? { key, spend: await api.metrics.spend(source.budget.id, range) }
+      : { key, meters: await api.metrics.meters({ provider_id: source.meter.provider_id, meter: source.meter.key, ...range }) }
     if (current()) this.#history = history
   }
 }

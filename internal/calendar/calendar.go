@@ -16,6 +16,7 @@ import (
 var (
 	ErrPeriodUnknown  = errors.New("period must be one of hour, day, week, month, year")
 	ErrOffsetInvalid  = errors.New("offset must be between -1000 and 0")
+	ErrRangeInvalid   = errors.New("from must be before to and within 5 years")
 	ErrZoneUnknown    = errors.New("unknown time zone")
 	ErrWeekdayUnknown = errors.New("not a day of the week")
 )
@@ -49,15 +50,19 @@ func WeekdayName(day time.Weekday) string { return strings.ToLower(day.String())
 // minOffset bounds how far back a period can lie.
 const minOffset = -1000
 
+// maxRangeDuration caps custom ranges so bin counts stay bounded.
+const maxRangeDuration = 5 * 366 * 24 * time.Hour
+
 // Period is a calendar period.
 type Period string
 
 const (
-	Hour  Period = "hour"
-	Day   Period = "day"
-	Week  Period = "week"
-	Month Period = "month"
-	Year  Period = "year"
+	Hour   Period = "hour"
+	Day    Period = "day"
+	Week   Period = "week"
+	Month  Period = "month"
+	Year   Period = "year"
+	Custom Period = "custom"
 )
 
 // ParsePeriod reads a period name.
@@ -152,6 +157,87 @@ func (c Calendar) Span(period Period, offset int, now time.Time) (Span, error) {
 		span.Bins = c.days(span.From, span.To)
 	default:
 		return Span{}, fmt.Errorf("%q: %w", period, ErrPeriodUnknown)
+	}
+	return span, nil
+}
+
+// ParseBound parses a custom range endpoint in the calendar's zone. A date
+// ("YYYY-MM-DD") resolves to local midnight, or the start of the following day
+// when endOfDay is true so date bounds are inclusive. Otherwise RFC3339 is read.
+func (c Calendar) ParseBound(raw string, endOfDay bool) (time.Time, error) {
+	if len(raw) == len(time.DateOnly) {
+		if parsed, err := time.Parse(time.DateOnly, raw); err == nil {
+			year, month, day := parsed.Date()
+			if endOfDay {
+				day++
+			}
+			return c.date(year, month, day), nil
+		}
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return parsed.In(c.Location), nil
+	}
+	return time.Time{}, fmt.Errorf("%q: %w", raw, ErrRangeInvalid)
+}
+
+// Range returns a custom span covering [from, to) with a bin width chosen from
+// its duration. From aligns down to the first bin so every timestamp in the
+// span maps to a valid bin index.
+func (c Calendar) Range(from, to time.Time) (Span, error) {
+	if from.IsZero() || to.IsZero() || !from.Before(to) || to.Sub(from) > maxRangeDuration {
+		return Span{}, fmt.Errorf("%v to %v: %w", from, to, ErrRangeInvalid)
+	}
+	localFrom := from.In(c.Location)
+	localTo := to.In(c.Location)
+	duration := localTo.Sub(localFrom)
+	span := Span{Period: Custom, To: localTo}
+	switch {
+	case duration <= 2*time.Hour:
+		span.From = localFrom.Truncate(time.Minute)
+		span.BinWidth = BinMinute
+		for start := span.From; start.Before(span.To); start = start.Add(time.Minute) {
+			span.Bins = append(span.Bins, start)
+		}
+	case duration <= 48*time.Hour:
+		span.From = c.HourStart(localFrom)
+		span.BinWidth = BinHour
+		for start := span.From; start.Before(span.To); start = c.NextHour(start) {
+			span.Bins = append(span.Bins, start)
+		}
+	case duration <= 14*24*time.Hour:
+		span.BinWidth = BinFourHours
+		startDay := c.DayStart(localFrom)
+		for day := startDay; day.Before(span.To); day = c.NextDay(day) {
+			year, month, dayOfMonth := day.Date()
+			slots := make([]time.Time, 0, 24/weekBinHours)
+			slots = append(slots, day)
+			for hour := weekBinHours; hour < 24; hour += weekBinHours {
+				slot := c.HourStart(time.Date(year, month, dayOfMonth, hour, 0, 0, 0, c.Location))
+				if slot.After(slots[len(slots)-1]) {
+					slots = append(slots, slot)
+				}
+			}
+			for index, slot := range slots {
+				if !slot.Before(span.To) {
+					break
+				}
+				next := c.NextDay(day)
+				if index+1 < len(slots) {
+					next = slots[index+1]
+				}
+				if !next.After(localFrom) {
+					continue
+				}
+				if len(span.Bins) == 0 {
+					span.From = slot
+				}
+				span.Bins = append(span.Bins, slot)
+			}
+		}
+	default:
+		span.From = c.DayStart(localFrom)
+		span.BinWidth = BinDay
+		span.Bins = c.days(span.From, span.To)
 	}
 	return span, nil
 }

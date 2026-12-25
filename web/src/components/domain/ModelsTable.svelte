@@ -45,6 +45,7 @@
     skeletonRows = 5,
     onreorder,
     actions,
+    headerActions,
     select,
     status,
     statusValue,
@@ -65,6 +66,8 @@
     maxHeight?: string
     onreorder?: (from: number, to: number) => void
     actions?: ModelsTableActions
+    /** optional header control for the actions column (e.g. a select-all checkbox) */
+    headerActions?: Snippet<[]>
     /** leading selection cell (a checkbox) */
     select?: ModelsTableActions
     /** status cell (last check); sorted by statusValue */
@@ -113,7 +116,7 @@
   }
 
   const columns = $derived<TableColumn[]>([
-    ...(select && mode !== 'compact' ? [{ key: 'select', title: '', width: 'auto' }] : []),
+    ...(select && mode !== 'compact' ? [{ key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' }] : []),
     { key: 'model', title: t('models.list.title'), width: readonly ? '3.6fr' : '3.2fr', sortable },
     ...modeColumns(mode, readonly, sortable),
     ...(status && mode !== 'compact' ? [{ key: 'status', title: t('models.status.title'), width: '1.2fr', minWidth: 'var(--fui-table-col-xl)', sortable }] : []),
@@ -192,7 +195,6 @@
     <Text
       size="sm"
       foregroundStyle="secondary"
-      class="ctx-text"
       title={`${t('models.context.window_up_to')} ${(model.contextWindow ?? 0).toLocaleString()} ${t('models.context.input_tokens')} · ${t('models.output.max_up_to')} ${(model.maxTokens ?? 0).toLocaleString()} ${t('models.output.tokens_per_response')}`}
     >
       {model.contextWindow ? `${(model.contextWindow / 1000).toFixed(0)}k` : '—'} / {model.maxTokens ? `${(model.maxTokens / 1000).toFixed(0)}k` : '—'}
@@ -255,23 +257,26 @@
     {sortKey}
     {sortDir}
     onsort={handleSort}
-    rowClass={(model) => ((model as ModelsTableModel).disabled ? 'row-off' : '')}
+    rowDisabled={(model) => Boolean((model as ModelsTableModel).disabled)}
     empty={empty}
   >
+    {#snippet headerCell({ column })}
+      {#if column.key === 'actions' && headerActions}{@render headerActions()}{/if}
+    {/snippet}
     {#snippet cell({ column, row })}
       {@const model = row as ModelsTableModel}
       {#if column.key === 'model'}
         {@const lineLimit = lazy ? 1 : undefined}
         <VStack spacing="tight">
           {#if model.kind === 'virtual'}
-            <HStack spacing="tight">
+            <HStack spacing="tight" valign="center">
               <Text mono size="sm" {lineLimit} text={`virtual/${model.id}`} />
               <CopyButton text={fullId(model)} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
             </HStack>
             <Text size="sm" foregroundStyle="secondary" {lineLimit}>{model.description || '—'}</Text>
           {:else}
             <Text size="md" weight="medium" {lineLimit}>{model.name || model.id}</Text>
-            <HStack spacing="tight">
+            <HStack spacing="tight" valign="center">
               <Text mono size="sm" {lineLimit}>{fullId(model)}</Text>
               <CopyButton text={fullId(model)} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
             </HStack>

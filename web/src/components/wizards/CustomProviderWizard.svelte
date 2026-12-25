@@ -72,7 +72,7 @@
     <TextField id="provider-name" bind:value={name} placeholder={t('providers.fields.my_provider')} />
   </Field>
 
-  <Field label={t('providers.fields.base_url')} hint={t('providers.fields.endpoint_details')} required>
+  <Field label={t('providers.fields.base_url')} required>
     <TextField id="provider-base-url" bind:value={baseURL} placeholder="https://api.example.com/v1" />
   </Field>
 

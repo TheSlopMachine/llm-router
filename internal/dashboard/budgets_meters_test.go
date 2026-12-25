@@ -66,6 +66,11 @@ func TestBudgetRoutes(t *testing.T) {
 		t.Fatalf("spend = %+v", spend)
 	}
 	call(t, handler.apiMetricsSpend, http.MethodGet, "/metrics/spend?period=decade", "", "", http.StatusBadRequest, nil)
+	call(t, handler.apiMetricsSpend, http.MethodGet, "/metrics/spend?from=2026-12-20&to=2026-12-22&budget_id="+created.ID, "", "", http.StatusOK, &spend)
+	if spend["period"] != "custom" {
+		t.Fatalf("custom spend period = %v", spend["period"])
+	}
+	call(t, handler.apiMetricsSpend, http.MethodGet, "/metrics/spend?from=2026-12-22&to=2026-12-20", "", "", http.StatusBadRequest, nil)
 	call(t, handler.apiMetricsSpend, http.MethodGet, "/metrics/spend?measure=weight", "", "", http.StatusBadRequest, nil)
 	call(t, handler.apiMetricsSpend, http.MethodGet, "/metrics/spend?budget_id=missing", "", "", http.StatusNotFound, nil)
 

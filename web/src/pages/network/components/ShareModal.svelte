@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Checkbox, Field, Form, ModalChrome, Picker, ProgressView, SearchField, Text, TextField, Toggle, VStack, type PickerOption } from '@fuckyouryan/fui'
+  import { Banner, Checkbox, Field, Form, ModalChrome, Picker, ProgressView, ScrollView, SearchField, Text, TextField, Toggle, VStack, type PickerOption } from '@fuckyouryan/fui'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { t } from '$lib/i18n.svelte'
@@ -137,7 +137,7 @@
       <Picker bind:value={providerId} options={providerOptions} disabled={Boolean(editingShare)} onchange={selectProvider} />
     </Field>
     <Field label={t('network.share.models_label')}>
-      <VStack spacing="tight">
+      <VStack>
         <Toggle bind:checked={allModels} label={t('network.share.all_models')} />
         {#if !allModels}
           {#if loadingModels}
@@ -146,18 +146,20 @@
             <Text size="sm" foregroundStyle="secondary">{t('network.share.no_models')}</Text>
           {:else}
             <SearchField bind:value={search} placeholder={t('network.share.search_placeholder')} />
-            <div class="choices">
-              {#each visibleModels as name (name)}
-                <Checkbox checked={pickedModels.includes(name)} label={name} onchange={(on: boolean) => { pickedModels = toggleIn(pickedModels, name, on) }} />
-              {/each}
-            </div>
+            <ScrollView maxHeight="var(--app-modal-list-height)">
+              <VStack>
+                {#each visibleModels as name (name)}
+                  <Checkbox checked={pickedModels.includes(name)} label={name} onchange={(on: boolean) => { pickedModels = toggleIn(pickedModels, name, on) }} />
+                {/each}
+              </VStack>
+            </ScrollView>
           {/if}
         {/if}
       </VStack>
     </Field>
     {#if keyOptions.length > 0}
       <Field label={t('network.share.keys_label')}>
-        <VStack spacing="tight">
+        <VStack>
           <Toggle bind:checked={allKeys} label={t('network.share.all_keys')} />
           {#if !allKeys}
             {#each keyOptions as option (option.id)}
@@ -172,12 +174,3 @@
     </Field>
   </Form>
 {/if}
-
-<style>
-  .choices {
-    display: flex;
-    flex-direction: column;
-    max-height: var(--app-modal-list-height);
-    overflow-y: auto;
-  }
-</style>

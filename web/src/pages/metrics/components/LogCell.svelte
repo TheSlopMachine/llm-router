@@ -3,7 +3,7 @@
 </script>
 
 <script lang="ts">
-  import { HStack, Text, ZStack, tintColor } from '@fuckyouryan/fui'
+  import { Text, ZStack } from '@fuckyouryan/fui'
   import { severityName, severityTint } from '$lib/events'
   import type { EventEntry } from '$lib/types'
 
@@ -23,21 +23,15 @@
     width="var(--fui-ctl-tile-sm)"
     height="var(--fui-ctl-tile-sm)"
     radius="xs"
+    background={severityTint(entry.severity)}
     role="img"
     aria-label={severityName(entry.severity)}
     title={severityName(entry.severity)}
-    style="background: {tintColor(severityTint(entry.severity))}"
   />
 {:else if column === 'time'}
-  <HStack width="full" minWidth={0}>
-    <Text size="xs" mono foregroundStyle="secondary" lineLimit={1}>{formatTime(entry.timestamp)}</Text>
-  </HStack>
+  <Text size="xs" mono foregroundStyle="secondary" lineLimit={1}>{formatTime(entry.timestamp)}</Text>
 {:else if column === 'message'}
-  <HStack width="full" minWidth={0}>
-    <Text size="sm" lineLimit={1}>{entry.message}</Text>
-  </HStack>
+  <Text size="sm" lineLimit={1}>{entry.message}</Text>
 {:else}
-  <HStack width="full" minWidth={0}>
-    <Text size="xs" mono foregroundStyle="tertiary" lineLimit={1} title={summary}>{summary}</Text>
-  </HStack>
+  <Text size="xs" mono foregroundStyle="tertiary" lineLimit={1} title={summary}>{summary}</Text>
 {/if}

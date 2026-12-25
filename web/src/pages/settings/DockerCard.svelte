@@ -190,7 +190,7 @@
   <Button buttonStyle="neutral" icon={{ name: 'add' }} onclick={openRegistryModal}>{t('common.actions.add')}</Button>
 {/snippet}
 
-<Card title={t('settings.docker.title')} subtitle={t('settings.docker.desc')}>
+<Card title={t('settings.docker.title')}>
   {#if error}
     <Banner tint="danger" text={error} />
   {/if}
@@ -213,38 +213,40 @@
       <Button buttonStyle="prominent" icon={{ name: 'add' }} onclick={openWizard} disabled={!!pending}>{t('settings.docker.setup.action')}</Button>
     </HStack>
   {:else if connection}
-    <VStack spacing="tight">
-      <HStack valign="center" wrap>
-        <Text weight="medium" grow lineLimit={1}>{connection.endpoint}</Text>
-        {#if testing}
-          <Chip text={t('settings.docker.testing.status')} size="sm" tint="warning" />
-        {:else if test}
-          <Chip text={t('settings.docker.connected.status')} size="sm" tint="success" />
-        {:else if testError}
-          <Chip text={t('settings.docker.failed.status')} size="sm" tint="danger" />
+    <VStack>
+      <VStack spacing="tight">
+        <HStack valign="center" wrap>
+          <Text weight="medium" grow lineLimit={1}>{connection.endpoint}</Text>
+          {#if testing}
+            <Chip text={t('settings.docker.testing.status')} size="sm" tint="warning" />
+          {:else if test}
+            <Chip text={t('settings.docker.connected.status')} size="sm" tint="success" />
+          {:else if testError}
+            <Chip text={t('settings.docker.failed.status')} size="sm" tint="danger" />
+          {/if}
+          <Button buttonStyle="text" size="sm" icon={{ name: 'refresh' }} ariaLabel={t('settings.docker.test.action')} title={t('settings.docker.test.action')} onclick={() => void runTest()} disabled={testing || !!pending} />
+        </HStack>
+        {#if test}
+          <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.test.status', { version: test.server_version, mode: test.dial_mode })} · {test.operating_system} · {test.architecture}{test.gpu ? ` · ${t('settings.docker.gpu_available.status')}` : ''}{test.transparent_proxy ? ` · ${t('settings.docker.transparent_proxy.status')}` : ''}</Text>
         {/if}
-        <Button buttonStyle="text" size="sm" icon={{ name: 'refresh' }} ariaLabel={t('settings.docker.test.action')} title={t('settings.docker.test.action')} onclick={() => void runTest()} disabled={testing || !!pending} />
+        {#if connection.wsl_distribution}
+          <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.wsl_keeper.status', { distribution: connection.wsl_distribution })}</Text>
+        {/if}
+        {#if connection.ssh_host_key_fingerprint}
+          <Text size="sm" foregroundStyle="secondary">{connection.ssh_host_key_fingerprint}</Text>
+        {/if}
+        {#if testError}
+          <Banner tint="danger" text={testError} />
+          {#if testStage}
+            <Text size="sm">{stageHint(testStage)}</Text>
+          {/if}
+        {/if}
+      </VStack>
+      <HStack halign="end">
+        <Button buttonStyle="text" role="destructive" onclick={() => void disconnect()} disabled={!!pending} loading={pending === 'disconnect'}>{t('settings.docker.disconnect.action')}</Button>
+        <Button buttonStyle="neutral" icon={{ name: 'edit' }} onclick={openWizard} disabled={!!pending}>{t('settings.docker.change.action')}</Button>
       </HStack>
-      {#if test}
-        <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.test.status', { version: test.server_version, mode: test.dial_mode })} · {test.operating_system} · {test.architecture}{test.gpu ? ` · ${t('settings.docker.gpu_available.status')}` : ''}{test.transparent_proxy ? ` · ${t('settings.docker.transparent_proxy.status')}` : ''}</Text>
-      {/if}
-      {#if connection.wsl_distribution}
-        <Text size="sm" foregroundStyle="secondary">{tx('settings.docker.wsl_keeper.status', { distribution: connection.wsl_distribution })}</Text>
-      {/if}
-      {#if connection.ssh_host_key_fingerprint}
-        <Text size="sm" foregroundStyle="secondary">{connection.ssh_host_key_fingerprint}</Text>
-      {/if}
-      {#if testError}
-        <Banner tint="danger" text={testError} />
-        {#if testStage}
-          <Text size="sm">{stageHint(testStage)}</Text>
-        {/if}
-      {/if}
     </VStack>
-    <HStack halign="end">
-      <Button buttonStyle="text" role="destructive" onclick={() => void disconnect()} disabled={!!pending} loading={pending === 'disconnect'}>{t('settings.docker.disconnect.action')}</Button>
-      <Button buttonStyle="neutral" icon={{ name: 'edit' }} onclick={openWizard} disabled={!!pending}>{t('settings.docker.change.action')}</Button>
-    </HStack>
   {/if}
 
   <Card collapsible open={false} title={t('settings.docker.advanced.title')} footer={saveAdvancedAction}>

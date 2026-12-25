@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { Table, type TableColumn, Button, Chip, DeleteButton, FloatingView, HStack, Icon, Image, ProgressView, SplitButton, type SplitButtonItem, Text, VStack } from '@fuckyouryan/fui'
+  import { Table, type TableColumn, Button, Chip, DeleteButton, FloatingView, HStack, ListRow, Menu, ProgressView, SplitButton, type SplitButtonItem, Text } from '@fuckyouryan/fui'
   import PluginToggle from './PluginToggle.svelte'
   import type { createPluginState } from './plugin-state.svelte'
   import { api } from '$lib/api'
@@ -91,23 +91,6 @@
   }
 </script>
 
-{#snippet mark(row: PluginRow)}
-  {#if row.iconUrl}
-    <Image src={row.iconUrl} width="var(--fui-size-icon-lg)" height="var(--fui-size-icon-lg)" fit="contain" radius="sm"
-      fallbackIcon={subsystemIcon(row.subsystems)} style="--fui-icon-size: var(--fui-size-icon-lg); flex: none" />
-  {:else}
-    <Icon name={subsystemIcon(row.subsystems)} />
-  {/if}
-{/snippet}
-
-{#snippet summary(row: PluginRow)}
-  {#if row.file?.error}
-    <Text size="sm" tint="danger" lineLimit={1}>{row.file.error}</Text>
-  {:else}
-    <Text size="sm" foregroundStyle="secondary" lineLimit={1}>{row.description || '-'}</Text>
-  {/if}
-{/snippet}
-
 {#snippet chips(row: PluginRow)}
   <HStack spacing="tight" valign="center">
     {#if row.permissions?.docker}<Chip text={t('plugins.docker.label')} tint="warning" size="sm" />{/if}
@@ -157,16 +140,28 @@
   </HStack>
 {/snippet}
 
-{#snippet nameLine(row: PluginRow, card: boolean)}
-  <HStack valign="center" spacing="tight">
-    {#if card}
-      <Text variant="value">{row.name}</Text>
-    {:else}
-      <Text size="md" weight="medium" lineLimit={1}>{row.name}</Text>
-    {/if}
+{#snippet pluginRow(plugin: PluginRow, inlineChips: boolean)}
+  {#snippet accessories()}
     <Button buttonStyle="text" size="sm" icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
-      onclick={(e) => ondetails(row, e.currentTarget as HTMLElement)} />
-  </HStack>
+      onclick={(e) => ondetails(plugin, e.currentTarget as HTMLElement)} />
+    {#if inlineChips}{@render chips(plugin)}{/if}
+  {/snippet}
+  {#snippet trailing()}
+    {#if !inlineChips}{@render chips(plugin)}{/if}
+    {@render actions(plugin)}
+  {/snippet}
+  <ListRow
+    title={plugin.name}
+    subtitle={plugin.file?.error ? undefined : (plugin.description || '-')}
+    image={plugin.iconUrl || undefined}
+    icon={subsystemIcon(plugin.subsystems)}
+    {accessories}
+    {trailing}
+  >
+    {#if plugin.file?.error}
+      <Text size="sm" tint="danger" lineLimit={1}>{plugin.file.error}</Text>
+    {/if}
+  </ListRow>
 {/snippet}
 
 <Table
@@ -176,37 +171,14 @@
   {loading}
   lazy
   grow
-  rowClass={(row) => ((row as PluginRow).plugin?.disabled ? 'row-off' : '')}
+  rowDisabled={(row) => Boolean((row as PluginRow).plugin?.disabled)}
   {empty}
 >
   {#snippet cell({ row })}
-    {@const plugin = row as PluginRow}
-    <!-- the cell is a column that hugs its content: the row takes the cell's width and the text the row's -->
-    <HStack valign="center" width="100%">
-      <HStack valign="center" grow style="gap: var(--fui-content-margin)">
-        {@render mark(plugin)}
-        <VStack spacing="tight" grow>
-          {@render nameLine(plugin, false)}
-          {@render summary(plugin)}
-        </VStack>
-      </HStack>
-      {@render chips(plugin)}
-      {@render actions(plugin)}
-    </HStack>
+    {@render pluginRow(row as PluginRow, false)}
   {/snippet}
   {#snippet card({ row })}
-    {@const plugin = row as PluginRow}
-    <HStack valign="center">
-      <HStack valign="center" grow style="gap: var(--fui-content-margin)">
-        {@render mark(plugin)}
-        <VStack spacing="tight" grow>
-          {@render nameLine(plugin, true)}
-          {@render summary(plugin)}
-          {@render chips(plugin)}
-        </VStack>
-      </HStack>
-      {@render actions(plugin)}
-    </HStack>
+    {@render pluginRow(row as PluginRow, true)}
   {/snippet}
 </Table>
 
@@ -227,12 +199,12 @@
       {:else if items.length === 0}
         <Text size="sm" foregroundStyle="secondary">{t('plugins.versions')}</Text>
       {:else}
-        <VStack spacing="tight">
+        <Menu>
           {#each items as item (item.id)}
-            <Button buttonStyle="text" text={item.badge ? `${item.label} ${item.detail} (${item.badge})` : `${item.label} ${item.detail}`}
+            <Button text={item.badge ? `${item.label} ${item.detail} (${item.badge})` : `${item.label} ${item.detail}`}
               title={item.title} disabled={item.disabled} onclick={() => { close(); item.onclick() }} />
           {/each}
-        </VStack>
+        </Menu>
       {/if}
     {/if}
   {/snippet}

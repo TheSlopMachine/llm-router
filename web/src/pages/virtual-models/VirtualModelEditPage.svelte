@@ -1,6 +1,6 @@
 <script lang="ts">
   import ModalitiesFlow from '../../components/domain/ModalitiesFlow.svelte'
-  import { Icon, Button, Chip, HStack, Card, Text, TextField, VStack, Banner, Header, ContentUnavailable, ProgressView, Picker, Field, Form, DeleteButton, Toggle } from '@fuckyouryan/fui'
+  import { Button, Chip, HStack, Card, List, Text, TextField, VStack, Banner, Header, ContentUnavailable, ProgressView, Picker, Field, Form, DeleteButton, Toggle } from '@fuckyouryan/fui'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { errorCode, getErrorMessage } from '$lib/errors'
@@ -167,27 +167,14 @@
     models = ranked(next)
   }
 
-  // Drag to reorder — same pattern as the credential pool.
-  let dragIndex = $state(-1)
+  // Keyed entries for List (unique even while new slots are empty).
+  let modelEntries = $derived(models.map((id, index) => ({ id, key: id || `empty-${index}` })))
 
-  function onDragStart(e: DragEvent, index: number) {
-    dragIndex = index
-    e.dataTransfer?.setData('text/plain', String(index))
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-  }
-  function onDragOver(e: DragEvent) {
-    e.preventDefault()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-  }
-  function onDrop(e: DragEvent, target: number) {
-    e.preventDefault()
-    if (!canDrag) return
-    const from = dragIndex >= 0 ? dragIndex : Number(e.dataTransfer?.getData('text/plain') ?? -1)
-    dragIndex = -1
-    if (from < 0 || from === target) return
+  function reorderModels(from: number, to: number): void {
+    if (!canDrag || from === to) return
     const next = [...models]
     const [moved] = next.splice(from, 1)
-    next.splice(target, 0, moved)
+    next.splice(to, 0, moved)
     models = next
   }
 
@@ -251,10 +238,7 @@
 
     <Card title={t('models.list.title')}>
       {#if isEditable}
-        <HStack valign="center">
-          <Text>{t('models.sort.auto.label')}</Text>
-          <Toggle checked={autoSort} ariaLabel={t('models.sort.auto.label')} onchange={setAutoSort} />
-        </HStack>
+        <Toggle checked={autoSort} label={t('models.sort.auto.label')} onchange={setAutoSort} />
         <RankingNotice active={autoSort} />
       {/if}
       {#if modelsLoadState === 'loading'}
@@ -273,33 +257,17 @@
           </HStack>
         {/if}
       {:else}
-        <VStack>
-          <!-- keyed by the model id, not the index: this list is drag-reorderable,
-               and an index key makes Svelte rewrite rows in place instead of
-               moving them, so per-row state sticks to the position -->
-          {#each models as id, i (id || `empty-${i}`)}
-            <div
-              class="model-row"
-              draggable={canDrag ? 'true' : 'false'}
-              ondragstart={(e) => onDragStart(e, i)}
-              ondragover={onDragOver}
-              ondrop={(e) => onDrop(e, i)}
-              role="listitem"
-            >
-              <div class="model-row-top">
-                <HStack spacing="none" valign="center" class="col-priority">
-                  {#if canDrag}
-                    <span class="drag-handle" title={t('models.drag_reorder')}><Icon name="drag_indicator" /></span>
-                  {/if}
-                  <Text size="sm" foregroundStyle="secondary" align="center" class="row-num">{i + 1}</Text>
-                </HStack>
-                <div class="model-row-select">
-                  <Picker value={id} options={modelOptions} searchable={true} placeholder={t('models.select.placeholder')} onchange={(v) => setModel(i, v)} disabled={isManaged} />
-                </div>
+        <List items={modelEntries} itemKey={(entry) => entry.key} draggable={canDrag} onreorder={reorderModels}>
+          {#snippet row(entry, i)}
+            {@const id = entry.id}
+            <VStack spacing="tight">
+              <HStack valign="center">
+                <Text size="sm" foregroundStyle="secondary" align="center">{i + 1}</Text>
+                <Picker grow minWidth="var(--app-vmedit-name-min)" value={id} options={modelOptions} searchable={true} placeholder={t('models.select.placeholder')} onchange={(v) => setModel(i, v)} disabled={isManaged} />
                 <DeleteButton label={t('virtual.remove_model')} onclick={() => removeModel(i)} disabled={isManaged} />
-              </div>
+              </HStack>
               <!-- three groups (modalities, capabilities, limits) apart; chips tight inside a group -->
-              <div class="model-row-bottom">
+              <HStack spacing="group" wrap valign="center">
                 <ModalitiesFlow modalities={{ input: modalityMap[id]?.input, output: modalityMap[id]?.output }} chipsDirection="horizontal" />
                 {#if (modelInfoOf(id)?.capabilities ?? []).length > 0}
                   <HStack spacing="tight" wrap valign="center">
@@ -316,14 +284,16 @@
                 {#if modelInfoOf(id)?.rank}
                   <Text size="sm" foregroundStyle="secondary" title={t('models.ranking.rank.label')}>#{modelInfoOf(id)!.rank}</Text>
                 {/if}
-                <VStack spacing="none" class="row-ctx">
-                  {#if modelInfoOf(id)?.context_window}<Text size="sm" foregroundStyle="secondary">{(modelInfoOf(id)!.context_window! / 1000).toFixed(0)}k ctx</Text>{/if}
-                  {#if modelInfoOf(id)?.max_tokens}<Text size="sm" foregroundStyle="secondary">{(modelInfoOf(id)!.max_tokens! / 1000).toFixed(0)}k out</Text>{/if}
-                </VStack>
-              </div>
-            </div>
-          {/each}
-        </VStack>
+                {#if modelInfoOf(id)?.context_window || modelInfoOf(id)?.max_tokens}
+                  <VStack spacing="none">
+                    {#if modelInfoOf(id)?.context_window}<Text size="sm" foregroundStyle="secondary">{(modelInfoOf(id)!.context_window! / 1000).toFixed(0)}k ctx</Text>{/if}
+                    {#if modelInfoOf(id)?.max_tokens}<Text size="sm" foregroundStyle="secondary">{(modelInfoOf(id)!.max_tokens! / 1000).toFixed(0)}k out</Text>{/if}
+                  </VStack>
+                {/if}
+              </HStack>
+            </VStack>
+          {/snippet}
+        </List>
         {#if isEditable}
           <HStack halign="end">
             <Button text={t('models.actions.add')} icon={{ name: 'add' }} onclick={addModel} />
@@ -372,36 +342,3 @@
     </HStack>
     {/if}
   {/if}
-
-<style>
-  .model-row {
-    display: flex;
-    flex-direction: column;
-    gap: var(--fui-spacing-tight);
-    min-width: 0;
-  }
-  .model-row-top {
-    display: flex;
-    align-items: center;
-    gap: var(--fui-spacing-default);
-    min-width: 0;
-  }
-  .model-row-select {
-    flex: 1 1 var(--app-vmedit-name-min);
-    min-width: 0;
-  }
-  .model-row-bottom {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--fui-spacing-tight) var(--fui-spacing-group);
-    min-width: 0;
-  }
-
-  .model-row[draggable='true'] {
-    cursor: grab;
-  }
-  .model-row[draggable='true']:active {
-    cursor: grabbing;
-  }
-</style>

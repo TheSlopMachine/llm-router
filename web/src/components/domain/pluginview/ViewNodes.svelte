@@ -38,7 +38,6 @@
     type Spacing,
     type VAlign,
   } from '@fuckyouryan/fui'
-  import { Progress } from '@fuckyouryan/fui/lab'
   import type { ViewNode } from '$lib/types'
   import { getViewHost, isNode, optionsOf, tintOf } from './host'
   import ViewNodes from './ViewNodes.svelte'
@@ -182,11 +181,9 @@
     {:else if node.type === 'tabs'}
       <ViewTabs {node} />
     {:else if node.type === 'scroll'}
-      <div class="scroll" style:max-height={typeof node.height === 'number' ? `${node.height}px` : node.height}>
-        <ScrollView>
-          <ViewNodes nodes={childNodes(node)} />
-        </ScrollView>
-      </div>
+      <ScrollView maxHeight={typeof node.height === 'number' ? `${node.height}px` : node.height}>
+        <ViewNodes nodes={childNodes(node)} />
+      </ScrollView>
     {:else if node.type === 'divider'}
       <Divider />
     {:else if node.type === 'spacer'}
@@ -227,9 +224,7 @@
       {@render control(node, code)}
     {:else if node.type === 'link' && node.url}
       {#if node.style === 'button'}
-        <Button buttonStyle="neutral" onclick={() => window.open(node.url, node.external === false ? '_self' : '_blank', 'noopener,noreferrer')}>
-          {node.text ?? node.url}
-        </Button>
+        <Button buttonStyle="neutral" href={node.url} external={node.external !== false} text={node.text ?? node.url} />
       {:else}
         <a href={node.url} target={node.external === false ? undefined : '_blank'} rel="noopener noreferrer">
           <Text tint="accent" text={node.text ?? node.url} />
@@ -246,7 +241,7 @@
               <Text variant="caption" text={`${numberText(node.value)} / ${maximum}`} />
             </HStack>
           {/if}
-          <Progress value={node.value / maximum} tint={node.tint === 'success' || node.tint === 'warning' || node.tint === 'danger' ? node.tint : 'accent'} />
+          <ProgressView value={node.value / maximum} tint={node.tint === 'success' || node.tint === 'warning' || node.tint === 'danger' ? node.tint : 'accent'} />
         </VStack>
       {:else if node.text}
         <!-- a line of the form it waits with, not a stand-in for missing content -->
@@ -342,7 +337,7 @@
     {:else if node.type === 'multiselect'}
       {#snippet field()}
         {@const chosen = listOf(node)}
-        <VStack spacing="tight">
+        <VStack>
           {#each optionsOf(node) as option (option.value)}
             <Checkbox
               label={option.label}
@@ -361,7 +356,7 @@
       {/snippet}
       {@render control(node, field)}
     {:else if node.type === 'switch'}
-      <Toggle label={node.label ?? ''} checked={flagOf(node)} disabled={disabledOf(node)} onchange={(value) => host.edit(node, value)} />
+      <Toggle label={node.label ?? ''} description={node.hint} checked={flagOf(node)} disabled={disabledOf(node)} onchange={(value) => host.edit(node, value)} />
     {:else if node.type === 'checkbox'}
       <Checkbox label={node.label ?? ''} checked={flagOf(node)} disabled={disabledOf(node)} onchange={(value) => host.edit(node, value)} />
     {:else if node.type === 'slider'}
@@ -396,11 +391,6 @@
 {/each}
 
 <style>
-  .scroll {
-    display: flex;
-    min-height: 0;
-  }
-
   .markdown :global(p) {
     margin: 0;
   }

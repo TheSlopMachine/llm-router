@@ -7,14 +7,16 @@
   import { periodMoment } from '$lib/period'
   import type { MetricsUsage, SpendMeasure } from '$lib/types'
   import { balanceLevel, budgetLevel, latestValue, shareLevel, spendLevel, type Level } from './level'
+  import CostChart from './CostChart.svelte'
   import LevelChart from './LevelChart.svelte'
   import { SPEND_ONLY, type LevelSource, type Overview } from './overview.svelte'
   import { totalUsage, type BinRange } from './usage'
 
-  let { overview, usage, labels, tintOf, charted, selected, onselect }: {
+  let { overview, usage, labels, tints, tintOf, charted, selected, onselect }: {
     overview: Overview
     usage: MetricsUsage
     labels: string[]
+    tints: Map<string, Tint>
     tintOf: (model: string) => Tint
     /** the picked models leave this one in the charts */
     charted: (model: string) => boolean
@@ -94,7 +96,7 @@
     <ContentUnavailable title={t('metrics.meter.empty')} />
   </VStack>
 {:else}
-  <VStack>
+  <VStack spacing="tight">
     <HStack valign="center" wrap>
       <VStack spacing="tight" grow>
         <Text weight="medium">{status}</Text>
@@ -129,18 +131,33 @@
   {#if !spendOnly && history === null}
     <Skeleton height="var(--app-usage-chart-h)" />
   {:else if level !== null && latest !== null}
-    <LevelChart
-      {labels}
-      {level}
-      title={level.rising ? t('metrics.level.total_spent.label') : tx('metrics.level.remaining_unit.label', { unit: spending ? currency : '%' })}
-      {tint}
-      {tintOf}
-      {format}
-      {formatTick}
-      {spending}
-      {selected}
-      {onselect}
-    />
+    {#if spending}
+      <CostChart
+        {labels}
+        {level}
+        title={t('metrics.usage.cost.label')}
+        {tint}
+        {tints}
+        {tintOf}
+        {format}
+        {formatTick}
+        {selected}
+        {onselect}
+      />
+    {:else}
+      <LevelChart
+        {labels}
+        {level}
+        title={tx('metrics.level.remaining_unit.label', { unit: '%' })}
+        {tint}
+        {tintOf}
+        {format}
+        {formatTick}
+        spending={false}
+        {selected}
+        {onselect}
+      />
+    {/if}
   {:else}
     <VStack minHeight="var(--app-usage-chart-h)" valign="center">
       <ContentUnavailable title={t('metrics.usage.empty')} />

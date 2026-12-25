@@ -1,7 +1,7 @@
 <script lang="ts">
   // How the router connects without a proxy. A change saves at once.
   import { onMount } from 'svelte'
-  import { Banner, Card, Field, Toggle } from '@fuckyouryan/fui'
+  import { Banner, Card, Toggle } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { t } from '$lib/i18n.svelte'
@@ -42,7 +42,10 @@
     <Banner tint="danger" text={error} />
   {/if}
 
-  <Field label={t('settings.connections.ipv6.label')} hint={t('settings.connections.ipv6.hint')}>
-    <Toggle checked={ipv6} ariaLabel={t('settings.connections.ipv6.label')} disabled={!loaded || saving} onchange={(checked) => void save(checked)} />
-  </Field>
+  <Toggle
+    checked={ipv6}
+    label={t('settings.connections.ipv6.label')}
+    disabled={!loaded || saving}
+    onchange={(checked) => void save(checked)}
+  />
 </Card>

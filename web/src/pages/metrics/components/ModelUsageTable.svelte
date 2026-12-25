@@ -71,7 +71,7 @@
     {#if column.key === 'select'}
       <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={() => toggle(usage.model)} />
     {:else if column.key === 'model'}
-      <HStack valign="center">
+      <HStack spacing="tight" valign="center">
         <SeriesMark tint={tints.get(usage.model) ?? CHART_NEUTRAL} />
         <Text lineLimit={1} title={usage.model} foregroundStyle={left(usage)}>{usage.model}</Text>
       </HStack>

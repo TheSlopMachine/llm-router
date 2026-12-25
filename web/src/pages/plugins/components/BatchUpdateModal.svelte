@@ -76,7 +76,7 @@
   ]}
 />
 
-<VStack>
+<VStack spacing="group">
   {#if unchanged.length > 0}
     <Banner
       tint="info"

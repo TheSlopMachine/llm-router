@@ -2,7 +2,7 @@
   import { Field, FormRow, Picker } from '@fuckyouryan/fui'
   import type { MetricsFilters, MetricsPeriod, Provider } from '$lib/types'
   import { t } from '$lib/i18n.svelte'
-  import PeriodPicker from './PeriodPicker.svelte'
+  import PeriodPicker, { type PeriodChoice } from './PeriodPicker.svelte'
 
   let { filters, bounds, providers, models, pickedModels, onchange, onpickmodels }: {
     filters: MetricsFilters
@@ -22,6 +22,14 @@
   ])
   // a picked model that has no use in the period stays listed, so it can be unpicked
   const modelOptions = $derived([...new Set([...models, ...pickedModels])].map((model) => ({ value: model, label: model })))
+
+  function changePeriod(choice: PeriodChoice): void {
+    if (choice.period !== null) {
+      onchange({ period: choice.period, offset: 0, from: undefined, to: undefined })
+    } else {
+      onchange({ period: undefined, offset: undefined, from: choice.fromISO ?? choice.from, to: choice.toISO ?? choice.to })
+    }
+  }
 </script>
 
 <FormRow>
@@ -35,7 +43,14 @@
   </Field>
 
   <Field label={t('metrics.period.label')}>
-    <PeriodPicker period={filters.period} offset={filters.offset} {bounds} onchange={(period, offset) => onchange({ period, offset })} />
+    <PeriodPicker
+      period={filters.from ? null : (filters.period ?? 'day')}
+      offset={filters.offset ?? 0}
+      from={filters.from ?? ''}
+      to={filters.to ?? ''}
+      {bounds}
+      onchange={changePeriod}
+    />
   </Field>
 
   <Field label={t('models.list.title')}>

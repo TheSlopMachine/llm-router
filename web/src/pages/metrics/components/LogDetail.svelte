@@ -41,12 +41,8 @@
       <VStack spacing="tight" controlSize="sm">
         {#each entry.keys as pair}
           <HStack valign="center">
-            <HStack width={120} minWidth={0}>
-              <Text size="sm" foregroundStyle="secondary" lineLimit={1} title={pair.key}>{keyLabel(pair.key)}</Text>
-            </HStack>
-            <HStack grow minWidth={0}>
-              <Text size="sm" mono>{pair.value ?? '—'}</Text>
-            </HStack>
+            <Text width={120} size="sm" foregroundStyle="secondary" lineLimit={1} title={pair.key}>{keyLabel(pair.key)}</Text>
+            <Text grow size="sm" mono>{pair.value ?? '—'}</Text>
             <Button
               buttonStyle="text"
               icon={{ name: 'filter_list' }}
@@ -67,12 +63,10 @@
     </Card>
   {/if}
 
-  <HStack>
-    <Button
-      buttonStyle="neutral"
-      icon={{ name: 'history' }}
-      text={t('metrics.logs.detail_around.action')}
-      onclick={() => apply(() => onaround(entry))}
-    />
-  </HStack>
+  <Button
+    buttonStyle="neutral"
+    icon={{ name: 'history' }}
+    text={t('metrics.logs.detail_around.action')}
+    onclick={() => apply(() => onaround(entry))}
+  />
 </VStack>

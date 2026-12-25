@@ -224,9 +224,7 @@
         onchange={chooseMode}
       />
       {#if removing > 0}
-        <div transition:reveal>
-          <Banner tint="danger" text={tx('data.import.restore_confirm.desc', { count: removing })} />
-        </div>
+        <Banner tint="danger" text={tx('data.import.restore_confirm.desc', { count: removing })} />
       {/if}
     </Form>
   {:else if step === 'done' && result}

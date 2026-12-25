@@ -1965,12 +1965,16 @@ type MetricsFilters struct {
 	// before the current one, as a number of 0 or less.
 	Period calendar.Period `json:"period"`
 	Offset int             `json:"offset"`
+	// From and To select a custom range (YYYY-MM-DD or RFC3339) when set,
+	// taking precedence over Period and Offset.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 }
 
 // MetricsPeriod describes the calendar period of a metrics response, so
 // clients never compute ranges.
 type MetricsPeriod struct {
-	Period string    `json:"period" enums:"hour,day,week,month,year" example:"hour"`
+	Period string    `json:"period" enums:"hour,day,week,month,year,custom" example:"hour"`
 	Offset int       `json:"offset" example:"0"`
 	From   time.Time `json:"from" example:"2026-05-04T18:00:00Z"`
 	To     time.Time `json:"to" example:"2026-05-04T19:00:00Z"`

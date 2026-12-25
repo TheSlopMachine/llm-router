@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Button, ContentUnavailable, DeleteButton, HStack, Label, RelativeTime, SectionHeader, Spacer, StatusDot, Table, Text, VStack, confirmAt, toast, type TableColumn } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, DeleteButton, HStack, Label, RelativeTime, RowText, Section, Spacer, StatusDot, Table, Text, VStack, confirmAt, toast, type TableColumn } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { openFormModal } from '$lib/modal-helpers'
   import { n, t, tx } from '$lib/i18n.svelte'
@@ -206,16 +206,12 @@
     {/snippet}
   </Table>
 
-  <VStack grow minHeight="var(--app-section-min-h-compact)">
-    <SectionHeader title={t('network.shares.title')} count={network.shares.length} actions={shareActions} />
+  <Section title={t('network.shares.title')} count={network.shares.length} actions={shareActions} grow minHeight="var(--app-section-min-h-compact)">
     <Table columns={shareColumns} rows={network.shares} rowKey={(row) => (row as NetworkShare).id} lazy grow>
       {#snippet card({ row })}
         {@const share = row as NetworkShare}
         <HStack valign="center">
-          <VStack spacing="tight">
-            <Text variant="value">{share.provider_name}</Text>
-            <Text variant="caption">{scopeText(share)}</Text>
-          </VStack>
+          <RowText title={share.provider_name} subtitle={scopeText(share)} />
           <Spacer />
           {@render shareRowActions(share)}
         </HStack>
@@ -238,5 +234,5 @@
         <ContentUnavailable icon="share" title={t('network.shares.empty')} caption={t('network.shares.empty_desc')} />
       {/snippet}
     </Table>
-  </VStack>
+  </Section>
 </VStack>

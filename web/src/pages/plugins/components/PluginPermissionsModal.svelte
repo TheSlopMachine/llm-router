@@ -41,7 +41,7 @@
   ]}
 />
 
-<VStack controlSize="sm">
+<VStack spacing="group" controlSize="sm">
   <Text weight="medium" size="md">{t('plugins.permissions_requested')}</Text>
   <PluginPermissionList hosts={permissions.hosts} unsafe={permissions.unsafe} docker={permissions.docker} libraries={permissions.libraries} {diff} />
 </VStack>

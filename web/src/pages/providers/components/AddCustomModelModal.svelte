@@ -35,7 +35,7 @@
   }
 </script>
 
-<ModalChrome subtitle={t('models.custom.not_listed')} buttons={[
+<ModalChrome buttons={[
   { label: t('common.actions.cancel'), buttonStyle: 'neutral', onclick: closeModal, disabled: adding },
   { label: t('models.actions.add'), buttonStyle: 'prominent', onclick: add, disabled: !id.trim(), loading: adding },
 ]} />
@@ -50,7 +50,7 @@
   <Field label={t('models.custom.display_name')}>
     <TextField bind:value={name} autocomplete="off" />
   </Field>
-  <HStack spacing="tight" wrap valign="center" controlSize="sm">
+  <HStack wrap valign="center" controlSize="sm">
     {#each KNOWN_CAPABILITIES as capability (capability)}
       {@const meta = CAPABILITY_META[capability]}
       <Button

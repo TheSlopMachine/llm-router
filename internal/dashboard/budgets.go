@@ -17,7 +17,7 @@ func (h *Handler) failMetrics(w http.ResponseWriter, operation string, err error
 	switch {
 	case errors.Is(err, apierrors.ErrNotFound), errors.Is(err, meters.ErrMeterUnknown):
 		status = http.StatusNotFound
-	case errors.Is(err, apierrors.ErrInvalidInput), errors.Is(err, calendar.ErrOffsetInvalid), errors.Is(err, calendar.ErrPeriodUnknown):
+	case errors.Is(err, apierrors.ErrInvalidInput), errors.Is(err, calendar.ErrOffsetInvalid), errors.Is(err, calendar.ErrPeriodUnknown), errors.Is(err, calendar.ErrRangeInvalid):
 		status = http.StatusBadRequest
 	}
 	h.logFailure(status, "Metrics operation fails", "operation", operation, "error", err)
@@ -142,6 +142,8 @@ type metricsSpend struct {
 // @Produce      json
 // @Param        period query string false "Calendar period" Enums(hour, day, week, month, year) default(hour)
 // @Param        offset query int false "Periods back from the current one, 0 or below" default(0)
+// @Param        from query string false "Custom range start (YYYY-MM-DD in router zone or RFC3339)"
+// @Param        to query string false "Custom range end (YYYY-MM-DD inclusive in router zone or RFC3339 exclusive)"
 // @Param        budget_id query string false "Budget to follow. It sets the provider, the router token and the measure"
 // @Param        provider_id query string false "Provider, without a budget"
 // @Param        measure query string false "What counts, without a budget" Enums(charge, value) default(charge)
@@ -172,8 +174,12 @@ func (h *Handler) apiMetricsSpend(w http.ResponseWriter, r *http.Request) {
 	h.json(w, http.StatusOK, metricsSpend{MetricsPeriod: described, Spend: *spend})
 }
 
-// requestSpan returns the calendar period a request selects.
+// requestSpan returns the calendar period or custom range a request selects.
 func (h *Handler) requestSpan(r *http.Request) (models.MetricsPeriod, calendar.Span, error) {
+	query := r.URL.Query()
+	if from, to := query.Get("from"), query.Get("to"); from != "" || to != "" {
+		return h.metricsService.RangeSpan(r.Context(), from, to)
+	}
 	period, offset, err := parsePeriod(r)
 	if err != nil {
 		return models.MetricsPeriod{}, calendar.Span{}, err

@@ -6,6 +6,7 @@
     HStack,
     List,
     ListRow,
+    ScrollProxy,
     SearchField,
     Table,
     Text,
@@ -28,7 +29,12 @@
   // A loaded table scrolls inside this height and loads the next page near its end.
   const loadedHeight = '32rem'
   let requests = 0
-  let scroller: HTMLElement | null = null
+  const scrollProxy = new ScrollProxy({
+    onscroll: (proxy) => {
+      if (!node.loader || loading || failure || loaded.length >= total) return
+      if (proxy.remaining < proxy.viewportHeight) void load(loaded.length)
+    },
+  })
 
   let loaded = $state.raw<ViewRow[]>([])
   let total = $state(0)
@@ -92,7 +98,7 @@
       })
       if (request !== requests) return
       // New rows start at the top.
-      if (offset === 0 && scroller) scroller.scrollTop = 0
+      if (offset === 0) scrollProxy.scrollToEdge('top', false)
       loaded = offset === 0 ? page.rows : [...loaded, ...page.rows]
       total = page.total
     } catch (e) {
@@ -110,13 +116,6 @@
     void host.reloads(node.key ?? '')
     untrack(() => void load(0))
   })
-
-  function loadNearEnd(event: Event): void {
-    if (!node.loader) return
-    scroller = event.target as HTMLElement
-    if (loading || failure || loaded.length >= total) return
-    if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < scroller.clientHeight) void load(loaded.length)
-  }
 
   function sort(key: string): void {
     if (sortKey !== key) {
@@ -147,7 +146,7 @@
   <Text foregroundStyle="secondary" text={node.empty ?? ''} />
 {/snippet}
 
-<VStack spacing="tight" onscrollcapture={loadNearEnd}>
+<VStack spacing="tight">
   {#if node.search}
     <SearchField bind:value={search} placeholder={node.placeholder} />
   {/if}
@@ -157,6 +156,7 @@
   {#if node.type === 'table'}
     <Table
       {...tableScroll}
+      proxy={node.loader ? scrollProxy : undefined}
       {columns}
       {rows}
       {rowKey}
@@ -174,6 +174,7 @@
   {:else}
     <List
       maxHeight={node.loader ? loadedHeight : undefined}
+      proxy={node.loader ? scrollProxy : undefined}
       items={rows}
       itemKey={rowKey}
       loading={loading && rows.length === 0}

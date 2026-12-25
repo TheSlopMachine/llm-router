@@ -40,6 +40,8 @@ func parsePeriod(r *http.Request) (calendar.Period, int, error) {
 // @Produce      json
 // @Param        period query string false "Calendar period" Enums(hour, day, week, month, year) default(hour)
 // @Param        offset query int false "Periods back from the current one, 0 or below" default(0)
+// @Param        from query string false "Custom range start (YYYY-MM-DD in router zone or RFC3339)"
+// @Param        to query string false "Custom range end (YYYY-MM-DD inclusive in router zone or RFC3339 exclusive)"
 // @Param        provider_id query string false "Filter by provider ID"
 // @Param        model query string false "Filter by model"
 // @Success      200 {object} models.MetricsUsage
@@ -49,18 +51,27 @@ func parsePeriod(r *http.Request) (calendar.Period, int, error) {
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/metrics/usage [get]
 func (h *Handler) apiMetricsUsage(w http.ResponseWriter, r *http.Request) {
-	period, offset, err := parsePeriod(r)
-	if err != nil {
-		h.jsonErr(w, http.StatusBadRequest, err.Error())
-		return
+	query := r.URL.Query()
+	from, to := query.Get("from"), query.Get("to")
+	var period calendar.Period
+	var offset int
+	if from == "" && to == "" {
+		var err error
+		period, offset, err = parsePeriod(r)
+		if err != nil {
+			h.jsonErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	usage, err := h.metricsService.QueryUsage(models.MetricsFilters{
-		ProviderID: r.URL.Query().Get("provider_id"),
-		Model:      models.ModelId(r.URL.Query().Get("model")),
+		ProviderID: query.Get("provider_id"),
+		Model:      models.ModelId(query.Get("model")),
 		Period:     period,
 		Offset:     offset,
+		From:       from,
+		To:         to,
 	})
-	if errors.Is(err, calendar.ErrOffsetInvalid) {
+	if errors.Is(err, calendar.ErrOffsetInvalid) || errors.Is(err, calendar.ErrRangeInvalid) {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -108,6 +119,8 @@ func (h *Handler) apiMetricsLastActivity(w http.ResponseWriter, r *http.Request)
 // @Produce      json
 // @Param        period query string false "Calendar period" Enums(hour, day, week, month, year) default(hour)
 // @Param        offset query int false "Periods back from the current one, 0 or below" default(0)
+// @Param        from query string false "Custom range start (YYYY-MM-DD in router zone or RFC3339)"
+// @Param        to query string false "Custom range end (YYYY-MM-DD inclusive in router zone or RFC3339 exclusive)"
 // @Success      200 {object} models.MetricsPeriod
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse

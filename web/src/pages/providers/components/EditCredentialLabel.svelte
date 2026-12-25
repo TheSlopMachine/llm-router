@@ -50,7 +50,7 @@
       id="cred-edit-label"
       bind:value={label}
       placeholder={t('credentials.label_example')}
-      onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') void save() }}
+      onsubmit={() => void save()}
     />
   </Field>
 </Form>

@@ -69,7 +69,7 @@
     <TextField
       bind:value={name}
       placeholder={t('proxy.custom_pools.name')}
-      onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') void save() }}
+      onsubmit={() => void save()}
     />
   </Field>
   <Field label={t('proxy.title')}>

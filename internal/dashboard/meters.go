@@ -99,6 +99,8 @@ type metricsMeters struct {
 // @Param        scope_key query string false "One scope of the meter. Empty adds all of them up"
 // @Param        period query string false "Calendar period" Enums(hour, day, week, month, year) default(hour)
 // @Param        offset query int false "Periods back from the current one, 0 or below" default(0)
+// @Param        from query string false "Custom range start (YYYY-MM-DD in router zone or RFC3339)"
+// @Param        to query string false "Custom range end (YYYY-MM-DD inclusive in router zone or RFC3339 exclusive)"
 // @Success      200 {object} metricsMeters
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse

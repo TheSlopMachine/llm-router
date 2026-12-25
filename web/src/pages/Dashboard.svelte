@@ -148,12 +148,11 @@
 
 <svelte:window onhashchange={applyRoute} />
 
-<div class="layout">
 <!-- the shell two levels below FUI's default: sidebar -2, content column -1, cards 0 -->
-<Scaffold level={surfaceLevel.value} bind:collapsed={getCollapsed, setCollapsed}>
+<Scaffold height="100dvh" level={surfaceLevel.value} bind:collapsed={getCollapsed, setCollapsed}>
   {#snippet sidebar()}
     <Sidebar>
-      {#snippet header()}<Text class="brand" weight="bold" size="sm" text="llm-router" />{/snippet}
+      {#snippet header()}<Text uppercase weight="bold" size="sm" text="llm-router" />{/snippet}
       {#each nav as item (item.id)}
         <Button icon={{ name: item.icon }} text={t(item.label)} selected={panel === item.id || (panel === 'virtual' && item.id === 'models')} onclick={() => navigateTo(item.id)} />
       {/each}
@@ -193,15 +192,3 @@
   </Page>
   <AppFooter />
 </Scaffold>
-</div>
-
-<style>
-  .layout {
-    height: 100vh;
-    height: 100dvh;
-  }
-  .layout :global(.brand) {
-    letter-spacing: var(--fui-tracking-caps);
-    text-transform: uppercase;
-  }
-</style>

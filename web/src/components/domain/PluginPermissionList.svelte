@@ -51,7 +51,7 @@
       {#if diff?.unsafeAdded}
         <Banner tint="danger" text={t('plugins.update.this_requests_unrestricted')} />
       {:else if unsafe}
-        <div><Chip text={t('plugins.network.unrestricted')} tint="danger" size="sm" /></div>
+        <Chip text={t('plugins.network.unrestricted')} tint="danger" size="sm" />
       {:else}
         {#if diff?.unsafeRemoved}
           <Text size="xs" foregroundStyle="tertiary">- {t('plugins.network.unrestricted')}</Text>

@@ -77,16 +77,16 @@
   <Section grow minHeight="var(--app-section-min-h)">
     <HStack>
       <!-- Segments while they fit, else a dropdown that hugs its label. The actions on the right keep their place. -->
-      <div class="switcher">
-        <Picker
-          pickerStyle="segmented"
-          autoWidth
-          value={selected.id}
-          onchange={onselect}
-          options={resource.data.map((network) => ({ value: network.id, label: network.name, badge: network.members.length }))}
-          ariaLabel={t('network.title')}
-        />
-      </div>
+      <Picker
+        pickerStyle="segmented"
+        autoWidth
+        grow
+        minWidth="var(--fui-basis-sm)"
+        value={selected.id}
+        onchange={onselect}
+        options={resource.data.map((network) => ({ value: network.id, label: network.name, badge: network.members.length }))}
+        ariaLabel={t('network.title')}
+      />
       <Toolbar overflow="menu" halign="end" moreLabel={t('providers.detail.more_actions')}>
         <Text variant="caption">{summary(selected)}</Text>
         {#if !selected.removed_by}
@@ -109,12 +109,3 @@
     {/each}
   </Section>
 {/if}
-
-<style>
-  /* Takes the room the actions leave; the Picker inside decides between segments and a dropdown from it. */
-  .switcher {
-    display: flex;
-    flex: 1 1 0;
-    min-width: var(--fui-basis-sm);
-  }
-</style>

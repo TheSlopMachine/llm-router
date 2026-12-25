@@ -89,7 +89,7 @@
 
 <ModalChrome title={credentialId ? t('credentials.sign_in_again') : t('credentials.add')} buttons={footerButtons} />
 
-<VStack spacing="default">
+<VStack spacing="group">
   {#if error}
     <Banner tint="danger" text={error} />
   {/if}
@@ -121,7 +121,7 @@
         }}
         label={label.trim()}
         onClose={onComplete}
-        modalButtons={[{ label: t('common.actions.cancel'), buttonStyle: 'text', role: 'cancel', onclick: closeModal }]}
+        modalButtons={[{ label: t('common.actions.cancel'), buttonStyle: 'neutral', role: 'cancel', onclick: closeModal }]}
       />
     {/key}
   {:else}

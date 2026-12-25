@@ -17,11 +17,8 @@
   --app-modal-list-height: 280px;
   /* a metrics usage chart with its time axis, so loading and empty never shrink the card */
   --app-usage-chart-h: 316px;
+  /* period range popover inputs */
+  --app-period-presets-min-w: 128px;
+  --app-period-date-w: 132px;
+  --app-period-time-w: 92px;
 }
-
-/* ── Misc helpers still referenced by pages ───────────────────────────── */
-.drag-handle {
-  cursor: grab;
-  color: var(--fui-color-text-disabled);
-}
-.drag-handle:active { cursor: grabbing; }

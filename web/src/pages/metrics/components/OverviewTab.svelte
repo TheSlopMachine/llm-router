@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { Banner, Button, Card, CHART_NEUTRAL, ContentUnavailable, HStack, Picker, Section, Skeleton, Text, VStack, type Tint } from '@fuckyouryan/fui'
+  import { Banner, Button, Card, CHART_NEUTRAL, ContentUnavailable, HStack, Picker, Section, Skeleton, VStack, type Tint } from '@fuckyouryan/fui'
   import { locale, t, tx, type TranslationKey } from '$lib/i18n.svelte'
-  import { binStart, zoneTitle } from '$lib/period'
+  import { binStart } from '$lib/period'
   import type { MetricsFilters } from '$lib/types'
   import LiveToggle from '../../../components/LiveToggle.svelte'
   import LevelView from './LevelView.svelte'
@@ -24,8 +24,12 @@
 
   const overview = new Overview()
   let live = $state(true)
-  // A past period does not change.
-  const liveAvailable = $derived(overview.filters.offset === 0)
+  // A past period or finished custom range does not change.
+  const liveAvailable = $derived(
+    overview.filters.from !== undefined
+      ? overview.bounds !== null && Date.parse(overview.bounds.to) > Date.parse(overview.bounds.now)
+      : (overview.filters.offset ?? 0) === 0,
+  )
 
   onMount(() => {
     void overview.refresh()
@@ -91,32 +95,27 @@
   </HStack>
 {/if}
 
-<VStack>
-  <HStack spacing="group" valign="end" wrap>
-    <VStack grow>
-      <MetricsFiltersRow
-        filters={overview.filters}
-        bounds={overview.bounds}
-        providers={overview.providers}
-        models={periodTotals.map((total) => total.model)}
-        {pickedModels}
-        onchange={changeFilters}
-        onpickmodels={(models) => (pickedModels = models)}
-      />
-    </VStack>
-    <LiveToggle
-      live={live && liveAvailable}
-      disabled={!liveAvailable}
-      onchange={(next) => {
-        live = next
-        if (live) void overview.refresh()
-      }}
+<HStack spacing="group" valign="end" wrap>
+  <VStack grow>
+    <MetricsFiltersRow
+      filters={overview.filters}
+      bounds={overview.bounds}
+      providers={overview.providers}
+      models={periodTotals.map((total) => total.model)}
+      {pickedModels}
+      onchange={changeFilters}
+      onpickmodels={(models) => (pickedModels = models)}
     />
-  </HStack>
-  {#if overview.bounds !== null}
-    <Text size="sm" foregroundStyle="secondary">{tx('metrics.period.zone.hint', { zone: zoneTitle(overview.bounds) })}</Text>
-  {/if}
-</VStack>
+  </VStack>
+  <LiveToggle
+    live={live && liveAvailable}
+    disabled={!liveAvailable}
+    onchange={(next) => {
+      live = next
+      if (live) void overview.refresh()
+    }}
+  />
+</HStack>
 
 <Section title={t('metrics.usage.title')}>
   {#snippet actions()}
@@ -135,7 +134,7 @@
         {#if loading}<Skeleton height="var(--app-usage-chart-h)" />{/if}
       </VStack>
     {:else if overview.view === 'cost' || overview.view === 'usage'}
-      <LevelView {overview} {usage} {labels} {tintOf} {charted} selected={selectedBins} onselect={selectBins} />
+      <LevelView {overview} {usage} {labels} tints={chartedTints} {tintOf} {charted} selected={selectedBins} onselect={selectBins} />
     {:else if !hasRequests}
       <VStack minHeight="var(--app-usage-chart-h)" valign="center">
         <ContentUnavailable title={t('metrics.usage.empty')} />

@@ -110,28 +110,26 @@
         ariaLabel={t('data.export.step_content.title')}
       />
       {#if scope === 'selected'}
-        <div transition:reveal>
-          <List>
-            {#each stats as entry (entry.section)}
-              {@const requiring = requiredBy.get(entry.section)}
-              {@const required = requiring !== undefined && !checked.includes(entry.section)}
-              <ListRow
-                title={sectionTitle(entry.section)}
-                subtitle={requiring !== undefined ? tx('data.backup.required.hint', { section: sectionTitle(requiring) }) : undefined}
-              >
-                {#snippet accessories()}<Chip text={String(entry.count)} />{/snippet}
-                {#snippet trailing()}
-                  <Checkbox
-                    ariaLabel={sectionTitle(entry.section)}
-                    checked={checked.includes(entry.section) || required}
-                    disabled={required}
-                    onchange={(on) => toggle(entry.section, on)}
-                  />
-                {/snippet}
-              </ListRow>
-            {/each}
-          </List>
-        </div>
+        <List>
+          {#each stats as entry (entry.section)}
+            {@const requiring = requiredBy.get(entry.section)}
+            {@const required = requiring !== undefined && !checked.includes(entry.section)}
+            <ListRow
+              title={sectionTitle(entry.section)}
+              subtitle={requiring !== undefined ? tx('data.backup.required.hint', { section: sectionTitle(requiring) }) : undefined}
+            >
+              {#snippet accessories()}<Chip text={String(entry.count)} />{/snippet}
+              {#snippet trailing()}
+                <Checkbox
+                  ariaLabel={sectionTitle(entry.section)}
+                  checked={checked.includes(entry.section) || required}
+                  disabled={required}
+                  onchange={(on) => toggle(entry.section, on)}
+                />
+              {/snippet}
+            </ListRow>
+          {/each}
+        </List>
       {/if}
     </Form>
   {:else}
@@ -163,9 +161,7 @@
         </div>
       {/if}
       {#if leftOut.length > 0}
-        <div transition:reveal>
-          <Banner tint="warning" text={tx('data.export.secrets_left_out.hint', { sections: leftOut.map((entry) => sectionTitle(entry.section)).join(', ') })} />
-        </div>
+        <Banner tint="warning" text={tx('data.export.secrets_left_out.hint', { sections: leftOut.map((entry) => sectionTitle(entry.section)).join(', ') })} />
       {/if}
     </Form>
   {/if}

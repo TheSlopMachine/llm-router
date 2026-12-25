@@ -82,7 +82,7 @@
 {#snippet switchAllAction()}
   <Toggle checked={enabled} disabled={switching} ariaLabel={t('common.labels.enabled')} onchange={(next) => void switchAll(next)} />
 {/snippet}
-<Section title={t('virtual.models_plural')} subtitle={t('providers.models.fallthrough_description')} actions={switchAllAction}>
+<Section title={t('virtual.models_plural')} actions={switchAllAction}>
 
   <!-- switched off, the provider has no virtual models to list -->
   {#if enabled}
@@ -91,7 +91,7 @@
         { key: 'vm', title: t('virtual.model'), width: '1.4fr' },
         { key: 'endpoint', title: t('providers.models.endpoint'), width: '1.2fr' },
         { key: 'count', title: t('models.list.title'), width: '0.4fr' },
-        { key: 'toggle', width: 'auto' },
+        { key: 'toggle', contentWidth: 'var(--fui-switch-sm-w)', align: 'right' },
       ]}
       rows={groups}
       rowKey={(group) => group.endpoint}

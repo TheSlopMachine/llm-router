@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import {
-    Banner, Button, Card, ContentUnavailable, Section, Table, Text, VStack, ZStack, modal,
+    Banner, Button, Card, ContentUnavailable, ScrollProxy, Table, Text, VStack, ZStack, modal, pop,
     type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
@@ -11,7 +11,7 @@
     mergeEntries, observedValues, selectableKeys, withFilter, type RangeBounds,
   } from '$lib/events'
   import { locale, t } from '$lib/i18n.svelte'
-  import { fromDateTimeLocal, periodZone, toDateTimeLocal } from '$lib/period'
+  import { dateTimeToEpoch, periodZone, toISODate, toTimeHHMM } from '$lib/period'
   import { viewport } from '$lib/viewport.svelte'
   import type { EventEntry, EventKeyFilter, MetricsPeriod, PeriodName } from '$lib/types'
   import LogDetail from './LogDetail.svelte'
@@ -19,6 +19,7 @@
   import LogFilterBuilder from './LogFilterBuilder.svelte'
   import LogCell, { type LogColumn } from './LogCell.svelte'
   import LogToolbar from './LogToolbar.svelte'
+  import type { PeriodChoice } from './PeriodPicker.svelte'
 
   const PAGE_SIZE = 1000
   const LIVE_PAGE_SIZE = 500
@@ -38,15 +39,17 @@
   let offset = $state(0)
   // The last loaded period. A custom range keeps it for the time zone.
   let bounds = $state.raw<MetricsPeriod | null>(null)
-  let customStart = $state('')
-  let customEnd = $state('')
+  let customFrom = $state('')
+  let customTo = $state('')
+  let customFromTime = $state('00:00')
+  let customToTime = $state('23:59')
+  // Exact ms override used by "show around" (sub-minute precision).
+  let exactRange = $state.raw<RangeBounds | null>(null)
   let filters = $state.raw<EventKeyFilter[]>([])
   let search = $state('')
   let live = $state(true)
   // At the top: new events are shown as they arrive. Scrolled away: they wait in `pending`.
   let follow = $state(true)
-  // At the last loaded event, also when all of them fit without scrolling.
-  let atEnd = $state(false)
   let entries = $state.raw<EventEntry[]>([])
   let pending = $state.raw<EventEntry[]>([])
   let loading = $state(true)
@@ -59,14 +62,24 @@
   // When the loaded period ends, on the browser's clock.
   let periodEnd = Infinity
   let polling = false
-  let floating: HTMLElement
-  // The table body, which scrolls.
-  let scroller: HTMLElement | null = null
+  const scrollProxy = new ScrollProxy({
+    edge: EDGE_SLACK,
+    onscroll: (proxy) => {
+      follow = proxy.position <= EDGE_SLACK
+      if (follow && pending.length > 0) showPending()
+    },
+  })
 
   const timeZone = $derived(bounds === null ? undefined : periodZone(bounds))
   // The current period is open: new events belong to it. Bounds are inclusive.
   const range = $derived.by<RangeBounds>(() => {
-    if (period === null) return { start: fromDateTimeLocal(customStart, timeZone), end: fromDateTimeLocal(customEnd, timeZone) }
+    if (period === null) {
+      if (exactRange !== null) return exactRange
+      return {
+        start: customFrom ? dateTimeToEpoch(customFrom, customFromTime, timeZone, false) : null,
+        end: customTo ? dateTimeToEpoch(customTo, customToTime, timeZone, true) : null,
+      }
+    }
     if (bounds === null) return { start: null, end: null }
     return { start: Date.parse(bounds.from), end: offset === 0 ? null : Date.parse(bounds.to) - 1 }
   })
@@ -74,7 +87,7 @@
   const needle = $derived(search.trim())
   const visible = $derived(needle === '' ? entries : entries.filter((entry) => matchesSearch(entry, needle)))
   const keys = $derived(selectableKeys(entries))
-  const showOlder = $derived(olderAvailable && atEnd)
+  const showOlder = $derived(olderAvailable && scrollProxy.atBottom)
   const facets = $derived(facetGroups(entries, FACET_KEYS, 8))
 
   // Phones: range, severity, the key filter builder and the facets move into a modal; the page
@@ -118,7 +131,7 @@
 
   async function scrollToTop(): Promise<void> {
     await tick()
-    scroller?.scrollTo({ top: 0 })
+    scrollProxy.scrollToEdge('top', false)
   }
 
   function showPending(): void {
@@ -127,30 +140,13 @@
     void scrollToTop()
   }
 
-  function measureEnd(): void {
-    if (scroller !== null) atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= EDGE_SLACK
-  }
-
-  function onTableScroll(): void {
-    if (scroller === null) return
-    measureEnd()
-    follow = scroller.scrollTop <= EDGE_SLACK
-    if (follow && pending.length > 0) showPending()
-  }
-
-  // Rows that come or go move the end without a scroll event.
-  $effect(() => {
-    void visible
-    void tick().then(measureEnd)
-  })
-
   async function reload(): Promise<void> {
     const request = ++latestRequest
     loading = true
     error = ''
     try {
       if (period !== null) {
-        const loaded = await api.metrics.period(period, offset)
+        const loaded = await api.metrics.period({ period, offset })
         if (request !== latestRequest) return
         bounds = loaded
         periodEnd = Date.now() + Date.parse(loaded.to) - Date.parse(loaded.now)
@@ -255,17 +251,17 @@
     void reload()
   }
 
-  function setPeriod(nextPeriod: PeriodName, nextOffset: number): void {
-    period = nextPeriod
-    offset = nextOffset
-    void reload()
-  }
-
-  function setCustomRange(): void {
-    period = null
-    if (customStart === '') {
-      customStart = toDateTimeLocal(Date.now() - 3_600_000, timeZone)
-      customEnd = ''
+  function setPeriod(choice: PeriodChoice): void {
+    exactRange = null
+    if (choice.period !== null) {
+      period = choice.period
+      offset = 0
+    } else {
+      period = null
+      customFrom = choice.from ?? ''
+      customTo = choice.to ?? choice.from ?? ''
+      customFromTime = choice.fromTime || '00:00'
+      customToTime = choice.toTime || '23:59'
     }
     void reload()
   }
@@ -281,8 +277,13 @@
 
   function showAround(entry: EventEntry): void {
     const moment = Date.parse(entry.timestamp)
-    customStart = toDateTimeLocal(moment - AROUND_SPAN, timeZone)
-    customEnd = toDateTimeLocal(moment + AROUND_SPAN, timeZone)
+    const start = moment - AROUND_SPAN
+    const end = moment + AROUND_SPAN
+    customFrom = toISODate(start, timeZone)
+    customTo = toISODate(end, timeZone)
+    customFromTime = toTimeHHMM(start, timeZone)
+    customToTime = toTimeHHMM(end, timeZone)
+    exactRange = { start, end }
     period = null
     severity = 0
     filters = []
@@ -306,14 +307,9 @@
   }
 
   onMount(() => {
-    scroller = floating.parentElement!.querySelector<HTMLElement>('.uit-body')
-    if (scroller === null) throw new Error('the log table has no body')
-    const observer = new ResizeObserver(measureEnd)
-    observer.observe(scroller)
     void reload()
     const timer = window.setInterval(() => void poll(), POLL_INTERVAL)
     return () => {
-      observer.disconnect()
       window.clearInterval(timer)
     }
   })
@@ -328,15 +324,16 @@
     {severity}
     {period}
     {offset}
+    from={customFrom}
+    to={customTo}
+    fromTime={customFromTime}
+    toTime={customToTime}
     {bounds}
-    bind:customStart
-    bind:customEnd
     bind:search
     {loading}
     onlive={setLive}
     onseverity={setSeverity}
     onperiod={setPeriod}
-    oncustomrange={setCustomRange}
     onrefresh={() => void reload()}
     onfilters={openFilters}
   />
@@ -358,93 +355,76 @@
   {/if}
 {/snippet}
 
-<Section grow minHeight="var(--app-section-min-h)">
-  {#if viewport.mobile}
-    {@render toolbar('bar')}
-    {#if filters.length > 0}{@render filterBuilder('chips')}{/if}
-  {:else}
-    {@render toolbar('full')}
-    {@render filterBuilder('all')}
-  {/if}
+<VStack spacing="group" grow minHeight="var(--app-section-min-h)">
+  <VStack>
+    {#if viewport.mobile}
+      {@render toolbar('bar')}
+      {#if filters.length > 0}{@render filterBuilder('chips')}{/if}
+    {:else}
+      {@render toolbar('full')}
+      {@render filterBuilder('all')}
+    {/if}
 
-  {#if error}
-    <Banner tint="danger" text={error} />
-  {/if}
+    {#if error}
+      <Banner tint="danger" text={error} />
+    {/if}
 
-  {#if facets.length > 0 && !viewport.mobile}
-    <Card collapsible title={t('metrics.logs.facets.title')} bind:open={facetsOpen}>
-      <LogFacets groups={facets} onfilter={(key, value) => addFilter(key, value, false)} />
-    </Card>
-  {/if}
-
-  <!-- the remaining height of the page; the table body scrolls inside it. Its scroll events do not
-       bubble: the wrapper catches them in the capture phase -->
-  <VStack grow onscrollcapture={onTableScroll}>
-    <ZStack grow>
-      <Table
-        {columns}
-        rows={visible}
-        rowKey={(entry) => entry.id}
-        lazy
-        grow
-        loading={loading && entries.length === 0}
-        onrowclick={openDetail}
-      >
-        {#snippet cell({ column, row })}
-          <LogCell column={column.key as LogColumn} entry={row} {formatTime} />
-        {/snippet}
-        {#snippet empty()}
-          <ContentUnavailable title={t('metrics.logs.empty.title')} />
-        {/snippet}
-      </Table>
-      <!-- floats over the table: at its end loads older events, elsewhere away from the top leads back -->
-      <div bind:this={floating} class="floating" class:shown={!follow || showOlder} inert={follow && !showOlder}>
-        {#if showOlder}
-          <Button
-            buttonStyle="prominent"
-            size="sm"
-            icon={{ name: 'arrow_downward' }}
-            text={t('metrics.logs.load_older.action')}
-            loading={loadingOlder}
-            onclick={() => void loadOlder()}
-          />
-        {:else}
-          <Button
-            buttonStyle="prominent"
-            size="sm"
-            icon={{ name: 'keyboard_double_arrow_up' }}
-            text={t('metrics.logs.jump_latest.action')}
-            onclick={showPending}
-          />
-        {/if}
-      </div>
-    </ZStack>
+    {#if facets.length > 0 && !viewport.mobile}
+      <Card collapsible title={t('metrics.logs.facets.title')} bind:open={facetsOpen}>
+        <LogFacets groups={facets} onfilter={(key, value) => addFilter(key, value, false)} />
+      </Card>
+    {/if}
   </VStack>
-</Section>
+
+  <ZStack grow>
+    <Table
+      {columns}
+      rows={visible}
+      rowKey={(entry) => entry.id}
+      proxy={scrollProxy}
+      lazy
+      grow
+      loading={loading && entries.length === 0}
+      onrowclick={openDetail}
+    >
+      {#snippet cell({ column, row })}
+        <LogCell column={column.key as LogColumn} entry={row} {formatTime} />
+      {/snippet}
+      {#snippet empty()}
+        <ContentUnavailable title={t('metrics.logs.empty.title')} />
+      {/snippet}
+    </Table>
+    <!-- floats over the table: at its end loads older events, elsewhere away from the top leads back -->
+    {#if !follow || showOlder}
+      <VStack halign="center" valign="end" padding passthrough>
+        <div class="float-shadow" transition:pop>
+          {#if showOlder}
+            <Button
+              buttonStyle="prominent"
+              size="sm"
+              icon={{ name: 'arrow_downward' }}
+              text={t('metrics.logs.load_older.action')}
+              loading={loadingOlder}
+              onclick={() => void loadOlder()}
+            />
+          {:else}
+            <Button
+              buttonStyle="prominent"
+              size="sm"
+              icon={{ name: 'keyboard_double_arrow_up' }}
+              text={t('metrics.logs.jump_latest.action')}
+              onclick={showPending}
+            />
+          {/if}
+        </div>
+      </VStack>
+    {/if}
+  </ZStack>
+</VStack>
 
 <style>
-  .floating {
-    display: flex;
-    justify-content: center;
-    align-items: flex-end;
-    padding: var(--fui-content-margin);
-    pointer-events: none;
+  .float-shadow {
     filter: var(--fui-filter-floating);
-    opacity: 0;
-    transform: translateY(var(--fui-spacing-default));
-    transition:
-      opacity var(--fui-dur-base) ease,
-      transform var(--fui-dur-base) var(--fui-ease-standard);
-  }
-  .floating.shown {
-    opacity: 1;
-    transform: none;
-  }
-  .floating.shown > :global(*) {
-    pointer-events: auto;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .floating { transition: none; }
   }
 </style>
 

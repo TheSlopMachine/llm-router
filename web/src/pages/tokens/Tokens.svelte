@@ -189,11 +189,7 @@
   </HStack>
 {/snippet}
 
-<Header title={t('tokens.list.title')} primary={{ id: 'new', text: t('tokens.actions.new'), icon: 'add', onclick: openCreate }}>
-  {#snippet subtitle()}
-    {t('tokens.list.router_for')} <code>/v1</code> {t('tokens.list.subtitle')}
-  {/snippet}
-</Header>
+<Header title={t('tokens.list.title')} subtitle={t('tokens.list.subtitle')} primary={{ id: 'new', text: t('tokens.actions.new'), icon: 'add', onclick: openCreate }} />
 
 <Section grow>
   {#if resource.error}

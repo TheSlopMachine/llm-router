@@ -390,16 +390,16 @@
     <Toggle bind:checked={allowAllProvidersCredentials} label={t('tokens.permissions.all_providers_creds')} id="allow-all-providers-credentials" />
     {#each displayProviders as p (p.id)}
       {@const creds = p.type === 'virtual' ? [] : credsOf(p.id)}
-      <div class={isProviderScopeLocked ? 'is-disabled' : ''}>
-        <VStack>
-          <HStack valign="center">
-            <HStack valign="baseline">
-              <Text variant="section-title">{p.name}</Text>
-              <Text size="xs" foregroundStyle="secondary" mono>{p.id}</Text>
-            </HStack>
-            <Spacer />
-            {#if p.type === 'virtual'}
-              <div class="head-toggle">
+      <VStack disabled={isProviderScopeLocked}>
+        <List>
+          {#snippet header()}
+            <HStack valign="center">
+              <HStack valign="baseline">
+                <Text variant="section-title">{p.name}</Text>
+                <Text size="xs" foregroundStyle="secondary" mono>{p.id}</Text>
+              </HStack>
+              <Spacer />
+              {#if p.type === 'virtual'}
                 <Toggle
                   checked={virtualEnabled}
                   onchange={(v) => { virtualEnabled = v }}
@@ -407,9 +407,7 @@
                   id={`use-${p.id}`}
                   disabled={allowAllProvidersCredentials}
                 />
-              </div>
-            {:else if creds.length === 0}
-              <div class="head-toggle">
+              {:else if creds.length === 0}
                 <Toggle
                   checked={providerUseAll.has(p.id)}
                   onchange={(v) => toggleProviderUseAll(p.id, v)}
@@ -417,54 +415,49 @@
                   id={`use-${p.id}`}
                   disabled={allowAllProvidersCredentials}
                 />
-              </div>
-            {:else}
-              <Toggle
-                checked={providerUseAll.has(p.id)}
-                onchange={(v) => toggleProviderUseAll(p.id, v)}
-                label={t('tokens.permissions.allow_all')}
-                id={`use-all-${p.id}`}
-                disabled={allowAllProvidersCredentials}
-              />
-              <div class="head-check">
+              {:else}
+                <Toggle
+                  checked={providerUseAll.has(p.id)}
+                  onchange={(v) => toggleProviderUseAll(p.id, v)}
+                  label={t('tokens.permissions.allow_all')}
+                  id={`use-all-${p.id}`}
+                  disabled={allowAllProvidersCredentials}
+                />
                 <Checkbox
                   checked={providerAllChecked(p.id)}
                   onchange={() => toggleProviderAll(p.id)}
                   disabled={allowAllProvidersCredentials}
                   ariaLabel={p.name}
                 />
-              </div>
+              {/if}
+            </HStack>
+          {/snippet}
+          {#if p.type === 'virtual'}
+            {#if virtualModelCount !== null}
+              <Text size="sm" foregroundStyle="secondary">
+                {virtualModelCount > 0 ? n(virtualModelCount, 'units.model.one', 'units.model.many') : t('tokens.permissions.no_models_available')}
+              </Text>
             {/if}
-          </HStack>
-          {#if p.type === 'virtual' && virtualModelCount !== null}
-            <Text size="sm" foregroundStyle="secondary">
-              {virtualModelCount > 0 ? n(virtualModelCount, 'units.model.one', 'units.model.many') : t('tokens.permissions.no_models_available')}
-            </Text>
+          {:else if creds.length === 0}
+            <Text size="sm" foregroundStyle="secondary">{t('credentials.empty_for_provider')}</Text>
+          {:else}
+            {#each creds as c (c.id)}
+              <label class="provider-row">
+                <HStack valign="center">
+                  <Text size="md">{c.label || t('credentials.title')}</Text>
+                  <Spacer />
+                  <Checkbox
+                    checked={providerCreds.has(c.id)}
+                    onchange={() => toggleCred(c.id)}
+                    disabled={allowAllProvidersCredentials}
+                    ariaLabel={c.label || c.id}
+                  />
+                </HStack>
+              </label>
+            {/each}
           {/if}
-          {#if p.type !== 'virtual'}
-            {#if creds.length === 0}
-              <Text size="sm" foregroundStyle="secondary">{t('credentials.empty_for_provider')}</Text>
-            {:else}
-              <List>
-                {#each creds as c (c.id)}
-                  <label class="provider-row">
-                    <HStack valign="center">
-                      <Text size="md">{c.label || t('credentials.title')}</Text>
-                      <Spacer />
-                      <Checkbox
-                        checked={providerCreds.has(c.id)}
-                        onchange={() => toggleCred(c.id)}
-                        disabled={allowAllProvidersCredentials}
-                        ariaLabel={c.label || c.id}
-                      />
-                    </HStack>
-                  </label>
-                {/each}
-              </List>
-            {/if}
-          {/if}
-        </VStack>
-      </div>
+        </List>
+      </VStack>
     {/each}
   </VStack>
 {:else if isModelsStep}
@@ -473,20 +466,18 @@
     <Toggle bind:checked={allowAllModels} label={t('tokens.permissions.allow_all_models')} id="allow-all-models" />
     <HStack valign="center">
       <Text variant="section-title">{t('models.list.title')}</Text>
-      <div class="models-search">
-        <SearchField bind:value={searchModels} placeholder={t('models.search.placeholder')} disabled={allowAllModels} />
-      </div>
-      <div class="head-check-even">
-        <Checkbox
-          checked={modelsAllChecked}
-          onchange={toggleModelsAll}
-          disabled={allowAllModels || filteredTableModels.length === 0}
-          ariaLabel={t('models.list.title')}
-        />
-      </div>
+      <SearchField grow minWidth="var(--app-token-search-min)" bind:value={searchModels} placeholder={t('models.search.placeholder')} disabled={allowAllModels} />
     </HStack>
-    <div class={isModelScopeLocked ? 'is-disabled' : ''}>
+    <VStack disabled={isModelScopeLocked}>
       <ModelsTable models={filteredTableModels} lazy maxHeight="60vh" loading={wizardLoading}>
+        {#snippet headerActions()}
+          <Checkbox
+            checked={modelsAllChecked}
+            onchange={toggleModelsAll}
+            disabled={allowAllModels || filteredTableModels.length === 0}
+            ariaLabel={t('models.list.title')}
+          />
+        {/snippet}
         {#snippet actions({ model })}
           {@const fid = modelFullId(model as ModelsTableModel)}
           <Checkbox
@@ -500,21 +491,12 @@
           <ContentUnavailable title={t('tokens.permissions.no_models_available')} />
         {/snippet}
       </ModelsTable>
-    </div>
+    </VStack>
   </VStack>
 {/if}
 </Swap>
 
 <style>
-  .is-disabled {
-    opacity: var(--fui-opacity-disabled);
-    pointer-events: none;
-  }
   /* a List row: the list insets it; the whole row toggles its checkbox */
   .provider-row { cursor: pointer; }
-  /* the header's checkbox and toggle stand over the rows' ones: as far in as the rows' content */
-  .head-check { margin-right: var(--fui-content-margin); display: grid; place-content: center; }
-  .head-check-even { margin: 0 var(--fui-content-margin); display: grid; place-content: center; }
-  .head-toggle { margin-right: var(--fui-content-margin); display: grid; place-content: center; }
-  .models-search { flex: 1 1 var(--app-token-search-min); min-width: 0; }
 </style>

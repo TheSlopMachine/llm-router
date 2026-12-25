@@ -1,8 +1,8 @@
 <script lang="ts">
   // Container logs in a modal. Opens following: the output refreshes and
   // stays scrolled to the end until Follow is off.
-  import { onMount, tick } from 'svelte'
-  import { Banner, CodeBlock, ContentUnavailable, HStack, Toggle, VStack } from '@fuckyouryan/fui'
+  import { onMount } from 'svelte'
+  import { Banner, CodeBlock, ContentUnavailable, Toggle, VStack } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { t } from '$lib/i18n.svelte'
   import { getErrorMessage } from '$lib/errors'
@@ -15,7 +15,6 @@
   let loaded = $state(false)
   let error = $state('')
   let following = $state(true)
-  let output = $state<HTMLElement>()
 
   onMount(() => {
     void load()
@@ -34,13 +33,6 @@
       following = false
     }
     loaded = true
-    if (following) await scrollToEnd()
-  }
-
-  async function scrollToEnd(): Promise<void> {
-    await tick()
-    const body = output?.querySelector('pre')
-    if (body) body.scrollTop = body.scrollHeight
   }
 
   function setFollowing(next: boolean): void {
@@ -50,17 +42,13 @@
 </script>
 
 <VStack>
-  <HStack>
-    <Toggle checked={following} label={t('providers.docker.follow.label')} onchange={setFollowing} />
-  </HStack>
+  <Toggle checked={following} label={t('providers.docker.follow.label')} onchange={setFollowing} />
   {#if error}
     <Banner tint="danger" text={error} />
   {/if}
   {#if loaded && !logs.trim()}
     <ContentUnavailable title={t('providers.docker.logs.empty')} />
   {:else}
-    <div bind:this={output}>
-      <CodeBlock text={logs} lang="log" maxHeight="60vh" />
-    </div>
+    <CodeBlock text={logs} lang="log" maxHeight="60vh" defaultAnchor={following ? 'bottom' : undefined} />
   {/if}
 </VStack>

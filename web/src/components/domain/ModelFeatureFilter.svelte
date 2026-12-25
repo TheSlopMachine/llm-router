@@ -31,7 +31,7 @@
     <Grid cols="max-content 1fr" valign="center">
       {#if modalityOptions.length > 0}
         <Text size="sm" foregroundStyle="secondary">{t('models.filter.modalities')}</Text>
-        <HStack wrap valign="center">
+        <HStack spacing="tight" wrap valign="center">
           {#each modalityOptions as mod (mod)}
             <Chip
               icon={modalityIcon(mod)}
@@ -45,7 +45,7 @@
       {/if}
       {#if capabilityOptions.length > 0}
         <Text size="sm" foregroundStyle="secondary">{t('models.filter.capabilities')}</Text>
-        <HStack wrap valign="center">
+        <HStack spacing="tight" wrap valign="center">
           {#each capabilityOptions as cap (cap)}
             {@const meta = CAPABILITY_META[cap]}
             <Chip

@@ -22,7 +22,7 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 		return nil, fmt.Errorf("read calendar: %w", err)
 	}
 	now := s.now()
-	span, err := zone.Span(filters.Period, filters.Offset, now)
+	span, offset, err := resolveSpan(zone, filters.Period, filters.Offset, filters.From, filters.To, now)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (s *Service) QueryUsage(filters models.MetricsFilters) (*models.MetricsUsag
 	}
 
 	result := &models.MetricsUsage{
-		MetricsPeriod: models.NewMetricsPeriod(zone, span, filters.Offset, now),
+		MetricsPeriod: models.NewMetricsPeriod(zone, span, offset, now),
 		Total:         toMetricsCounters(total),
 		Bins:          make([]models.MetricsUsageBin, count),
 	}
@@ -113,6 +113,28 @@ func isVirtualModel(model string) bool {
 	return err == nil && providerID == provider.TypeVirtual
 }
 
+// resolveSpan builds either a custom range span (when from or to is set) or a
+// preset calendar period span.
+func resolveSpan(zone calendar.Calendar, period calendar.Period, offset int, fromRaw, toRaw string, now time.Time) (calendar.Span, int, error) {
+	if fromRaw != "" || toRaw != "" {
+		if fromRaw == "" || toRaw == "" {
+			return calendar.Span{}, 0, fmt.Errorf("both from and to are required: %w", calendar.ErrRangeInvalid)
+		}
+		from, err := zone.ParseBound(fromRaw, false)
+		if err != nil {
+			return calendar.Span{}, 0, err
+		}
+		to, err := zone.ParseBound(toRaw, true)
+		if err != nil {
+			return calendar.Span{}, 0, err
+		}
+		span, err := zone.Range(from, to)
+		return span, 0, err
+	}
+	span, err := zone.Span(period, offset, now)
+	return span, offset, err
+}
+
 // Span returns a calendar period with its bins and its wire description. Its
 // errors match those of QueryUsage.
 func (s *Service) Span(ctx context.Context, period calendar.Period, offset int) (models.MetricsPeriod, calendar.Span, error) {
@@ -122,6 +144,21 @@ func (s *Service) Span(ctx context.Context, period calendar.Period, offset int) 
 	}
 	now := s.now()
 	span, err := zone.Span(period, offset, now)
+	if err != nil {
+		return models.MetricsPeriod{}, calendar.Span{}, err
+	}
+	return models.NewMetricsPeriod(zone, span, offset, now), span, nil
+}
+
+// RangeSpan returns a custom date/time range with its bins and wire
+// description. Errors match calendar.ErrRangeInvalid.
+func (s *Service) RangeSpan(ctx context.Context, fromRaw, toRaw string) (models.MetricsPeriod, calendar.Span, error) {
+	zone, err := s.calendar(ctx)
+	if err != nil {
+		return models.MetricsPeriod{}, calendar.Span{}, fmt.Errorf("read calendar: %w", err)
+	}
+	now := s.now()
+	span, offset, err := resolveSpan(zone, "", 0, fromRaw, toRaw, now)
 	if err != nil {
 		return models.MetricsPeriod{}, calendar.Span{}, err
 	}

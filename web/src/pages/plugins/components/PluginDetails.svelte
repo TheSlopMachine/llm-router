@@ -49,7 +49,7 @@
   {#if row.plugin && row.plugin.pages.length > 0}
     {@const plugin = row.plugin}
     <Text weight="medium" size="md">{t('plugins.views')}</Text>
-    <HStack spacing="tight" wrap>
+    <HStack wrap>
       {#each plugin.pages as page (page.id)}
         <Button
           buttonStyle="neutral"

@@ -24,4 +24,5 @@ setFuiTexts(() => ({
   loading: t('common.state.loading'),
   expand: t('fui.expand'),
   collapse: t('fui.collapse'),
+  apply: t('fui.apply'),
 }))

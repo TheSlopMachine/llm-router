@@ -52,6 +52,6 @@
     <TextField bind:value={username} autocomplete="off" />
   </Field>
   <Field label={t('settings.docker.registry_secret.label')}>
-    <TextField bind:value={secret} secure onkeydown={(e: KeyboardEvent) => { if (e.key === 'Enter') void save() }} />
+    <TextField bind:value={secret} secure onsubmit={() => void save()} />
   </Field>
 </Form>

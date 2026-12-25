@@ -82,7 +82,7 @@ return function(ui)
         return props.settings or {}
       end,
       render = function(view)
-        return ui.vstack { gap = "group", fields }
+        return ui.vstack { gap = "default", fields }
       end,
       actions = {
         save = function(view)
@@ -116,7 +116,7 @@ return function(ui)
         return ui.vstack {
           gap = "group",
           ui.hstack { gap = "section", align = "center",
-            ui.qr { value = url, size = 144 },
+            ui.qr { value = url, size = 112 },
             ui.vstack { gap = "group",
               ui.code { state.user_code, label = t"router.device_code", copy = true },
               ui.link { t"router.open_link", url = url, style = "button" },
@@ -125,7 +125,7 @@ return function(ui)
           ui.progress { t("router.waiting", { seconds = state.interval }) },
           ui.interval { key = "poll", every = state.interval, on_tick = "poll" },
           ui.timeout { key = "expiry", at = state.expires_at, on_fire = "expired" },
-          ui.button { t"router.start_over", style = "plain", on_click = "restart" },
+          ui.button { t"router.start_over", on_click = "restart" },
         }
       end,
       actions = {

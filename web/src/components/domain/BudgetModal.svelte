@@ -134,8 +134,6 @@
     <TextField bind:value={alerts} placeholder="25, 10" autocomplete="off" />
   </Field>
   {#if coversToken}
-    <Field orientation="horizontal" label={t('settings.budgets.enforce.label')} description={t('settings.budgets.enforce.hint')}>
-      <Toggle bind:checked={enforce} ariaLabel={t('settings.budgets.enforce.label')} />
-    </Field>
+    <Toggle bind:checked={enforce} label={t('settings.budgets.enforce.label')} />
   {/if}
 </Form>

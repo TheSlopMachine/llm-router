@@ -185,3 +185,55 @@ func TestSpanRejectsBadParameters(t *testing.T) {
 		t.Errorf("parse: got %v", err)
 	}
 }
+
+func TestRangeAndParseBound(t *testing.T) {
+	berlin := zone(t, "Europe/Berlin")
+	cal := Calendar{Location: berlin, WeekStart: time.Monday}
+
+	tests := []struct {
+		name     string
+		fromRaw  string
+		toRaw    string
+		width    BinWidth
+		wantBins int
+	}{
+		{"single date", "2026-12-22", "2026-12-22", BinHour, 24},
+		{"two dates", "2026-12-21", "2026-12-22", BinHour, 48},
+		{"five dates", "2026-12-18", "2026-12-22", BinFourHours, 30},
+		{"twenty dates", "2026-12-01", "2026-12-20", BinDay, 20},
+		{"one hour rfc3339", "2026-12-22T10:00:00+01:00", "2026-12-22T11:00:00+01:00", BinMinute, 60},
+		{"dst spring forward day", "2026-03-29", "2026-03-29", BinHour, 23},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			from, err := cal.ParseBound(test.fromRaw, false)
+			if err != nil {
+				t.Fatalf("parse from: %v", err)
+			}
+			to, err := cal.ParseBound(test.toRaw, true)
+			if err != nil {
+				t.Fatalf("parse to: %v", err)
+			}
+			span, err := cal.Range(from, to)
+			if err != nil {
+				t.Fatalf("range: %v", err)
+			}
+			if span.Period != Custom || span.BinWidth != test.width || len(span.Bins) != test.wantBins {
+				t.Fatalf("got period=%s width=%s bins=%d, want custom/%s/%d", span.Period, span.BinWidth, len(span.Bins), test.width, test.wantBins)
+			}
+			checkBins(t, span)
+		})
+	}
+
+	// Reject inverted, invalid, and overly long ranges.
+	if _, err := cal.ParseBound("not-a-date", false); !errors.Is(err, ErrRangeInvalid) {
+		t.Errorf("bad bound: got %v", err)
+	}
+	day := time.Date(2026, 12, 22, 0, 0, 0, 0, berlin)
+	if _, err := cal.Range(day, day); !errors.Is(err, ErrRangeInvalid) {
+		t.Errorf("empty range: got %v", err)
+	}
+	if _, err := cal.Range(day, day.AddDate(6, 0, 0)); !errors.Is(err, ErrRangeInvalid) {
+		t.Errorf("oversized range: got %v", err)
+	}
+}

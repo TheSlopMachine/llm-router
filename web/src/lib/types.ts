@@ -305,9 +305,9 @@ export interface MetricsUsageBin {
 
 export type PeriodName = 'hour' | 'day' | 'week' | 'month' | 'year'
 
-/** one calendar period in the router time zone */
+/** one calendar period or custom range in the router time zone */
 export interface MetricsPeriod {
-  period: PeriodName
+  period: PeriodName | 'custom'
   /** 0 is the current period, -1 the one before */
   offset: number
   from: string
@@ -327,10 +327,17 @@ export interface MetricsUsage extends MetricsPeriod {
   bins: MetricsUsageBin[]
 }
 
-export interface MetricsFilters {
+export interface PeriodRangeQuery {
+  period?: PeriodName
+  offset?: number
+  /** YYYY-MM-DD in router zone or RFC3339 */
+  from?: string
+  /** YYYY-MM-DD inclusive in router zone or RFC3339 exclusive */
+  to?: string
+}
+
+export interface MetricsFilters extends PeriodRangeQuery {
   provider_id: string
-  period: PeriodName
-  offset: number
 }
 
 /** what a budget counts: what the operator pays, or the list price */

@@ -235,3 +235,26 @@ func TestLastActivityPeriodHoldsIt(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryUsageCustomRange(t *testing.T) {
+	service := newTestService(t)
+	stamp := time.Date(2026, 6, 14, 15, 0, 0, 0, time.UTC)
+	storeBuckets(t, service, buildDimensionBucket(stamp))
+
+	usage, err := service.QueryUsage(models.MetricsFilters{From: "2026-06-14", To: "2026-06-16"})
+	if err != nil {
+		t.Fatalf("custom range query: %v", err)
+	}
+	if usage.Period != string(calendar.Custom) || usage.BinWidth != string(calendar.BinFourHours) || len(usage.Bins) != 18 {
+		t.Fatalf("got period=%s width=%s bins=%d, want custom/4h/18", usage.Period, usage.BinWidth, len(usage.Bins))
+	}
+	if usage.Total.Requests != 4 {
+		t.Fatalf("total requests = %d, want 4", usage.Total.Requests)
+	}
+	if _, err := service.QueryUsage(models.MetricsFilters{From: "2026-06-16", To: "2026-06-14"}); !errors.Is(err, calendar.ErrRangeInvalid) {
+		t.Fatalf("inverted range: got %v", err)
+	}
+	if _, err := service.QueryUsage(models.MetricsFilters{From: "2026-06-14"}); !errors.Is(err, calendar.ErrRangeInvalid) {
+		t.Fatalf("missing to: got %v", err)
+	}
+}

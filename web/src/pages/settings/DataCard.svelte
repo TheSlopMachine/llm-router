@@ -1,7 +1,7 @@
 <script lang="ts">
   // The data card of the settings page: one row per section with its record count. Import and
   // Export open their wizards, a clearable row deletes its records.
-  import { Card, Chip, DeleteButton, List, ListRow, confirmAt, modal, toast, type HeaderAction } from '@fuckyouryan/fui'
+  import { Button, Card, Chip, DeleteButton, List, ListRow, confirmAt, modal, toast } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { t } from '$lib/i18n.svelte'
@@ -35,14 +35,14 @@
     }
     await onchanged()
   }
-
-  const actions = $derived<HeaderAction[]>([
-    { id: 'import', text: t('data.import.action'), icon: 'upload', onclick: openImport },
-    { id: 'export', text: t('data.export.action'), icon: 'download', buttonStyle: 'prominent', onclick: openExport },
-  ])
 </script>
 
-<Card title={t('data.title')} {actions}>
+{#snippet footerActions()}
+  <Button buttonStyle="neutral" icon={{ name: 'upload' }} text={t('data.import.action')} onclick={openImport} />
+  <Button buttonStyle="prominent" icon={{ name: 'download' }} text={t('data.export.action')} onclick={openExport} />
+{/snippet}
+
+<Card title={t('data.title')} footer={footerActions}>
   <List>
     {#each stats as entry (entry.section)}
       <ListRow title={sectionTitle(entry.section)}>

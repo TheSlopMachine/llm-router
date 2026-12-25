@@ -328,6 +328,7 @@
 
 <Header
   title={t('models.list.title')}
+  subtitle={t('models.list.subtitle')}
   primary={{ id: 'new', text: t('virtual.actions.new_model'), icon: 'add', onclick: openNewVirtualModel }}
 />
 

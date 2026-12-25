@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, Budget, BudgetInput, ProviderMeter, PeriodName, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Budget, BudgetInput, ProviderMeter, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, BackupSection, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -460,24 +460,24 @@ export const api = {
 
   // Metrics
   metrics: {
-    /** per-model usage over one calendar period, in bins */
+    /** per-model usage over one calendar period or custom range, in bins */
     usage: (filters: MetricsFilters) =>
       apiCall('get', '/api/llm-router/dashboard/metrics/usage', { query: filters }) as unknown as Promise<MetricsUsage>,
 
-    /** the bounds of one calendar period */
-    period: (period: PeriodName, offset: number) =>
-      apiCall('get', '/api/llm-router/dashboard/metrics/period', { query: { period, offset } }) as unknown as Promise<MetricsPeriod>,
+    /** the bounds of one calendar period or custom range */
+    period: (query: PeriodRangeQuery) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/period', { query }) as unknown as Promise<MetricsPeriod>,
 
     /** the newest request and the shortest period that holds it */
     lastActivity: (provider_id: string) =>
       apiCall('get', '/api/llm-router/dashboard/metrics/last-activity', { query: { provider_id } }) as unknown as Promise<MetricsLastActivity>,
 
-    /** what a budget had left over one calendar period, in bins */
-    spend: (budget_id: string, period: PeriodName, offset: number) =>
-      apiCall('get', '/api/llm-router/dashboard/metrics/spend', { query: { budget_id, period, offset } }) as unknown as Promise<MetricsSpend>,
+    /** what a budget had left over one calendar period or custom range, in bins */
+    spend: (budget_id: string, range: PeriodRangeQuery) =>
+      apiCall('get', '/api/llm-router/dashboard/metrics/spend', { query: { budget_id, ...range } }) as unknown as Promise<MetricsSpend>,
 
-    /** what a meter had left over one calendar period, in bins */
-    meters: (query: { provider_id: string; meter: string; period: PeriodName; offset: number }) =>
+    /** what a meter had left over one calendar period or custom range, in bins */
+    meters: (query: { provider_id: string; meter: string } & PeriodRangeQuery) =>
       apiCall('get', '/api/llm-router/dashboard/metrics/meters', { query }) as unknown as Promise<MetricsMeters>,
 
     /** resource use of the router host, a remote Docker host and the router containers */
