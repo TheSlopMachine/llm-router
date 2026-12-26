@@ -21,6 +21,11 @@ const snapshotMaximumAge = 24 * time.Hour
 // snapshotMaximumBytes caps a downloaded file.
 const snapshotMaximumBytes = 8 << 20
 
+const (
+	snapshotDownloadAttempts = 4
+	snapshotInitialBackoff   = time.Second
+)
+
 // dataSnapshot is a public data file the router embeds. The service that
 // reads it downloads the same URL every day.
 type dataSnapshot struct {
@@ -108,23 +113,47 @@ func (snapshot dataSnapshot) ensure(root string, noSkip bool) error {
 }
 
 func downloadSnapshot(url string) ([]byte, error) {
-	client := &http.Client{Timeout: time.Minute}
+	return downloadSnapshotWithClient(&http.Client{Timeout: time.Minute}, url, time.Sleep)
+}
+
+func downloadSnapshotWithClient(client *http.Client, url string, sleep func(time.Duration)) ([]byte, error) {
+	backoff := snapshotInitialBackoff
+	var lastError error
+	for attempt := 1; attempt <= snapshotDownloadAttempts; attempt++ {
+		body, retryable, err := fetchSnapshotOnce(client, url)
+		if err == nil {
+			return body, nil
+		}
+		lastError = err
+		if !retryable || attempt == snapshotDownloadAttempts {
+			break
+		}
+		sleep(backoff)
+		backoff *= 2
+	}
+	return nil, lastError
+}
+
+func fetchSnapshotOnce(client *http.Client, url string) ([]byte, bool, error) {
 	response, err := client.Get(url)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("status %d", response.StatusCode)
+		retryable := response.StatusCode == http.StatusRequestTimeout ||
+			response.StatusCode == http.StatusTooManyRequests ||
+			response.StatusCode >= http.StatusInternalServerError
+		return nil, retryable, fmt.Errorf("status %d", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, snapshotMaximumBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	if len(body) > snapshotMaximumBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes", snapshotMaximumBytes)
+		return nil, false, fmt.Errorf("file exceeds %d bytes", snapshotMaximumBytes)
 	}
-	return body, nil
+	return body, false, nil
 }
 
 // checkRankingSnapshot refuses a file without the read columns or rows.
