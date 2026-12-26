@@ -178,6 +178,7 @@
 <FloatingView
   open={Boolean(versionsMenu)}
   anchor={versionsMenu?.anchor}
+  padding="tight"
   onclose={() => { versionsMenu = null }}
   label={t('plugins.versions')}
 >

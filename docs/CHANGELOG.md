@@ -2,7 +2,7 @@
 
 ## Done (2026-12-25, v4.0.0)
 
-- **Tabbed provider page.** Provider detail pages split into tabs (Credentials, Models, Docker, Proxy, Settings, and plugin pages), showing only tabs the provider supports. Model filters and catalog actions live in one toolbar above the table, virtual models toggle lives in Models Automation without a separate endpoint table, automation and limits use lightweight section headers below compact tables, and Docker omits the permissions popover.
+- **Tabbed provider page.** Provider detail pages split into tabs (Credentials, Models, Docker, Proxy, Settings, and plugin pages), showing only tabs the provider supports. Model filters and catalog actions live in one toolbar above the table, virtual models toggle lives in Models Automation without a separate endpoint table, automation and limits use lightweight section headers below auto-fitting tables, desktop credential meters span the full row width, mobile credential cards group secondary actions into a compact overflow menu beside the toggle, and Docker omits the permissions popover.
 
 - **Compact mobile cards and clean empty states.** On narrow screens, Metrics model cards fit on two lines, provider credential cards stack full-width meters above grouped actions without breaking meter labels, and empty tables and lists separate their title and subtitle consistently.
 

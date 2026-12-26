@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import {
-    Banner, Button, Chip, ContentUnavailable, DeleteButton, HStack,
-    RelativeTime, Section, Table, Text, Toggle, VStack, confirmAt, modal, toast,
+    Banner, Button, Chip, ContentUnavailable, DeleteButton, Divider, FloatingView, HStack,
+    Menu, RelativeTime, Section, Spacer, Table, Text, Toggle, VStack, confirmAt, modal, toast,
     type IconName, type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
@@ -49,6 +49,11 @@
   const resultTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let testingAllCreds = $state(false)
   let testAllCredsCancel = $state(false)
+  let cardMenu = $state<{ cred: Credential; anchor: HTMLElement } | null>(null)
+
+  function toggleCardMenu(cred: Credential, anchor: HTMLElement): void {
+    cardMenu = cardMenu?.cred.id === cred.id ? null : { cred, anchor }
+  }
 
   // Writable deriveds: a toggle write overrides locally until the provider prop updates.
   let disableFailedCredentials = $derived(provider.config?.disable_failed_credentials === true)
@@ -65,8 +70,7 @@
   )
 
   const credentialColumns: TableColumn[] = [
-    { key: 'name', title: t('common.labels.name'), width: '1fr', priority: 1 },
-    { key: 'actions', title: t('common.labels.actions'), contentWidth: 'var(--fui-table-col-2xl)', align: 'right', priority: 1 },
+    { key: 'credential', title: '', width: '1fr', priority: 1 },
   ]
 
   const BILLING: Record<Credential['billing'], TranslationKey> = {
@@ -271,13 +275,6 @@
   <MeterBars {meters} belongs={(state) => state.credential_id === cred.id} />
 {/snippet}
 
-{#snippet credentialState(cred: Credential)}
-  {#if cred.status}
-    <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>{cred.status.text}</Text>
-  {/if}
-  {@render credentialAlertsAndMeters(cred)}
-{/snippet}
-
 {#snippet credentialActions(cred: Credential)}
   {@const ti = testIcon(credentialTestResults[cred.id], t('credentials.test'))}
   <Button
@@ -319,37 +316,59 @@
     >
       {#snippet card({ row })}
         {@const cred = row as Credential}
-        <VStack spacing="tight">
-          <Text variant="value" lineLimit={1} title={cred.label || t('common.labels.unnamed')}>{cred.label || t('common.labels.unnamed')}</Text>
-          <HStack spacing="tight" valign="center" wrap>
-            <Text variant="caption">{t(BILLING[cred.billing])}</Text>
-            {#if cred.status}
-              <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>· {cred.status.text}</Text>
-            {/if}
-            {#if cred.is_expired}
-              <Text variant="caption" tint="danger">· {t('tokens.status.expired')}</Text>
-            {/if}
+        <VStack spacing="default">
+          <HStack valign="center">
+            <VStack spacing="tight" grow>
+              <Text variant="value" lineLimit={1} title={cred.label || t('common.labels.unnamed')}>{cred.label || t('common.labels.unnamed')}</Text>
+              <HStack spacing="tight" valign="center" wrap>
+                <Text variant="caption">{t(BILLING[cred.billing])}</Text>
+                {#if cred.status}
+                  <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>· {cred.status.text}</Text>
+                {/if}
+                {#if cred.is_expired}
+                  <Text variant="caption" tint="danger">· {t('tokens.status.expired')}</Text>
+                {/if}
+              </HStack>
+            </VStack>
+            <HStack valign="center" spacing="tight">
+              <Button
+                buttonStyle="text"
+                icon={{ name: 'more_vert' }}
+                ariaLabel={t('providers.detail.more_actions')}
+                title={t('providers.detail.more_actions')}
+                onclick={(e) => toggleCardMenu(cred, e.currentTarget as HTMLElement)}
+              />
+              <Toggle checked={!cred.disabled} ariaLabel={t('common.labels.enabled')} onchange={(v) => toggleCredential(cred, v)} />
+            </HStack>
           </HStack>
           {@render credentialAlertsAndMeters(cred)}
-          <HStack halign="end" valign="center" spacing="tight">{@render credentialActions(cred)}</HStack>
         </VStack>
       {/snippet}
-      {#snippet cell({ column, row })}
+      {#snippet headerCell()}
+        <HStack valign="center" width="full">
+          <span>{t('common.labels.name')}</span>
+          <Spacer />
+          <span>{t('common.labels.actions')}</span>
+        </HStack>
+      {/snippet}
+      {#snippet cell({ row })}
         {@const cred = row as Credential}
-        {#if column.key === 'name'}
-          <VStack spacing="default">
-            <HStack valign="center" wrap>
+        <VStack spacing="default">
+          <HStack valign="center">
+            <HStack valign="center" wrap grow>
               <Text variant="value">{cred.label || t('common.labels.unnamed')}</Text>
               <Chip text={t(BILLING[cred.billing])} size="sm" tint="neutral" />
+              {#if cred.status}
+                <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>· {cred.status.text}</Text>
+              {/if}
               {#if cred.is_expired}
                 <Chip text={t('tokens.status.expired')} tint="danger" />
               {/if}
             </HStack>
-            {@render credentialState(cred)}
-          </VStack>
-        {:else}
-          <HStack halign="end" spacing="tight">{@render credentialActions(cred)}</HStack>
-        {/if}
+            <HStack halign="end" valign="center" spacing="tight">{@render credentialActions(cred)}</HStack>
+          </HStack>
+          {@render credentialAlertsAndMeters(cred)}
+        </VStack>
       {/snippet}
       {#snippet empty()}
         <ContentUnavailable title={t('credentials.empty')} caption={t('credentials.empty_desc')} />
@@ -381,6 +400,46 @@
     </Section>
   {/if}
 </VStack>
+
+<FloatingView
+  open={Boolean(cardMenu)}
+  anchor={cardMenu?.anchor}
+  role="menu"
+  label={t('providers.detail.more_actions')}
+  onclose={() => { cardMenu = null }}
+>
+  {#if cardMenu}
+    {@const activeMenu = cardMenu}
+    {@const ti = testIcon(credentialTestResults[activeMenu.cred.id], t('credentials.test'))}
+    <Menu>
+      <Button
+        text={t('credentials.test')}
+        icon={{ name: ti.icon }}
+        disabled={credentialTestResults[activeMenu.cred.id] === 'loading'}
+        onclick={() => { cardMenu = null; void testCredential(activeMenu.cred) }}
+      />
+      {#if canSignInAgain}
+        <Button
+          text={t('credentials.sign_in_again')}
+          icon={{ name: 'login' }}
+          onclick={() => { cardMenu = null; openSignInAgain(activeMenu.cred) }}
+        />
+      {/if}
+      <Button
+        text={t('credentials.edit')}
+        icon={{ name: 'edit' }}
+        onclick={() => { cardMenu = null; openEditCredential(activeMenu.cred) }}
+      />
+      <Divider />
+      <Button
+        text={t('common.actions.delete')}
+        icon={{ name: 'delete' }}
+        role="destructive"
+        onclick={() => { cardMenu = null; void deleteCredential(activeMenu.cred, activeMenu.anchor) }}
+      />
+    </Menu>
+  {/if}
+</FloatingView>
 
 <style>
   /* Hugs its content when short; shrinks to the remaining viewport height when overflowing. */
