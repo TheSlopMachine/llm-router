@@ -5,7 +5,7 @@ go 1.27.1
 require (
 	github.com/TheSlopMachine/gopher-lua v1.2.0
 	github.com/TheSlopMachine/lifecycle v1.0.2
-	github.com/TheSlopMachine/proxypool/v2 v2.1.2
+	github.com/TheSlopMachine/proxypool/v2 v2.1.3
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.14
 	github.com/glebarez/go-sqlite v1.23.0

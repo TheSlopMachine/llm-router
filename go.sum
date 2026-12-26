@@ -9,8 +9,8 @@ github.com/TheSlopMachine/gopher-lua v1.2.0 h1:XVq7Q9YdzHEVKiK7It1waVI/AOuZrJpT2
 github.com/TheSlopMachine/gopher-lua v1.2.0/go.mod h1:SpEPnqs3+ySE0haNK8t+yXph0Llkyun94V1mbPNjuhk=
 github.com/TheSlopMachine/lifecycle v1.0.2 h1:bAj82Iw6R8tL4iulHxEq3ok+Pjro7iphuYI1W3eJi+w=
 github.com/TheSlopMachine/lifecycle v1.0.2/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
-github.com/TheSlopMachine/proxypool/v2 v2.1.2 h1:X/UNWACkDw5lrPRD/Xf77YHXc4NUYRRAE2ptrAk3KNA=
-github.com/TheSlopMachine/proxypool/v2 v2.1.2/go.mod h1:iHfrluXAM0LtpD+66gDsfRJ1sBC5qB3Vd5GZ8yIueks=
+github.com/TheSlopMachine/proxypool/v2 v2.1.3 h1:aqrn/tBkEpY6jcdcS04PHzEFCOi5P2elr/I9rR5tF14=
+github.com/TheSlopMachine/proxypool/v2 v2.1.3/go.mod h1:iHfrluXAM0LtpD+66gDsfRJ1sBC5qB3Vd5GZ8yIueks=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=
 github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be h1:9AeTilPcZAjCFIImctFaOjnTIavg87rW78vTPkQqLI8=

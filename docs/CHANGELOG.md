@@ -2,6 +2,9 @@
 
 ## Done (2026-12-25, v4.0.0)
 
+- **Lower CPU use during proxy revival (`proxypool` `v2.1.3`).** When the proxy pool runs out of working proxies and retries dead ones, it now picks candidates from a priority heap instead of copying and sorting the full dead list on every wakeup.
+- **Deduplicated virtual model members on upgrade.** Upgrading from versions with `network:<slug>` virtual model members no longer leaves duplicate members when a virtual model listed both a network copy and a local copy of the same model. Existing duplicate members are collapsed in priority order on startup, and cached TTL plugin storage moves to lowercase plugin ids along with durable storage.
+
 - **Tabbed provider page.** Provider detail pages split into tabs (Credentials, Models, Docker, Proxy, Settings, and plugin pages), showing only tabs the provider supports. Model filters and catalog actions live in one toolbar above the table, virtual models toggle lives in Models Automation without a separate endpoint table, automation and limits use lightweight section headers below auto-fitting tables, desktop credential meters span the full row width, mobile credential cards group secondary actions into a compact overflow menu beside the toggle, and Docker omits the permissions popover.
 
 - **Compact mobile cards and clean empty states.** On narrow screens, Metrics model cards fit on two lines and the Metrics models table supports column sorting, provider credential cards stack full-width meters above grouped actions without breaking meter labels, sub-pages with a back button hide the drawer menu icon in the header, and empty tables and lists separate their title and subtitle consistently.
