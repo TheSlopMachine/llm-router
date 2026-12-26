@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CHART_NEUTRAL, Checkbox, ContentUnavailable, HStack, SeriesMark, Table, Text, VStack, type TableColumn, type Tint } from '@fuckyouryan/fui'
+  import { CHART_NEUTRAL, Checkbox, ContentUnavailable, HStack, SeriesMark, Table, Text, VStack, type TableColumn, type TableSortDir, type Tint } from '@fuckyouryan/fui'
   import { formatCount, formatMoney, formatPercent } from '$lib/format'
   import { t, tx } from '$lib/i18n.svelte'
   import type { MetricsModelUsage } from '$lib/types'
@@ -24,14 +24,17 @@
 
   const columns: TableColumn[] = [
     { key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' },
-    { key: 'model', title: t('metrics.usage.model.label'), width: '2fr', priority: 1 },
-    { key: 'share', title: t('metrics.usage.share.label'), align: 'right', priority: 2 },
-    { key: 'requests', title: t('metrics.usage.requests.label'), align: 'right', priority: 1 },
-    { key: 'errors', title: t('metrics.usage.errors.label'), align: 'right', priority: 1 },
-    { key: 'input', title: t('metrics.usage.input.label'), align: 'right', priority: 2 },
-    { key: 'output', title: t('metrics.usage.output.label'), align: 'right', priority: 2 },
-    { key: 'cost', title: t('metrics.usage.cost.label'), align: 'right', priority: 1 },
+    { key: 'model', title: t('metrics.usage.model.label'), width: '2fr', priority: 1, sortable: true },
+    { key: 'share', title: t('metrics.usage.share.label'), align: 'right', priority: 2, sortable: true },
+    { key: 'requests', title: t('metrics.usage.requests.label'), align: 'right', priority: 1, sortable: true },
+    { key: 'errors', title: t('metrics.usage.errors.label'), align: 'right', priority: 1, sortable: true },
+    { key: 'input', title: t('metrics.usage.input.label'), align: 'right', priority: 2, sortable: true },
+    { key: 'output', title: t('metrics.usage.output.label'), align: 'right', priority: 2, sortable: true },
+    { key: 'cost', title: t('metrics.usage.cost.label'), align: 'right', priority: 1, sortable: true },
   ]
+
+  let sortKey = $state<string | null>(null)
+  let sortDir = $state<TableSortDir | null>(null)
 
   const totalRequests = $derived(rows.reduce((total, row) => total + row.requests, 0))
   const pickedRows = $derived(rows.filter((row) => picked.includes(row.model)).length)
@@ -39,6 +42,57 @@
   const share = (usage: MetricsModelUsage): string => formatPercent(totalRequests === 0 ? 0 : (usage.requests / totalRequests) * 100)
   const errorRate = (usage: MetricsModelUsage): number => (usage.requests === 0 ? 0 : (usage.errors / usage.requests) * 100)
   const cost = (usage: MetricsModelUsage): string => (usage.priced_requests === 0 ? '-' : formatMoney(usage.charge_usd))
+
+  function sortValue(usage: MetricsModelUsage, key: string): number | string {
+    switch (key) {
+      case 'model':
+        return usage.model
+      case 'share':
+      case 'requests':
+        return usage.requests
+      case 'errors':
+        return errorRate(usage)
+      case 'input':
+        return usage.tokens_input
+      case 'output':
+        return usage.tokens_output
+      case 'cost':
+        return usage.priced_requests === 0 ? -1 : usage.charge_usd
+      default:
+        return ''
+    }
+  }
+
+  function handleSort(key: string): void {
+    if (sortKey === key) {
+      if (sortDir === 'asc') sortDir = 'desc'
+      else if (sortDir === 'desc') {
+        sortKey = null
+        sortDir = null
+      } else {
+        sortDir = 'asc'
+      }
+    } else {
+      sortKey = key
+      sortDir = 'asc'
+    }
+  }
+
+  const sortedRows = $derived.by(() => {
+    const key = sortKey
+    const dir = sortDir
+    if (!key || !dir) return rows
+    const next = [...rows]
+    next.sort((a, b) => {
+      const av = sortValue(a, key)
+      const bv = sortValue(b, key)
+      const cmp = typeof av === 'number' && typeof bv === 'number'
+        ? av - bv
+        : String(av).localeCompare(String(bv), undefined, { sensitivity: 'base', numeric: true })
+      return dir === 'asc' ? cmp : -cmp
+    })
+    return next
+  })
 
   /** where the cost comes from; empty for a model without a price */
   function costDetail(usage: MetricsModelUsage): string {
@@ -62,7 +116,7 @@
   }
 </script>
 
-<Table {columns} {rows} rowKey={(row) => (row as MetricsModelUsage).model} {loading} {...tableBounds} onrowclick={(row) => toggle((row as MetricsModelUsage).model)}>
+<Table {columns} rows={sortedRows} rowKey={(row) => (row as MetricsModelUsage).model} {loading} {...tableBounds} {sortKey} {sortDir} onsort={handleSort} onrowclick={(row) => toggle((row as MetricsModelUsage).model)}>
   {#snippet headerCell({ column })}
     {#if column.key === 'select' && rows.length > 0}
       <Checkbox
