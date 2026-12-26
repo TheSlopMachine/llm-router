@@ -116,6 +116,7 @@ type MeterDescriptor struct {
 	Unit        string   `json:"unit"`
 	UnitTitle   Text     `json:"unit_title"`
 	Scope       string   `json:"scope"`
+	Groups      []string `json:"groups,omitempty"`
 	Window      string   `json:"window"`
 	Hidden      bool     `json:"hidden,omitempty"`
 	Exhaust     string   `json:"exhaust"`

@@ -210,7 +210,7 @@ end
 
 -- embeddings_result turns an OpenAI embeddings body into the canonical
 -- result.
-function openai.embeddings_result(body)
+function openai.embeddings_result(body, options)
   local entries = {}
   for _, item in ipairs(body.data or {}) do entries[#entries + 1] = item end
   table.sort(entries, function(left, right) return (left.index or 0) < (right.index or 0) end)
@@ -224,6 +224,9 @@ function openai.embeddings_result(body)
   local usage = nil
   if type(body.usage) == "table" then
     usage = { input_tokens = body.usage.prompt_tokens or body.usage.total_tokens or 0 }
+    if options and options.reported_cost and tonumber(body.usage.cost) then
+      usage.cost = tonumber(body.usage.cost)
+    end
   end
   return { vectors = vectors, usage = usage }
 end
@@ -374,7 +377,7 @@ end
 
 local function embeddings(ctx, request, options)
   local body = { model = request.model, input = request.input, encoding_format = "float", dimensions = request.dimensions, user = request.user }
-  return openai.embeddings_result(attempt_json(ctx, options, "/embeddings", body))
+  return openai.embeddings_result(attempt_json(ctx, options, "/embeddings", body), options)
 end
 
 local function transcriptions(ctx, request, options)
@@ -437,6 +440,9 @@ local function images(ctx, request, options)
   if #result.images == 0 then error(errors.upstream("the upstream returned no image")) end
   if type(body.usage) == "table" then
     result.usage = { input_tokens = body.usage.input_tokens, output_tokens = body.usage.output_tokens }
+    if options.reported_cost and tonumber(body.usage.cost) then
+      result.usage.cost = tonumber(body.usage.cost)
+    end
   end
   return result
 end
@@ -475,12 +481,30 @@ local function default_test_credential(options)
   end
 end
 
+local function probe_usage(raw, options)
+  if type(raw) ~= "table" then return nil end
+  local usage = {
+    input_tokens = tonumber(raw.prompt_tokens or raw.input_tokens) or 0,
+    output_tokens = tonumber(raw.completion_tokens or raw.output_tokens) or 0,
+  }
+  if type(raw.prompt_tokens_details) == "table" and tonumber(raw.prompt_tokens_details.cached_tokens) then
+    usage.cached_tokens = tonumber(raw.prompt_tokens_details.cached_tokens)
+  end
+  if type(raw.completion_tokens_details) == "table" and tonumber(raw.completion_tokens_details.reasoning_tokens) then
+    usage.reasoning_tokens = tonumber(raw.completion_tokens_details.reasoning_tokens)
+  end
+  if options and options.reported_cost and tonumber(raw.cost) then
+    usage.cost = tonumber(raw.cost)
+  end
+  return usage
+end
+
 local function default_test_model(options)
   return function(ctx, model)
     if model.family == "embeddings" then
       local result = embeddings(ctx, { model = model.name, input = { "ok" } }, options)
-      if result.vectors[1] and #result.vectors[1] > 0 then return "healthy" end
-      return "unhealthy", "empty embedding"
+      if result.vectors[1] and #result.vectors[1] > 0 then return "healthy", nil, nil, result.usage end
+      return "unhealthy", "empty embedding", nil, result.usage
     end
     if model.family ~= "chat" then return "unknown", "no probe for " .. tostring(model.family) end
     local content = "Reply with OK."
@@ -495,10 +519,11 @@ local function default_test_model(options)
       messages = { { role = "user", content = content } },
       [options.max_tokens_field or "max_completion_tokens"] = 16,
     })
+    local usage = probe_usage(body.usage, options)
     local choice = body.choices and body.choices[1]
     local answer = choice and choice.message and (choice.message.content or choice.message.reasoning_content)
-    if type(answer) == "string" then return "healthy", nil, text.truncate(answer, 80) end
-    return "unhealthy", "the answer has no content"
+    if type(answer) == "string" then return "healthy", nil, text.truncate(answer, 80), usage end
+    return "unhealthy", "the answer has no content", nil, usage
   end
 end
 

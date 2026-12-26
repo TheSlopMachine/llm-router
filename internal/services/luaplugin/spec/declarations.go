@@ -43,7 +43,7 @@ var (
 		{Name: "moderations", Type: "fun(ctx: Context, request: table): table", Doc: "Serves moderation requests."},
 		{Name: "videos", Type: "Videos", Doc: "Serves video generation. All three functions are required."},
 		{Name: "test_credential", Type: "fun(ctx: Context, credential: Credential): string, string?, any", Doc: "Checks one credential. Returns status, message and retry_after."},
-		{Name: "test_model", Type: "fun(ctx: Context, model: ModelCard): string, string?, any", Doc: "Checks one model. Returns status, message and sample."},
+		{Name: "test_model", Type: "fun(ctx: Context, model: ModelCard): string, string?, any, table?", Doc: "Checks one model. Returns status, message, sample and optional usage."},
 		{Name: "test_cooldown", Type: "string", Doc: "Pause between checks, from 1m to 24h."},
 		{Name: "jobs", Type: "table<string, Job>", Doc: "Background jobs by name."},
 		{Name: "lifecycle", Type: "Lifecycle", Doc: "Hooks for install, update, uninstall, start and stop."},
@@ -90,6 +90,7 @@ var (
 		{Name: "unit", Type: "string", Doc: "`\"requests\"`, `\"tokens\"`, `\"input_tokens\"`, `\"output_tokens\"`, `\"credits\"`, `\"percent\"`, or a currency code (`\"USD\"`, `\"CNY\"`, ...) for balances. `unit_title` names a custom unit, for example `t\"kiro.unit.credits\"`."},
 		{Name: "unit_title", Type: "Text", Doc: "Name of the unit in the dashboard."},
 		{Name: "scope", Type: "string", Doc: "What one reading belongs to: `\"provider\"` (one shared limit), `\"credential\"`, `\"model\"` (per model, all credentials), `\"credential_model\"`, `\"group\"` (per credential and the card's `meter_group`), or `\"exit\"` (per proxy exit or direct address, for keyless upstreams that limit by IP)."},
+		{Name: "groups", Type: "string[]", Doc: "Meter groups this meter covers, for `scope = \"group\"`. Omitted covers every group."},
 		{Name: "window", Type: "string", Doc: "`\"none\"` (a balance or lifetime allowance), a rolling duration (`\"1m\"`, `\"5h\"`, `\"1d\"`, `\"7d\"`), or `\"day\"`, `\"week\"`, `\"month\"` (calendar windows the upstream resets). Readings may carry the exact reset time."},
 		{Name: "hidden", Type: "boolean", Doc: "Tracked and enforced, but not charted. For fast rate limits. Default false."},
 		{Name: "exhaust", Type: "\"skip\"|\"report\"", Doc: "What `remaining = 0` means: `\"skip\"` (default: requests avoid the scope until reset) or `\"report\"` (only shown, never enforced). A meter with `overage` keeps serving past zero, see Overage."},
@@ -110,6 +111,7 @@ var (
 		{Name: "group", Type: "string", Doc: "Meter group the value belongs to."},
 		{Name: "exit", Type: "string", Doc: "Proxy exit the value belongs to."},
 		{Name: "exhausted", Type: "boolean", Doc: "Nothing is left."},
+		{Name: "clear", Type: "boolean", Doc: "Drops the stored reading and exhaustion state for this scope."},
 	}}
 	Pricing = Declaration{Name: "Pricing", Parent: "", Fields: []Field{
 		{Name: "currency", Type: "string", Doc: "ISO 4217 code. Default USD."},

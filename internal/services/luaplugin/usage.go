@@ -2,6 +2,7 @@ package luaplugin
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,12 +21,17 @@ type observationScope struct {
 	model string
 	group string
 	exit  string
+	clear bool
 }
 
-// readObservation reads an observation table.
+// readObservation reads an observation table, or nil to clear a scope.
 func (inv *invocation) readObservation(L *lua.LState, value lua.LValue, caller string) (MeterObservation, observationScope) {
+	if value == nil || value == lua.LNil {
+		return MeterObservation{}, observationScope{clear: true}
+	}
 	options := luavalue.CheckOptions(L, value, caller, spec.MeterObservation.Names()...)
 	observation := MeterObservation{Exhausted: options.Bool("exhausted", false)}
+	clear := options.Bool("clear", false)
 	number := func(field string) *float64 {
 		raw := options.Get(field)
 		switch typed := raw.(type) {
@@ -74,9 +80,17 @@ func (inv *invocation) readObservation(L *lua.LState, value lua.LValue, caller s
 		model: options.String("model", ""),
 		group: options.String("group", ""),
 		exit:  options.String("exit", ""),
+		clear: clear,
 	}
-	if observation.Used == nil && observation.Limit == nil && observation.Remaining == nil && observation.Fraction == nil && !observation.Exhausted {
-		L.RaiseError("%s: an observation needs used, limit, remaining, fraction or exhausted", caller)
+	hasValues := observation.Used != nil || observation.Limit != nil || observation.Remaining != nil || observation.Fraction != nil || observation.Exhausted
+	if clear {
+		if hasValues || observation.ResetsAt != nil {
+			L.RaiseError("%s: clear cannot be combined with reading fields", caller)
+		}
+		return observation, scope
+	}
+	if !hasValues {
+		L.RaiseError("%s: an observation needs used, limit, remaining, fraction, exhausted or clear", caller)
 	}
 	return observation, scope
 }
@@ -152,8 +166,14 @@ func (inv *invocation) recordObservation(L *lua.LState, caller, meterName string
 		if scope.Group == "" {
 			scope.Group = inv.service.ModelGroup(inv.providerID(), model)
 		}
+		if scope.Group == "" && len(meter.Groups) == 1 {
+			scope.Group = meter.Groups[0]
+		}
 		if scope.Group == "" {
 			L.RaiseError("%s: meter %q has scope group: pass group, or a model whose card sets meter_group", caller, meterName)
+		}
+		if len(meter.Groups) > 0 && !slices.Contains(meter.Groups, scope.Group) {
+			L.RaiseError("%s: meter %q does not cover group %q", caller, meterName, scope.Group)
 		}
 	case "exit":
 		scope.Exit = exit
@@ -168,6 +188,15 @@ func (inv *invocation) recordObservation(L *lua.LState, caller, meterName string
 		L.RaiseError("%s: meter %q has scope %s: pass model", caller, meterName, meter.Scope)
 	}
 	recorder := inv.usageRecorder(L, caller)
+	if keys.clear {
+		if err := recorder.Forget(inv.ctx, scope); err != nil {
+			if inv.ctx.Err() != nil {
+				luaerror.Raise(L, luaerror.Cancelled())
+			}
+			L.RaiseError("%s: %s", caller, err.Error())
+		}
+		return
+	}
 	inv.observed = append(inv.observed, scope)
 	if err := recorder.Observe(inv.ctx, scope, observation); err != nil {
 		if inv.ctx.Err() != nil {
@@ -213,6 +242,9 @@ func (inv *invocation) usageValue() lua.LValue {
 			scope.CredentialID, scope.Group = options.String("credential", ""), options.String("group", "")
 			if scope.Group == "" {
 				scope.Group = inv.service.ModelGroup(inv.providerID(), options.String("model", ""))
+			}
+			if scope.Group == "" && len(meter.Groups) == 1 {
+				scope.Group = meter.Groups[0]
 			}
 		case "exit":
 			scope.Exit = options.String("exit", directExit)

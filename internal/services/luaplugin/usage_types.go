@@ -76,6 +76,8 @@ type MeterConsumption struct {
 // UsageRecorder is the usage engine as the plugin runtime sees it.
 type UsageRecorder interface {
 	Observe(ctx context.Context, scope MeterScope, observation MeterObservation) error
+	// Forget drops the stored reading and exhaustion state of one scope.
+	Forget(ctx context.Context, scope MeterScope) error
 	Meter(ctx context.Context, scope MeterScope) (*MeterState, error)
 	// Closed reports what keeps a credential from serving a model, or nil.
 	// Without a model it answers for the whole key. It reads memory only.

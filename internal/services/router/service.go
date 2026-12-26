@@ -47,7 +47,20 @@ type Service struct {
 	// dialogueTracker pins stateless /v1 conversations to a stable session id
 	// using canonical message prefix hashes. Nil disables fingerprinting.
 	dialogueTracker *dialogue.Tracker
-	logger          *slog.Logger
+	// accounting records model probes (test_model) in metrics, budgets and meters.
+	// Nil skips probe accounting (used in isolated unit tests).
+	accounting ProbeAccounting
+	logger     *slog.Logger
+}
+
+// ProbeAccounting records one finished model probe in metrics, budgets and meters.
+type ProbeAccounting interface {
+	Record(ctx context.Context, event models.MetricEvent, usage *models.ChatCompletionUsage)
+}
+
+// SetAccounting wires probe accounting onto TestModel (called once from server.New).
+func (s *Service) SetAccounting(recorder ProbeAccounting) {
+	s.accounting = recorder
 }
 
 // ModelVerifier checks a model that a client request failed on. The

@@ -759,6 +759,8 @@ It also calls it in the background after a request fails with
 
 A test is a real minimal generation. `ctx:attempt` runs in **probe mode**
 here: verdicts never cool, reject or stick. A failing credential only skips.
+An optional fourth return value reports `usage` (same shape as `reply:usage`,
+including `cost`) so probes count toward metrics, budgets and meters.
 
 | Status | Effect |
 |---|---|
@@ -902,7 +904,7 @@ the loop uses `errors.from_response`.
 | `try:ok()` | Accept the response. |
 | `try:next_proxy { reason, error }` | Same credential, next exit. When exits run out, next credential. |
 | `try:next_credential { reason, error }` | Next credential. |
-| `try:cool(duration, { reason, error, scope })` | Close what `cooldown` names for `duration`, then next credential. Without a duration the [pause grows](#cooldowns). `scope = "credential"` closes the whole key whatever `cooldown` says. |
+| `try:cool(duration, { reason, error, scope, model, group })` | Close what `cooldown` names for `duration`, then next credential. Without a duration the [pause grows](#cooldowns). `scope` (`"credential"`, `"model"`, `"group"`), `model` or `group` overrides what is closed. |
 | `try:refresh()` | Runs the provider's `credentials.refresh` for this credential, then sends again once. Without a refresh hook it acts as `reject`. |
 | `try:reject(reason)` | `credential:reject(reason)`, then next credential. |
 | `try:upstream_fault(error)` | A fault every key shares: next exit only, never another credential, then raise `error`. |
@@ -1171,6 +1173,7 @@ meters = {
 | `title`, `description` | Dashboard text. |
 | `unit` | `"requests"`, `"tokens"`, `"input_tokens"`, `"output_tokens"`, `"credits"`, `"percent"`, or a currency code (`"USD"`, `"CNY"`, ...) for balances. `unit_title` names a custom unit, for example `t"kiro.unit.credits"`. |
 | `scope` | What one reading belongs to: `"provider"` (one shared limit), `"credential"`, `"model"` (per model, all credentials), `"credential_model"`, `"group"` (per credential and the card's `meter_group`), or `"exit"` (per proxy exit or direct address, for keyless upstreams that limit by IP). |
+| `groups` | Optional list of `meter_group` names for `scope = "group"`. Restricts consumption and readings to those groups; a single-element list also supplies the default `group` on `observe` and `ctx.usage:meter`. |
 | `window` | `"none"` (a balance or lifetime allowance), a rolling duration (`"1m"`, `"5h"`, `"1d"`, `"7d"`), or `"day"`, `"week"`, `"month"` (calendar windows the upstream resets). Readings may carry the exact reset time. |
 | `hidden` | Tracked and enforced, but not charted. For fast rate limits. Default false. |
 | `exhaust` | What `remaining = 0` means: `"skip"` (default: requests avoid the scope until reset) or `"report"` (only shown, never enforced). A meter with `overage` keeps serving past zero, see [Overage](#overage). |
@@ -1197,6 +1200,7 @@ An observation is a table with any of these fields:
 | `resets_at`, `resets_in` | When the window refills: unix time or a duration. |
 | `model`, `group`, `exit` | The scope key, when the call cannot infer it. |
 | `exhausted` | `true` when the upstream refused for this limit but gave no numbers. |
+| `clear` | `true` to drop the stored reading and exhaustion state for this scope. Passing `nil` as the observation clears an implicit or single-group scope. |
 
 ```lua
 policy = {
@@ -2740,8 +2744,8 @@ the other.
 | Provider | `icon`, `credentials`, `settings`, `proxy`, `pages`, `models`, `models_per_credential`, `model_overrides`, `meters`, `chat`, `responses`, `embeddings`, `images`, `speech`, `transcriptions`, `moderations`, `videos`, `test_credential`, `test_model`, `test_cooldown`, `jobs`, `lifecycle`, `billing`, `responses_state` | [Providers](#providers) |
 | Credentials | methods (array part), `validate`, `refresh`, `label`, `concurrency`, `queue`, `billing`, `on_create`, `on_update`, `on_delete` | [Credentials](#credentials) |
 | Settings | `view`, `defaults`, `validate`, `on_change` | [Settings](#settings) |
-| Meter | `title`, `description`, `unit`, `unit_title`, `scope`, `window`, `hidden`, `exhaust`, `overage` | [Meters](#meters) |
-| Meter observation | `used`, `limit`, `remaining`, `fraction`, `resets_at`, `resets_in`, `model`, `group`, `exit`, `exhausted` | [Meters](#meters) |
+| Meter | `title`, `description`, `unit`, `unit_title`, `scope`, `groups`, `window`, `hidden`, `exhaust`, `overage` | [Meters](#meters) |
+| Meter observation | `used`, `limit`, `remaining`, `fraction`, `resets_at`, `resets_in`, `model`, `group`, `exit`, `exhausted`, `clear` | [Meters](#meters) |
 | Pricing | `currency`, `input`, `output`, `cached_input`, `cache_write`, `audio_input`, `audio_output`, `request`, `image_output`, `second`, `tiers` | [Prices](#prices) |
 | Migration step | `version`, `description`, `credentials`, `settings`, `storage`, `run` | [Data migrations](#data-migrations) |
 | Proxy surface | `countries`, `direct_fallback`, `auto_pool`, `view` | [Proxies](#proxies) |

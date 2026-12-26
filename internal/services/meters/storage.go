@@ -241,6 +241,28 @@ func store(ctx context.Context, transaction *gorm.DB, zone calendar.Calendar, no
 	return nil
 }
 
+// Forget drops the stored reading and exhaustion state of one scope.
+// Its history stays.
+func (s *Service) Forget(ctx context.Context, scope luaplugin.MeterScope) error {
+	// A flush that already copied the state must not store it again.
+	s.flushMutex.Lock()
+	defer s.flushMutex.Unlock()
+	s.mutex.Lock()
+	s.drop(scope)
+	s.mutex.Unlock()
+	if _, err := query.Delete[record.MeterState](ctx, s.database.Cache,
+		clause.Eq{Column: "provider_id", Value: scope.ProviderID},
+		clause.Eq{Column: "meter", Value: scope.Meter},
+		clause.Eq{Column: "credential_id", Value: scope.CredentialID},
+		clause.Eq{Column: "model", Value: scope.Model},
+		clause.Eq{Column: "meter_group", Value: scope.Group},
+		clause.Eq{Column: "exit", Value: scope.Exit},
+	); err != nil {
+		return fmt.Errorf("delete meter state: %w", db.Translate(err))
+	}
+	return nil
+}
+
 // ForgetProvider drops the states and blocks of a deleted provider. Its
 // history stays.
 func (s *Service) ForgetProvider(ctx context.Context, providerID string) error {

@@ -301,6 +301,9 @@ func (s *Service) textCall(ctx context.Context, meta HandlerMeta, request *model
 	})
 	s.afterRequest(meta, used, writer.started(), err)
 	if err != nil {
+		if meta.Record != nil && (record.CredentialID != "" || record.Exit != "") {
+			meta.Record(record)
+		}
 		return nil, err
 	}
 	if err := writer.close(); err != nil {
@@ -528,7 +531,7 @@ func (s *Service) recordedCall(meta HandlerMeta, spec callSpec, call func(inv *i
 		return call(inv)
 	})
 	s.afterRequest(meta, used, false, err)
-	if err == nil && meta.Record != nil {
+	if meta.Record != nil && (err == nil || record.CredentialID != "" || record.Exit != "") {
 		meta.Record(record)
 	}
 	return err
@@ -548,7 +551,8 @@ func (s *Service) Embed(ctx context.Context, meta HandlerMeta, request *models.E
 		var decoded struct {
 			Vectors [][]float64 `json:"vectors"`
 			Usage   *struct {
-				InputTokens int `json:"input_tokens"`
+				InputTokens int      `json:"input_tokens"`
+				Cost        *float64 `json:"cost"`
 			} `json:"usage"`
 		}
 		if err := decodeLuaJSON(result, &decoded); err != nil {
@@ -567,6 +571,9 @@ func (s *Service) Embed(ctx context.Context, meta HandlerMeta, request *models.E
 		if decoded.Usage != nil {
 			response.Usage = &models.EmbeddingsUsage{PromptTokens: decoded.Usage.InputTokens, TotalTokens: decoded.Usage.InputTokens}
 			inv.media.Usage = &models.ChatCompletionUsage{PromptTokens: decoded.Usage.InputTokens, TotalTokens: decoded.Usage.InputTokens}
+			if decoded.Usage.Cost != nil {
+				inv.media.Cost = &ReportedCost{Amount: *decoded.Usage.Cost, Currency: "USD"}
+			}
 		}
 		return nil
 	})
@@ -753,6 +760,26 @@ func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *
 			response.Data = append(response.Data, entry)
 		}
 		inv.media.Images = len(response.Data)
+		if rawUsage := table.RawGetString("usage"); rawUsage != lua.LNil {
+			var decoded struct {
+				InputTokens  int      `json:"input_tokens"`
+				OutputTokens int      `json:"output_tokens"`
+				Cost         *float64 `json:"cost"`
+			}
+			if err := decodeLuaJSON(rawUsage, &decoded); err != nil {
+				return err
+			}
+			if decoded.InputTokens > 0 || decoded.OutputTokens > 0 {
+				inv.media.Usage = &models.ChatCompletionUsage{
+					PromptTokens:     decoded.InputTokens,
+					CompletionTokens: decoded.OutputTokens,
+					TotalTokens:      decoded.InputTokens + decoded.OutputTokens,
+				}
+			}
+			if decoded.Cost != nil {
+				inv.media.Cost = &ReportedCost{Amount: *decoded.Cost, Currency: "USD"}
+			}
+		}
 		return nil
 	})
 	return response, err

@@ -409,3 +409,52 @@ func TestAttemptRaisesRateLimitWhenEveryKeyIsClosed(t *testing.T) {
 		t.Fatalf("expected cooling rate_limit with retry_after, got %v", err)
 	}
 }
+
+func TestTryCoolSupportsGroupAndModelOverrides(t *testing.T) {
+	source := `
+local plugin = require("plugin")
+local ui = require("ui")
+local attempt = require("attempt")
+local errors = require("errors")
+plugin.manifest { id = "acme/scoped-cool", name = "Scoped", version = "1.0.0", api = "3.0", hosts = { "api.scoped.example" } }
+plugin.provider("scoped", {
+  credentials = { ui.raw_json_form },
+  models = { { name = "m-free", meter_group = "free" }, { name = "m-paid", meter_group = "paid" } },
+  chat = function(ctx, request, reply)
+    ctx:attempt {
+      policy = attempt.policy {
+        [429] = function(_, try) return try:cool("30s", { group = "free", reason = "free rpm", error = errors.rate_limit("slow") }) end,
+        [403] = function(_, try) return try:cool("45s", { scope = "model", reason = "model block", error = errors.permission("blocked") }) end,
+      },
+      send = function(try) return try.http:post("https://api.scoped.example/v1/chat", { json = {} }) end,
+    }
+  end,
+})
+`
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   BlockScope
+		reason string
+	}{
+		{"explicit group", 429, BlockScope{ProviderID: "scoped-provider", CredentialID: "a", Group: "free"}, "free rpm"},
+		{"request model scope", 403, BlockScope{ProviderID: "scoped-provider", CredentialID: "a", Model: "m-free"}, "model block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := newService(nil)
+			service.SetCredentialStore(newMemoryCredentials(&models.Credential{ID: "a", ProviderID: "scoped-provider", Data: map[string]any{"api_key": "key-number-one"}, CreatedAt: time.Now()}))
+			usage := newMemoryUsage()
+			service.SetUsageRecorder(usage)
+			service.SetMockTransport(&mockUpstream{reply: func(*http.Request) *http.Response { return answer(tc.status, "application/json", `{}`, nil) }})
+			installTestRecord(t, service, source)
+			meta := HandlerMeta{TypeKey: "scoped", ProviderID: "scoped-provider", Model: models.ModelId("scoped/m-free"), ProviderConfig: map[string]any{}}
+			_, err := service.Complete(context.Background(), meta, &models.ChatCompletionRequest{Model: meta.Model, Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}})
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if block, ok := usage.blocks[tc.want]; !ok || block.Reason != tc.reason {
+				t.Fatalf("blocks = %+v, want %+v (%q)", usage.blocks, tc.want, tc.reason)
+			}
+		})
+	}
+}

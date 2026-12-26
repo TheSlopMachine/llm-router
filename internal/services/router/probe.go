@@ -6,6 +6,7 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/healthcheck"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -219,18 +220,41 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 		s.logProbeResult(modelID, result)
 		return result
 	}
+	checkCtx, cancel := context.WithTimeout(accounting.WithReport(ctx), healthcheck.CheckTimeout)
+	defer cancel()
 	metadata := luaplugin.HandlerMeta{
 		ProviderID:     resolved.Instance.ID,
 		TypeKey:        resolved.Instance.TypeKey,
 		Model:          modelID,
 		ProviderConfig: resolved.Instance.Config,
+		Record: func(used luaplugin.RequestRecord) {
+			accounting.ReportFrom(checkCtx).Use(resolved.Instance.ID, modelID, used)
+		},
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, healthcheck.CheckTimeout)
-	defer cancel()
 	family, input := testFamily(endpoint)
 	health, checkError := luaService.TestModel(checkCtx, metadata, family, input)
-	latency := time.Since(start).Milliseconds()
+	elapsed := time.Since(start)
+	latency := elapsed.Milliseconds()
+	recordProbe := func(statusCode int, errorType string) {
+		if s.accounting == nil {
+			return
+		}
+		if errorType == "" {
+			accounting.ReportFrom(checkCtx).ServedBy(accounting.Server{ProviderID: resolved.Instance.ID, Model: modelID})
+		}
+		s.accounting.Record(checkCtx, models.MetricEvent{
+			Timestamp:    start,
+			ProviderID:   resolved.Instance.ID,
+			ProviderType: resolved.Instance.TypeKey,
+			Model:        modelID,
+			TokenID:      "probe",
+			Duration:     elapsed,
+			StatusCode:   statusCode,
+			ErrorType:    errorType,
+		}, nil)
+	}
 	if checkError != nil {
+		recordProbe(502, "upstream_error")
 		s.debug("Probing model health check fails",
 			"provider_id", providerID, "type", resolved.Instance.TypeKey, "model", modelID.String(), "endpoint", endpoint,
 			"latency_ms", latency, "error", checkError)
@@ -241,24 +265,28 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 	var result TestResult
 	switch health.Status {
 	case luaplugin.TestHealthy:
+		recordProbe(200, "")
 		response := health.Sample
 		if response == "" {
 			response = "healthy"
 		}
 		result = TestResult{OK: true, Latency: latency, Response: response}
 	case luaplugin.TestLimited:
+		recordProbe(429, "quota_exceeded")
 		reason := health.Message
 		if reason == "" {
 			reason = "quota exceeded, temporary"
 		}
 		result = TestResult{Error: reason, Code: "quota_exceeded", Summary: "quota exceeded, temporary", Latency: latency, QuotaExceeded: true}
 	case luaplugin.TestUnhealthy:
+		recordProbe(502, codeModelUnavailable)
 		reason := health.Message
 		if reason == "" {
 			reason = "health check reported unhealthy"
 		}
 		result = TestResult{Error: reason, Code: codeModelUnavailable, Summary: "model unavailable", Latency: latency}
 	default:
+		recordProbe(502, "unknown")
 		reason := health.Message
 		if reason == "" {
 			reason = "health check inconclusive"

@@ -215,3 +215,25 @@ func TestEstimate(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedUpstreamRequestConsumesRequestMeterOnly(t *testing.T) {
+	fake := &fakes{card: perMillion}
+	ctx := WithReport(context.Background())
+	ReportFrom(ctx).Use("openrouter", "openrouter/model:free", luaplugin.RequestRecord{
+		CredentialID: "key-a",
+		Group:        "free",
+	})
+	failed := event()
+	failed.ProviderID = "openrouter"
+	failed.Model = "openrouter/model:free"
+	failed.StatusCode = 500
+	failed.ErrorType = "upstream_error"
+	fake.service().Record(ctx, failed, nil)
+	if len(fake.consumed) != 1 {
+		t.Fatalf("expected 1 failed meter consume, got %d", len(fake.consumed))
+	}
+	got := fake.consumed[0]
+	if !got.Failed || got.CredentialID != "key-a" || got.Group != "free" || got.DrawUSD != 0 || got.InputTokens != 0 || got.OutputTokens != 0 {
+		t.Fatalf("unexpected failed consume request: %+v", got)
+	}
+}

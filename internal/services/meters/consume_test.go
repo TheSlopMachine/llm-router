@@ -348,3 +348,59 @@ func TestCleanupDropsStaleStatesAndOldHistory(t *testing.T) {
 		t.Fatalf("reloaded %d states, %v", len(reloaded.states), err)
 	}
 }
+
+func TestGroupBoundMetersIsolateConsumptionAndExhaustion(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	definitions := func(context.Context, string) ([]luaplugin.MeterDescriptor, error) {
+		return []luaplugin.MeterDescriptor{
+			{Key: "balance", Unit: "USD", Scope: "group", Groups: []string{"paid"}, Window: "none", Exhaust: "skip"},
+			{Key: "free_requests", Unit: "requests", Scope: "group", Groups: []string{"free"}, Window: "day", Exhaust: "skip"},
+		}, nil
+	}
+	database := testutil.SetupTestSQLite(t)
+	service := New(database, definitions, exchangerates.New(database), nil)
+	service.now = func() time.Time { return now }
+
+	paidScope := luaplugin.MeterScope{ProviderID: "openrouter", Meter: "balance", CredentialID: "key-a", Group: "paid"}
+	freeScope := luaplugin.MeterScope{ProviderID: "openrouter", Meter: "free_requests", CredentialID: "key-a", Group: "free"}
+	if err := service.Observe(ctx, paidScope, luaplugin.MeterObservation{Remaining: number(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Observe(ctx, freeScope, luaplugin.MeterObservation{Limit: number(50), Remaining: number(50)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Paid request draws from balance only; free_requests stays untouched.
+	if _, err := service.Consume(ctx, Request{
+		ProviderID: "openrouter", CredentialID: "key-a", Model: "gpt-4o", Group: "paid", DrawUSD: 1.5, At: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if service.Closed("openrouter", "key-a", "gpt-4o", "paid") == nil {
+		t.Fatal("paid group must close when balance hits zero")
+	}
+	if service.Closed("openrouter", "key-a", "llama:free", "free") != nil {
+		t.Fatal("free group must remain open when paid balance hits zero")
+	}
+	if got := remaining(t, service, freeScope); got != 50 {
+		t.Fatalf("free_requests remaining = %v, want 50", got)
+	}
+
+	// Clearing the paid balance scope reopens paid models and deletes persisted state.
+	if err := service.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Forget(ctx, paidScope); err != nil {
+		t.Fatal(err)
+	}
+	if service.Closed("openrouter", "key-a", "gpt-4o", "paid") != nil {
+		t.Fatal("forgetting an exhausted meter must reopen its scope")
+	}
+	if state, _ := service.Meter(ctx, paidScope); state != nil {
+		t.Fatalf("forgotten scope must return nil, got %+v", state)
+	}
+	if state, _ := service.Meter(ctx, freeScope); state == nil {
+		t.Fatal("forgetting one scope must keep other scopes intact")
+	}
+}

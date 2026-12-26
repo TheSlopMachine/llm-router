@@ -161,3 +161,28 @@ func TestTestResultNonTerminalFailure(t *testing.T) {
 		}
 	}
 }
+
+type probeAccountingSpy struct {
+	events []models.MetricEvent
+}
+
+func (spy *probeAccountingSpy) Record(_ context.Context, event models.MetricEvent, _ *models.ChatCompletionUsage) {
+	spy.events = append(spy.events, event)
+}
+
+func TestProbeModelRecordsAccountingEventWithUsage(t *testing.T) {
+	service, providerID := setupModelProbeRouter(t, `    return "healthy", nil, "OK", { input_tokens = 12, output_tokens = 3, cost = 0.0005 }`)
+	spy := &probeAccountingSpy{}
+	service.SetAccounting(spy)
+	result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), "chat")
+	if !result.OK || result.Response != "OK" {
+		t.Fatalf("healthy probe must succeed: %+v", result)
+	}
+	if len(spy.events) != 1 {
+		t.Fatalf("expected 1 accounted probe event, got %d", len(spy.events))
+	}
+	got := spy.events[0]
+	if got.TokenID != "probe" || got.StatusCode != 200 || got.ErrorType != "" || got.ProviderID != providerID {
+		t.Fatalf("unexpected probe event: %+v", got)
+	}
+}

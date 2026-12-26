@@ -133,13 +133,15 @@ func (s *Service) TestModel(ctx context.Context, meta HandlerMeta, family, input
 		input = "text"
 	}
 	var result TestResult
+	var record RequestRecord
 	err = s.run(callSpec{
 		ctx: ctx, record: pluginRecord, providerKey: meta.TypeKey, instance: instance, kind: kindTest, timeout: testTimeout,
 		route: meta.route("test_model", family), allowed: meta.AllowedCredentials, restricted: meta.AllowedCredentials != nil,
 		probe: true, label: "test_model",
 	}, func(inv *invocation) error {
+		defer func() { record = inv.requestRecord(inv.media.ReplyRecord) }()
 		model := map[string]any{"name": meta.Model.Name(), "family": family, "input": input}
-		results, err := inv.callFunction(inv.functions.testModel, 3, inv.ctxValue(), inv.push(model))
+		results, err := inv.callFunction(inv.functions.testModel, 4, inv.ctxValue(), inv.push(model))
 		if err != nil {
 			return err
 		}
@@ -150,8 +152,16 @@ func (s *Service) TestModel(ctx context.Context, meta HandlerMeta, family, input
 		if sample, ok := results[2].(lua.LString); ok {
 			result.Sample = truncateText(string(sample), maxStatusText)
 		}
+		if results[3] != lua.LNil {
+			usage, reported := parseUsageTable(inv.sb.L, results[3], "test_model: usage")
+			inv.media.Usage = usage
+			inv.media.Cost = reported
+		}
 		return nil
 	})
+	if meta.Record != nil && (err == nil || record.CredentialID != "" || record.Exit != "") {
+		meta.Record(record)
+	}
 	return result, err
 }
 

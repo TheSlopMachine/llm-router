@@ -312,6 +312,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		Metrics: metricsService, Cards: modelInfoService, Rates: exchangeRatesService,
 		Meters: meterService, Budgets: budgetsService, Logger: logger, Catalog: catalogPrice,
 	})
+	routerService.SetAccounting(accountingService)
 
 	eventsService, err := events.New(sqliteDatabase, applicationConfig.EventsRetentionDays)
 	if err != nil {

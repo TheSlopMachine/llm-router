@@ -33,6 +33,9 @@ type Request struct {
 	At       time.Time
 	// Continuation marks late amounts of a request counted before.
 	Continuation bool
+	// Failed marks an upstream request that returned an error. It counts
+	// against request meters without resetting refusal pauses or drawing money.
+	Failed bool
 }
 
 // usage is one amount a request used of a meter scope.
@@ -52,9 +55,11 @@ type Overage struct {
 // Consume lowers the meters a request used and returns what it used beyond
 // their limits.
 func (s *Service) Consume(ctx context.Context, request Request) ([]Overage, error) {
-	s.mutex.Lock()
-	s.served(request)
-	s.mutex.Unlock()
+	if !request.Failed {
+		s.mutex.Lock()
+		s.served(request)
+		s.mutex.Unlock()
+	}
 	definitions, err := s.definitions(ctx, request.ProviderID)
 	if err != nil || len(definitions) == 0 {
 		return nil, err
@@ -101,6 +106,9 @@ func scopeFor(definition luaplugin.MeterDescriptor, request Request, model, grou
 		return scope, scope.CredentialID != "" && scope.Model != ""
 	case "group":
 		scope.CredentialID, scope.Group = request.CredentialID, group
+		if len(definition.Groups) > 0 && !slices.Contains(definition.Groups, group) {
+			return scope, false
+		}
 		return scope, scope.CredentialID != "" && scope.Group != ""
 	case "exit":
 		scope.Exit = request.Exit
@@ -133,6 +141,9 @@ func (s *Service) usageOf(definition luaplugin.MeterDescriptor, request Request,
 	}
 	if reported {
 		return used, true
+	}
+	if request.Failed && definition.Unit != "requests" {
+		return nil, true
 	}
 	amount := 0.0
 	switch definition.Unit {

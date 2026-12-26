@@ -43,10 +43,12 @@ type verdict struct {
 	kind string
 	// duration of a cool verdict. Zero stands for a growing pause.
 	duration time.Duration
-	// wholeKey cools the credential whatever the cooldown of the attempt.
-	wholeKey bool
-	reason   string
-	err      *luaerror.Error
+	// coolScope overrides the attempt's cooldown: "credential", "model", or "group".
+	coolScope string
+	coolModel string
+	coolGroup string
+	reason    string
+	err       *luaerror.Error
 }
 
 // attemptState is one running ctx:attempt.
@@ -207,13 +209,25 @@ func tryMethods(L *lua.LState) *lua.LTable {
 	methods.RawSetString("cool", L.NewFunction(func(L *lua.LState) int {
 		checkTry(L)
 		duration := coolDuration(L)
-		options := luavalue.CheckOptions(L, L.Get(3), "try:cool", "reason", "error", "scope")
+		options := luavalue.CheckOptions(L, L.Get(3), "try:cool", "reason", "error", "scope", "model", "group")
 		scope := options.String("scope", "")
-		if scope != "" && scope != "credential" {
-			options.Fail("scope", "must be \"credential\"")
+		model := options.String("model", "")
+		group := options.String("group", "")
+		if scope != "" && scope != "credential" && scope != "model" && scope != "group" {
+			options.Fail("scope", "must be \"credential\", \"model\" or \"group\"")
+		}
+		if model != "" && group != "" {
+			options.Fail("group", "cannot be set together with model")
+		}
+		if scope != "" && (model != "" || group != "") {
+			options.Fail("scope", "cannot be set together with model or group")
 		}
 		reason, failure := readVerdictOptions(options)
-		L.Push(verdictValue(L, &verdict{kind: verdictCool, duration: duration, wholeKey: scope != "", reason: reason, err: failure}))
+		L.Push(verdictValue(L, &verdict{
+			kind: verdictCool, duration: duration,
+			coolScope: scope, coolModel: model, coolGroup: group,
+			reason: reason, err: failure,
+		}))
 		return 1
 	}))
 	methods.RawSetString("reject", L.NewFunction(func(L *lua.LState) int {
@@ -780,8 +794,17 @@ func (run *attemptRun) serve(handle *credentialHandle) (int, serveOutcome) {
 			run.lastError = decided.err
 			if handle != nil && !inv.probe {
 				model, group := run.coolModel, run.coolGroup
-				if decided.wholeKey {
+				switch {
+				case decided.coolScope == "credential":
 					model, group = "", ""
+				case decided.coolScope == "model":
+					model, group = inv.requestModel(), ""
+				case decided.coolScope == "group":
+					model, group = "", inv.service.ModelGroup(inv.providerID(), inv.requestModel())
+				case decided.coolModel != "":
+					model, group = decided.coolModel, ""
+				case decided.coolGroup != "":
+					model, group = "", decided.coolGroup
 				}
 				if err := inv.block(credentialID, model, group, decided.duration, decided.reason); err != nil {
 					inv.fail(L, "try:cool", err)

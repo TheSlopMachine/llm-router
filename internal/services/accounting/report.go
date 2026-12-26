@@ -108,3 +108,14 @@ func (report *Report) usedAs(server Server) luaplugin.RequestRecord {
 	}
 	return report.used
 }
+
+// lastUsed returns the last local plugin attempt recorded on this request,
+// even when the request failed before ServedBy ran.
+func (report *Report) lastUsed() (Server, luaplugin.RequestRecord) {
+	if report == nil {
+		return Server{}, luaplugin.RequestRecord{}
+	}
+	report.mutex.Lock()
+	defer report.mutex.Unlock()
+	return report.usedBy, report.used
+}

@@ -538,9 +538,9 @@ func (w *replyWriter) setUsage(usage *models.ChatCompletionUsage) {
 	w.usage = &copied
 }
 
-// readUsage reads a reply:usage table.
-func (w *replyWriter) readUsage(L *lua.LState, value lua.LValue) {
-	options := luavalue.CheckOptions(L, value, "reply:usage", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "reasoning_tokens", "audio_input_tokens", "audio_output_tokens", "cost")
+// parseUsageTable reads a usage table (from reply:usage or test_model).
+func parseUsageTable(L *lua.LState, value lua.LValue, caller string) (*models.ChatCompletionUsage, *ReportedCost) {
+	options := luavalue.CheckOptions(L, value, caller, "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "reasoning_tokens", "audio_input_tokens", "audio_output_tokens", "cost")
 	count := func(field string) int { return options.Integer(field, 0, 0, 1<<50) }
 	usage := &models.ChatCompletionUsage{PromptTokens: count("input_tokens"), CompletionTokens: count("output_tokens")}
 	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
@@ -550,23 +550,30 @@ func (w *replyWriter) readUsage(L *lua.LState, value lua.LValue) {
 	if reasoning, audio := count("reasoning_tokens"), count("audio_output_tokens"); reasoning+audio > 0 {
 		usage.CompletionTokensDetails = &models.CompletionTokensDetails{ReasoningTokens: reasoning, AudioTokens: audio}
 	}
-	w.cost = nil
+	var reported *ReportedCost
 	switch cost := options.Get("cost").(type) {
 	case *lua.LNilType:
 	case lua.LNumber:
 		if cost < 0 {
 			options.Fail("cost", "must not be negative")
 		}
-		w.cost = &ReportedCost{Amount: float64(cost), Currency: "USD"}
+		reported = &ReportedCost{Amount: float64(cost), Currency: "USD"}
 	case *lua.LTable:
-		costOptions := luavalue.CheckOptions(L, cost, "reply:usage: cost", "amount", "currency")
-		w.cost = &ReportedCost{Amount: costOptions.Number("amount", 0, 0, 1e9), Currency: strings.ToUpper(costOptions.String("currency", "USD"))}
-		if !currencyPattern.MatchString(w.cost.Currency) {
+		costOptions := luavalue.CheckOptions(L, cost, caller+": cost", "amount", "currency")
+		reported = &ReportedCost{Amount: costOptions.Number("amount", 0, 0, 1e9), Currency: strings.ToUpper(costOptions.String("currency", "USD"))}
+		if !currencyPattern.MatchString(reported.Currency) {
 			costOptions.Fail("currency", "must be an ISO 4217 code")
 		}
 	default:
 		options.Fail("cost", "must be a number in USD or { amount, currency }")
 	}
+	return usage, reported
+}
+
+// readUsage reads a reply:usage table.
+func (w *replyWriter) readUsage(L *lua.LState, value lua.LValue) {
+	usage, reported := parseUsageTable(L, value, "reply:usage")
+	w.cost = reported
 	if w.cost != nil {
 		if w.cost.Currency == "USD" {
 			amount := w.cost.Amount

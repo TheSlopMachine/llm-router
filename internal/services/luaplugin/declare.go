@@ -766,6 +766,7 @@ func (sb *sandbox) readMeters(L *lua.LState, table *lua.LTable, caller string) [
 			UnitTitle:   sb.readText(L, options.Get("unit_title"), label+": unit_title", false),
 			Unit:        options.String("unit", ""),
 			Scope:       options.String("scope", ""),
+			Groups:      options.StringList("groups"),
 			Window:      options.String("window", ""),
 			Hidden:      options.Bool("hidden", false),
 			Exhaust:     options.String("exhaust", "skip"),
@@ -775,6 +776,9 @@ func (sb *sandbox) readMeters(L *lua.LState, table *lua.LTable, caller string) [
 		}
 		if !slices.Contains(meterScopes, meter.Scope) {
 			options.Fail("scope", "must be one of %s", strings.Join(meterScopes, ", "))
+		}
+		if len(meter.Groups) > 0 && meter.Scope != "group" {
+			options.Fail("groups", "requires scope \"group\"")
 		}
 		if _, err := ParseMeterWindow(meter.Window); err != nil {
 			options.Fail("window", "%s", err.Error())

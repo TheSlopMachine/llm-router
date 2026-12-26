@@ -74,10 +74,18 @@ func (s *Service) Record(ctx context.Context, event models.MetricEvent, usage *m
 			event.TokensReasoning = int64(details.ReasoningTokens)
 		}
 	}
-	// A failed request costs nothing the router could know of. A request
-	// without a model reads a stored object.
-	if event.ErrorType == "" && event.Model != "" {
-		event.Amounts = s.account(ctx, event, served, server.Peer, quantity{usage: usage, requests: 1, images: served.Images, seconds: served.Seconds})
+	// A failed request costs nothing the router could know of, but still
+	// counts against request meters when it reached an upstream credential or exit.
+	// A request without a model reads a stored object.
+	if event.Model != "" {
+		if event.ErrorType == "" {
+			event.Amounts = s.account(ctx, event, served, server.Peer, quantity{usage: usage, requests: 1, images: served.Images, seconds: served.Seconds})
+		} else {
+			lastServer, lastUsed := report.lastUsed()
+			if !lastServer.Peer && (lastUsed.CredentialID != "" || lastUsed.Exit != "") {
+				s.consumeFailed(ctx, event, lastServer, lastUsed)
+			}
+		}
 	}
 	s.finish(event)
 	if video != nil {
@@ -214,6 +222,26 @@ func (s *Service) consume(ctx context.Context, event models.MetricEvent, served 
 		amounts.OverageMicroUSD += extra.microUSD()
 	}
 	amounts.ChargeMicroUSD += amounts.OverageMicroUSD
+}
+
+// consumeFailed records one request against request-unit meters when a failed
+// call reached an upstream credential or exit.
+func (s *Service) consumeFailed(ctx context.Context, event models.MetricEvent, server Server, served luaplugin.RequestRecord) {
+	if s.Meters == nil {
+		return
+	}
+	providerID, model := event.ProviderID, event.Model
+	if server.ProviderID != "" {
+		providerID, model = server.ProviderID, server.Model
+	}
+	request := meters.Request{
+		ProviderID: providerID, CredentialID: served.CredentialID, Model: model.Name(),
+		Group: served.Group, Exit: served.Exit, Observed: served.Observed, At: event.Timestamp,
+		Continuation: event.Continuation, Failed: true,
+	}
+	if _, err := s.Meters.Consume(ctx, request); err != nil {
+		s.Logger.Warn("Meter consumption fails", "subsystem", "accounting", "provider_id", providerID, "model", string(model), "error", err)
+	}
 }
 
 func (s *Service) log(event models.MetricEvent, served luaplugin.RequestRecord, peer bool, billing string, value price, amounts models.RequestAmounts) {
