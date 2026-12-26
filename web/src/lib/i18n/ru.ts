@@ -873,7 +873,7 @@ export const ru: TranslationRecord = {
   'metrics.level.left.hint': 'Осталось {left}',
   'metrics.level.over.hint': 'На {amount} больше лимита {limit}',
   'metrics.level.spent.hint': 'Потрачено {amount}',
-  'metrics.level.percent.hint': 'Осталось {remaining} (использовано {used})',
+  'metrics.level.percent.hint': 'Осталось {remaining}',
   'metrics.level.resets.hint': 'Сброс {date}',
   'metrics.level.outside.label': 'Вне этого роутера',
   'metrics.cost.source.label': 'Бюджет или баланс',

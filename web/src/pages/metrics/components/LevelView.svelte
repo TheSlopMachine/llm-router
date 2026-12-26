@@ -53,7 +53,7 @@
   const status = $derived.by(() => {
     if (level === null || latest === null) return ''
     if (level.rising) return tx('metrics.level.spent.hint', { amount: format(latest) })
-    if (!spending) return tx('metrics.level.percent.hint', { remaining: format(latest), used: format(100 - latest) })
+    if (!spending) return tx('metrics.level.percent.hint', { remaining: format(latest) })
     if (level.limit === null) return tx('metrics.level.left.hint', { left: format(latest) })
     return latest < 0
       ? tx('metrics.level.over.hint', { amount: format(-latest), limit: format(level.limit) })

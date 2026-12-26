@@ -873,7 +873,7 @@ export const en: TranslationRecord = {
   'metrics.level.left.hint': '{left} left',
   'metrics.level.over.hint': '{amount} over {limit}',
   'metrics.level.spent.hint': '{amount} spent',
-  'metrics.level.percent.hint': '{remaining} remaining ({used} used)',
+  'metrics.level.percent.hint': '{remaining} remaining',
   'metrics.level.resets.hint': 'Resets {date}',
   'metrics.level.outside.label': 'Outside This Router',
   'metrics.cost.source.label': 'Budget Or Balance',
