@@ -421,7 +421,7 @@
         <Button buttonStyle="prominent" icon={{ name: 'add' }} onclick={openNewVirtualModel}>{t('virtual.create.first')}</Button>
       {/snippet}
       {#if isEmptyCatalog}
-        <ContentUnavailable title={t('models.list.empty_configure_first')} icon="cloud" />
+        <ContentUnavailable title={t('models.list.empty_configure_first')} caption={t('models.list.empty_configure_first_desc')} icon="cloud" />
       {:else if kind === 'virtual' && virtualModels.length === 0}
         <ContentUnavailable title={t('virtual.list.empty')} icon="robot" action={createVirtualModelAction} />
       {:else}

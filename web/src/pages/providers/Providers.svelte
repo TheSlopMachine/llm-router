@@ -119,7 +119,7 @@
     {/snippet}
     {#snippet empty()}
       {#if resource.data.providers.length === 0}
-        <ContentUnavailable title={t('providers.list.empty')} icon="cloud" />
+        <ContentUnavailable title={t('providers.list.empty')} caption={t('providers.list.empty_desc')} icon="cloud" />
       {:else}
         <ContentUnavailable title={t('providers.list.no_match')} icon="search" />
       {/if}

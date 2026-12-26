@@ -584,10 +584,7 @@
   }
 </script>
 
-{#snippet credentialState(cred: Credential)}
-  {#if cred.status}
-    <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>{cred.status.text}</Text>
-  {/if}
+{#snippet credentialAlertsAndMeters(cred: Credential)}
   {#if isAutoDisabled(cred)}
     <Text variant="caption" tint="danger">{t('providers.detail.disabled_auto')}{formatDisableReason(cred.disabled_reason)}</Text>
   {:else if isPluginDisabled(cred)}
@@ -599,6 +596,13 @@
     </Text>
   {/each}
   <MeterBars {meters} belongs={(state) => state.credential_id === cred.id} />
+{/snippet}
+
+{#snippet credentialState(cred: Credential)}
+  {#if cred.status}
+    <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>{cred.status.text}</Text>
+  {/if}
+  {@render credentialAlertsAndMeters(cred)}
 {/snippet}
 
 {#snippet credentialActions(cred: Credential)}
@@ -654,19 +658,12 @@
     {/key}
   {:else}
   {#if credentialsEnabled}
-    {#snippet addCredentialAction()}
-      <Button buttonStyle="prominent" onclick={openAddCredential} icon={{ name: 'add' }}>{t('credentials.add')}</Button>
-    {/snippet}
-    <Section title={t('credentials.title_plural')} count={credentials.length} actions={addCredentialAction}>
+    <Section title={t('credentials.title_plural')} count={credentials.length}>
       <HStack valign="center" wrap>
-        <Toggle
-          checked={disableFailedCredentials}
-          label={t('credentials.disable_failing')}
-          onchange={(v) => { disableFailedCredentials = v; void saveCredAutomation().then(() => { if (v && !testingAllCreds) void testAllCredentials() }) }}
-        />
         <Button icon={{ name: testingAllCreds ? 'stop' : 'network_check', filled: testingAllCreds }} onclick={testAllCredentials}>
           {testingAllCreds ? t('credentials.testing') : t('credentials.test_all')}
         </Button>
+        <Button buttonStyle="prominent" onclick={openAddCredential} icon={{ name: 'add' }}>{t('credentials.add')}</Button>
       </HStack>
       <Table
         columns={credentialColumns}
@@ -679,17 +676,20 @@
       >
         {#snippet card({ row })}
           {@const cred = row as Credential}
-          <HStack valign="center">
-            <VStack spacing="tight" grow>
-              <Text variant="value">{cred.label || t('common.labels.unnamed')}</Text>
+          <VStack spacing="tight">
+            <Text variant="value" lineLimit={1} title={cred.label || t('common.labels.unnamed')}>{cred.label || t('common.labels.unnamed')}</Text>
+            <HStack spacing="tight" valign="center" wrap>
               <Text variant="caption">{t(BILLING[cred.billing])}</Text>
-              {@render credentialState(cred)}
-              {#if cred.is_expired}
-                <Text variant="caption" tint="danger">{t('tokens.status.expired')}</Text>
+              {#if cred.status}
+                <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>· {cred.status.text}</Text>
               {/if}
-            </VStack>
-            <HStack>{@render credentialActions(cred)}</HStack>
-          </HStack>
+              {#if cred.is_expired}
+                <Text variant="caption" tint="danger">· {t('tokens.status.expired')}</Text>
+              {/if}
+            </HStack>
+            {@render credentialAlertsAndMeters(cred)}
+            <HStack halign="end" valign="center" spacing="tight">{@render credentialActions(cred)}</HStack>
+          </VStack>
         {/snippet}
         {#snippet cell({ column, row })}
           {@const cred = row as Credential}
@@ -720,9 +720,14 @@
           {/if}
         {/snippet}
         {#snippet empty()}
-          <ContentUnavailable title={t('credentials.empty')} />
+          <ContentUnavailable title={t('credentials.empty')} caption={t('credentials.empty_desc')} />
         {/snippet}
       </Table>
+      <Toggle
+        checked={disableFailedCredentials}
+        label={t('credentials.disable_failing')}
+        onchange={(v) => { disableFailedCredentials = v; void saveCredAutomation().then(() => { if (v && !testingAllCreds) void testAllCredentials() }) }}
+      />
     </Section>
   {/if}
 

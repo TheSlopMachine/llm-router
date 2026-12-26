@@ -93,16 +93,25 @@
     {@const usage = row as MetricsModelUsage}
     <HStack valign="center">
       <Checkbox checked={picked.includes(usage.model)} ariaLabel={t('models.bulk.select_row')} onchange={() => toggle(usage.model)} />
-      <SeriesMark tint={tints.get(usage.model) ?? CHART_NEUTRAL} />
       <VStack spacing="tight" grow>
-        <Text variant="value">{usage.model}</Text>
-        <Text variant="caption">{t('metrics.usage.requests.label')}: {formatCount(usage.requests)}</Text>
-        <Text variant="caption" tint={usage.errors > 0 ? 'danger' : undefined}>{t('metrics.usage.errors.label')}: {formatPercent(errorRate(usage))}</Text>
-        <Text variant="caption">{t('metrics.usage.cost.label')}: {cost(usage)}</Text>
+        <HStack valign="center">
+          <Text variant="value" lineLimit={1} title={usage.model} foregroundStyle={left(usage)}>{usage.model}</Text>
+          <SeriesMark tint={tints.get(usage.model) ?? CHART_NEUTRAL} />
+        </HStack>
+        <HStack spacing="tight" valign="center" wrap>
+          <Text variant="caption" mono foregroundStyle={left(usage)}>{t('metrics.usage.requests.label')}: {formatCount(usage.requests)}</Text>
+          <Text variant="caption" mono foregroundStyle={left(usage) ?? 'secondary'}>· {share(usage)}</Text>
+          {#if usage.errors > 0}
+            <Text variant="caption" mono tint="danger">· {t('metrics.usage.errors.label')}: {formatPercent(errorRate(usage))}</Text>
+          {/if}
+          {#if usage.priced_requests > 0}
+            <Text variant="caption" mono foregroundStyle={left(usage)} title={costDetail(usage)}>· {cost(usage)}</Text>
+          {/if}
+        </HStack>
       </VStack>
     </HStack>
   {/snippet}
   {#snippet empty()}
-    <ContentUnavailable title={t('metrics.usage.empty')} />
+    <ContentUnavailable title={t('metrics.usage.empty')} caption={t('metrics.usage.empty_desc')} />
   {/snippet}
 </Table>

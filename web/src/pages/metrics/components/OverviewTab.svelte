@@ -135,7 +135,7 @@
         <LevelView {overview} {usage} {labels} tints={chartedTints} {tintOf} {charted} selected={selectedBins} onselect={selectBins} />
       {:else if !hasRequests}
         <VStack grow valign="center">
-          <ContentUnavailable title={t('metrics.usage.empty')} />
+          <ContentUnavailable title={t('metrics.usage.empty')} caption={t('metrics.usage.empty_desc')} />
         </VStack>
       {:else if overview.view === 'requests'}
         <RequestsChart {labels} bins={chartedBins} tints={chartedTints} {tintOf} selected={selectedBins} onselect={selectBins} />

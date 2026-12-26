@@ -313,44 +313,32 @@
       <Banner tint="info" text={t('providers.network.backed_hint')} />
     {/if}
 
-    <VStack spacing="group">
-      <Toolbar overflow="wrap">
-        <Picker pickerStyle="segmented"
-          value={checks.batchShown ? 'testing' : filterChoice.value}
-          options={[
-            ...(checks.testing ? [{ value: 'testing', label: t('models.filter.testing'), badge: checks.batchSize }] : []),
-            { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
-            { value: 'enabled', label: t('common.labels.enabled'), badge: filterCounts.enabled },
-            { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
-          ]}
-          ariaLabel={t('models.filter.visibility')}
-          onchange={(next) => void saveModelsFilter(next as ModelFilter | 'testing')}
-        />
-        {#if !networkBacked}
-          <ToolbarItem priority={2}>
-            <Button
-              icon={{ name: importing ? 'sync' : 'download' }}
-              text={importing ? t('providers.detail.importing') : t('providers.detail.import_models')}
-              onclick={importModels}
-              disabled={importing}
-            />
-          </ToolbarItem>
-          <ToolbarItem priority={1}>
-            <ModelRetestButton {checks} targets={allTargets} onrun={(targets) => void testTargets(targets, false)} />
-          </ToolbarItem>
-        {/if}
-      </Toolbar>
-
-      <VStack>
-        {#if !networkBacked}
-          <Toggle checked={disableFailedModels} label={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />
-          <Toggle checked={autoSyncModels} label={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
-          <Toggle checked={testImportedModels} label={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
-        {/if}
-        <Toggle checked={sortModels} label={t('models.sort.auto.label')} onchange={(next) => void saveSortModels(next)} />
-      </VStack>
-    </VStack>
-    <RankingNotice active={sortModels} />
+    <Toolbar overflow="wrap">
+      <Picker pickerStyle="segmented"
+        value={checks.batchShown ? 'testing' : filterChoice.value}
+        options={[
+          ...(checks.testing ? [{ value: 'testing', label: t('models.filter.testing'), badge: checks.batchSize }] : []),
+          { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
+          { value: 'enabled', label: t('common.labels.enabled'), badge: filterCounts.enabled },
+          { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
+        ]}
+        ariaLabel={t('models.filter.visibility')}
+        onchange={(next) => void saveModelsFilter(next as ModelFilter | 'testing')}
+      />
+      {#if !networkBacked}
+        <ToolbarItem priority={2}>
+          <Button
+            icon={{ name: importing ? 'sync' : 'download' }}
+            text={importing ? t('providers.detail.importing') : t('providers.detail.import_models')}
+            onclick={importModels}
+            disabled={importing}
+          />
+        </ToolbarItem>
+        <ToolbarItem priority={1}>
+          <ModelRetestButton {checks} targets={allTargets} onrun={(targets) => void testTargets(targets, false)} />
+        </ToolbarItem>
+      {/if}
+    </Toolbar>
   </Section>
 
   <ModelFeatureFilter models={rows} bind:picked={() => (checks.batchShown ? [] : featureFilter), (next) => { featureFilter = next; checks.batchShown = false }} />
@@ -408,6 +396,15 @@
         ontest={() => void testTargets(checks.testing ? [] : pickedModels.map(targetOf), true)}
       />
     {/if}
+    <VStack>
+      {#if !networkBacked}
+        <Toggle checked={disableFailedModels} label={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />
+        <Toggle checked={autoSyncModels} label={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
+        <Toggle checked={testImportedModels} label={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
+      {/if}
+      <Toggle checked={sortModels} label={t('models.sort.auto.label')} onchange={(next) => void saveSortModels(next)} />
+    </VStack>
+    <RankingNotice active={sortModels} />
   </Section>
 
   <ProviderVirtualModels bind:this={virtualModels} {providerId} initial={initialVirtual} onerror={(message) => { error = message }} />

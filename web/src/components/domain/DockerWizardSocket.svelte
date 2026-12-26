@@ -96,7 +96,7 @@
     {#if local.sockets.length}
       <ChoiceList options={local.sockets.map((item) => ({ value: item.path, title: item.path, hint: describe(item) }))} bind:value={socket} ariaLabel={t('settings.docker.step_socket.label')} />
     {:else}
-      <ContentUnavailable title={t('settings.docker.sockets.empty')} />
+      <ContentUnavailable title={t('settings.docker.sockets.empty')} caption={t('settings.docker.sockets.empty_desc')} />
       {#if local.commands}
         <CodeBlock text={local.commands} />
       {/if}

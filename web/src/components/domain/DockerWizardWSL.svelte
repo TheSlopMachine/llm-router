@@ -97,7 +97,7 @@
       <Text size="sm" foregroundStyle="secondary">{t('settings.docker.distribution.hint')}</Text>
       <ChoiceList options={distributions.map((item) => ({ value: item.name, title: item.name, hint: describe(item), disabled: item.version !== 2 }))} bind:value={distribution} ariaLabel={t('settings.docker.step_distribution.label')} />
     {:else if distributions}
-      <ContentUnavailable title={t('settings.docker.distributions.empty')} />
+      <ContentUnavailable title={t('settings.docker.distributions.empty')} caption={t('settings.docker.distributions.empty_desc')} />
     {/if}
   {:else if busy}
     <ProgressView label={tx(busyText, { distribution })} />

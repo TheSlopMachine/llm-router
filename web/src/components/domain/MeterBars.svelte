@@ -1,7 +1,7 @@
 <script lang="ts">
   // What is left of the limits of one credential or of a whole provider: a bar per meter. A meter
   // with several scopes here (one per model) shows the one with the least left.
-  import { HStack, LevelBar, RelativeTime, remainingTint, Text, VStack } from '@fuckyouryan/fui'
+  import { HStack, LevelBar, RelativeTime, remainingTint, Spacer, Text, VStack } from '@fuckyouryan/fui'
   import { formatCount, formatMoney, formatPercent } from '$lib/format'
   import { t, tx } from '$lib/i18n.svelte'
   import { isBalance, unitTitle } from '$lib/meter'
@@ -45,8 +45,9 @@
   <VStack>
     {#each rows as { meter, state } (meter.key)}
       <VStack spacing="tight">
-        <HStack valign="center" wrap>
-          <Text size="xs" grow title={meter.description || undefined}>{title(meter, state)}</Text>
+        <HStack spacing="tight" valign="center" wrap>
+          <Text size="xs" title={meter.description || undefined}>{title(meter, state)}</Text>
+          <Spacer />
           <Text size="xs" foregroundStyle={state.exhausted ? undefined : 'secondary'} tint={state.exhausted ? 'danger' : undefined}>
             {amount(meter, state)}{#if state.closed_until && state.closed_until !== state.resets_at}{' · '}{t('meters.opens.label')} <RelativeTime date={state.closed_until} />{:else if state.resets_at}{' · '}{t('meters.resets.label')} <RelativeTime date={state.resets_at} />{/if}
           </Text>

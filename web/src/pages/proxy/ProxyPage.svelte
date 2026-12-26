@@ -426,7 +426,7 @@
             {#if src.configuration?.last_error}<Text tint="danger" variant="caption">{src.configuration.last_error}</Text>{/if}
           {/snippet}
           {#snippet empty()}
-            <ContentUnavailable title={t('proxy.no_sources')} icon="extension" />
+            <ContentUnavailable title={t('proxy.no_sources')} caption={t('proxy.no_sources_desc')} icon="extension" />
           {/snippet}
         </Table>
       </Section>

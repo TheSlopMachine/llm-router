@@ -93,7 +93,7 @@
   <VStack grow />
 {:else if !spendOnly && source === null}
   <VStack grow valign="center">
-    <ContentUnavailable title={t('metrics.meter.empty')} />
+    <ContentUnavailable title={t('metrics.meter.empty')} caption={t('metrics.meter.empty_desc')} />
   </VStack>
 {:else}
   <VStack spacing="tight">
@@ -160,7 +160,7 @@
     {/if}
   {:else}
     <VStack grow valign="center">
-      <ContentUnavailable title={t('metrics.usage.empty')} />
+      <ContentUnavailable title={t('metrics.usage.empty')} caption={t('metrics.usage.empty_desc')} />
     </VStack>
   {/if}
   {#if unpriced}<Text size="xs" foregroundStyle="secondary">{unpriced}</Text>{/if}

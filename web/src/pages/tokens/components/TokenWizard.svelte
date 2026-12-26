@@ -488,7 +488,7 @@
           />
         {/snippet}
         {#snippet empty()}
-          <ContentUnavailable title={t('tokens.permissions.no_models_available')} />
+          <ContentUnavailable title={t('tokens.permissions.no_models_available')} caption={t('tokens.permissions.no_models_available_desc')} />
         {/snippet}
       </ModelsTable>
     </VStack>

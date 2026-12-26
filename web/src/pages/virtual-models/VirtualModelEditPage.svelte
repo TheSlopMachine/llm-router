@@ -251,7 +251,7 @@
         </VStack>
       {:else if models.length === 0}
         {#if modelsLoadState === 'empty'}
-          <ContentUnavailable title={t('models.list.empty_configure_first')} />
+          <ContentUnavailable title={t('models.list.empty_configure_first')} caption={t('models.list.empty_configure_first_desc')} />
         {:else if isEditable}
           <HStack halign="end">
             <Button text={t('models.actions.add')} icon={{ name: 'add' }} onclick={addModel} />
