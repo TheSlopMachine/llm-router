@@ -3,6 +3,7 @@
   import { Banner, Button, Card, CHART_NEUTRAL, ContentUnavailable, HStack, Picker, Section, VStack, type Tint } from '@fuckyouryan/fui'
   import { locale, t, tx, type TranslationKey } from '$lib/i18n.svelte'
   import { binStart } from '$lib/period'
+  import { viewport } from '$lib/viewport.svelte'
   import type { MetricsFilters } from '$lib/types'
   import LiveToggle from '../../../components/LiveToggle.svelte'
   import LevelView from './LevelView.svelte'
@@ -146,8 +147,13 @@
   </Card>
 </Section>
 
-<!-- the section takes the height left in the page: the windowed table scrolls inside it -->
-<Section title={t('metrics.usage.models.title')} count={usage === null ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h-compact)">
+<!-- desktop: takes the height left in the page; mobile: 60vh so the list shows more than two cards -->
+<Section
+  title={t('metrics.usage.models.title')}
+  count={usage === null ? undefined : tableRows.length}
+  grow={!viewport.mobile}
+  minHeight={viewport.mobile ? undefined : 'var(--app-section-min-h-compact)'}
+>
   {#snippet actions()}
     {#if pickedModels.length > 0}
       <Button text={t('metrics.usage.reset_models.action')} onclick={() => (pickedModels = [])} />
@@ -156,5 +162,12 @@
       <Button text={t('metrics.usage.whole_range.action')} onclick={() => (selection = null)} />
     {/if}
   {/snippet}
-  <ModelUsageTable rows={tableRows} {tints} {loading} picked={pickedModels} onpick={(models) => (pickedModels = models)} />
+  <ModelUsageTable
+    rows={tableRows}
+    {tints}
+    {loading}
+    picked={pickedModels}
+    maxHeight={viewport.mobile ? '60vh' : undefined}
+    onpick={(models) => (pickedModels = models)}
+  />
 </Section>

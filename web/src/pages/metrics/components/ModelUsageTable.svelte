@@ -4,7 +4,7 @@
   import { t, tx } from '$lib/i18n.svelte'
   import type { MetricsModelUsage } from '$lib/types'
 
-  let { rows, tints, loading, picked, onpick }: {
+  let { rows, tints, loading, picked, maxHeight, onpick }: {
     /** most requests first */
     rows: MetricsModelUsage[]
     /** the charted models and their tints; every other model is neutral */
@@ -12,8 +12,15 @@
     loading: boolean
     /** the models the charts show; none: all of them */
     picked: string[]
+    maxHeight?: string
     onpick: (models: string[]) => void
   } = $props()
+
+  const tableBounds = $derived(
+    maxHeight !== undefined
+      ? { lazy: true as const, maxHeight }
+      : { lazy: true as const, grow: true as const },
+  )
 
   const columns: TableColumn[] = [
     { key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' },
@@ -55,7 +62,7 @@
   }
 </script>
 
-<Table {columns} {rows} rowKey={(row) => (row as MetricsModelUsage).model} {loading} lazy grow onrowclick={(row) => toggle((row as MetricsModelUsage).model)}>
+<Table {columns} {rows} rowKey={(row) => (row as MetricsModelUsage).model} {loading} {...tableBounds} onrowclick={(row) => toggle((row as MetricsModelUsage).model)}>
   {#snippet headerCell({ column })}
     {#if column.key === 'select' && rows.length > 0}
       <Checkbox
