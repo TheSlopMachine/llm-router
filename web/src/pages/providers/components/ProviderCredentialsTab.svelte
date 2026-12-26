@@ -1,0 +1,398 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import {
+    Banner, Button, Chip, ContentUnavailable, DeleteButton, HStack,
+    RelativeTime, Section, Table, Text, Toggle, VStack, confirmAt, modal, toast,
+    type IconName, type TableColumn,
+  } from '@fuckyouryan/fui'
+  import { api } from '$lib/api'
+  import { getErrorMessage } from '$lib/errors'
+  import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
+  import { formatDisableReason } from '$lib/format'
+  import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
+  import { viewport } from '$lib/viewport.svelte'
+  import type { Credential, MeterScopeState, Provider, ProviderMeter, SurfaceMeter, TestResult } from '$lib/types'
+  import MeterBars from '../../../components/domain/MeterBars.svelte'
+  import EditCredentialLabel from './EditCredentialLabel.svelte'
+  import ProviderCredentialWizard from './ProviderCredentialWizard.svelte'
+
+  let {
+    provider = $bindable(),
+    credentials = $bindable(),
+    credentialsLoading = false,
+    canSignInAgain = false,
+    meters = [],
+    metersError = '',
+    hasSharedMeters = false,
+    overageMeters = [],
+    onReloadCredentials,
+    onReloadMeters,
+    onCredentialAdded,
+    onSaveOverage,
+  }: {
+    provider: Provider
+    credentials: Credential[]
+    credentialsLoading?: boolean
+    canSignInAgain?: boolean
+    meters?: ProviderMeter[]
+    metersError?: string
+    hasSharedMeters?: boolean
+    overageMeters?: SurfaceMeter[]
+    onReloadCredentials: () => Promise<void>
+    onReloadMeters: () => Promise<void>
+    onCredentialAdded: () => void
+    onSaveOverage: (allowed: boolean) => Promise<void>
+  } = $props()
+
+  let error = $state('')
+  let credentialTestResults = $state<Record<string, TestResult | 'loading'>>({})
+  const resultTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  let testingAllCreds = $state(false)
+  let testAllCredsCancel = $state(false)
+
+  // Writable deriveds: a toggle write overrides locally until the provider prop updates.
+  let disableFailedCredentials = $derived(provider.config?.disable_failed_credentials === true)
+  let allowOverage = $derived(provider.config?.allow_overage === true)
+
+  const isShared = (state: MeterScopeState): boolean => !state.credential_id
+  const showLimits = $derived(Boolean(metersError) || hasSharedMeters || overageMeters.length > 0)
+  // Desktop shares the viewport between the table and Automation/Limits; mobile lets the table
+  // keep a comfortable height and scrolls the page to the sections below.
+  const tableBounds = $derived(
+    viewport.mobile
+      ? { lazy: true as const, maxHeight: '60vh' }
+      : { lazy: true as const, grow: true as const },
+  )
+
+  const credentialColumns: TableColumn[] = [
+    { key: 'name', title: t('common.labels.name'), width: '1fr', priority: 1 },
+    { key: 'actions', title: t('common.labels.actions'), contentWidth: 'var(--fui-table-col-2xl)', align: 'right', priority: 1 },
+  ]
+
+  const BILLING: Record<Credential['billing'], TranslationKey> = {
+    metered: 'credentials.billing.metered.label',
+    prepaid: 'credentials.billing.prepaid.label',
+    free: 'credentials.billing.free.label',
+    subscription: 'credentials.billing.subscription.label',
+  }
+
+  onMount(() => () => {
+    testAllCredsCancel = true
+    for (const timer of resultTimers.values()) clearTimeout(timer)
+    resultTimers.clear()
+  })
+
+  function openAddCredential(): void {
+    modal.open({
+      title: tx('credentials.add_title', { name: provider.name }),
+      content: ProviderCredentialWizard,
+      severity: 'medium',
+      size: 'md',
+      props: {
+        provider,
+        onComplete: async () => {
+          modal.close()
+          await onReloadCredentials()
+          onCredentialAdded()
+        },
+      },
+    })
+  }
+
+  function openEditCredential(cred: Credential): void {
+    modal.open({
+      title: t('credentials.edit'),
+      content: EditCredentialLabel,
+      severity: 'medium',
+      size: 'sm',
+      props: {
+        cred,
+        onComplete: async () => {
+          modal.close()
+          await onReloadCredentials()
+        },
+      },
+    })
+  }
+
+  function openSignInAgain(cred: Credential): void {
+    modal.open({
+      title: t('credentials.sign_in_again'),
+      content: ProviderCredentialWizard,
+      severity: 'medium',
+      size: 'md',
+      props: {
+        provider,
+        credentialId: cred.id,
+        onComplete: async () => {
+          modal.close()
+          await onReloadCredentials()
+        },
+      },
+    })
+  }
+
+  async function deleteCredential(cred: Credential, anchor: HTMLElement): Promise<void> {
+    error = ''
+    try {
+      const deleted = await confirmAt(anchor, {
+        title: t('credentials.delete'),
+        body: `${t('misc.delete_confirm')} "${cred.label || t('common.labels.unnamed')}"? ${t('common.undo.cannot_undo')}`,
+        busyLabel: t('common.actions.deleting'),
+        run: () => api.credentials.delete(cred.id),
+      })
+      if (deleted) credentials = credentials.filter((c) => c.id !== cred.id)
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  }
+
+  async function toggleCredential(cred: Credential, enabled: boolean): Promise<void> {
+    error = ''
+    try {
+      await api.credentials.update(cred.id, { disabled: !enabled })
+      await onReloadCredentials()
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  }
+
+  function flashTimer(key: string, clear: () => void): void {
+    const old = resultTimers.get(key)
+    if (old) clearTimeout(old)
+    resultTimers.set(key, setTimeout(() => {
+      resultTimers.delete(key)
+      clear()
+    }, 3000))
+  }
+
+  async function saveCredAutomation(): Promise<void> {
+    error = ''
+    try {
+      await api.providers.updateInstance(provider.id, {
+        name: provider.name,
+        config: {
+          ...(provider.config ?? {}),
+          disable_failed_credentials: disableFailedCredentials,
+        },
+      })
+      const providers = await api.providers.list()
+      provider = (providers as Provider[]).find((p) => p.id === provider.id) ?? provider
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  }
+
+  function isFailingCredential(result: TestResult): boolean {
+    return result.code === 'unhealthy'
+  }
+
+  async function probeCredential(cred: Credential): Promise<TestResult> {
+    credentialTestResults = { ...credentialTestResults, [cred.id]: 'loading' }
+    let result: TestResult
+    try {
+      result = await api.credentials.test(cred.id)
+    } catch (e) {
+      result = { ok: false, latency_ms: 0, error: getErrorMessage(e) }
+    }
+    credentialTestResults = { ...credentialTestResults, [cred.id]: result }
+    return result
+  }
+
+  async function testCredential(cred: Credential): Promise<void> {
+    const result = await probeCredential(cred)
+    void onReloadMeters()
+    void onReloadCredentials()
+    if (result.ok) toast.success(`"${cred.label || t('common.labels.unnamed')}" ${t('credentials.status.healthy')} · ${result.latency_ms}ms`)
+    else toast.error(`"${cred.label || t('common.labels.unnamed')}" ${t('credentials.status.failed')}: ${result.error}`)
+    flashTimer(`cred:${cred.id}`, () => {
+      const next = { ...credentialTestResults }
+      delete next[cred.id]
+      credentialTestResults = next
+    })
+  }
+
+  async function testAllCredentials(): Promise<void> {
+    if (testingAllCreds) {
+      testAllCredsCancel = true
+      return
+    }
+    testingAllCreds = true
+    testAllCredsCancel = false
+    for (const key of [...resultTimers.keys()]) {
+      if (key.startsWith('cred:')) {
+        clearTimeout(resultTimers.get(key))
+        resultTimers.delete(key)
+      }
+    }
+    try {
+      const failed: Credential[] = []
+      for (const cred of credentials) {
+        if (testAllCredsCancel) break
+        if (cred.disabled) continue
+        const result = await probeCredential(cred)
+        if (!result.ok && isFailingCredential(result)) failed.push(cred)
+      }
+      if (!testAllCredsCancel && disableFailedCredentials) {
+        for (const cred of failed) {
+          await api.credentials.update(cred.id, { disabled: true })
+        }
+        if (failed.length > 0) {
+          toast.success(`${failed.length} ${t('credentials.status.failing_disabled')}`)
+        }
+      }
+      void onReloadMeters()
+      await onReloadCredentials()
+    } finally {
+      testingAllCreds = false
+      testAllCredsCancel = false
+    }
+  }
+
+  function testIcon(result: TestResult | 'loading' | undefined, idleTitle: string): { icon: IconName; title: string } {
+    if (!result) return { icon: 'network_check', title: idleTitle }
+    if (result === 'loading') return { icon: 'progress_activity', title: t('credentials.testing') }
+    if (result.ok) return { icon: 'check_circle', title: `OK · ${result.latency_ms}ms` }
+    return { icon: 'error', title: result.error ?? t('common.state.failed') }
+  }
+</script>
+
+{#snippet credentialAlertsAndMeters(cred: Credential)}
+  {#if isAutoDisabled(cred)}
+    <Text variant="caption" tint="danger">{t('providers.detail.disabled_auto')}{formatDisableReason(cred.disabled_reason)}</Text>
+  {:else if isPluginDisabled(cred)}
+    <Text variant="caption" tint="danger">{t('providers.detail.disabled_by_plugin')}{formatDisableReason(cred.disabled_reason)}</Text>
+  {/if}
+  {#each cred.blocks as block (`${block.model}/${block.group}`)}
+    <Text variant="caption" tint="warning">
+      {[t('credentials.blocked.status'), block.model ?? block.group].filter(Boolean).join(' · ')}{#if block.reason}: {block.reason}{/if}{' · '}{t('meters.opens.label')} <RelativeTime date={block.until} />
+    </Text>
+  {/each}
+  <MeterBars {meters} belongs={(state) => state.credential_id === cred.id} />
+{/snippet}
+
+{#snippet credentialState(cred: Credential)}
+  {#if cred.status}
+    <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>{cred.status.text}</Text>
+  {/if}
+  {@render credentialAlertsAndMeters(cred)}
+{/snippet}
+
+{#snippet credentialActions(cred: Credential)}
+  {@const ti = testIcon(credentialTestResults[cred.id], t('credentials.test'))}
+  <Button
+    icon={{ name: ti.icon }}
+    buttonStyle="text"
+    disabled={credentialTestResults[cred.id] === 'loading'}
+    ariaLabel={ti.title}
+    title={ti.title}
+    onclick={() => testCredential(cred)}
+  />
+  {#if canSignInAgain}
+    <Button buttonStyle="text" icon={{ name: 'login' }} ariaLabel={t('credentials.sign_in_again')} title={t('credentials.sign_in_again')} onclick={() => openSignInAgain(cred)} />
+  {/if}
+  <Button buttonStyle="text" icon={{ name: 'edit' }} ariaLabel={t('credentials.edit')} title={t('credentials.edit')} onclick={() => openEditCredential(cred)} />
+  <DeleteButton label={t('credentials.delete')} onclick={(e) => void deleteCredential(cred, e.currentTarget as HTMLElement)} />
+  <Toggle checked={!cred.disabled} ariaLabel={t('common.labels.enabled')} onchange={(v) => toggleCredential(cred, v)} />
+{/snippet}
+
+<VStack grow={!viewport.mobile} spacing="section" minHeight={viewport.mobile ? undefined : 'var(--app-section-min-h)'}>
+  {#if error}
+    <Banner tint="danger" text={error} />
+  {/if}
+
+  <div class="table-region">
+    <HStack valign="center" wrap>
+      <Button icon={{ name: testingAllCreds ? 'stop' : 'network_check', filled: testingAllCreds }} onclick={testAllCredentials}>
+        {testingAllCreds ? t('credentials.testing') : t('credentials.test_all')}
+      </Button>
+      <Button buttonStyle="prominent" onclick={openAddCredential} icon={{ name: 'add' }}>{t('credentials.add')}</Button>
+    </HStack>
+
+    <Table
+      columns={credentialColumns}
+      rows={credentials}
+      rowKey={(cred) => cred.id}
+      loading={credentialsLoading}
+      {...tableBounds}
+      rowDisabled={(cred) => Boolean(cred.disabled)}
+    >
+      {#snippet card({ row })}
+        {@const cred = row as Credential}
+        <VStack spacing="tight">
+          <Text variant="value" lineLimit={1} title={cred.label || t('common.labels.unnamed')}>{cred.label || t('common.labels.unnamed')}</Text>
+          <HStack spacing="tight" valign="center" wrap>
+            <Text variant="caption">{t(BILLING[cred.billing])}</Text>
+            {#if cred.status}
+              <Text variant="caption" tint={cred.status.tint} title={cred.status.detail || undefined}>· {cred.status.text}</Text>
+            {/if}
+            {#if cred.is_expired}
+              <Text variant="caption" tint="danger">· {t('tokens.status.expired')}</Text>
+            {/if}
+          </HStack>
+          {@render credentialAlertsAndMeters(cred)}
+          <HStack halign="end" valign="center" spacing="tight">{@render credentialActions(cred)}</HStack>
+        </VStack>
+      {/snippet}
+      {#snippet cell({ column, row })}
+        {@const cred = row as Credential}
+        {#if column.key === 'name'}
+          <VStack spacing="default">
+            <HStack valign="center" wrap>
+              <Text variant="value">{cred.label || t('common.labels.unnamed')}</Text>
+              <Chip text={t(BILLING[cred.billing])} size="sm" tint="neutral" />
+              {#if cred.is_expired}
+                <Chip text={t('tokens.status.expired')} tint="danger" />
+              {/if}
+            </HStack>
+            {@render credentialState(cred)}
+          </VStack>
+        {:else}
+          <HStack halign="end" spacing="tight">{@render credentialActions(cred)}</HStack>
+        {/if}
+      {/snippet}
+      {#snippet empty()}
+        <ContentUnavailable title={t('credentials.empty')} caption={t('credentials.empty_desc')} />
+      {/snippet}
+    </Table>
+  </div>
+
+  <Section title={t('providers.detail.automation')}>
+    <Toggle
+      checked={disableFailedCredentials}
+      label={t('credentials.disable_failing')}
+      onchange={(v) => { disableFailedCredentials = v; void saveCredAutomation().then(() => { if (v && !testingAllCreds) void testAllCredentials() }) }}
+    />
+  </Section>
+
+  {#if showLimits}
+    <Section title={t('meters.title')}>
+      {#if metersError}
+        <Banner tint="danger" text={metersError} />
+      {/if}
+      <MeterBars {meters} belongs={isShared} />
+      {#if overageMeters.length > 0}
+        <Toggle
+          checked={allowOverage}
+          label={t('meters.overage.label')}
+          onchange={(allowed) => { allowOverage = allowed; void onSaveOverage(allowed) }}
+        />
+      {/if}
+    </Section>
+  {/if}
+</VStack>
+
+<style>
+  /* Hugs its content when short; shrinks to the remaining viewport height when overflowing. */
+  .table-region {
+    display: flex;
+    flex-direction: column;
+    gap: var(--fui-spacing-default);
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .table-region > :global(*) {
+    flex-shrink: 0;
+  }
+</style>

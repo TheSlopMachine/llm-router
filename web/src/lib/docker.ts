@@ -15,12 +15,6 @@ export function dockerBusy(view: DockerPluginView | null | undefined): boolean {
   return view.images.some((image) => image.state === 'preparing') || view.containers.some(containerStarting)
 }
 
-/** what a provider page needs from its Docker section: whether a container is on its way, and one line on how far */
-export interface DockerSectionState {
-  busy: boolean
-  waitText: string
-}
-
 /** the name an image goes by: its build's name, or its reference without the registry path and the digest */
 export function imageName(image: DockerImageStatus): string {
   if (image.build) return image.build

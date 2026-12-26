@@ -19,6 +19,7 @@
   import type { PluginsTab } from './plugins/Plugins.svelte'
   import type { ProxyTab } from './proxy/ProxyPage.svelte'
   import type { MetricsTab } from './metrics/Metrics.svelte'
+  import type { ProviderTab } from './providers/ProviderDetailPage.svelte'
   import { t } from '../lib/i18n.svelte'
   import { PLUGINS_ICON, PROVIDERS_ICON, PROXIES_ICON } from '../lib/subsystems'
   import AppFooter from '../components/AppFooter.svelte'
@@ -127,6 +128,22 @@
     window.location.hash = '#/proxy/' + next
   }
 
+  const PROVIDER_TABS = new Set(['credentials', 'models', 'docker', 'proxy', 'settings'])
+
+  let providerTab = $derived.by<ProviderTab | undefined>(() => {
+    if (panel !== 'providers') return undefined
+    const seg = routeSegments[1]
+    if (!seg) return undefined
+    if (seg === 'page' && routeSegments[2]) return `page:${routeSegments[2]}`
+    return PROVIDER_TABS.has(seg) ? (seg as ProviderTab) : undefined
+  })
+
+  function selectProviderTab(providerId: string, next: ProviderTab): void {
+    window.location.hash = next.startsWith('page:')
+      ? `#/providers/${providerId}/page/${next.slice(5)}`
+      : `#/providers/${providerId}/${next}`
+  }
+
   function selectNetwork(networkId: string): void {
     window.location.hash = '#/network/' + networkId
   }
@@ -169,7 +186,11 @@
         <Metrics tab={metricsTab} ontabchange={selectMetricsTab} />
       {:else if panel === 'providers'}
         {#if routeSegments[0]}
-          <ProviderDetailPage providerId={routeSegments[0]} />
+          <ProviderDetailPage
+            providerId={routeSegments[0]}
+            tab={providerTab}
+            ontabchange={(next) => selectProviderTab(routeSegments[0], next)}
+          />
         {:else}
           <Providers />
         {/if}

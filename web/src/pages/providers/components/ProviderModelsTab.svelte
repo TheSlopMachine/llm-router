@@ -1,54 +1,71 @@
 <script lang="ts">
-  // The provider's models: discovery, filters, checks, bulk actions, custom models, and the
-  // provider's virtual models below them.
+  // Provider models tab: unified filters and catalog actions above the table, automation section below.
   import { onMount } from 'svelte'
-  import ModelsTable from '../../../components/domain/ModelsTable.svelte'
+  import {
+    Banner, Button, Checkbox, ContentUnavailable, DeleteButton, Grid, HStack,
+    Picker, SearchField, Section, Toggle, Toolbar, ToolbarItem, ToolbarSpacer,
+    VStack, confirmAt,
+  } from '@fuckyouryan/fui'
+  import { api } from '$lib/api'
+  import { hasFeature } from '$lib/capabilities'
+  import { getErrorMessage } from '$lib/errors'
+  import { filterByFields } from '$lib/filter'
+  import { t, tx } from '$lib/i18n.svelte'
+  import { openFormModal } from '$lib/modal-helpers'
+  import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
+  import { ModelSelection } from '$lib/model-selection.svelte'
+  import { Persisted, oneOf } from '$lib/persisted.svelte'
+  import { viewport } from '$lib/viewport.svelte'
+  import type { MeterScopeState, Provider, ProviderMeter, ProviderModel, SurfaceMeter } from '$lib/types'
+  import MeterBars from '../../../components/domain/MeterBars.svelte'
   import ModelCheckButton from '../../../components/domain/ModelCheckButton.svelte'
   import ModelCheckStatus from '../../../components/domain/ModelCheckStatus.svelte'
   import ModelFeatureFilter from '../../../components/domain/ModelFeatureFilter.svelte'
   import ModelRetestButton from '../../../components/domain/ModelRetestButton.svelte'
   import ModelSelectionBar from '../../../components/domain/ModelSelectionBar.svelte'
+  import ModelsTable, { type ModelsTableModel } from '../../../components/domain/ModelsTable.svelte'
   import RankingNotice from '../../../components/domain/RankingNotice.svelte'
-  import ProviderVirtualModels from './ProviderVirtualModels.svelte'
   import AddCustomModelModal from './AddCustomModelModal.svelte'
-  import { Button, DeleteButton, Section, HStack, VStack, Toggle, Checkbox, Picker, SearchField, Toolbar, ToolbarItem, Banner, ContentUnavailable, confirmAt } from '@fuckyouryan/fui'
-  import { t, tx } from '$lib/i18n.svelte'
-  import { getErrorMessage } from '$lib/errors'
-  import { hasFeature } from '$lib/capabilities'
-  import { filterByFields } from '$lib/filter'
-  import { openFormModal } from '$lib/modal-helpers'
-  import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
-  import { ModelSelection } from '$lib/model-selection.svelte'
-  import { Persisted, oneOf } from '$lib/persisted.svelte'
-  import type { Provider, ProviderModel } from '$lib/types'
-  import { api } from '$lib/api'
-  import type { ModelsTableModel } from '../../../components/domain/ModelsTable.svelte'
 
-  let { provider = $bindable(), waitingText = '', initialModels, initialModelsError = '', initialVirtual }: {
+  let {
+    provider = $bindable(),
+    waitingText = '',
+    initialModels,
+    initialModelsError = '',
+    initialVirtualEnabled = false,
+    showSharedLimits = false,
+    meters = [],
+    metersError = '',
+    overageMeters = [],
+    onSaveOverage,
+  }: {
     provider: Provider
     /** set while the provider's containers prepare: a failed discovery shows it instead of the error */
     waitingText?: string
     initialModels?: ProviderModel[] | null
     initialModelsError?: string
-    initialVirtual?: { enabled: boolean; groups: import('$lib/types').ProviderVMGroup[] } | null
+    initialVirtualEnabled?: boolean
+    /** shown here only for keyless providers that have no Credentials tab */
+    showSharedLimits?: boolean
+    meters?: ProviderMeter[]
+    metersError?: string
+    overageMeters?: SurfaceMeter[]
+    onSaveOverage?: (allowed: boolean) => Promise<void>
   } = $props()
+
   const providerId = $derived(provider.id)
-  // A network-backed provider has no upstream of its own: nothing to import, check or automate.
   const networkBacked = $derived(provider.type_key === 'network')
+  const isShared = (state: MeterScopeState): boolean => !state.credential_id
 
   let error = $state('')
   let models = $derived<ProviderModel[]>(initialModels ?? [])
   let modelsLoading = $derived(initialModels === undefined && !initialModelsError)
   let modelsError = $derived(initialModelsError)
-  // Discovery failure is tracked separately from action errors: only a failed catalog load hides
-  // the model sections. Failed toggles, tests and imports write modelsError alone.
   let discoveryFailed = $derived(Boolean(initialModelsError))
   let modelSearch = $state('')
   let importing = $state(false)
-  let virtualModels = $state<ProviderVirtualModels>()
 
   type ModelFilter = 'all' | 'enabled' | 'disabled'
-  // The page mounts once per provider; the store follows the provider id all the same.
   const filterChoice = $derived(new Persisted<ModelFilter>(`llm-router:model-filter:${providerId}`, 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
   const checks = new ModelChecks()
   const selection = new ModelSelection()
@@ -67,17 +84,31 @@
     void reloadModels()
   }
 
-  // Writable deriveds: the toggle writes override locally until the provider prop changes, then
-  // the saved config wins again.
+  // Writable deriveds: toggle writes override locally until the provider prop changes.
   let disableFailedModels = $derived(provider.config?.disable_failed_models === true)
   let autoSyncModels = $derived(provider.config?.models_auto_sync === true)
   let testImportedModels = $derived(provider.config?.test_imported_models === true)
   let sortModels = $derived(provider.config?.sort_models === true)
+  let allowOverage = $derived(provider.config?.allow_overage === true)
+  let virtualEnabled = $derived(initialVirtualEnabled)
+  let switchingVirtual = $state(false)
+
+  async function saveVirtualModels(next: boolean): Promise<void> {
+    switchingVirtual = true
+    error = ''
+    try {
+      await api.providers.setVirtualModelsEnabled(providerId, next)
+      virtualEnabled = next
+    } catch (e) {
+      error = getErrorMessage(e)
+    } finally {
+      switchingVirtual = false
+    }
+  }
 
   async function saveAutomation(): Promise<void> {
     error = ''
     try {
-      // Patch only the automation fields on top of the saved config.
       await api.providers.updateInstance(provider.id, {
         name: provider.name,
         config: {
@@ -98,7 +129,6 @@
   async function saveSortModels(next: boolean): Promise<void> {
     sortModels = next
     await saveAutomation()
-    // the order of the list and of the virtual model members follows the switch
     await reloadModels()
   }
 
@@ -119,7 +149,6 @@
     source: m,
   })))
 
-  // Filters: modalities and capabilities; a model must match every picked one.
   let featureFilter = $state<string[]>([])
 
   const filterCounts = $derived({
@@ -128,7 +157,6 @@
     disabled: models.filter((m) => m.disabled).length,
   })
 
-  // A running check lists its own models and sets the filters aside until it ends.
   const filteredRows = $derived.by(() => {
     if (checks.batchShown) return rows.filter((row) => checks.inBatch(providerId, row.id))
     let list = rows
@@ -164,8 +192,6 @@
     } finally {
       modelsLoading = false
     }
-    // Group composition follows the list above.
-    void virtualModels?.reload()
   }
 
   async function importModels(): Promise<void> {
@@ -175,12 +201,10 @@
     try {
       const result = await api.models.import(providerId)
       models = result.models
-      void virtualModels?.reload()
       checks.rememberAll(providerId, result.checks)
       const tested = Object.values(result.checks)
       reportCheck(tested.length, tested.filter((check) => !check.ok).length, result.disabled.length)
     } catch (e) {
-      // the previous list stays on screen; only the reason is added
       modelsError = `${t('models.discovery_failed')}: ${getErrorMessage(e)}`
     } finally {
       importing = false
@@ -208,7 +232,6 @@
     }
   }
 
-  // The list shows the modalities a probe stored.
   function applyProbe(target: CheckTarget, outcome: ProbeOutcome): void {
     if (outcome.writeError) modelsError = outcome.writeError
     const verified = outcome.verified
@@ -248,7 +271,6 @@
     reportCheck(outcome.tested, outcome.failedCount, disabledCount)
   }
 
-  // Selection: a checkbox per row; picking any row brings up the bulk action bar.
   let bulkBusy = $state(false)
   const allTargets = $derived(models.map(targetOf))
   const visibleKeys = $derived(filteredRows.map((row) => row.fullId ?? ''))
@@ -301,111 +323,175 @@
 {/snippet}
 
 {#if discoveryFailed && !modelsLoading && waitingText}
+  {#if showSharedLimits}
+    <Section title={t('meters.title')}>
+      {#if metersError}
+        <Banner tint="danger" text={metersError} />
+      {/if}
+      <MeterBars {meters} belongs={isShared} />
+      {#if overageMeters.length > 0 && onSaveOverage}
+        <Toggle
+          checked={allowOverage}
+          label={t('meters.overage.label')}
+          onchange={(allowed) => { allowOverage = allowed; void onSaveOverage(allowed) }}
+        />
+      {/if}
+    </Section>
+  {/if}
   <Banner tint="info" text={tx('models.discovery_waiting.status', { detail: waitingText })} />
 {:else if discoveryFailed && !modelsLoading}
+  {#if showSharedLimits}
+    <Section title={t('meters.title')}>
+      {#if metersError}
+        <Banner tint="danger" text={metersError} />
+      {/if}
+      <MeterBars {meters} belongs={isShared} />
+      {#if overageMeters.length > 0 && onSaveOverage}
+        <Toggle
+          checked={allowOverage}
+          label={t('meters.overage.label')}
+          onchange={(allowed) => { allowOverage = allowed; void onSaveOverage(allowed) }}
+        />
+      {/if}
+    </Section>
+  {/if}
   <Banner tint="danger" text={modelsError} />
 {:else}
-  <Section title={t('models.list.available')}>
-    {#if error}
-      <Banner tint="danger" text={error} />
-    {/if}
-    {#if networkBacked}
-      <Banner tint="info" text={t('providers.network.backed_hint')} />
-    {/if}
-
-    <Toolbar overflow="wrap">
-      <Picker pickerStyle="segmented"
-        value={checks.batchShown ? 'testing' : filterChoice.value}
-        options={[
-          ...(checks.testing ? [{ value: 'testing', label: t('models.filter.testing'), badge: checks.batchSize }] : []),
-          { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
-          { value: 'enabled', label: t('common.labels.enabled'), badge: filterCounts.enabled },
-          { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
-        ]}
-        ariaLabel={t('models.filter.visibility')}
-        onchange={(next) => void saveModelsFilter(next as ModelFilter | 'testing')}
-      />
-      {#if !networkBacked}
-        <ToolbarItem priority={2}>
-          <Button
-            icon={{ name: importing ? 'sync' : 'download' }}
-            text={importing ? t('providers.detail.importing') : t('providers.detail.import_models')}
-            onclick={importModels}
-            disabled={importing}
-          />
-        </ToolbarItem>
-        <ToolbarItem priority={1}>
-          <ModelRetestButton {checks} targets={allTargets} onrun={(targets) => void testTargets(targets, false)} />
-        </ToolbarItem>
-      {/if}
-    </Toolbar>
-  </Section>
-
-  <ModelFeatureFilter models={rows} bind:picked={() => (checks.batchShown ? [] : featureFilter), (next) => { featureFilter = next; checks.batchShown = false }} />
-
-  <!-- the search sits right over the table it narrows -->
-  <Section>
-    <HStack valign="center">
-      <SearchField bind:value={() => (checks.batchShown ? '' : modelSearch), (next) => { modelSearch = next; checks.batchShown = false }} placeholder={t('models.filter.placeholder')} fill="sm" />
-      {#if !networkBacked}
-        <Button buttonStyle="prominent" icon={{ name: 'add' }} text={t('models.actions.add_custom')} onclick={openAddCustomModel} />
-      {/if}
-    </HStack>
-
-    {#if modelsError}
-      <Banner tint="danger" text={modelsError} />
-    {/if}
-    <ModelsTable
-      models={filteredRows}
-      sortable
-      showPrices
-      lazy
-      maxHeight="70vh"
-      loading={modelsLoading && models.length === 0}
-      statusValue={(model) => checks.statusOrder(providerId, model.id)}
-    >
-      {#snippet select({ model })}
-        <Checkbox checked={selection.has(model.fullId ?? '')} ariaLabel={t('models.bulk.select_row')} onchange={(next) => selection.set(model.fullId ?? '', next)} />
-      {/snippet}
-      {#snippet status({ model })}
-        {@const m = model.source as ProviderModel}
-        <ModelCheckStatus {checks} {providerId} name={m.name} local={m.local} nodes={m.nodes} />
-      {/snippet}
-      {#snippet actions({ model })}
-        {@render modelActions(model.source as ProviderModel)}
-      {/snippet}
-      {#snippet empty()}
-        {#if models.length === 0}
-          <ContentUnavailable title={t('providers.models.empty')} />
-        {:else}
-          <ContentUnavailable title={t('providers.models.no_filter_match')} icon="search" />
+  <VStack grow={!viewport.mobile} spacing="section" minHeight={viewport.mobile ? undefined : 'var(--app-section-min-h)'}>
+    {#if showSharedLimits}
+      <Section title={t('meters.title')}>
+        {#if metersError}
+          <Banner tint="danger" text={metersError} />
         {/if}
-      {/snippet}
-    </ModelsTable>
-    {#if selection.keys.length > 0}
-      <ModelSelectionBar
-        count={selection.keys.length}
-        allSelected={selection.covers(visibleKeys)}
-        canSelectAll={visibleKeys.length > 0}
-        busy={bulkBusy}
-        testing={checks.testing}
-        onclear={() => selection.clear()}
-        ontoggleall={() => selection.toggleAll(visibleKeys)}
-        onenable={() => void setSelectedDisabled(false)}
-        ondisable={() => void setSelectedDisabled(true)}
-        ontest={() => void testTargets(checks.testing ? [] : pickedModels.map(targetOf), true)}
-      />
+        <MeterBars {meters} belongs={isShared} />
+        {#if overageMeters.length > 0 && onSaveOverage}
+          <Toggle
+            checked={allowOverage}
+            label={t('meters.overage.label')}
+            onchange={(allowed) => { allowOverage = allowed; void onSaveOverage(allowed) }}
+          />
+        {/if}
+      </Section>
     {/if}
-    <VStack>
-      {#if !networkBacked}
-        <Toggle checked={disableFailedModels} label={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />
-        <Toggle checked={autoSyncModels} label={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
-        <Toggle checked={testImportedModels} label={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
-      {/if}
-      <Toggle checked={sortModels} label={t('models.sort.auto.label')} onchange={(next) => void saveSortModels(next)} />
-    </VStack>
-    <RankingNotice active={sortModels} />
-  </Section>
 
-  <ProviderVirtualModels bind:this={virtualModels} {providerId} initial={initialVirtual} onerror={(message) => { error = message }} />
+    <div class="table-region">
+      {#if error}
+        <Banner tint="danger" text={error} />
+      {/if}
+      {#if networkBacked}
+        <Banner tint="info" text={t('providers.network.backed_hint')} />
+      {/if}
+
+      <Toolbar overflow="wrap">
+        <Picker
+          pickerStyle="segmented"
+          value={checks.batchShown ? 'testing' : filterChoice.value}
+          options={[
+            ...(checks.testing ? [{ value: 'testing', label: t('models.filter.testing'), badge: checks.batchSize }] : []),
+            { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
+            { value: 'enabled', label: t('common.labels.enabled'), badge: filterCounts.enabled },
+            { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
+          ]}
+          ariaLabel={t('models.filter.visibility')}
+          onchange={(next) => void saveModelsFilter(next as ModelFilter | 'testing')}
+        />
+        {#if !networkBacked}
+          <ToolbarSpacer />
+          <ToolbarItem priority={2}>
+            <Button
+              icon={{ name: importing ? 'sync' : 'download' }}
+              text={importing ? t('providers.detail.importing') : t('providers.detail.import_models')}
+              onclick={importModels}
+              disabled={importing}
+            />
+          </ToolbarItem>
+          <ToolbarItem priority={1}>
+            <ModelRetestButton {checks} targets={allTargets} onrun={(targets) => void testTargets(targets, false)} />
+          </ToolbarItem>
+          <ToolbarItem pinned>
+            <Button buttonStyle="prominent" icon={{ name: 'add' }} text={t('models.actions.add_custom')} onclick={openAddCustomModel} />
+          </ToolbarItem>
+        {/if}
+      </Toolbar>
+
+      <SearchField bind:value={() => (checks.batchShown ? '' : modelSearch), (next) => { modelSearch = next; checks.batchShown = false }} placeholder={t('models.filter.placeholder')} />
+
+      <ModelFeatureFilter embedded models={rows} bind:picked={() => (checks.batchShown ? [] : featureFilter), (next) => { featureFilter = next; checks.batchShown = false }} />
+
+      {#if modelsError}
+        <Banner tint="danger" text={modelsError} />
+      {/if}
+
+      <ModelsTable
+        models={filteredRows}
+        sortable
+        showPrices
+        lazy
+        maxHeight={viewport.mobile ? '60vh' : undefined}
+        loading={modelsLoading && models.length === 0}
+        statusValue={(model) => checks.statusOrder(providerId, model.id)}
+      >
+        {#snippet select({ model })}
+          <Checkbox checked={selection.has(model.fullId ?? '')} ariaLabel={t('models.bulk.select_row')} onchange={(next) => selection.set(model.fullId ?? '', next)} />
+        {/snippet}
+        {#snippet status({ model })}
+          {@const m = model.source as ProviderModel}
+          <ModelCheckStatus {checks} {providerId} name={m.name} local={m.local} nodes={m.nodes} />
+        {/snippet}
+        {#snippet actions({ model })}
+          {@render modelActions(model.source as ProviderModel)}
+        {/snippet}
+        {#snippet empty()}
+          {#if models.length === 0}
+            <ContentUnavailable title={t('providers.models.empty')} />
+          {:else}
+            <ContentUnavailable title={t('providers.models.no_filter_match')} icon="search" />
+          {/if}
+        {/snippet}
+      </ModelsTable>
+
+      {#if selection.keys.length > 0}
+        <ModelSelectionBar
+          count={selection.keys.length}
+          allSelected={selection.covers(visibleKeys)}
+          canSelectAll={visibleKeys.length > 0}
+          busy={bulkBusy}
+          testing={checks.testing}
+          onclear={() => selection.clear()}
+          ontoggleall={() => selection.toggleAll(visibleKeys)}
+          onenable={() => void setSelectedDisabled(false)}
+          ondisable={() => void setSelectedDisabled(true)}
+          ontest={() => void testTargets(checks.testing ? [] : pickedModels.map(targetOf), true)}
+        />
+      {/if}
+    </div>
+
+    <Section title={t('providers.detail.automation')}>
+      <Grid min="lg" halign="start">
+        {#if !networkBacked}
+          <Toggle checked={disableFailedModels} label={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />
+          <Toggle checked={autoSyncModels} label={t('providers.detail.auto_sync')} onchange={(next) => { autoSyncModels = next; void saveAutomation() }} />
+          <Toggle checked={testImportedModels} label={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
+        {/if}
+        <Toggle checked={sortModels} label={t('models.sort.auto.label')} onchange={(next) => void saveSortModels(next)} />
+        <Toggle checked={virtualEnabled} disabled={switchingVirtual} label={t('providers.virtual.enable')} onchange={(next) => void saveVirtualModels(next)} />
+      </Grid>
+      <RankingNotice active={sortModels} />
+    </Section>
+  </VStack>
 {/if}
+
+<style>
+  /* Hugs its content when short; shrinks to the remaining viewport height when overflowing. */
+  .table-region {
+    display: flex;
+    flex-direction: column;
+    gap: var(--fui-spacing-default);
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .table-region > :global(*) {
+    flex-shrink: 0;
+  }
+</style>

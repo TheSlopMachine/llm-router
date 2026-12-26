@@ -7,11 +7,13 @@
   import { t, type TranslationKey } from '$lib/i18n.svelte'
   import type { ModelsTableModel } from './ModelsTable.svelte'
 
-  let { models, picked = $bindable() }: {
+  let { models, picked = $bindable(), embedded = false }: {
     /** the rows before any filter, so a picked chip never hides its own siblings */
     models: ModelsTableModel[]
     /** keys "mod:<name>" and capability names */
     picked: string[]
+    /** omit the outer Section wrapper when already inside a filtering block */
+    embedded?: boolean
   } = $props()
 
   // Text is everywhere, so it is not offered.
@@ -25,40 +27,48 @@
   }
 </script>
 
+{#snippet content()}
+  <Grid cols="max-content 1fr" valign="center">
+    {#if modalityOptions.length > 0}
+      <Text size="sm" foregroundStyle="secondary">{t('models.filter.modalities')}</Text>
+      <HStack spacing="tight" wrap valign="center">
+        {#each modalityOptions as mod (mod)}
+          <Chip
+            icon={modalityIcon(mod)}
+            text={t(`modality.${mod}` as TranslationKey)}
+            tint={modalityTint(mod)}
+            selected={picked.includes('mod:' + mod)}
+            onclick={() => toggle('mod:' + mod)}
+          />
+        {/each}
+      </HStack>
+    {/if}
+    {#if capabilityOptions.length > 0}
+      <Text size="sm" foregroundStyle="secondary">{t('models.filter.capabilities')}</Text>
+      <HStack spacing="tight" wrap valign="center">
+        {#each capabilityOptions as cap (cap)}
+          {@const meta = CAPABILITY_META[cap]}
+          <Chip
+            icon={meta.icon}
+            text={t(meta.label)}
+            title={t(meta.hint)}
+            tint={meta.chipTint}
+            selected={picked.includes(cap)}
+            onclick={() => toggle(cap)}
+          />
+        {/each}
+      </HStack>
+    {/if}
+  </Grid>
+{/snippet}
+
 {#if modalityOptions.length > 0 || capabilityOptions.length > 0}
   <!-- every chip wears its modality or capability colour, the unpicked ones muted -->
-  <Section title={t('models.filter.label')}>
-    <Grid cols="max-content 1fr" valign="center">
-      {#if modalityOptions.length > 0}
-        <Text size="sm" foregroundStyle="secondary">{t('models.filter.modalities')}</Text>
-        <HStack spacing="tight" wrap valign="center">
-          {#each modalityOptions as mod (mod)}
-            <Chip
-              icon={modalityIcon(mod)}
-              text={t(`modality.${mod}` as TranslationKey)}
-              tint={modalityTint(mod)}
-              selected={picked.includes('mod:' + mod)}
-              onclick={() => toggle('mod:' + mod)}
-            />
-          {/each}
-        </HStack>
-      {/if}
-      {#if capabilityOptions.length > 0}
-        <Text size="sm" foregroundStyle="secondary">{t('models.filter.capabilities')}</Text>
-        <HStack spacing="tight" wrap valign="center">
-          {#each capabilityOptions as cap (cap)}
-            {@const meta = CAPABILITY_META[cap]}
-            <Chip
-              icon={meta.icon}
-              text={t(meta.label)}
-              title={t(meta.hint)}
-              tint={meta.chipTint}
-              selected={picked.includes(cap)}
-              onclick={() => toggle(cap)}
-            />
-          {/each}
-        </HStack>
-      {/if}
-    </Grid>
-  </Section>
+  {#if embedded}
+    {@render content()}
+  {:else}
+    <Section title={t('models.filter.label')}>
+      {@render content()}
+    </Section>
+  {/if}
 {/if}
