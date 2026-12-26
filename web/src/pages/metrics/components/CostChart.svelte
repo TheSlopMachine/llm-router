@@ -55,6 +55,7 @@
 
 <ChartFrame
   label={title}
+  grow
   {labels}
   left={{ ticks: scaleTicks(scale, (value) => formatTick(value, scale.ticks[1] - scale.ticks[0])), title }}
   {tip}

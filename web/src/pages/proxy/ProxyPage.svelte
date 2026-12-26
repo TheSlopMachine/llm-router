@@ -80,8 +80,10 @@
   ]
 
   onMount(() => {
-    void loadAll()
-    void loadConfig()
+    void (async () => {
+      await Promise.all([loadConfig(), loadAll()])
+      loading = false
+    })()
     const poll = setInterval(() => {
       if (!document.hidden) void loadStatus()
     }, 2000)
@@ -175,8 +177,6 @@
       error = ''
     } catch (e) {
       error = getErrorMessage(e)
-    } finally {
-      loading = false
     }
   }
 
@@ -320,7 +320,10 @@
   <Banner tint="danger" text={error} />
 {/if}
 
-{#if routerConfig && !proxyEnabled}
+<Swap key={loading}>
+{#if loading}
+  <ProgressView />
+{:else if routerConfig && !proxyEnabled}
   <ContentUnavailable icon="vpn_lock" title={t('proxy.off.title')} />
 {:else if openTab}
   <Picker pickerStyle="segmented"
@@ -497,6 +500,7 @@
   {/if}
   </Swap>
 {/if}
+</Swap>
 
 {#snippet poolActions(pool: ProxyPool)}
   <HStack halign="end">

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Card, ContentUnavailable, Gauge, Grid, HStack, RowText, Section, Table, Text, type TableColumn, type Tint } from '@fuckyouryan/fui'
+  import { Banner, Card, ContentUnavailable, Gauge, Grid, HStack, ProgressView, RowText, Section, Swap, Table, Text, type TableColumn, type Tint } from '@fuckyouryan/fui'
   import { containerStatus, containerTarget } from '$lib/docker'
   import { formatBytes, formatPercent } from '$lib/format'
   import { t, type TranslationKey } from '$lib/i18n.svelte'
@@ -8,9 +8,7 @@
 
   const snapshot = $derived(livePerformance.snapshot)
 
-  const EMPTY: PerformanceBreakdown = { total: 0, router: 0, docker: 0, other: 0 }
-  // Until the first sample the gauges keep their place, empty.
-  const hosts = $derived<PerformanceHost[]>(snapshot?.hosts ?? [{ role: 'router', has_docker: false, cpu: EMPTY, memory: EMPTY, storage: EMPTY }])
+  const hosts = $derived<PerformanceHost[]>(snapshot?.hosts ?? [])
 
   type Resource = 'cpu' | 'memory' | 'storage'
   // The legend rounds sizes to whole units: "168.9 MB" in the tip font reads like "1689 MB".
@@ -56,70 +54,77 @@
 
 {#if livePerformance.error}<Banner tint="danger" text={`${t('metrics.performance.load.error')}: ${livePerformance.error}`} />{/if}
 
-{#each hosts as host (host.role)}
-  <Section title={t(host.role === 'docker' ? 'metrics.performance.docker_host.title' : 'metrics.performance.router_host.title')}>
-    <Grid min="sm" spacing="group">
-      {#each RESOURCES as resource (resource.key)}
-        <Card>
-          <HStack halign="center">
-            <Gauge
-              label={t(resource.label)}
-              segments={segments(host, host[resource.key])}
-              max={host[resource.key].total}
-              value={used(host[resource.key])}
-              format={resource.format}
-            />
-          </HStack>
-        </Card>
-      {/each}
-    </Grid>
-  </Section>
-{/each}
+<Swap key={snapshot === null}>
+{#if snapshot === null}
+  {#if !livePerformance.error}
+    <ProgressView />
+  {/if}
+{:else}
+  {#each hosts as host (host.role)}
+    <Section title={t(host.role === 'docker' ? 'metrics.performance.docker_host.title' : 'metrics.performance.router_host.title')}>
+      <Grid min="sm" spacing="group">
+        {#each RESOURCES as resource (resource.key)}
+          <Card>
+            <HStack halign="center">
+              <Gauge
+                label={t(resource.label)}
+                segments={segments(host, host[resource.key])}
+                max={host[resource.key].total}
+                value={used(host[resource.key])}
+                format={resource.format}
+              />
+            </HStack>
+          </Card>
+        {/each}
+      </Grid>
+    </Section>
+  {/each}
 
-{#if snapshot === null || snapshot.docker_configured}
-  <!-- the section takes the height left in the page: the windowed table scrolls inside it -->
-  <Section title={t('metrics.performance.containers.title')} count={snapshot?.containers.length} grow minHeight="var(--app-section-min-h)">
-    {#if snapshot?.docker_error}
-      <Banner tint="danger" text={`${t('metrics.performance.docker.error')}: ${snapshot.docker_error}`} />
-    {/if}
-    {#if snapshot?.docker_host_error}
-      <Banner tint="warning" text={`${t('metrics.performance.docker_host.error')}: ${snapshot.docker_host_error}`} />
-    {/if}
-    <Table
-      {columns}
-      rows={snapshot?.containers ?? []}
-      rowKey={(row) => `${(row as PerformanceContainer).plugin_id}/${(row as PerformanceContainer).role}/${containerTarget(row as PerformanceContainer)}`}
-      loading={snapshot === null}
-      lazy
-      grow
-    >
-      {#snippet cell({ column, row })}
-        {@const container = row as PerformanceContainer}
-        {#if column.key === 'plugin'}
-          <Text>{container.plugin_name}</Text>
-        {:else if column.key === 'container'}
-          <Text>{containerName(container)}</Text>
-        {:else if column.key === 'status'}
-          <!-- one line: every row keeps the same height -->
+  {#if snapshot.docker_configured}
+    <!-- the section takes the height left in the page: the windowed table scrolls inside it -->
+    <Section title={t('metrics.performance.containers.title')} count={snapshot.containers.length} grow minHeight="var(--app-section-min-h)">
+      {#if snapshot.docker_error}
+        <Banner tint="danger" text={`${t('metrics.performance.docker.error')}: ${snapshot.docker_error}`} />
+      {/if}
+      {#if snapshot.docker_host_error}
+        <Banner tint="warning" text={`${t('metrics.performance.docker_host.error')}: ${snapshot.docker_host_error}`} />
+      {/if}
+      <Table
+        {columns}
+        rows={snapshot.containers}
+        rowKey={(row) => `${(row as PerformanceContainer).plugin_id}/${(row as PerformanceContainer).role}/${containerTarget(row as PerformanceContainer)}`}
+        lazy
+        grow
+      >
+        {#snippet cell({ column, row })}
+          {@const container = row as PerformanceContainer}
+          {#if column.key === 'plugin'}
+            <Text>{container.plugin_name}</Text>
+          {:else if column.key === 'container'}
+            <Text>{containerName(container)}</Text>
+          {:else if column.key === 'status'}
+            <!-- one line: every row keeps the same height -->
+            {@const status = containerStatus(container)}
+            <RowText title={status.label} tint={status.tint} />
+          {:else if column.key === 'cpu'}
+            <Text>{formatPercent(container.cpu_percent)}</Text>
+          {:else if column.key === 'memory'}
+            <Text>{formatBytes(container.memory_bytes)}</Text>
+          {:else}
+            <Text>{formatBytes(container.storage_bytes)}</Text>
+          {/if}
+        {/snippet}
+        {#snippet card({ row })}
+          {@const container = row as PerformanceContainer}
           {@const status = containerStatus(container)}
+          <RowText title={`${container.plugin_name}: ${containerName(container)}`} subtitle={`${formatPercent(container.cpu_percent)}, ${formatBytes(container.memory_bytes)}`} />
           <RowText title={status.label} tint={status.tint} />
-        {:else if column.key === 'cpu'}
-          <Text>{formatPercent(container.cpu_percent)}</Text>
-        {:else if column.key === 'memory'}
-          <Text>{formatBytes(container.memory_bytes)}</Text>
-        {:else}
-          <Text>{formatBytes(container.storage_bytes)}</Text>
-        {/if}
-      {/snippet}
-      {#snippet card({ row })}
-        {@const container = row as PerformanceContainer}
-        {@const status = containerStatus(container)}
-        <RowText title={`${container.plugin_name}: ${containerName(container)}`} subtitle={`${formatPercent(container.cpu_percent)}, ${formatBytes(container.memory_bytes)}`} />
-        <RowText title={status.label} tint={status.tint} />
-      {/snippet}
-      {#snippet empty()}
-        <ContentUnavailable title={t('metrics.performance.containers.empty')} />
-      {/snippet}
-    </Table>
-  </Section>
+        {/snippet}
+        {#snippet empty()}
+          <ContentUnavailable title={t('metrics.performance.containers.empty')} />
+        {/snippet}
+      </Table>
+    </Section>
+  {/if}
 {/if}
+</Swap>

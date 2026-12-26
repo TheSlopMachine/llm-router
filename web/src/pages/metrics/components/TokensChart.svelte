@@ -45,6 +45,7 @@
 
 <ChartFrame
   label={t('metrics.usage.tokens.label')}
+  grow
   {labels}
   left={{
     ticks: mirroredTicks(up, down, formatCount),

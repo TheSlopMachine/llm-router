@@ -10,16 +10,22 @@
   import { stageHint } from '$lib/docker'
   import type { DockerConnection, DockerConnectionTest, DockerRegistry, DockerStage } from '$lib/types'
 
-  let connection = $state<DockerConnection | null>(null)
+  let { initialConnection, initialRegistries, initialError = '' }: {
+    initialConnection?: DockerConnection | null
+    initialRegistries?: DockerRegistry[]
+    initialError?: string
+  } = $props()
+
+  let connection = $derived<DockerConnection | null>(initialConnection ?? null)
   let test = $state<DockerConnectionTest | null>(null)
   let testError = $state('')
   let testStage = $state<DockerStage | undefined>(undefined)
   let testing = $state(false)
-  let error = $state('')
+  let error = $derived(initialError)
   /** offer disconnect anyway after host object cleanup failed */
   let cleanupRetry = $state(false)
   let disconnecting = $state(false)
-  let registries = $state<DockerRegistry[]>([])
+  let registries = $derived<DockerRegistry[]>(initialRegistries ?? [])
 
   const configured = $derived(!!connection?.endpoint)
   const connectionMeta = $derived.by(() => {
@@ -33,6 +39,10 @@
   })
 
   onMount(async () => {
+    if (initialConnection !== undefined || initialError) {
+      if (connection?.endpoint) await runTest()
+      return
+    }
     try {
       const [stored, logins] = await Promise.all([api.docker.connection(), api.docker.registries()])
       connection = stored

@@ -11,8 +11,11 @@
   import type { DockerRow, DockerSectionState } from '$lib/docker'
   import type { DockerContainerStatus, DockerPluginView } from '$lib/types'
 
-  let { providerId, onstate }: {
+  type DockerProviderData = Awaited<ReturnType<typeof api.docker.provider>>
+
+  let { providerId, initial, onstate }: {
     providerId: string
+    initial?: DockerProviderData | null
     onstate?: (state: DockerSectionState) => void
   } = $props()
 
@@ -25,9 +28,9 @@
     { key: 'actions', title: t('common.labels.actions'), width: 'auto', align: 'right', priority: 1 },
   ]
 
-  let pluginId = $state('')
-  let view = $state<DockerPluginView | null>(null)
-  let usesDocker = $state(false)
+  let pluginId = $derived(initial?.plugin_id ?? '')
+  let view = $derived<DockerPluginView | null>(initial?.view ?? null)
+  let usesDocker = $derived(initial?.uses_docker ?? false)
   let error = $state('')
   let acting = $state(false)
 
@@ -39,7 +42,11 @@
   let rows = $derived(view ? dockerRows(view) : [])
 
   onMount(() => {
-    void load()
+    if (initial) {
+      onstate?.({ busy: dockerBusy(view), waitText: describeWait(view) })
+    } else {
+      void load()
+    }
     let ticks = 0
     const timer = window.setInterval(() => {
       ticks++

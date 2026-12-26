@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Cost and Usage charts: a status line with a picker of the budget, balance or limit to
   // follow, and its level over the period.
-  import { CHART_NEUTRAL, ContentUnavailable, HStack, LevelBar, Picker, remainingTint, Skeleton, Text, VStack, type Tint } from '@fuckyouryan/fui'
+  import { CHART_NEUTRAL, ContentUnavailable, HStack, LevelBar, Picker, remainingTint, Text, VStack, type Tint } from '@fuckyouryan/fui'
   import { formatCount, formatMoney, formatPercent } from '$lib/format'
   import { locale, t, tx } from '$lib/i18n.svelte'
   import { periodMoment } from '$lib/period'
@@ -90,9 +90,9 @@
 </script>
 
 {#if !overview.sourcesLoaded}
-  <Skeleton height="var(--app-usage-chart-h)" />
+  <VStack grow />
 {:else if !spendOnly && source === null}
-  <VStack minHeight="var(--app-usage-chart-h)" valign="center">
+  <VStack grow valign="center">
     <ContentUnavailable title={t('metrics.meter.empty')} />
   </VStack>
 {:else}
@@ -129,7 +129,7 @@
     {#if percentLeft !== null}<LevelBar percent={percentLeft} {tint} label={status} />{/if}
   </VStack>
   {#if !spendOnly && history === null}
-    <Skeleton height="var(--app-usage-chart-h)" />
+    <VStack grow />
   {:else if level !== null && latest !== null}
     {#if spending}
       <CostChart
@@ -159,7 +159,7 @@
       />
     {/if}
   {:else}
-    <VStack minHeight="var(--app-usage-chart-h)" valign="center">
+    <VStack grow valign="center">
       <ContentUnavailable title={t('metrics.usage.empty')} />
     </VStack>
   {/if}

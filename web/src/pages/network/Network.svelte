@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Button, ContentUnavailable, Header, HStack, Picker, ProgressView, Section, TabPanel, Text, Toolbar, ToolbarItem } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, Header, HStack, Picker, ProgressView, Section, Swap, TabPanel, Text, Toolbar, ToolbarItem } from '@fuckyouryan/fui'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
@@ -69,6 +69,7 @@
   <Banner tint="danger" text={resource.error} />
 {/if}
 
+<Swap key={resource.loading && resource.data.length === 0}>
 {#if resource.loading && resource.data.length === 0}
   <ProgressView />
 {:else if !selected}
@@ -109,3 +110,4 @@
     {/each}
   </Section>
 {/if}
+</Swap>

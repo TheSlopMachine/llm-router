@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '$lib/api'
   import { createListResource } from '$lib/list-resource.svelte'
-  import { Banner, Button, ContentUnavailable, FilePicker, FloatingView, Header, Picker, SearchField, Section, Toolbar, ToolbarItem, ToolbarSpacer, modal, toast } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, FilePicker, FloatingView, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, ToolbarSpacer, modal, toast } from '@fuckyouryan/fui'
   import PluginsTable from './components/PluginsTable.svelte'
   import PluginDetails from './components/PluginDetails.svelte'
   import ManageRepositoriesModal from './components/ManageRepositoriesModal.svelte'
@@ -162,7 +162,10 @@
   {/if}
 {/snippet}
 
-{#if resource.error && !loading && resource.data.plugins.length === 0 && resource.data.repos.length === 0}
+<Swap key={loading}>
+{#if loading}
+  <ProgressView />
+{:else if resource.error && resource.data.plugins.length === 0 && resource.data.repos.length === 0}
   <Banner tint="danger" text={resource.error} />
 {:else}
   <Section grow>
@@ -240,3 +243,4 @@
     {/snippet}
   </FloatingView>
 {/if}
+</Swap>

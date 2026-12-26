@@ -54,6 +54,7 @@
 
 <ChartFrame
   label={t('metrics.usage.requests.label')}
+  grow
   {labels}
   left={{ ticks: scaleTicks(scale, formatCount), title: t('metrics.usage.requests.label') }}
   {tip}

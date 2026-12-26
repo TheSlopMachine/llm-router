@@ -142,17 +142,20 @@ export class Overview {
 
   /** A newer refresh takes over at every await: each step it repeats is still open. */
   async #load(current: () => boolean): Promise<void> {
-    if (!this.#namesLoaded) {
-      const providers = await api.providers.list()
+    if (!this.#namesLoaded || !this.#periodKnown) {
+      const [providers, activity] = await Promise.all([
+        this.#namesLoaded ? null : api.providers.list(),
+        this.#periodKnown ? null : api.metrics.lastActivity(this.filters.provider_id),
+      ])
       if (!current()) return
-      this.providers = providers
-      this.#namesLoaded = true
-    }
-    if (!this.#periodKnown) {
-      const { period, offset } = await api.metrics.lastActivity(this.filters.provider_id)
-      if (!current()) return
-      this.filters = { ...this.filters, period, offset, from: undefined, to: undefined }
-      this.#periodKnown = true
+      if (providers !== null) {
+        this.providers = providers
+        this.#namesLoaded = true
+      }
+      if (activity !== null) {
+        this.filters = { ...this.filters, period: activity.period, offset: activity.offset, from: undefined, to: undefined }
+        this.#periodKnown = true
+      }
     }
     const view = this.view
     const range = this.#rangeQuery()

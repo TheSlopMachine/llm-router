@@ -6,12 +6,19 @@
   import { getErrorMessage } from '$lib/errors'
   import { t } from '$lib/i18n.svelte'
 
-  let ipv6 = $state(false)
-  let loaded = $state(false)
+  let { initialIpv6, initialLoaded = false, initialError = '' }: {
+    initialIpv6?: boolean
+    initialLoaded?: boolean
+    initialError?: string
+  } = $props()
+
+  let ipv6 = $derived(initialIpv6 ?? false)
+  let loaded = $derived(initialLoaded)
   let saving = $state(false)
-  let error = $state('')
+  let error = $derived(initialError)
 
   onMount(async () => {
+    if (initialLoaded || initialError) return
     try {
       ipv6 = (await api.config.get()).direct_ipv6 === true
       loaded = true

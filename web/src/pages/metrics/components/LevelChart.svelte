@@ -50,6 +50,7 @@
 
 <ChartFrame
   label={title}
+  grow
   {labels}
   left={{ ticks: scaleTicks(scale, (value) => formatTick(value, scale.ticks[1] - scale.ticks[0])), title, tint: level.rising ? undefined : tint }}
   right={latest === null ? undefined : { ticks: [{ at: Math.max(0, Math.min(1, (latest - scale.min) / (scale.max - scale.min))), label: format(latest) }], tint }}

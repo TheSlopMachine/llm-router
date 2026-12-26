@@ -1,6 +1,6 @@
 <script lang="ts">
   import ModalitiesFlow from '../../components/domain/ModalitiesFlow.svelte'
-  import { Button, Chip, HStack, Card, List, Text, TextField, VStack, Banner, Header, ContentUnavailable, ProgressView, Picker, Field, Form, DeleteButton, Toggle } from '@fuckyouryan/fui'
+  import { Button, Chip, HStack, Card, List, Text, TextField, VStack, Banner, Header, ContentUnavailable, ProgressView, Picker, Field, Form, DeleteButton, Swap, Toggle } from '@fuckyouryan/fui'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { errorCode, getErrorMessage } from '$lib/errors'
@@ -15,7 +15,7 @@
   let { vmId = null }: { vmId: string | null } = $props()
 
   let vm = $state<VirtualModel | undefined>(undefined)
-  let loading = $state(false)
+  let loading = $state(true)
   let error = $state('')
 
   let name = $state('')
@@ -40,8 +40,11 @@
 
   // The dashboard mounts this page once per virtual model id (its Swap key), so it loads once here.
   onMount(() => {
-    void loadAvailableModels()
-    void loadVirtualModel()
+    void (async () => {
+      loading = true
+      await Promise.all([loadAvailableModels(), loadVirtualModel()])
+      loading = false
+    })()
   })
 
   async function loadVirtualModel() {
@@ -51,15 +54,12 @@
       resetForm()
       return
     }
-    loading = true
     try {
       const fetched = (await api.virtualModels.get(vmId)) as VirtualModel
       vm = fetched
       hydrate(fetched)
     } catch (e: unknown) {
       error = getErrorMessage(e)
-    } finally {
-      loading = false
     }
   }
 
@@ -209,6 +209,7 @@
 
   <Header title={vmId ? t('virtual.edit.title') : t('virtual.create.title')} back={{ label: t('models.list.title'), href: '#/models' }} subtitle={t('virtual.fallthrough.desc')} />
 
+  <Swap key={loading}>
   {#if error}
     <Banner tint="danger" text={error} />
   {:else if loading}
@@ -342,3 +343,4 @@
     </HStack>
     {/if}
   {/if}
+  </Swap>

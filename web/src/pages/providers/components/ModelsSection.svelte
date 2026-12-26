@@ -24,22 +24,25 @@
   import { api } from '$lib/api'
   import type { ModelsTableModel } from '../../../components/domain/ModelsTable.svelte'
 
-  let { provider = $bindable(), waitingText = '' }: {
+  let { provider = $bindable(), waitingText = '', initialModels, initialModelsError = '', initialVirtual }: {
     provider: Provider
     /** set while the provider's containers prepare: a failed discovery shows it instead of the error */
     waitingText?: string
+    initialModels?: ProviderModel[] | null
+    initialModelsError?: string
+    initialVirtual?: { enabled: boolean; groups: import('$lib/types').ProviderVMGroup[] } | null
   } = $props()
   const providerId = $derived(provider.id)
   // A network-backed provider has no upstream of its own: nothing to import, check or automate.
   const networkBacked = $derived(provider.type_key === 'network')
 
   let error = $state('')
-  let models = $state.raw<ProviderModel[]>([])
-  let modelsLoading = $state(true)
-  let modelsError = $state('')
+  let models = $derived<ProviderModel[]>(initialModels ?? [])
+  let modelsLoading = $derived(initialModels === undefined && !initialModelsError)
+  let modelsError = $derived(initialModelsError)
   // Discovery failure is tracked separately from action errors: only a failed catalog load hides
   // the model sections. Failed toggles, tests and imports write modelsError alone.
-  let discoveryFailed = $state(false)
+  let discoveryFailed = $derived(Boolean(initialModelsError))
   let modelSearch = $state('')
   let importing = $state(false)
   let virtualModels = $state<ProviderVirtualModels>()
@@ -51,7 +54,11 @@
   const selection = new ModelSelection()
 
   onMount(() => {
-    void reloadModels()
+    if (initialModels !== undefined || initialModelsError) {
+      checks.retainModels(providerId, models.map((model) => model.name))
+    } else {
+      void reloadModels()
+    }
     return () => checks.cancel()
   })
 
@@ -403,5 +410,5 @@
     {/if}
   </Section>
 
-  <ProviderVirtualModels bind:this={virtualModels} {providerId} onerror={(message) => { error = message }} />
+  <ProviderVirtualModels bind:this={virtualModels} {providerId} initial={initialVirtual} onerror={(message) => { error = message }} />
 {/if}

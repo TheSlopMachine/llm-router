@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api } from '../../lib/api'
-  import { modal, toast, ContentUnavailable, ProgressView, RelativeTime, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
+  import { modal, toast, ContentUnavailable, ProgressView, RelativeTime, Button, Chip, DeleteButton, Field, Form, FormRow, HStack, Section, Swap, TextField, Toggle, Table, Text, VStack, Banner, Header, confirmAt, type TableColumn, Picker, type HeaderAction, type IconName } from '@fuckyouryan/fui'
   import { errorCode, getErrorMessage } from '../../lib/errors'
-  import type { Credential, MeterScopeState, Provider, ProviderMeter, ProviderSurface, ProxyPool, TestResult } from '../../lib/types'
+  import type { Credential, MeterScopeState, Provider, ProviderMeter, ProviderModel, ProviderSurface, ProviderVMGroup, ProxyPool, TestResult } from '../../lib/types'
   import MeterBars from '../../components/domain/MeterBars.svelte'
   import EditCredentialLabel from './components/EditCredentialLabel.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
@@ -26,6 +26,7 @@
 
   let credentials = $state<Credential[]>([])
   let credentialsLoading = $state(false)
+  let credentialsLoaded = false
   let credentialTestResults = $state<Record<string, TestResult | 'loading'>>({})
   const resultTimers = new Map<string, ReturnType<typeof setTimeout>>()
   // Writable derived: a toggle write overrides until the provider changes.
@@ -41,6 +42,10 @@
   // One line on the plugin's containers while they prepare, '' otherwise.
   let dockerWait = $state('')
   let dockerWasBusy = false
+  let initialDocker = $state.raw<Awaited<ReturnType<typeof api.docker.provider>> | null>(null)
+  let initialModels = $state.raw<ProviderModel[] | undefined>(undefined)
+  let initialModelsError = $state('')
+  let initialVirtual = $state.raw<{ enabled: boolean; groups: ProviderVMGroup[] } | null>(null)
 
   function onDockerState(state: DockerSectionState): void {
     dockerWait = state.busy ? state.waitText : ''
@@ -82,7 +87,7 @@
 
   const credentialColumns: TableColumn[] = [
     { key: 'name', title: t('common.labels.name'), width: '1fr', priority: 1 },
-    { key: 'actions', title: t('common.labels.actions'), width: 'auto', align: 'right', priority: 1 },
+    { key: 'actions', title: t('common.labels.actions'), contentWidth: 'var(--fui-table-col-2xl)', align: 'right', priority: 1 },
   ]
 
   const BILLING: Record<Credential['billing'], TranslationKey> = {
@@ -144,15 +149,18 @@
     resultTimers.clear()
   })
 
-  onMount(async () => {
-    await loadPage()
-    if (!provider) return
-    void loadCapabilities()
-    void reloadCredentials()
-    void loadMeters()
-    initializeProxyConfig()
-    void loadPools()
+  onMount(() => {
+    void loadPage()
   })
+
+  async function refreshProvider(): Promise<void> {
+    try {
+      const providers = await api.providers.list()
+      provider = (providers as Provider[]).find((p) => p.id === providerId) ?? null
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  }
 
   async function loadPage(): Promise<void> {
     loading = true
@@ -160,6 +168,36 @@
     try {
       const providers = await api.providers.list()
       provider = (providers as Provider[]).find((p) => p.id === providerId) ?? null
+      if (!provider) return
+      initializeProxyConfig()
+      const currentId = provider.id
+      const [, , , , dockerResult, modelsResult, virtualResult] = await Promise.allSettled([
+        loadCapabilities(),
+        reloadCredentials(),
+        loadMeters(),
+        loadPools(),
+        api.docker.provider(currentId),
+        api.models.forProvider(currentId),
+        (async () => {
+          const [isEnabled, loaded] = await Promise.all([
+            api.providers.virtualModelsEnabled(currentId),
+            api.providers.virtualModels(currentId),
+          ])
+          const groups = isEnabled && loaded.some((group) => !group.virtual)
+            ? await api.providers.syncVirtualModels(currentId)
+            : loaded
+          return { enabled: isEnabled, groups }
+        })(),
+      ])
+      if (dockerResult.status === 'fulfilled') initialDocker = dockerResult.value
+      if (modelsResult.status === 'fulfilled') {
+        initialModels = modelsResult.value
+        initialModelsError = ''
+      } else {
+        initialModels = []
+        initialModelsError = `${t('models.discovery_failed')}: ${getErrorMessage(modelsResult.reason)}`
+      }
+      if (virtualResult.status === 'fulfilled') initialVirtual = virtualResult.value
     } catch (e) {
       error = getErrorMessage(e)
     } finally {
@@ -194,7 +232,7 @@
         editingProvider: provider,
         onComplete: async () => {
           modal.close()
-          await loadPage()
+          await refreshProvider()
         },
       },
     })
@@ -255,8 +293,9 @@
   }
 
   async function reloadCredentials(): Promise<void> {
-    credentialsLoading = true
+    if (!credentialsLoaded) credentialsLoading = true
     await loadCredentials()
+    credentialsLoaded = true
     credentialsLoading = false
   }
 
@@ -572,6 +611,7 @@
   <Toggle checked={!cred.disabled} ariaLabel={t('common.labels.enabled')} onchange={(v) => toggleCredential(cred, v)} />
 {/snippet}
 
+<Swap key={loading}>
 {#if loading}
   <ProgressView />
 {:else if !provider}
@@ -634,6 +674,8 @@
         rows={credentials}
         rowKey={(cred) => cred.id}
         loading={credentialsLoading}
+        lazy
+        maxHeight="50vh"
         rowDisabled={(cred) => Boolean(cred.disabled)}
       >
         {#snippet card({ row })}
@@ -665,7 +707,7 @@
             </VStack>
           {:else}
             {@const ti = testIcon(credentialTestResults[cred.id], t('credentials.test'))}
-            <HStack halign="end">
+            <HStack halign="end" spacing="tight">
               <Button
                 icon={{ name: ti.icon }}
                 buttonStyle="text"
@@ -782,8 +824,16 @@
     </Section>
   {/if}
 
-  <DockerSection providerId={provider.id} onstate={onDockerState} />
+  <DockerSection providerId={provider.id} initial={initialDocker} onstate={onDockerState} />
 
-  <ModelsSection bind:this={modelsSection} bind:provider={() => p, (next) => { provider = next }} waitingText={dockerWait} />
+  <ModelsSection
+    bind:this={modelsSection}
+    bind:provider={() => p, (next) => { provider = next }}
+    waitingText={dockerWait}
+    {initialModels}
+    {initialModelsError}
+    {initialVirtual}
+  />
   {/if}
 {/if}
+</Swap>

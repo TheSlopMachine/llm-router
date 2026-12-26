@@ -11,7 +11,7 @@
   import { getErrorMessage } from '$lib/errors'
   import type { AvailableModel, Provider, VirtualModel } from '$lib/types'
   import { t, tx } from '$lib/i18n.svelte'
-  import { Button, Checkbox, ContentUnavailable, DeleteButton, HStack, Picker, SearchField, Section, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
+  import { Button, Checkbox, ContentUnavailable, DeleteButton, HStack, Picker, ProgressView, SearchField, Section, Swap, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
   import { hasFeature } from '$lib/capabilities'
   import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
   import { ModelSelection } from '$lib/model-selection.svelte'
@@ -341,6 +341,10 @@
   <ModelCheckStatus {checks} providerId={source.provider_id} name={source.model_name} local={source.local} nodes={source.nodes} />
 {/snippet}
 
+<Swap key={loading}>
+{#if loading}
+  <ProgressView />
+{:else}
 {#if error}
   <Banner tint="danger" text={error} />
 {/if}
@@ -440,3 +444,5 @@
     />
   {/if}
 </Section>
+{/if}
+</Swap>

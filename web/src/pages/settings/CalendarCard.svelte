@@ -13,13 +13,19 @@
   const FIRST_MONDAY = Date.UTC(2024, 0, 1)
   const DAY = 86_400_000
 
-  let timeZone = $state('')
-  let weekStart = $state('')
-  let loaded = $state(false)
+  let { initialConfig, initialPeriod, initialError = '' }: {
+    initialConfig?: { time_zone?: string; week_start?: string } | null
+    initialPeriod?: MetricsPeriod | null
+    initialError?: string
+  } = $props()
+
+  let timeZone = $derived(initialConfig?.time_zone ?? '')
+  let weekStart = $derived(initialConfig ? (initialConfig.week_start ?? 'monday') : '')
+  let loaded = $derived(initialConfig !== undefined && initialConfig !== null)
   let saving = $state(false)
-  let error = $state('')
-  let serverPeriod = $state.raw<MetricsPeriod | null>(null)
-  let clockOffsetMs = $state(0)
+  let error = $derived(initialError)
+  let serverPeriod = $derived<MetricsPeriod | null>(initialPeriod ?? null)
+  let clockOffsetMs = $derived(initialPeriod ? Date.parse(initialPeriod.now) - Date.now() : 0)
   let tickMs = $state(Date.now())
 
   const zones = Intl.supportedValuesOf('timeZone')
@@ -65,15 +71,19 @@
   }
 
   onMount(() => {
-    void (async () => {
-      try {
-        apply(await api.config.get())
-        loaded = true
-      } catch (e) {
-        error = getErrorMessage(e)
-      }
-      await refreshClock()
-    })()
+    if (initialConfig === undefined && !initialError) {
+      void (async () => {
+        try {
+          apply(await api.config.get())
+          loaded = true
+        } catch (e) {
+          error = getErrorMessage(e)
+        }
+        await refreshClock()
+      })()
+    } else if (initialPeriod === undefined) {
+      void refreshClock()
+    }
     const timer = window.setInterval(() => {
       tickMs = Date.now()
     }, 1000)

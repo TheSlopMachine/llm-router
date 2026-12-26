@@ -13,10 +13,10 @@
   /* a section that takes the rest of the page (its table scrolls) never gets shorter */
   --app-section-min-h: 480px;
   /* the same for a section below other content: a header and a few rows, so the page rarely scrolls */
-  --app-section-min-h-compact: 240px;
+  --app-section-min-h-compact: 196px;
   --app-modal-list-height: 280px;
-  /* a metrics usage chart with its time axis, so loading and empty never shrink the card */
-  --app-usage-chart-h: 316px;
+  /* fixed body height of the Usage card across all four chart views */
+  --app-usage-chart-h: 280px;
   /* period range popover inputs */
   --app-period-presets-min-w: 128px;
   --app-period-date-w: 132px;

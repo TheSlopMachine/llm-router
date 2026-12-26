@@ -8,7 +8,16 @@
   import { t, type TranslationKey } from '$lib/i18n.svelte'
   import type { ProviderVMGroup, VirtualModel } from '$lib/types'
 
-  let { providerId, onerror }: { providerId: string; onerror: (message: string) => void } = $props()
+  interface InitialVirtualModels {
+    enabled: boolean
+    groups: ProviderVMGroup[]
+  }
+
+  let { providerId, initial, onerror }: {
+    providerId: string
+    initial?: InitialVirtualModels | null
+    onerror: (message: string) => void
+  } = $props()
 
   const ENDPOINTS: Record<string, { path: string; hint: TranslationKey }> = {
     chat: { path: '/v1/chat/completions', hint: 'models.endpoints.text_chat' },
@@ -18,14 +27,16 @@
     embeddings: { path: '/v1/embeddings', hint: 'models.endpoints.text_embeddings' },
   }
 
-  let groups = $state.raw<ProviderVMGroup[]>([])
-  let enabled = $state(false)
+  let groups = $derived<ProviderVMGroup[]>(initial?.groups ?? [])
+  let enabled = $derived(initial?.enabled ?? false)
   let switching = $state(false)
   // Managed records are ensured once per provider view: the toggle needs a record, and sync is
   // idempotent and cache-only.
   let syncEnsured = false
 
-  onMount(() => void reload())
+  onMount(() => {
+    if (!initial) void reload()
+  })
 
   /** reloads the groups; their members follow the provider's model list */
   export async function reload(): Promise<void> {

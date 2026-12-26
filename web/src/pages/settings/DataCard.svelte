@@ -10,10 +10,16 @@
   import ExportWizard from './ExportWizard.svelte'
   import ImportWizard from './ImportWizard.svelte'
 
-  let stats = $state.raw<SectionStats[] | null>(null)
-  let orphans = $state.raw<OrphanCredential[]>([])
-  let loading = $state(true)
-  let error = $state('')
+  let { initialStats, initialOrphans, initialError = '' }: {
+    initialStats?: SectionStats[] | null
+    initialOrphans?: OrphanCredential[]
+    initialError?: string
+  } = $props()
+
+  let stats = $derived<SectionStats[] | null>(initialStats ?? null)
+  let orphans = $derived<OrphanCredential[]>(initialOrphans ?? [])
+  let loading = $derived(initialStats === undefined && !initialError)
+  let error = $derived(initialError)
 
   const orphanColumns = $derived<TableColumn[]>([
     { key: 'provider', title: t('data.orphans.credentials.provider.label'), width: '1fr', priority: 1 },
@@ -23,7 +29,7 @@
   ])
 
   onMount(() => {
-    void load()
+    if (initialStats === undefined && !initialError) void load()
   })
 
   async function load(): Promise<void> {

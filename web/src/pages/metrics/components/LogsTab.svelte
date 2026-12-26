@@ -88,7 +88,7 @@
   const visible = $derived(needle === '' ? entries : entries.filter((entry) => matchesSearch(entry, needle)))
   const keys = $derived(selectableKeys(entries))
   const showOlder = $derived(olderAvailable && scrollProxy.atBottom)
-  const facets = $derived(facetGroups(entries, FACET_KEYS, 8))
+  const facets = $derived(facetsOpen || viewport.mobile ? facetGroups(entries, FACET_KEYS, 8) : [])
 
   // Phones: range, severity, the key filter builder and the facets move into a modal; the page
   // keeps live, search, the active filter chips and the table.
@@ -369,9 +369,15 @@
       <Banner tint="danger" text={error} />
     {/if}
 
-    {#if facets.length > 0 && !viewport.mobile}
+    {#if !viewport.mobile}
       <Card collapsible title={t('metrics.logs.facets.title')} bind:open={facetsOpen}>
-        <LogFacets groups={facets} onfilter={(key, value) => addFilter(key, value, false)} />
+        {#if facetsOpen}
+          {#if facets.length > 0}
+            <LogFacets groups={facets} onfilter={(key, value) => addFilter(key, value, false)} />
+          {:else}
+            <Text size="sm" foregroundStyle="secondary">{t('metrics.logs.empty.title')}</Text>
+          {/if}
+        {/if}
       </Card>
     {/if}
   </VStack>

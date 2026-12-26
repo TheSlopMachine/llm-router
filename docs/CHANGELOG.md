@@ -2,6 +2,8 @@
 
 ## Done (2026-12-25, v4.0.0)
 
+- **Stable dashboard layout on load and refresh.** Pages load their initial layout data together before appearing, tables and lists keep existing rows on refresh without skeleton flashes or height jumps, provider credentials use a virtualized table, and the Metrics Usage card keeps one height across all four chart views.
+
 - **Simplified backups, orphaned credentials, and cache cleanup.** Settings -> Data now groups full backups (excluding Docker settings and cache), orphaned credentials left behind after removing plugins, and a Clear Cache button for rebuildable caches. Removing a plugin keeps its credentials as orphans so reinstalling the plugin restores them automatically; unwanted orphaned credentials can be deleted individually. Single-provider export remains on the provider page.
 
 - **Plugin API 3.0.** Plugins use a new contract (`docs/PLUGIN-API.md`). Plugins written for 2.x stop serving requests: the Plugins page lists them as incompatible until a 3.0 version is installed. Every plugin of the official store has a 3.0 version. Plugin ids are lowercase now, and installed plugins move to the new ids by themselves, with their providers and keys.

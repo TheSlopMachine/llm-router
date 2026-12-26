@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { Banner, Button, Card, CHART_NEUTRAL, ContentUnavailable, HStack, Picker, Section, Skeleton, VStack, type Tint } from '@fuckyouryan/fui'
+  import { Banner, Button, Card, CHART_NEUTRAL, ContentUnavailable, HStack, Picker, Section, VStack, type Tint } from '@fuckyouryan/fui'
   import { locale, t, tx, type TranslationKey } from '$lib/i18n.svelte'
   import { binStart } from '$lib/period'
   import type { MetricsFilters } from '$lib/types'
@@ -128,36 +128,33 @@
     />
   {/snippet}
   <Card>
-    {#if usage === null}
-      <!-- a failed load leaves the card empty: its banner says why -->
-      <VStack minHeight="var(--app-usage-chart-h)">
-        {#if loading}<Skeleton height="var(--app-usage-chart-h)" />{/if}
-      </VStack>
-    {:else if overview.view === 'cost' || overview.view === 'usage'}
-      <LevelView {overview} {usage} {labels} tints={chartedTints} {tintOf} {charted} selected={selectedBins} onselect={selectBins} />
-    {:else if !hasRequests}
-      <VStack minHeight="var(--app-usage-chart-h)" valign="center">
-        <ContentUnavailable title={t('metrics.usage.empty')} />
-      </VStack>
-    {:else if overview.view === 'requests'}
-      <RequestsChart {labels} bins={chartedBins} tints={chartedTints} {tintOf} selected={selectedBins} onselect={selectBins} />
-    {:else}
-      <TokensChart {labels} bins={chartedBins} selected={selectedBins} onselect={selectBins} />
-    {/if}
+    <VStack height="var(--app-usage-chart-h)" spacing="group">
+      {#if usage === null}
+        <!-- empty at fixed height while loading or after an error -->
+      {:else if overview.view === 'cost' || overview.view === 'usage'}
+        <LevelView {overview} {usage} {labels} tints={chartedTints} {tintOf} {charted} selected={selectedBins} onselect={selectBins} />
+      {:else if !hasRequests}
+        <VStack grow valign="center">
+          <ContentUnavailable title={t('metrics.usage.empty')} />
+        </VStack>
+      {:else if overview.view === 'requests'}
+        <RequestsChart {labels} bins={chartedBins} tints={chartedTints} {tintOf} selected={selectedBins} onselect={selectBins} />
+      {:else}
+        <TokensChart {labels} bins={chartedBins} selected={selectedBins} onselect={selectBins} />
+      {/if}
+    </VStack>
   </Card>
 </Section>
 
-{#if usage !== null || loading}
-  <!-- the section takes the height left in the page: the windowed table scrolls inside it -->
-  <Section title={t('metrics.usage.models.title')} count={loading ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h-compact)">
-    {#snippet actions()}
-      {#if pickedModels.length > 0}
-        <Button text={t('metrics.usage.reset_models.action')} onclick={() => (pickedModels = [])} />
-      {/if}
-      {#if selectedBins !== null}
-        <Button text={t('metrics.usage.whole_range.action')} onclick={() => (selection = null)} />
-      {/if}
-    {/snippet}
-    <ModelUsageTable rows={tableRows} {tints} {loading} picked={pickedModels} onpick={(models) => (pickedModels = models)} />
-  </Section>
-{/if}
+<!-- the section takes the height left in the page: the windowed table scrolls inside it -->
+<Section title={t('metrics.usage.models.title')} count={usage === null ? undefined : tableRows.length} grow minHeight="var(--app-section-min-h-compact)">
+  {#snippet actions()}
+    {#if pickedModels.length > 0}
+      <Button text={t('metrics.usage.reset_models.action')} onclick={() => (pickedModels = [])} />
+    {/if}
+    {#if selectedBins !== null}
+      <Button text={t('metrics.usage.whole_range.action')} onclick={() => (selection = null)} />
+    {/if}
+  {/snippet}
+  <ModelUsageTable rows={tableRows} {tints} {loading} picked={pickedModels} onpick={(models) => (pickedModels = models)} />
+</Section>

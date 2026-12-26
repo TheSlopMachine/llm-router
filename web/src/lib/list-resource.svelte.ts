@@ -8,13 +8,16 @@ import { getErrorMessage } from './errors'
 export function createListResource<T>(fetcher: () => Promise<T>, initialValue: T) {
   let data = $state<T>(initialValue)
   let loading = $state(true)
+  let loaded = false
   let error = $state('')
 
   async function reload(): Promise<void> {
-    loading = true
+    // Only the initial load shows placeholders; reloads keep existing rows on screen.
+    if (!loaded) loading = true
     error = ''
     try {
       data = await fetcher()
+      loaded = true
     } catch (e) {
       error = getErrorMessage(e)
     } finally {

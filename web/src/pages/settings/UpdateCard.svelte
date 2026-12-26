@@ -9,8 +9,13 @@
   import { blockHint, outcomeText, showUpdatePage } from '$lib/update'
   import type { UpdateStarted, UpdateStatus } from '$lib/types'
 
-  let status = $state<UpdateStatus | null>(null)
-  let error = $state('')
+  let { initialStatus, initialError = '' }: {
+    initialStatus?: UpdateStatus | null
+    initialError?: string
+  } = $props()
+
+  let status = $derived<UpdateStatus | null>(initialStatus ?? null)
+  let error = $derived(initialError)
 
   const hint = $derived(status ? blockHint(status) : '')
   const failed = $derived(status && !status.pending && status.last?.outcome === 'failed' ? status.last : null)
@@ -24,7 +29,9 @@
       : t('settings.update.up_to_date.status'),
   )
 
-  onMount(load)
+  onMount(() => {
+    if (initialStatus === undefined && !initialError) void load()
+  })
 
   async function load(): Promise<void> {
     error = ''
@@ -84,7 +91,5 @@
         {/if}
       </ListRow>
     </List>
-  {:else}
-    <List loading />
   {/if}
 </Card>
