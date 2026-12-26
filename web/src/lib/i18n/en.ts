@@ -591,7 +591,6 @@ export const en: TranslationRecord = {
   'meters.resets.label': 'resets',
   'meters.opens.label': 'back',
   'meters.overage.label': 'Pay Beyond the Limit',
-  'meters.overage.price.hint': '{meter}: {price} per unit ({unit}).',
   'meters.unit.requests': 'requests',
   'meters.unit.tokens': 'tokens',
   'meters.unit.input_tokens': 'input tokens',

@@ -590,7 +590,6 @@ export type TranslationKey =
   | 'meters.resets.label'
   | 'meters.opens.label'
   | 'meters.overage.label'
-  | 'meters.overage.price.hint'
   | 'meters.unit.requests'
   | 'meters.unit.tokens'
   | 'meters.unit.input_tokens'

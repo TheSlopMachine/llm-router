@@ -235,42 +235,31 @@ func (h *Handler) apiProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if existing.IsUIReadonly {
-		// Seeded providers are managed automatically; only operational keys
-		// (proxy pool selection, model automation) and the disabled
-		// toggle may be edited. Other config keys are preserved.
-		allowed := map[string]bool{"proxy": true, "disable_failed_credentials": true}
-		for _, key := range provider.ModelAutomationKeys {
-			allowed[key] = true
-		}
+		// Seeded providers keep their managed identity (name, icon, base_url).
+		// Config switches are accepted without a key whitelist; plugin settings
+		// are preserved by gormProviderService.Update and network providers
+		// keep pinned automation settings.
 		if body.Name != "" && body.Name != existing.Name {
 			h.jsonErr(w, http.StatusForbidden, "provider is managed automatically")
 			return
 		}
-		for key := range body.Config {
-			if !allowed[key] {
-				h.jsonErr(w, http.StatusForbidden, "provider is managed automatically")
-				return
+		var nextConfig map[string]any
+		if body.Config != nil {
+			nextConfig = map[string]any{}
+			for key, value := range body.Config {
+				if value != nil {
+					nextConfig[key] = value
+				}
+			}
+			delete(nextConfig, "base_url")
+			if baseURL, ok := existing.Config["base_url"]; ok {
+				nextConfig["base_url"] = baseURL
+			}
+			if existing.TypeKey == provider.TypeNetwork {
+				nextConfig = provider.PinNetworkSettings(nextConfig)
 			}
 		}
-		mergedConfig := map[string]any{}
-		for key, value := range existing.Config {
-			mergedConfig[key] = value
-		}
-		// Absent or null allowed keys are removals, not untouched state:
-		// the dashboard sends the full config, so a missing key means the
-		// operator cleared it. Preserving it instead makes disables
-		// impossible to persist.
-		for key := range allowed {
-			if value, ok := body.Config[key]; ok && value != nil {
-				mergedConfig[key] = value
-			} else {
-				delete(mergedConfig, key)
-			}
-		}
-		if existing.TypeKey == provider.TypeNetwork {
-			mergedConfig = provider.PinNetworkSettings(mergedConfig)
-		}
-		instance, err := h.gormProviderService.Update(r.Context(), id, provider.UpdateOptions{Name: existing.Name, Config: mergedConfig, IconURL: existing.IconURL, Disabled: body.Disabled})
+		instance, err := h.gormProviderService.Update(r.Context(), id, provider.UpdateOptions{Name: existing.Name, Config: nextConfig, IconURL: existing.IconURL, Disabled: body.Disabled})
 		if err != nil {
 			h.serviceErr(w, http.StatusBadRequest, err)
 			return

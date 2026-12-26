@@ -14,7 +14,6 @@
   import PluginView from '../../components/domain/PluginView.svelte'
   import ExportWizard from '../settings/ExportWizard.svelte'
   import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
-  import { unitTitle } from '$lib/meter'
   import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
   import { formatDisableReason, providerSubtitle } from '$lib/format'
 
@@ -737,9 +736,6 @@
         <Toggle
           checked={allowOverage}
           label={t('meters.overage.label')}
-          description={overageMeters.map((meter) => tx('meters.overage.price.hint', {
-            meter: meter.title, unit: unitTitle(meter), price: `${meter.overage?.amount} ${meter.overage?.currency}`,
-          })).join(' ')}
           onchange={(allowed) => void saveOverage(allowed)}
         />
       {/if}

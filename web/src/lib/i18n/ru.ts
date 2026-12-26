@@ -590,7 +590,6 @@ export const ru: TranslationRecord = {
   'meters.resets.label': 'сброс',
   'meters.opens.label': 'вернётся',
   'meters.overage.label': 'Платить сверх лимита',
-  'meters.overage.price.hint': '{meter}: {price} за единицу ({unit}).',
   'meters.unit.requests': 'запросов',
   'meters.unit.tokens': 'токенов',
   'meters.unit.input_tokens': 'входных токенов',

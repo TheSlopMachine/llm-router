@@ -356,7 +356,7 @@
       {/snippet}
       {@render control(node, field)}
     {:else if node.type === 'switch'}
-      <Toggle label={node.label ?? ''} description={node.hint} checked={flagOf(node)} disabled={disabledOf(node)} onchange={(value) => host.edit(node, value)} />
+      <Toggle label={node.label ?? ''} checked={flagOf(node)} disabled={disabledOf(node)} onchange={(value) => host.edit(node, value)} />
     {:else if node.type === 'checkbox'}
       <Checkbox label={node.label ?? ''} checked={flagOf(node)} disabled={disabledOf(node)} onchange={(value) => host.edit(node, value)} />
     {:else if node.type === 'slider'}

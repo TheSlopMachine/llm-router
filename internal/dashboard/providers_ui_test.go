@@ -217,6 +217,37 @@ func TestProvidersUpdateReadonlyRemovalPersists(t *testing.T) {
 	if _, ok := configOf()["proxy"]; ok {
 		t.Fatalf("null proxy key must be deleted, got %v", configOf())
 	}
+
+	// Operational overage toggle must be writable on readonly providers.
+	if code := put(`{"config":{"allow_overage":true}}`); code != http.StatusOK {
+		t.Fatalf("set allow_overage: got %d", code)
+	}
+	if configOf()[provider.AllowOverageKey] != true {
+		t.Fatalf("allow_overage must persist as true, got %v", configOf())
+	}
+	if code := put(`{"config":{"allow_overage":false}}`); code != http.StatusOK {
+		t.Fatalf("clear allow_overage: got %d", code)
+	}
+	if configOf()[provider.AllowOverageKey] != false {
+		t.Fatalf("allow_overage must persist as false, got %v", configOf())
+	}
+
+	// Echoing plugin settings alongside a switch must succeed and keep stored
+	// plugin settings untouched.
+	if err := providerService.Directory().SaveSettings(ctx, "zen", map[string]any{"mix_builtin_tools": true}); err != nil {
+		t.Fatalf("save plugin settings: %v", err)
+	}
+	if code := put(`{"config":{"proxy":{"pool":"auto"},"settings":{"mix_builtin_tools":false}}}`); code != http.StatusOK {
+		t.Fatalf("set proxy with echoed plugin settings: got %d", code)
+	}
+	afterProxy := configOf()
+	if _, ok := afterProxy["proxy"]; !ok {
+		t.Fatalf("proxy must persist when plugin settings are echoed, got %v", afterProxy)
+	}
+	storedSettings, _ := afterProxy["settings"].(map[string]any)
+	if storedSettings["mix_builtin_tools"] != true {
+		t.Fatalf("stored plugin settings must stay unchanged, got %v", afterProxy["settings"])
+	}
 }
 
 func TestProvidersUpdateGuards(t *testing.T) {
