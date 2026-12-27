@@ -747,6 +747,8 @@ type ModelReasoning struct {
 	Mandatory        bool     `json:"mandatory,omitempty"`
 	// SupportsMaxTokens: the model takes a thinking budget (reasoning.max_tokens).
 	SupportsMaxTokens bool `json:"supports_max_tokens,omitempty"`
+	// MaxBudgetTokens is the largest thinking token budget the model accepts.
+	MaxBudgetTokens int64 `json:"max_budget_tokens,omitempty"`
 }
 
 // ModelInfo contains metadata about a specific model.

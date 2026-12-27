@@ -1,13 +1,11 @@
 # Changelog
 
-## Unreleased (v4.0.1)
+## Done (2026-12-25, v4.0.0)
 
+- **Normalize reasoning controls per model.** Unsupported `reasoning_effort` values now clamp to the model's nearest supported effort, `reasoning_effort` translates to `reasoning.max_tokens` for budget-only models (such as Gemini 2.5) and vice versa, and reasoning controls strip cleanly for non-reasoning models.
 - **Preserve images and files in tool results.** Tool outputs arriving through the Responses (`function_call_output`), Anthropic (`tool_result`), and Gemini (`functionResponse.parts`) endpoints now keep image and file attachments instead of dropping them to plain text.
 - **Accept `system` role messages in `/v1/messages`.** Anthropic message requests that include inline `role: "system"` entries (such as Claude Code session-start hooks) now convert to system chat turns instead of failing validation.
 - **Support freeform `custom` tools in `/v1/responses`.** Responses requests declaring `type: "custom"` tools (such as Codex Code Mode `exec` and `apply_patch`), `custom_tool_call`, and `custom_tool_call_output` items now bridge through the chat pipeline and stream `response.custom_tool_call_input.*` events.
-
-## Done (2026-12-25, v4.0.0)
-
 - **Lower CPU use during proxy revival (`proxypool` `v2.1.3`).** When the proxy pool runs out of working proxies and retries dead ones, it now picks candidates from a priority heap instead of copying and sorting the full dead list on every wakeup.
 - **Restoring pre-4.0 backups.** Backup import now skips embedded plugins built for older plugin APIs with a warning instead of stopping the import, preserves their credentials as orphans until compatible plugins are installed, matches legacy index store repositories by source URL, and keeps stored calendar and IPv6 settings when older backups omit them.
 - **Deduplicated virtual model members on upgrade.** Upgrading from versions with `network:<slug>` virtual model members no longer leaves duplicate members when a virtual model listed both a network copy and a local copy of the same model. Existing duplicate members are collapsed in priority order on startup, and cached TTL plugin storage moves to lowercase plugin ids along with durable storage.

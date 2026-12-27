@@ -90,12 +90,14 @@ func FoldMembers(members []models.ModelInfo) Metadata {
 	defaultEnabled := true
 	mandatory := true
 	maxTokensBudget := true
+	var maxBudgetTokens int64
 	if allReasoning {
 		efforts = append([]string(nil), members[0].Reasoning.SupportedEfforts...)
 		defaultEffort = members[0].Reasoning.DefaultEffort
 		defaultEnabled = members[0].Reasoning.DefaultEnabled
 		mandatory = members[0].Reasoning.Mandatory
 		maxTokensBudget = members[0].Reasoning.SupportsMaxTokens
+		maxBudgetTokens = members[0].Reasoning.MaxBudgetTokens
 	}
 	for _, member := range members[1:] {
 		capabilities = intersectStrings(capabilities, member.Capabilities)
@@ -115,6 +117,7 @@ func FoldMembers(members []models.ModelInfo) Metadata {
 		defaultEnabled = defaultEnabled && member.Reasoning.DefaultEnabled
 		mandatory = mandatory && member.Reasoning.Mandatory
 		maxTokensBudget = maxTokensBudget && member.Reasoning.SupportsMaxTokens
+		maxBudgetTokens = minPositive(maxBudgetTokens, member.Reasoning.MaxBudgetTokens)
 	}
 	aggregate.Capabilities = capabilities
 	aggregate.SupportedParameters = parameters
@@ -128,6 +131,7 @@ func FoldMembers(members []models.ModelInfo) Metadata {
 			DefaultEnabled:    defaultEnabled,
 			Mandatory:         mandatory,
 			SupportsMaxTokens: maxTokensBudget,
+			MaxBudgetTokens:   maxBudgetTokens,
 		}
 		if defaultEffortSame {
 			aggregate.Reasoning.DefaultEffort = defaultEffort

@@ -534,6 +534,9 @@ func (s *Service) complete(
 	if err := s.checkChatRequest(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request, false); err != nil {
 		return nil, err
 	}
+	if resolvedRequest.resolved.Instance.TypeKey != provider.TypeVirtual {
+		request = s.adaptReasoningForModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request)
+	}
 	ctx, session := s.acquireDialogueSession(ctx, request, allowDisabled)
 	finishSession := func(response *models.ChatCompletionResponse, callError error) {
 		if session == nil {
@@ -595,6 +598,9 @@ func (s *Service) CompleteStream(
 	}
 	if err := s.checkChatRequest(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request, true); err != nil {
 		return err
+	}
+	if resolvedRequest.resolved.Instance.TypeKey != provider.TypeVirtual {
+		request = s.adaptReasoningForModel(ctx, resolvedRequest.providerID, resolvedRequest.modelName, request)
 	}
 	ctx, session := s.acquireDialogueSession(ctx, request, false)
 	var accumulator *dialogue.StreamAccumulator

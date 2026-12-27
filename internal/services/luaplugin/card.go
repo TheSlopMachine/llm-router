@@ -31,6 +31,7 @@ type CardReasoning struct {
 	EnabledByDefault bool     `json:"enabled_by_default,omitempty"`
 	Mandatory        bool     `json:"mandatory,omitempty"`
 	BudgetTokens     bool     `json:"budget_tokens,omitempty"`
+	MaxBudgetTokens  int64    `json:"max_budget_tokens,omitempty"`
 }
 
 // PriceTier holds prices for prompts above a token count.
@@ -198,12 +199,14 @@ func readCard(L *lua.LState, value lua.LValue, label string, partial bool) *Card
 	}
 	if reasoning := options.Get("reasoning"); reasoning != lua.LNil {
 		reasoningOptions := luavalue.CheckOptions(L, reasoning, label+": reasoning", spec.CardReasoning.Names()...)
+		maxBudgetTokens := wholeNumber(reasoningOptions, "max_budget_tokens")
 		card.Reasoning = &CardReasoning{
 			Efforts:          reasoningOptions.StringList("efforts"),
 			DefaultEffort:    reasoningOptions.String("default_effort", ""),
 			EnabledByDefault: reasoningOptions.Bool("enabled_by_default", false),
 			Mandatory:        reasoningOptions.Bool("mandatory", false),
-			BudgetTokens:     reasoningOptions.Bool("budget_tokens", false),
+			BudgetTokens:     reasoningOptions.Bool("budget_tokens", false) || maxBudgetTokens > 0,
+			MaxBudgetTokens:  maxBudgetTokens,
 		}
 	}
 	if rank := options.Get("rank"); rank != lua.LNil {
@@ -332,7 +335,8 @@ func (card *Card) ModelInfo() models.ModelInfo {
 			DefaultEffort:     card.Reasoning.DefaultEffort,
 			DefaultEnabled:    card.Reasoning.EnabledByDefault,
 			Mandatory:         card.Reasoning.Mandatory,
-			SupportsMaxTokens: card.Reasoning.BudgetTokens,
+			SupportsMaxTokens: card.Reasoning.BudgetTokens || card.Reasoning.MaxBudgetTokens > 0,
+			MaxBudgetTokens:   card.Reasoning.MaxBudgetTokens,
 		}
 	}
 	if card.Rank != nil {

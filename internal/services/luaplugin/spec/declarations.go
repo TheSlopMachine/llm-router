@@ -202,6 +202,7 @@ var (
 		{Name: "enabled_by_default", Type: "boolean", Doc: "Reasons unless told not to. Default false."},
 		{Name: "mandatory", Type: "boolean", Doc: "Reasoning cannot be turned off. Default false."},
 		{Name: "budget_tokens", Type: "boolean", Doc: "Accepts a token budget. Default false."},
+		{Name: "max_budget_tokens", Type: "integer", Doc: "Largest thinking token budget the model accepts."},
 	}}
 	CardRank = Declaration{Name: "Card rank", Parent: "Model card", Fields: []Field{
 		{Name: "like", Type: "string", Doc: "Ranks the same as this model."},
