@@ -4,6 +4,7 @@
 
 - **Preserve images and files in tool results.** Tool outputs arriving through the Responses (`function_call_output`), Anthropic (`tool_result`), and Gemini (`functionResponse.parts`) endpoints now keep image and file attachments instead of dropping them to plain text.
 - **Accept `system` role messages in `/v1/messages`.** Anthropic message requests that include inline `role: "system"` entries (such as Claude Code session-start hooks) now convert to system chat turns instead of failing validation.
+- **Support freeform `custom` tools in `/v1/responses`.** Responses requests declaring `type: "custom"` tools (such as Codex Code Mode `exec` and `apply_patch`), `custom_tool_call`, and `custom_tool_call_output` items now bridge through the chat pipeline and stream `response.custom_tool_call_input.*` events.
 
 ## Done (2026-12-25, v4.0.0)
 

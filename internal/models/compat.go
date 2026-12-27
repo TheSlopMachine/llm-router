@@ -315,8 +315,9 @@ func NewModerationID() string { return mintCompatID("modr_", 24) }
 // ─────────────────────────────────────────────
 
 // ResponseInputItem is one input item: message, function call, function call
-// output or reasoning. Content and Output stay opaque JSON until
-// ResponseRequest.ToChat decodes them per item type.
+// output, custom tool call, custom tool call output or reasoning. Content and
+// Output stay opaque JSON until ResponseRequest.ToChat decodes them per item
+// type.
 type ResponseInputItem struct {
 	Type      string          `json:"type,omitempty"`
 	ID        string          `json:"id,omitempty"`
@@ -325,6 +326,7 @@ type ResponseInputItem struct {
 	Name      string          `json:"name,omitempty"`
 	CallID    string          `json:"call_id,omitempty"`
 	Arguments string          `json:"arguments,omitempty"`
+	Input     string          `json:"input,omitempty"`
 	Output    json.RawMessage `json:"output,omitempty"`
 }
 
@@ -337,7 +339,7 @@ type ResponseContentPart struct {
 
 // ResponseOutputItem is one produced output block. Messages carry Content
 // (output_text parts) and Text for clients that read the flat form. Function
-// calls carry CallID and Arguments; function_call_output items echo CallID back.
+// calls carry CallID and Arguments; custom tool calls carry CallID and Input.
 type ResponseOutputItem struct {
 	Type      string                `json:"type"`
 	ID        string                `json:"id,omitempty"`
@@ -348,6 +350,7 @@ type ResponseOutputItem struct {
 	Name      string                `json:"name,omitempty"`
 	CallID    string                `json:"call_id,omitempty"`
 	Arguments string                `json:"arguments,omitempty"`
+	Input     string                `json:"input,omitempty"`
 }
 
 // ResponseUsage mirrors chat usage for response objects.
@@ -425,9 +428,28 @@ func (r *ResponseRequest) InputTexts() []string {
 	return out
 }
 
+// CustomToolNames returns the names of freeform ("custom") tools declared in
+// the request so egress can emit custom_tool_call items for them.
+func (r *ResponseRequest) CustomToolNames() map[string]bool {
+	var names map[string]bool
+	for _, raw := range r.Tools {
+		var tool struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &tool) == nil && tool.Type == "custom" && tool.Name != "" {
+			if names == nil {
+				names = map[string]bool{}
+			}
+			names[tool.Name] = true
+		}
+	}
+	return names
+}
+
 // ToChat maps the response request onto the chat pipeline: instructions
-// become the system turn, input items become chat turns, function tools
-// become chat tools. An attachment the router cannot carry is an error.
+// become the system turn, input items become chat turns, function and custom
+// tools become chat tools. An attachment the router cannot carry is an error.
 func (r *ResponseRequest) ToChat() (*ChatCompletionRequest, error) {
 	out := &ChatCompletionRequest{
 		Model:  r.Model,
@@ -457,29 +479,78 @@ func (r *ResponseRequest) ToChat() (*ChatCompletionRequest, error) {
 			Name        string         `json:"name"`
 			Description string         `json:"description,omitempty"`
 			Parameters  map[string]any `json:"parameters,omitempty"`
+			Format      *struct {
+				Type       string `json:"type"`
+				Syntax     string `json:"syntax,omitempty"`
+				Definition string `json:"definition,omitempty"`
+			} `json:"format,omitempty"`
 		}
 		if err := json.Unmarshal(raw, &tool); err != nil {
-			continue
-		}
-		if tool.Type != "" && tool.Type != "function" {
 			continue
 		}
 		if tool.Name == "" {
 			continue
 		}
-		out.Tools = append(out.Tools, ChatTool{
-			Type: "function",
-			Function: &ChatToolFunction{
-				Name:        tool.Name,
-				Description: tool.Description,
-				Parameters:  tool.Parameters,
-			},
-		})
+		switch tool.Type {
+		case "", "function":
+			out.Tools = append(out.Tools, ChatTool{
+				Type: "function",
+				Function: &ChatToolFunction{
+					Name:        tool.Name,
+					Description: tool.Description,
+					Parameters:  tool.Parameters,
+				},
+			})
+		case "custom":
+			description := tool.Description
+			if tool.Format != nil && tool.Format.Type == "grammar" && tool.Format.Definition != "" {
+				suffix := "Pass the raw tool input string in the `input` field"
+				if tool.Format.Syntax != "" {
+					suffix += " (" + tool.Format.Syntax + " grammar)"
+				}
+				suffix += ":\n" + tool.Format.Definition
+				if description != "" {
+					description += "\n\n" + suffix
+				} else {
+					description = suffix
+				}
+			}
+			out.Tools = append(out.Tools, ChatTool{
+				Type: "function",
+				Function: &ChatToolFunction{
+					Name:        tool.Name,
+					Description: description,
+					Parameters: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"input": map[string]any{"type": "string"},
+						},
+						"required": []string{"input"},
+					},
+				},
+			})
+		}
 	}
 	if r.ToolChoice != nil {
-		out.ToolChoice = r.ToolChoice
+		out.ToolChoice = normalizeResponseToolChoice(r.ToolChoice)
 	}
 	return out, nil
+}
+
+func normalizeResponseToolChoice(choice any) any {
+	fields, ok := choice.(map[string]any)
+	if !ok {
+		return choice
+	}
+	toolType, _ := fields["type"].(string)
+	name, _ := fields["name"].(string)
+	if (toolType == "custom" || toolType == "function") && name != "" {
+		return map[string]any{
+			"type":     "function",
+			"function": map[string]any{"name": name},
+		}
+	}
+	return choice
 }
 
 // ResponseObject is the stored and served response.

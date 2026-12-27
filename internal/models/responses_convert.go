@@ -40,15 +40,20 @@ func responseInputMessages(raw json.RawMessage) ([]ChatMessage, error) {
 				continue
 			}
 			messages = append(messages, ChatMessage{Role: messageRole(item.Role), Content: text, ContentParts: parts})
-		case "function_call":
+		case "function_call", "custom_tool_call":
 			callID := item.CallID
 			if callID == "" {
 				callID = item.ID
 			}
+			arguments := item.Arguments
+			if item.Type == "custom_tool_call" {
+				encoded, _ := json.Marshal(map[string]string{"input": item.Input})
+				arguments = string(encoded)
+			}
 			call := ChatToolCall{
 				ID:       callID,
 				Type:     "function",
-				Function: ChatToolFunction{Name: item.Name, Arguments: item.Arguments},
+				Function: ChatToolFunction{Name: item.Name, Arguments: arguments},
 			}
 			// Text and calls of one assistant turn are separate items here
 			// and one message in chat: a chat upstream wants every call of a
@@ -58,7 +63,7 @@ func responseInputMessages(raw json.RawMessage) ([]ChatMessage, error) {
 				continue
 			}
 			messages = append(messages, ChatMessage{Role: "assistant", ToolCalls: []ChatToolCall{call}})
-		case "function_call_output":
+		case "function_call_output", "custom_tool_call_output":
 			text, parts, err := responseMessageContent(item.Output)
 			if err != nil {
 				return nil, err
@@ -179,7 +184,19 @@ func ResponseObjectFromChat(id string, request *ResponseRequest, response *ChatC
 	if message.Content != "" {
 		output.Output = append(output.Output, messageItem(id, message.Content))
 	}
+	customTools := request.CustomToolNames()
 	for _, toolCall := range message.ToolCalls {
+		if customTools[toolCall.Function.Name] {
+			output.Output = append(output.Output, ResponseOutputItem{
+				Type:   "custom_tool_call",
+				ID:     "ctc_" + toolCall.ID,
+				Status: "completed",
+				Name:   toolCall.Function.Name,
+				CallID: toolCall.ID,
+				Input:  unwrapCustomToolInput(toolCall.Function.Arguments),
+			})
+			continue
+		}
 		output.Output = append(output.Output, ResponseOutputItem{
 			Type:      "function_call",
 			ID:        "fc_" + toolCall.ID,
@@ -233,6 +250,8 @@ func ResponseStreamEvents(response *ResponseObject) []ResponseStreamEvent {
 			events = append(events, messageStreamEvents(index, item)...)
 		case "function_call":
 			events = append(events, functionCallStreamEvents(index, item)...)
+		case "custom_tool_call":
+			events = append(events, customToolCallStreamEvents(index, item)...)
 		}
 	}
 	return append(events, streamEvent("response.completed", map[string]any{"response": response}))
@@ -281,4 +300,30 @@ func functionCallStreamEvents(index int, item ResponseOutputItem) []ResponseStre
 		streamEvent("response.function_call_arguments.done", map[string]any{"item_id": item.ID, "output_index": index, "arguments": item.Arguments}),
 		streamEvent("response.output_item.done", map[string]any{"output_index": index, "item": item}),
 	}
+}
+
+// customToolCallStreamEvents streams one freeform custom tool call.
+func customToolCallStreamEvents(index int, item ResponseOutputItem) []ResponseStreamEvent {
+	open := item
+	open.Status = "in_progress"
+	open.Input = ""
+	return []ResponseStreamEvent{
+		streamEvent("response.output_item.added", map[string]any{"output_index": index, "item": open}),
+		streamEvent("response.custom_tool_call_input.delta", map[string]any{"item_id": item.ID, "output_index": index, "delta": item.Input}),
+		streamEvent("response.custom_tool_call_input.done", map[string]any{"item_id": item.ID, "output_index": index, "input": item.Input}),
+		streamEvent("response.output_item.done", map[string]any{"output_index": index, "item": item}),
+	}
+}
+
+// unwrapCustomToolInput extracts the raw string wrapped as {"input":"..."} by
+// ToChat, falling back to the raw arguments string when an upstream sends plain
+// text directly.
+func unwrapCustomToolInput(arguments string) string {
+	var wrapped struct {
+		Input *string `json:"input"`
+	}
+	if json.Unmarshal([]byte(arguments), &wrapped) == nil && wrapped.Input != nil {
+		return *wrapped.Input
+	}
+	return arguments
 }

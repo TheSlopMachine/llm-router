@@ -234,3 +234,80 @@ func TestResponseStreamEventsSequence(t *testing.T) {
 		t.Fatalf("closed function call: %+v", finalCall)
 	}
 }
+
+func TestResponseRequestCustomToolsRoundTrip(t *testing.T) {
+	raw := `{
+		"model": "m/x",
+		"tools": [
+			{"type": "custom", "name": "exec", "description": "run js", "format": {"type": "text"}},
+			{"type": "custom", "name": "apply_patch", "description": "patch files", "format": {"type": "grammar", "syntax": "lark", "definition": "start: TEXT"}}
+		],
+		"tool_choice": {"type": "custom", "name": "exec"},
+		"input": [
+			{"type": "message", "role": "user", "content": "hi"},
+			{"type": "custom_tool_call", "id": "ctc_1", "call_id": "call_1", "name": "exec", "input": "text('ok')"},
+			{"type": "custom_tool_call_output", "call_id": "call_1", "output": [
+				{"type": "input_text", "text": "done"},
+				{"type": "input_image", "image_url": "data:image/png;base64,iVBO"}
+			]}
+		]
+	}`
+	request := decodeResponseRequest(t, raw)
+	chat, err := request.ToChat()
+	if err != nil {
+		t.Fatalf("to chat: %v", err)
+	}
+	if len(chat.Tools) != 2 || chat.Tools[0].Function.Name != "exec" || chat.Tools[1].Function.Name != "apply_patch" {
+		t.Fatalf("tools: %+v", chat.Tools)
+	}
+	if !reflect.DeepEqual(chat.Tools[0].Function.Parameters["required"], []string{"input"}) {
+		t.Fatalf("custom tool params: %+v", chat.Tools[0].Function.Parameters)
+	}
+	choiceMap, ok := chat.ToolChoice.(map[string]any)
+	if !ok || choiceMap["type"] != "function" {
+		t.Fatalf("tool_choice: %+v", chat.ToolChoice)
+	}
+	if len(chat.Messages) != 3 || chat.Messages[1].Role != "assistant" ||
+		len(chat.Messages[1].ToolCalls) != 1 || chat.Messages[1].ToolCalls[0].Function.Arguments != `{"input":"text('ok')"}` {
+		t.Fatalf("custom_tool_call history: %+v", chat.Messages)
+	}
+	if chat.Messages[2].Role != "tool" || chat.Messages[2].ToolCallID != "call_1" || len(chat.Messages[2].ContentParts) != 2 {
+		t.Fatalf("custom_tool_call_output history: %+v", chat.Messages[2])
+	}
+
+	reply := &ChatCompletionResponse{Choices: []ChatCompletionChoice{{Message: ChatMessage{
+		ToolCalls: []ChatToolCall{{
+			ID:       "call_2",
+			Type:     "function",
+			Function: ChatToolFunction{Name: "exec", Arguments: `{"input":"text('hello')"}`},
+		}},
+	}}}}
+	response := ResponseObjectFromChat("resp_c", &request, reply)
+	if len(response.Output) != 1 {
+		t.Fatalf("output: %+v", response.Output)
+	}
+	item := response.Output[0]
+	if item.Type != "custom_tool_call" || item.ID != "ctc_call_2" || item.CallID != "call_2" || item.Name != "exec" || item.Input != "text('hello')" {
+		t.Fatalf("custom_tool_call item: %+v", item)
+	}
+
+	events := ResponseStreamEvents(response)
+	var names []string
+	for _, event := range events {
+		names = append(names, event.Name)
+	}
+	want := []string{
+		"response.created",
+		"response.output_item.added",
+		"response.custom_tool_call_input.delta",
+		"response.custom_tool_call_input.done",
+		"response.output_item.done",
+		"response.completed",
+	}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("stream events: got %v want %v", names, want)
+	}
+	if events[2].Data["delta"] != "text('hello')" || events[3].Data["input"] != "text('hello')" {
+		t.Fatalf("stream payloads: %+v %+v", events[2].Data, events[3].Data)
+	}
+}
