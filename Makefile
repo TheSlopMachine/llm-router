@@ -59,17 +59,33 @@ HARNESS_SCENARIOS ?= all
 HARNESS_PUBLIC_URL ?=
 HARNESS_RUN_ROOT ?= ~/.cache/llm-router/harness
 HARNESS_PHASE_TIMEOUT ?= 5m
+PLUGINS   ?=
+HARNESSES ?=
+OUTPUT    ?=
+DEBUG_MATRIX_TIMEOUT ?=
+DEBUG_MATRIX_WORKERS ?=
+DEBUG_MATRIX_MODEL_PICK ?=
+DEBUG_MATRIX_PROBES ?=
+DEBUG_MATRIX_DOCKER_HOST ?=
+DEBUG_MATRIX_ADMIN_URL ?=
+DEBUG_MATRIX_PUBLIC_URL ?=
+AGY_VERSION ?=
+CLAUDE_VERSION ?=
+CODEX_VERSION ?=
+OPENCODE_VERSION ?=
 export HOST PORT ADMIN_PORT SCOPE URL VERSION PLATFORMS BUILD_WORKERS BUILD_ASSETS_ONLY BUILD_SKIP_ASSETS LOG_LEVEL DB_PATH CACHE_PATH EVENTS_PATH EVENTS_RETENTION_DAYS CONFIGURATION_FILE PID_FILE PKG
 export LUA_POOL_BUCKET_SIZE LUA_STATE_MEMORY_LIMIT LUA_STATE_RETAINED_LIMIT LUA_PLUGIN_IDLE_MEMORY_LIMIT LUA_STATE_IDLE_TIMEOUT
 export MUTATION_PKG MUTATION_DIFF MUTATION_DRY_RUN MUTATION_TEST_SELECTION MUTATION_THRESHOLD MUTATION_STATUSES MUTATION_DIFF_STATUSES MUTATION_MUTANT MUTATION_OUTPUT MUTATION_PLAN_OUTPUT MUTATION_SHARDS
 export E2E_MODE E2E_PLUGINS E2E_TARGETS E2E_SCENARIOS E2E_STORE_DIR E2E_ADMIN_URL E2E_PUBLIC_URL E2E_TIMEOUT
 export HARNESS HARNESS_SCENARIOS HARNESS_PUBLIC_URL HARNESS_RUN_ROOT HARNESS_PHASE_TIMEOUT
+export PLUGINS HARNESSES OUTPUT DEBUG_MATRIX_TIMEOUT DEBUG_MATRIX_WORKERS DEBUG_MATRIX_MODEL_PICK DEBUG_MATRIX_PROBES DEBUG_MATRIX_DOCKER_HOST DEBUG_MATRIX_ADMIN_URL DEBUG_MATRIX_PUBLIC_URL
+export AGY_VERSION CLAUDE_VERSION CODEX_VERSION OPENCODE_VERSION
 
 BUN_MIN := 1.2
 GO_MIN  := 1.27.1
 BUN     := bun
 
-.PHONY: help check-frontend-deps check-build-deps check-actions-deps check-publish-deps go-tidy go-fmt go-fmt-check init-agents init start stop restart status browser log log-frontend clean build platforms install publish go-vet go-test go-test-race mutation-test sql-policy-test check-frontend check-go check-actions check e2e upload-plugins harness-test
+.PHONY: help check-frontend-deps check-build-deps check-actions-deps check-publish-deps go-tidy go-fmt go-fmt-check init-agents init start stop restart status browser log log-frontend clean build platforms install publish go-vet go-test go-test-race mutation-test sql-policy-test check-frontend check-go check-actions check e2e upload-plugins harness-test debug-matrix
 
 help:
 	@cat scripts/help.txt
@@ -160,6 +176,11 @@ upload-plugins:
 # CI-only: agents never run this (live CLIs, admin listener, long runtime).
 harness-test:
 	@cd scripts && GOWORK=off go run ./harness
+
+# Run isolated Docker harness-router-plugin diagnostic matrix against the running
+# stack and write Markdown reports to OUTPUT. Requires Docker, PLUGINS and OUTPUT.
+debug-matrix:
+	@cd scripts && GOWORK=off go run ./debugmatrix
 
 status:
 	@cd scripts && GOWORK=off go run ./status

@@ -64,6 +64,7 @@ The `Makefile` is the entry point (`make <target> VAR=value`, never shell-prefix
 | `make start` / `make restart` / `make stop` / `make status` | Dev stack lifecycle and state |
 | `make log` / `make log-frontend` | Query structured backend events (`EVENT_FILTERS=`, `EVENTS_SEVERITY=`, `EVENTS_LIMIT=`) or frontend log |
 | `make e2e` | Run black-box e2e tests on running stack (`E2E_MODE=`, `E2E_PLUGINS=`, `E2E_TARGETS=`, `E2E_SCENARIOS=`) |
+| `make debug-matrix` | Run isolated Docker harness-router-plugin diagnostic matrix (`PLUGINS=`, `HARNESSES=`, `OUTPUT=`) |
 | `make upload-plugins` | Install sibling store plugins with the dev binary's `llm-router plugin install` (`UPLOAD_STORE_DIR=`) |
 
 - `check-frontend-deps`, `check-build-deps`, `check-actions-deps` (shellcheck) and `check-publish-deps` (`gh` signed in) are internal prerequisites.

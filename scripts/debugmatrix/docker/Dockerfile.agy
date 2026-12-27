@@ -1,0 +1,11 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG CLI_VERSION=latest
+
+USER tester
+RUN if [ -n "$CLI_VERSION" ] && [ "$CLI_VERSION" != "latest" ]; then \
+        curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/tester/.local/bin --version "$CLI_VERSION"; \
+    else \
+        curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /home/tester/.local/bin; \
+    fi \
+    && agy --version

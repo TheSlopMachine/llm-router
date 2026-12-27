@@ -1,0 +1,9 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG CLI_VERSION=latest
+
+USER root
+RUN npm install --global "opencode-ai@${CLI_VERSION}" \
+    && npm cache clean --force
+USER tester
+RUN opencode --version
