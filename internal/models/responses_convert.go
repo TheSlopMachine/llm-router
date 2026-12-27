@@ -59,10 +59,15 @@ func responseInputMessages(raw json.RawMessage) ([]ChatMessage, error) {
 			}
 			messages = append(messages, ChatMessage{Role: "assistant", ToolCalls: []ChatToolCall{call}})
 		case "function_call_output":
+			text, parts, err := responseMessageContent(item.Output)
+			if err != nil {
+				return nil, err
+			}
 			messages = append(messages, ChatMessage{
-				Role:       "tool",
-				ToolCallID: item.CallID,
-				Content:    contentText(item.Output),
+				Role:         "tool",
+				ToolCallID:   item.CallID,
+				Content:      text,
+				ContentParts: parts,
 			})
 		}
 	}
@@ -138,28 +143,6 @@ func messageRole(role string) string {
 	default:
 		return "user"
 	}
-}
-
-// contentText reads text from a content field that is either a string or an
-// array of typed blocks. Blocks without text contribute nothing.
-func contentText(raw json.RawMessage) string {
-	var text string
-	if err := json.Unmarshal(raw, &text); err == nil {
-		return text
-	}
-	var blocks []struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &blocks); err != nil {
-		return ""
-	}
-	parts := make([]string, 0, len(blocks))
-	for _, block := range blocks {
-		if strings.TrimSpace(block.Text) != "" {
-			parts = append(parts, block.Text)
-		}
-	}
-	return strings.Join(parts, "\n")
 }
 
 // answeringModel names the model that produced response: the router stamps

@@ -53,11 +53,18 @@ type GoogleFunctionCall struct {
 	Args map[string]any `json:"args,omitempty"`
 }
 
+// GoogleFunctionResponsePart carries multimodal media inside a Gemini functionResponse.
+type GoogleFunctionResponsePart struct {
+	InlineData *GoogleBlob     `json:"inlineData,omitempty"`
+	FileData   *GoogleFileData `json:"fileData,omitempty"`
+}
+
 // GoogleFunctionResponse carries the result of a tool invocation.
 type GoogleFunctionResponse struct {
-	ID       string          `json:"id,omitempty"`
-	Name     string          `json:"name"`
-	Response json.RawMessage `json:"response"`
+	ID       string                       `json:"id,omitempty"`
+	Name     string                       `json:"name"`
+	Response json.RawMessage              `json:"response"`
+	Parts    []GoogleFunctionResponsePart `json:"parts,omitempty"`
 }
 
 // GoogleTool declares tools made available to the model.

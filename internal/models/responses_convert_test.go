@@ -86,8 +86,29 @@ func TestResponseRequestToChatFunctionOutputArrayText(t *testing.T) {
 		{"type":"function_call_output","call_id":"call_2","output":[{"type":"input_text","text":"first"},{"type":"input_text","text":"second"}]}
 	]}`)
 	messages := chatMessages(t, request)
-	if len(messages) != 2 || messages[1].Role != "tool" || messages[1].Content != "first\nsecond" {
+	if len(messages) != 2 || messages[1].Role != "tool" || messages[1].Content != "first\nsecond" || len(messages[1].ContentParts) != 0 {
 		t.Fatalf("array output: %+v", messages)
+	}
+}
+
+func TestResponseRequestToChatFunctionOutputCarriesAttachments(t *testing.T) {
+	request := decodeResponseRequest(t, `{"model":"m/x","input":[
+		{"type":"function_call","call_id":"call_3","name":"read_file","arguments":"{}"},
+		{"type":"function_call_output","call_id":"call_3","output":[
+			{"type":"input_text","text":"Showing binary file of type image/png"},
+			{"type":"input_image","image_url":"data:image/png;base64,iVBO"},
+			{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,JVBE"}
+		]}
+	]}`)
+	messages := chatMessages(t, request)
+	if len(messages) != 2 || messages[1].Role != "tool" || messages[1].ToolCallID != "call_3" {
+		t.Fatalf("tool message: %+v", messages)
+	}
+	parts := messages[1].ContentParts
+	if len(parts) != 3 || parts[0].Text != "Showing binary file of type image/png" ||
+		parts[1].ImageURL == nil || parts[1].ImageURL.URL != "data:image/png;base64,iVBO" ||
+		parts[2].File == nil || parts[2].File.Filename != "a.pdf" {
+		t.Fatalf("parts: %+v", parts)
 	}
 }
 

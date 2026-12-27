@@ -266,6 +266,34 @@ func TestAnthropicMessageRequest_Documents(t *testing.T) {
 	}
 }
 
+func TestAnthropicMessageRequest_ToolResultAttachments(t *testing.T) {
+	raw := `{"model":"mock/m","max_tokens":16,"messages":[
+		{"role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"read_file","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":[
+			{"type":"text","text":"play.png"},
+			{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBO"}},
+			{"type":"document","title":"a.pdf","source":{"type":"base64","media_type":"application/pdf","data":"JVBE"}}
+		]}]}
+	]}`
+	var request AnthropicMessageRequest
+	if err := json.Unmarshal([]byte(raw), &request); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	chat, err := request.ToChat()
+	if err != nil {
+		t.Fatalf("to chat: %v", err)
+	}
+	if len(chat.Messages) != 2 || chat.Messages[1].Role != "tool" || chat.Messages[1].ToolCallID != "call_1" {
+		t.Fatalf("tool message: %+v", chat.Messages)
+	}
+	parts := chat.Messages[1].ContentParts
+	if len(parts) != 3 || parts[0].Text != "play.png" ||
+		parts[1].ImageURL == nil || parts[1].ImageURL.URL != "data:image/png;base64,iVBO" ||
+		parts[2].File == nil || parts[2].File.Filename != "a.pdf" {
+		t.Fatalf("parts: %+v", parts)
+	}
+}
+
 func TestBatchRecord_InfoAndResults(t *testing.T) {
 	record := &BatchRecord{ID: "batch_x", Entries: []BatchEntry{{CustomID: "a"}, {CustomID: "b"}}}
 	record.Results = []BatchResultLine{

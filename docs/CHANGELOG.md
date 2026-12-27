@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (v4.0.1)
+
+- **Preserve images and files in tool results.** Tool outputs arriving through the Responses (`function_call_output`), Anthropic (`tool_result`), and Gemini (`functionResponse.parts`) endpoints now keep image and file attachments instead of dropping them to plain text.
+
 ## Done (2026-12-25, v4.0.0)
 
 - **Lower CPU use during proxy revival (`proxypool` `v2.1.3`).** When the proxy pool runs out of working proxies and retries dead ones, it now picks candidates from a priority heap instead of copying and sorting the full dead list on every wakeup.

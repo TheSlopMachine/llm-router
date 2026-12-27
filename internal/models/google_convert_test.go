@@ -184,6 +184,38 @@ func TestGoogleToChat_MultimodalAndResponseSchema(t *testing.T) {
 	}
 }
 
+func TestGoogleToChat_FunctionResponseAttachments(t *testing.T) {
+	raw := `{
+		"contents": [
+			{"role": "model", "parts": [{"functionCall": {"id": "call_1", "name": "read_file", "args": {}}}]},
+			{"role": "user", "parts": [{"functionResponse": {
+				"id": "call_1",
+				"name": "read_file",
+				"response": {"status": "ok"},
+				"parts": [
+					{"inlineData": {"mimeType": "image/png", "data": "iVBOR"}}
+				]
+			}}]}
+		]
+	}`
+	var request GoogleGenerateContentRequest
+	if err := json.Unmarshal([]byte(raw), &request); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := request.ToChat("google/gemini-2.5-flash", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chat.Messages) != 2 || chat.Messages[1].Role != "tool" || chat.Messages[1].ToolCallID != "call_1" {
+		t.Fatalf("tool message: %+v", chat.Messages)
+	}
+	parts := chat.Messages[1].ContentParts
+	if len(parts) != 2 || parts[0].Text != `{"status": "ok"}` ||
+		parts[1].ImageURL == nil || parts[1].ImageURL.URL != "data:image/png;base64,iVBOR" {
+		t.Fatalf("parts: %+v", parts)
+	}
+}
+
 func TestGoogleToChat_FailClosedUnsupportedFeatures(t *testing.T) {
 	cases := []struct {
 		name string

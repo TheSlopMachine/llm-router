@@ -156,23 +156,9 @@ func (r *AnthropicMessageRequest) ToChat() (*ChatCompletionRequest, error) {
 					texts = append(texts, block.Text)
 				}
 			case "image":
-				if block.Source == nil {
-					return nil, fmt.Errorf("messages[%d]: image block without source", i)
-				}
-				var url string
-				switch block.Source.Type {
-				case "base64":
-					if block.Source.MediaType == "" || block.Source.Data == "" {
-						return nil, fmt.Errorf("messages[%d]: base64 image needs media_type and data", i)
-					}
-					url = "data:" + block.Source.MediaType + ";base64," + block.Source.Data
-				case "url":
-					if block.Source.URL == "" {
-						return nil, fmt.Errorf("messages[%d]: url image needs url", i)
-					}
-					url = block.Source.URL
-				default:
-					return nil, fmt.Errorf("messages[%d]: unsupported image source type %q", i, block.Source.Type)
+				url, err := anthropicImageURL(i, block)
+				if err != nil {
+					return nil, err
 				}
 				if len(texts) > 0 {
 					parts = append(parts, ChatMessageContentPart{Type: "text", Text: strings.Join(texts, "\n")})
@@ -194,14 +180,15 @@ func (r *AnthropicMessageRequest) ToChat() (*ChatCompletionRequest, error) {
 				parts = append(parts, ChatMessageContentPart{Type: "file", File: file})
 			case "tool_result":
 				flushUser()
-				content, err := anthropicToolResultText(i, block.Content)
+				content, contentParts, err := anthropicToolResultContent(i, block.Content)
 				if err != nil {
 					return nil, err
 				}
 				out.Messages = append(out.Messages, ChatMessage{
-					Role:       "tool",
-					ToolCallID: block.ToolUseID,
-					Content:    content,
+					Role:         "tool",
+					ToolCallID:   block.ToolUseID,
+					Content:      content,
+					ContentParts: contentParts,
 				})
 			default:
 				return nil, fmt.Errorf("messages[%d]: unsupported block type %q in user content", i, block.Type)
@@ -330,25 +317,68 @@ func anthropicDocumentFile(index int, block AnthropicContentBlock) (*ChatMessage
 	return file, nil
 }
 
-func anthropicToolResultText(index int, raw json.RawMessage) (string, error) {
+func anthropicImageURL(index int, block AnthropicContentBlock) (string, error) {
+	if block.Source == nil {
+		return "", fmt.Errorf("messages[%d]: image block without source", index)
+	}
+	switch block.Source.Type {
+	case "base64":
+		if block.Source.MediaType == "" || block.Source.Data == "" {
+			return "", fmt.Errorf("messages[%d]: base64 image needs media_type and data", index)
+		}
+		return "data:" + block.Source.MediaType + ";base64," + block.Source.Data, nil
+	case "url":
+		if block.Source.URL == "" {
+			return "", fmt.Errorf("messages[%d]: url image needs url", index)
+		}
+		return block.Source.URL, nil
+	default:
+		return "", fmt.Errorf("messages[%d]: unsupported image source type %q", index, block.Source.Type)
+	}
+}
+
+func anthropicToolResultContent(index int, raw json.RawMessage) (string, []ChatMessageContentPart, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
-		return "", nil
+		return "", nil, nil
 	}
 	blocks, err := AnthropicBlocks(raw)
 	if err != nil {
-		return "", fmt.Errorf("messages[%d]: tool_result content: %w", index, err)
+		return "", nil, fmt.Errorf("messages[%d]: tool_result content: %w", index, err)
 	}
 	var texts []string
+	var parts []ChatMessageContentPart
+	attachments := false
 	for _, block := range blocks {
-		if block.Type != "text" {
-			return "", fmt.Errorf("messages[%d]: tool_result supports text blocks only", index)
-		}
-		if strings.TrimSpace(block.Text) != "" {
-			texts = append(texts, block.Text)
+		switch block.Type {
+		case "text":
+			if strings.TrimSpace(block.Text) != "" {
+				texts = append(texts, block.Text)
+				parts = append(parts, ChatMessageContentPart{Type: "text", Text: block.Text})
+			}
+		case "image":
+			url, err := anthropicImageURL(index, block)
+			if err != nil {
+				return "", nil, err
+			}
+			parts = append(parts, ChatMessageContentPart{Type: "image_url", ImageURL: &ChatMessageImageURL{URL: url}})
+			attachments = true
+		case "document":
+			file, err := anthropicDocumentFile(index, block)
+			if err != nil {
+				return "", nil, err
+			}
+			parts = append(parts, ChatMessageContentPart{Type: "file", File: file})
+			attachments = true
+		default:
+			return "", nil, fmt.Errorf("messages[%d]: unsupported block type %q in tool_result content", index, block.Type)
 		}
 	}
-	return strings.Join(texts, "\n"), nil
+	text := strings.Join(texts, "\n")
+	if !attachments {
+		return text, nil, nil
+	}
+	return text, parts, nil
 }
 
 // AnthropicMessageFromChat renders the chat completion as an Anthropic message.

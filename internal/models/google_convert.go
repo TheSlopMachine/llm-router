@@ -253,12 +253,36 @@ func googleToolMessage(contentIndex, partIndex int, functionResponse *GoogleFunc
 	if trimmed := strings.TrimSpace(string(functionResponse.Response)); trimmed != "" && trimmed != "null" {
 		content = trimmed
 	}
-	return ChatMessage{
+	message := ChatMessage{
 		Role:       "tool",
 		ToolCallID: callID,
 		Name:       functionResponse.Name,
 		Content:    content,
-	}, nil
+	}
+	if len(functionResponse.Parts) > 0 {
+		messageParts := make([]ChatMessageContentPart, 0, len(functionResponse.Parts)+1)
+		messageParts = append(messageParts, ChatMessageContentPart{Type: "text", Text: content})
+		for _, responsePart := range functionResponse.Parts {
+			switch {
+			case responsePart.InlineData != nil:
+				converted, err := googleInlineDataPart(contentIndex, partIndex, responsePart.InlineData)
+				if err != nil {
+					return ChatMessage{}, err
+				}
+				messageParts = append(messageParts, converted)
+			case responsePart.FileData != nil:
+				converted, err := googleFileDataPart(contentIndex, partIndex, responsePart.FileData)
+				if err != nil {
+					return ChatMessage{}, err
+				}
+				messageParts = append(messageParts, converted)
+			}
+		}
+		if len(messageParts) > 1 {
+			message.ContentParts = messageParts
+		}
+	}
+	return message, nil
 }
 
 func googleInlineDataPart(contentIndex, partIndex int, blob *GoogleBlob) (ChatMessageContentPart, error) {
