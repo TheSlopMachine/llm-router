@@ -294,6 +294,24 @@ func TestAnthropicMessageRequest_ToolResultAttachments(t *testing.T) {
 	}
 }
 
+func TestAnthropicMessageRequest_SystemRoleMessage(t *testing.T) {
+	raw := `{"model":"mock/m","max_tokens":16,"messages":[
+		{"role":"user","content":"hello"},
+		{"role":"system","content":[{"type":"text","text":"SessionStart hook output"}]}
+	]}`
+	var request AnthropicMessageRequest
+	if err := json.Unmarshal([]byte(raw), &request); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	chat, err := request.ToChat()
+	if err != nil {
+		t.Fatalf("to chat: %v", err)
+	}
+	if len(chat.Messages) != 2 || chat.Messages[1].Role != "system" || chat.Messages[1].Content != "SessionStart hook output" {
+		t.Fatalf("messages: %+v", chat.Messages)
+	}
+}
+
 func TestBatchRecord_InfoAndResults(t *testing.T) {
 	record := &BatchRecord{ID: "batch_x", Entries: []BatchEntry{{CustomID: "a"}, {CustomID: "b"}}}
 	record.Results = []BatchResultLine{

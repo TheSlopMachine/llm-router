@@ -112,13 +112,31 @@ func (r *AnthropicMessageRequest) ToChat() (*ChatCompletionRequest, error) {
 			return nil, fmt.Errorf("messages[%d]: %w", i, err)
 		}
 		switch probe.Role {
-		case "user", "assistant":
+		case "system", "user", "assistant":
 		default:
-			return nil, fmt.Errorf("messages[%d]: unsupported role %q (user and assistant only)", i, probe.Role)
+			return nil, fmt.Errorf("messages[%d]: unsupported role %q (system, user and assistant only)", i, probe.Role)
 		}
 		blocks, err := AnthropicBlocks(probe.Content)
 		if err != nil {
 			return nil, fmt.Errorf("messages[%d]: %w", i, err)
+		}
+		if probe.Role == "system" {
+			var texts []string
+			for _, block := range blocks {
+				if block.Type != "text" {
+					return nil, fmt.Errorf("messages[%d]: unsupported block type %q in system content", i, block.Type)
+				}
+				if strings.TrimSpace(block.Text) != "" {
+					texts = append(texts, block.Text)
+				}
+			}
+			if len(texts) > 0 {
+				out.Messages = append(out.Messages, ChatMessage{
+					Role:    "system",
+					Content: strings.Join(texts, "\n"),
+				})
+			}
+			continue
 		}
 		if probe.Role == "assistant" {
 			msg, err := anthropicAssistantMessage(i, blocks)

@@ -3,6 +3,7 @@
 ## Unreleased (v4.0.1)
 
 - **Preserve images and files in tool results.** Tool outputs arriving through the Responses (`function_call_output`), Anthropic (`tool_result`), and Gemini (`functionResponse.parts`) endpoints now keep image and file attachments instead of dropping them to plain text.
+- **Accept `system` role messages in `/v1/messages`.** Anthropic message requests that include inline `role: "system"` entries (such as Claude Code session-start hooks) now convert to system chat turns instead of failing validation.
 
 ## Done (2026-12-25, v4.0.0)
 
