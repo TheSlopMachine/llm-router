@@ -644,3 +644,111 @@ func TestBackupCarriesNetworkBackedProvider(t *testing.T) {
 		t.Fatalf("restored = %+v, err=%v, want the network-backed row", restored, err)
 	}
 }
+
+func TestImportPreFourBackupSkipsIncompatiblePluginsAndKeepsOrphans(t *testing.T) {
+	ctx := context.Background()
+	target := newDataStack(t)
+	if err := target.repositories.EnsureBuiltinRepos(); err != nil {
+		t.Fatalf("seed builtin repos: %v", err)
+	}
+	builtinRepos, err := target.repositories.List()
+	if err != nil || len(builtinRepos) == 0 {
+		t.Fatalf("list builtin repos: %v (len=%d)", err, len(builtinRepos))
+	}
+
+	legacySource := []byte("-- @plugin_api 2.0.0\nllm_router.register({ id = 'legacy' })\n")
+	content := &backupContent{
+		routerVersion: "3.3.1",
+		sections:      []Section{SectionSettings, SectionPlugins, SectionProviders},
+		secrets:       SecretsPlain,
+		settings:      &models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled"},
+		repositories: []*pluginrepo.RepoRecord{{
+			ID:        "index/legacy-official",
+			Kind:      pluginrepo.RepoKindIndex,
+			SourceURL: builtinRepos[0].SourceURL,
+			IndexURL:  "https://raw.githubusercontent.com/TheSlopMachine/llm-router-store/main/llm-router-plugins/index.json",
+		}},
+		plugins: []backupPlugin{{
+			entry: pluginEntry{
+				ID:       "TheSlopMachine/Legacy",
+				Version:  "2.0.0",
+				TypeKeys: []string{"legacy"},
+				Origin:   luaplugin.PluginOrigin{Manual: true},
+			},
+			source: legacySource,
+		}},
+		providers: []backupProvider{
+			{
+				instance: &models.ProviderInstance{ID: "legacy", Name: "Legacy", TypeKey: "legacy"},
+				credentials: []*models.Credential{{
+					ID:         "legacy-cred-1",
+					ProviderID: "legacy",
+					Label:      "Saved Legacy Key",
+					Data:       map[string]any{"api_key": "sk-legacy-secret"},
+				}},
+			},
+			{
+				instance: &models.ProviderInstance{ID: "custom:demo", Name: "Demo", TypeKey: provider.TypeCustom, Config: map[string]any{"base_url": "https://example.test/v1"}},
+				credentials: []*models.Credential{{
+					ID:         "custom-cred-1",
+					ProviderID: "custom:demo",
+					Label:      "Custom Key",
+					Data:       map[string]any{"api_key": "sk-custom-secret"},
+				}},
+			},
+		},
+	}
+	codec, manifest, err := newExportSecrets(SecretsPlain, "")
+	if err != nil {
+		t.Fatalf("export secrets: %v", err)
+	}
+	archive, err := writeBackupArchive(content, codec, manifest)
+	if err != nil {
+		t.Fatalf("write archive: %v", err)
+	}
+
+	preview, err := target.service.Preview(ctx, archive, "", ImportOptions{Mode: ImportMerge})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	codes := map[WarningCode]bool{}
+	for _, warning := range preview.Warnings {
+		codes[warning.Code] = true
+	}
+	if !codes[WarningIncompatiblePlugin] || !codes[WarningMissingPlugin] {
+		t.Fatalf("warnings = %+v, want incompatible_plugin and missing_plugin", preview.Warnings)
+	}
+
+	result, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if result.Failure != nil {
+		t.Fatalf("import failed unexpectedly: %+v", result.Failure)
+	}
+	if _, err := target.providers.Get(ctx, "custom:demo"); err != nil {
+		t.Fatalf("custom provider missing after import: %v", err)
+	}
+	orphans, err := target.credentials.ListOrphans(ctx)
+	if err != nil {
+		t.Fatalf("list orphans: %v", err)
+	}
+	if len(orphans) != 1 || orphans[0].ID != "legacy-cred-1" || orphans[0].ProviderID != "legacy" {
+		t.Fatalf("orphans = %+v, want legacy-cred-1 preserved for legacy", orphans)
+	}
+
+	repreview, err := target.service.Preview(ctx, archive, "", ImportOptions{Mode: ImportMerge})
+	if err != nil {
+		t.Fatalf("re-preview: %v", err)
+	}
+	for _, section := range repreview.Sections {
+		for _, item := range section.Items {
+			if section.Section == SectionSettings && item.Kind == KindSettings && item.Updated != 0 {
+				t.Fatalf("settings re-preview reported updated=%d, want 0", item.Updated)
+			}
+			if section.Section == SectionPlugins && item.Kind == KindRepositories && item.Created != 0 {
+				t.Fatalf("repositories re-preview reported created=%d, want 0", item.Created)
+			}
+		}
+	}
+}

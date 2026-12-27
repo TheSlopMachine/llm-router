@@ -242,6 +242,9 @@ const (
 	// WarningPluginTypeTaken: another stored plugin serves a type of the
 	// backup plugin; the backup plugin is skipped.
 	WarningPluginTypeTaken WarningCode = "plugin_type_taken"
+	// WarningIncompatiblePlugin: the backup plugin targets an incompatible
+	// plugin API version; it is skipped so the rest of the backup imports.
+	WarningIncompatiblePlugin WarningCode = "incompatible_plugin"
 )
 
 // ImportWarning is one item the import changes or skips. Item names the

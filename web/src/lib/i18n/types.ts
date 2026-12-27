@@ -811,6 +811,7 @@ export type TranslationKey =
   | 'data.import.warning.missing_credential.desc'
   | 'data.import.warning.older_plugin.desc'
   | 'data.import.warning.plugin_type_taken.desc'
+  | 'data.import.warning.incompatible_plugin.desc'
   | 'data.import.done.title'
   | 'data.import.failed.desc'
   | 'data.orphans.title'

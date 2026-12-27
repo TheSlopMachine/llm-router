@@ -812,6 +812,7 @@ export const en: TranslationRecord = {
   'data.import.warning.missing_credential.desc': '{item}: credential {target} is missing. The reference is dropped.',
   'data.import.warning.older_plugin.desc': '{item}: the installed version {target} is newer and stays.',
   'data.import.warning.plugin_type_taken.desc': '{item}: plugin {target} already serves its types. The plugin is skipped.',
+  'data.import.warning.incompatible_plugin.desc': '{item}: incompatible with plugin API {target}. Install a compatible version from the store.',
   'data.import.done.title': 'Import Complete',
   'data.import.failed.desc': 'Stopped at {item}: {error}. Import the file again to finish.',
   'data.orphans.title': 'Orphans',

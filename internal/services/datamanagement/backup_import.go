@@ -272,6 +272,15 @@ func (planner *importPlanner) planSettings(ctx context.Context) error {
 	current.ProxyMaxChecks, current.ProxyEnabled, current.ProxyPoolEnabled = nil, nil, nil
 	settings := *planner.content.settings
 	settings.ProxyMaxChecks, settings.ProxyEnabled, settings.ProxyPoolEnabled = nil, nil, nil
+	if settings.DirectIPv6 == nil {
+		settings.DirectIPv6 = current.DirectIPv6
+	}
+	if settings.TimeZone == nil {
+		settings.TimeZone = current.TimeZone
+	}
+	if settings.WeekStart == nil {
+		settings.WeekStart = current.WeekStart
+	}
 	planner.step(SectionSettings, KindSettings, changeAction(true, sameJSON(current, settings)), "settings", func(ctx context.Context) error {
 		return planner.dependencies().Settings.PutSettings(ctx, settings)
 	})
@@ -336,6 +345,10 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 	storeRepositories := []string{}
 	for _, plugin := range planner.content.plugins {
 		if !needed(plugin) {
+			continue
+		}
+		if plugin.source != nil && !pluginSourceCompatible(plugin.source) {
+			planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
 			continue
 		}
 		index := slices.IndexFunc(stored, func(current *luaplugin.PluginRecord) bool { return current.ID == plugin.entry.ID })
@@ -484,6 +497,14 @@ func (planner *importPlanner) pluginSource(ctx context.Context, plugin backupPlu
 	return source, nil
 }
 
+func pluginSourceCompatible(source []byte) bool {
+	manifest, err := luaplugin.ParseManifest(source)
+	if err != nil {
+		return false
+	}
+	return luaplugin.CheckAPI(manifest.API) == nil
+}
+
 func sameRepoIdentity(a, b *pluginrepo.RepoRecord) bool {
 	if a == nil || b == nil {
 		return false
@@ -491,8 +512,8 @@ func sameRepoIdentity(a, b *pluginrepo.RepoRecord) bool {
 	if a.ID != "" && a.ID == b.ID {
 		return true
 	}
-	if a.Kind == pluginrepo.RepoKindGit && b.Kind == pluginrepo.RepoKindGit {
-		return a.SourceURL != "" && a.SourceURL == b.SourceURL
+	if a.SourceURL != "" && a.SourceURL == b.SourceURL {
+		return true
 	}
 	return a.IndexURL != "" && a.IndexURL == b.IndexURL
 }
@@ -653,6 +674,11 @@ func (planner *importPlanner) planProviders(ctx context.Context) error {
 			}
 		} else if instance.TypeKey != provider.TypeCustom && !slices.Contains(planner.servedTypes, instance.TypeKey) {
 			planner.warn(SectionProviders, WarningMissingPlugin, instance.Name, instance.TypeKey)
+			if planner.content.hasSecrets() && len(entry.credentials) > 0 {
+				if err := planner.planCredentials(entry.credentials, instance.ID, credentials); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		planner.providerIDs = append(planner.providerIDs, instance.ID)

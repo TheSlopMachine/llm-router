@@ -1091,7 +1091,7 @@ export type BackupSection = 'settings' | 'plugins' | 'proxy' | 'providers' | 'vi
 export type BackupSecrets = 'router_key' | 'password' | 'plain' | 'none'
 export type BackupImportMode = 'merge' | 'restore'
 export type BackupItemKind = 'settings' | 'repositories' | 'plugins' | 'proxy_settings' | 'proxy_pools' | 'providers' | 'credentials' | 'virtual_models' | 'tokens'
-export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin' | 'plugin_type_taken'
+export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin' | 'plugin_type_taken' | 'incompatible_plugin'
 
 export interface SectionStats {
   section: BackupSection

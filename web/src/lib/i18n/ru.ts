@@ -812,6 +812,7 @@ export const ru: TranslationRecord = {
   'data.import.warning.missing_credential.desc': '{item}: нет учётных данных {target}. Ссылка удалена.',
   'data.import.warning.older_plugin.desc': '{item}: установленная версия {target} новее и останется.',
   'data.import.warning.plugin_type_taken.desc': '{item}: плагин {target} уже обслуживает его типы. Плагин пропущен.',
+  'data.import.warning.incompatible_plugin.desc': '{item}: несовместим с Plugin API {target}. Установите совместимую версию из магазина.',
   'data.import.done.title': 'Импорт завершён',
   'data.import.failed.desc': 'Остановлено на {item}: {error}. Импортируйте файл ещё раз, чтобы закончить.',
   'data.orphans.title': 'Осиротевшие данные',

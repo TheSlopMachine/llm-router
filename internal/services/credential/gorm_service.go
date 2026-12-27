@@ -257,10 +257,14 @@ func (s *GormService) Restore(ctx context.Context, credential *models.Credential
 	if data == nil {
 		data = map[string]any{}
 	}
-	data, err = s.validateCredentialData(ctx, providerService, credential.ProviderID, data)
+	validated, err := s.validateCredentialData(ctx, providerService, credential.ProviderID, data)
 	if err != nil {
-		s.log().Debug("Credential validation rejects input", "credential_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
-		return err
+		if !stdErrors.Is(err, apierrors.ErrNotFound) {
+			s.log().Debug("Credential validation rejects input", "credential_id", credential.ID, "provider_id", credential.ProviderID, "error", err)
+			return err
+		}
+	} else {
+		data = validated
 	}
 	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		now := util.Now()
