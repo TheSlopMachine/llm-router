@@ -9,6 +9,8 @@ package models
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -315,19 +317,21 @@ func NewModerationID() string { return mintCompatID("modr_", 24) }
 // ─────────────────────────────────────────────
 
 // ResponseInputItem is one input item: message, function call, function call
-// output, custom tool call, custom tool call output or reasoning. Content and
-// Output stay opaque JSON until ResponseRequest.ToChat decodes them per item
-// type.
+// output, custom tool call, custom tool call output, additional_tools or
+// reasoning. Content and Output stay opaque JSON until ResponseRequest.ToChat
+// decodes them per item type.
 type ResponseInputItem struct {
-	Type      string          `json:"type,omitempty"`
-	ID        string          `json:"id,omitempty"`
-	Role      string          `json:"role,omitempty"`
-	Content   json.RawMessage `json:"content,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	CallID    string          `json:"call_id,omitempty"`
-	Arguments string          `json:"arguments,omitempty"`
-	Input     string          `json:"input,omitempty"`
-	Output    json.RawMessage `json:"output,omitempty"`
+	Type      string            `json:"type,omitempty"`
+	ID        string            `json:"id,omitempty"`
+	Role      string            `json:"role,omitempty"`
+	Content   json.RawMessage   `json:"content,omitempty"`
+	Name      string            `json:"name,omitempty"`
+	Namespace string            `json:"namespace,omitempty"`
+	CallID    string            `json:"call_id,omitempty"`
+	Arguments string            `json:"arguments,omitempty"`
+	Input     string            `json:"input,omitempty"`
+	Output    json.RawMessage   `json:"output,omitempty"`
+	Tools     []json.RawMessage `json:"tools,omitempty"`
 }
 
 // ResponseContentPart is one typed block of a message item.
@@ -340,6 +344,7 @@ type ResponseContentPart struct {
 // ResponseOutputItem is one produced output block. Messages carry Content
 // (output_text parts) and Text for clients that read the flat form. Function
 // calls carry CallID and Arguments; custom tool calls carry CallID and Input.
+// Namespace preserves the container name for tools declared inside a namespace.
 type ResponseOutputItem struct {
 	Type      string                `json:"type"`
 	ID        string                `json:"id,omitempty"`
@@ -348,6 +353,7 @@ type ResponseOutputItem struct {
 	Text      string                `json:"text,omitempty"`
 	Content   []ResponseContentPart `json:"content,omitempty"`
 	Name      string                `json:"name,omitempty"`
+	Namespace string                `json:"namespace,omitempty"`
 	CallID    string                `json:"call_id,omitempty"`
 	Arguments string                `json:"arguments,omitempty"`
 	Input     string                `json:"input,omitempty"`
@@ -428,28 +434,206 @@ func (r *ResponseRequest) InputTexts() []string {
 	return out
 }
 
-// CustomToolNames returns the names of freeform ("custom") tools declared in
-// the request so egress can emit custom_tool_call items for them.
+// CustomToolNames returns the flat chat names of freeform ("custom") tools
+// declared in top-level tools or input additional_tools items.
 func (r *ResponseRequest) CustomToolNames() map[string]bool {
+	resolved := r.resolveResponseTools()
 	var names map[string]bool
-	for _, raw := range r.Tools {
-		var tool struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(raw, &tool) == nil && tool.Type == "custom" && tool.Name != "" {
+	for _, tool := range resolved.tools {
+		if tool.IsCustom {
 			if names == nil {
 				names = map[string]bool{}
 			}
-			names[tool.Name] = true
+			names[tool.ChatName] = true
 		}
 	}
 	return names
 }
 
+type resolvedResponseTool struct {
+	ChatName    string
+	Name        string
+	Namespace   string
+	IsCustom    bool
+	Description string
+	Parameters  map[string]any
+}
+
+type responseToolSet struct {
+	tools      []resolvedResponseTool
+	byChatName map[string]resolvedResponseTool
+	byKey      map[string]resolvedResponseTool
+	indexByKey map[string]int
+	usedNames  map[string]bool
+}
+
+func newResponseToolSet() responseToolSet {
+	return responseToolSet{
+		byChatName: map[string]resolvedResponseTool{},
+		byKey:      map[string]resolvedResponseTool{},
+		indexByKey: map[string]int{},
+		usedNames:  map[string]bool{},
+	}
+}
+
+func responseToolKey(namespace, name string) string {
+	return namespace + "\x00" + name
+}
+
+func (s *responseToolSet) add(tool resolvedResponseTool) {
+	key := responseToolKey(tool.Namespace, tool.Name)
+	if index, exists := s.indexByKey[key]; exists {
+		tool.ChatName = s.tools[index].ChatName
+		s.tools[index] = tool
+		s.byChatName[tool.ChatName] = tool
+		s.byKey[key] = tool
+		return
+	}
+	tool.ChatName = encodeResponseToolName(tool.Namespace, tool.Name, s.usedNames)
+	s.usedNames[tool.ChatName] = true
+	s.indexByKey[key] = len(s.tools)
+	s.tools = append(s.tools, tool)
+	s.byChatName[tool.ChatName] = tool
+	s.byKey[key] = tool
+}
+
+func (s responseToolSet) chatNameFor(namespace, name string) string {
+	if tool, ok := s.byKey[responseToolKey(namespace, name)]; ok {
+		return tool.ChatName
+	}
+	if namespace == "" {
+		return name
+	}
+	return encodeResponseToolName(namespace, name, s.usedNames)
+}
+
+func sanitizeResponseToolSegment(raw string) string {
+	var out strings.Builder
+	out.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+			out.WriteByte(ch)
+		} else {
+			out.WriteByte('_')
+		}
+	}
+	return out.String()
+}
+
+const maxChatToolNameLength = 64
+
+func encodeResponseToolName(namespace, name string, used map[string]bool) string {
+	if namespace == "" {
+		return name
+	}
+	candidate := sanitizeResponseToolSegment(namespace) + "__" + sanitizeResponseToolSegment(name)
+	if len(candidate) <= maxChatToolNameLength && !used[candidate] {
+		return candidate
+	}
+	sum := sha256.Sum256([]byte(namespace + "\x00" + name))
+	suffix := "_" + hex.EncodeToString(sum[:])[:8]
+	prefix := candidate
+	if len(prefix) > maxChatToolNameLength-len(suffix) {
+		prefix = prefix[:maxChatToolNameLength-len(suffix)]
+	}
+	return prefix + suffix
+}
+
+func (r *ResponseRequest) resolveResponseTools() responseToolSet {
+	set := newResponseToolSet()
+	if r == nil {
+		return set
+	}
+	collectResponseTools(&set, "", r.Tools)
+	trimmed := strings.TrimSpace(string(r.Input))
+	if trimmed != "" && trimmed != "null" && strings.HasPrefix(trimmed, "[") {
+		var items []ResponseInputItem
+		if json.Unmarshal(r.Input, &items) == nil {
+			for _, item := range items {
+				if item.Type == "additional_tools" && len(item.Tools) > 0 {
+					collectResponseTools(&set, "", item.Tools)
+				}
+			}
+		}
+	}
+	return set
+}
+
+func collectResponseTools(set *responseToolSet, namespace string, raws []json.RawMessage) {
+	for _, raw := range raws {
+		var tool struct {
+			Type        string            `json:"type"`
+			Name        string            `json:"name"`
+			Description string            `json:"description,omitempty"`
+			Parameters  map[string]any    `json:"parameters,omitempty"`
+			Tools       []json.RawMessage `json:"tools,omitempty"`
+			Format      *struct {
+				Type       string `json:"type"`
+				Syntax     string `json:"syntax,omitempty"`
+				Definition string `json:"definition,omitempty"`
+			} `json:"format,omitempty"`
+		}
+		if err := json.Unmarshal(raw, &tool); err != nil {
+			continue
+		}
+		if tool.Type == "namespace" {
+			nextNamespace := tool.Name
+			if namespace != "" && nextNamespace != "" {
+				nextNamespace = namespace + "__" + nextNamespace
+			} else if nextNamespace == "" {
+				nextNamespace = namespace
+			}
+			collectResponseTools(set, nextNamespace, tool.Tools)
+			continue
+		}
+		if tool.Name == "" {
+			continue
+		}
+		switch tool.Type {
+		case "", "function":
+			set.add(resolvedResponseTool{
+				Name:        tool.Name,
+				Namespace:   namespace,
+				Description: tool.Description,
+				Parameters:  tool.Parameters,
+			})
+		case "custom":
+			description := tool.Description
+			if tool.Format != nil && tool.Format.Type == "grammar" && tool.Format.Definition != "" {
+				suffix := "Pass the raw tool input string in the `input` field"
+				if tool.Format.Syntax != "" {
+					suffix += " (" + tool.Format.Syntax + " grammar)"
+				}
+				suffix += ":\n" + tool.Format.Definition
+				if description != "" {
+					description += "\n\n" + suffix
+				} else {
+					description = suffix
+				}
+			}
+			set.add(resolvedResponseTool{
+				Name:        tool.Name,
+				Namespace:   namespace,
+				IsCustom:    true,
+				Description: description,
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"input": map[string]any{"type": "string"},
+					},
+					"required": []string{"input"},
+				},
+			})
+		}
+	}
+}
+
 // ToChat maps the response request onto the chat pipeline: instructions
 // become the system turn, input items become chat turns, function and custom
-// tools become chat tools. An attachment the router cannot carry is an error.
+// tools (from top-level tools and additional_tools input items, including
+// nested namespace containers) become chat tools. An attachment the router
+// cannot carry is an error.
 func (r *ResponseRequest) ToChat() (*ChatCompletionRequest, error) {
 	out := &ChatCompletionRequest{
 		Model:  r.Model,
@@ -468,86 +652,40 @@ func (r *ResponseRequest) ToChat() (*ChatCompletionRequest, error) {
 	if strings.TrimSpace(r.Instructions) != "" {
 		out.Messages = append(out.Messages, ChatMessage{Role: "system", Content: r.Instructions})
 	}
-	input, err := responseInputMessages(r.Input)
+	tools := r.resolveResponseTools()
+	input, err := responseInputMessages(r.Input, tools)
 	if err != nil {
 		return nil, err
 	}
 	out.Messages = append(out.Messages, input...)
-	for _, raw := range r.Tools {
-		var tool struct {
-			Type        string         `json:"type"`
-			Name        string         `json:"name"`
-			Description string         `json:"description,omitempty"`
-			Parameters  map[string]any `json:"parameters,omitempty"`
-			Format      *struct {
-				Type       string `json:"type"`
-				Syntax     string `json:"syntax,omitempty"`
-				Definition string `json:"definition,omitempty"`
-			} `json:"format,omitempty"`
-		}
-		if err := json.Unmarshal(raw, &tool); err != nil {
-			continue
-		}
-		if tool.Name == "" {
-			continue
-		}
-		switch tool.Type {
-		case "", "function":
-			out.Tools = append(out.Tools, ChatTool{
-				Type: "function",
-				Function: &ChatToolFunction{
-					Name:        tool.Name,
-					Description: tool.Description,
-					Parameters:  tool.Parameters,
-				},
-			})
-		case "custom":
-			description := tool.Description
-			if tool.Format != nil && tool.Format.Type == "grammar" && tool.Format.Definition != "" {
-				suffix := "Pass the raw tool input string in the `input` field"
-				if tool.Format.Syntax != "" {
-					suffix += " (" + tool.Format.Syntax + " grammar)"
-				}
-				suffix += ":\n" + tool.Format.Definition
-				if description != "" {
-					description += "\n\n" + suffix
-				} else {
-					description = suffix
-				}
-			}
-			out.Tools = append(out.Tools, ChatTool{
-				Type: "function",
-				Function: &ChatToolFunction{
-					Name:        tool.Name,
-					Description: description,
-					Parameters: map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"input": map[string]any{"type": "string"},
-						},
-						"required": []string{"input"},
-					},
-				},
-			})
-		}
+	for _, tool := range tools.tools {
+		out.Tools = append(out.Tools, ChatTool{
+			Type: "function",
+			Function: &ChatToolFunction{
+				Name:        tool.ChatName,
+				Description: tool.Description,
+				Parameters:  tool.Parameters,
+			},
+		})
 	}
 	if r.ToolChoice != nil {
-		out.ToolChoice = normalizeResponseToolChoice(r.ToolChoice)
+		out.ToolChoice = normalizeResponseToolChoice(r.ToolChoice, tools)
 	}
 	return out, nil
 }
 
-func normalizeResponseToolChoice(choice any) any {
+func normalizeResponseToolChoice(choice any, tools responseToolSet) any {
 	fields, ok := choice.(map[string]any)
 	if !ok {
 		return choice
 	}
 	toolType, _ := fields["type"].(string)
 	name, _ := fields["name"].(string)
+	namespace, _ := fields["namespace"].(string)
 	if (toolType == "custom" || toolType == "function") && name != "" {
 		return map[string]any{
 			"type":     "function",
-			"function": map[string]any{"name": name},
+			"function": map[string]any{"name": tools.chatNameFor(namespace, name)},
 		}
 	}
 	return choice

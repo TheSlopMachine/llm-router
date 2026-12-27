@@ -311,3 +311,113 @@ func TestResponseRequestCustomToolsRoundTrip(t *testing.T) {
 		t.Fatalf("stream payloads: %+v %+v", events[2].Data, events[3].Data)
 	}
 }
+
+func TestResponseRequestAdditionalToolsAndNamespaces(t *testing.T) {
+	raw := `{
+		"model": "codex/gpt-6-luna",
+		"tools": [
+			{"type": "function", "name": "run", "description": "top-level run", "parameters": {"type": "object"}}
+		],
+		"tool_choice": {"type": "custom", "namespace": "functions", "name": "exec"},
+		"input": [
+			{
+				"type": "additional_tools",
+				"id": "at_1",
+				"role": "developer",
+				"tools": [
+					{
+						"type": "namespace",
+						"name": "functions",
+						"tools": [
+							{"type": "custom", "name": "exec", "description": "run js"},
+							{"type": "function", "name": "run", "description": "namespaced run", "parameters": {"type": "object"}}
+						]
+					},
+					{
+						"type": "namespace",
+						"name": "other",
+						"tools": [
+							{"type": "function", "name": "run", "description": "other run", "parameters": {"type": "object"}},
+							{"type": "function", "name": "very_long_tool_name_exceeding_the_sixty_four_character_limit_for_chat_tools", "description": "long", "parameters": {"type": "object"}}
+						]
+					}
+				]
+			},
+			{"type": "message", "role": "user", "content": "hi"},
+			{"type": "custom_tool_call", "id": "ctc_1", "call_id": "call_1", "namespace": "functions", "name": "exec", "input": "text('ok')"},
+			{"type": "custom_tool_call_output", "call_id": "call_1", "output": "ok"}
+		]
+	}`
+	request := decodeResponseRequest(t, raw)
+	chat, err := request.ToChat()
+	if err != nil {
+		t.Fatalf("to chat: %v", err)
+	}
+	if len(chat.Messages) != 3 || chat.Messages[0].Role != "user" {
+		t.Fatalf("additional_tools must not emit a chat message: %+v", chat.Messages)
+	}
+	if len(chat.Tools) != 5 {
+		t.Fatalf("got %d tools, want 5: %+v", len(chat.Tools), chat.Tools)
+	}
+	if chat.Tools[0].Function.Name != "run" ||
+		chat.Tools[1].Function.Name != "functions__exec" ||
+		chat.Tools[2].Function.Name != "functions__run" ||
+		chat.Tools[3].Function.Name != "other__run" {
+		t.Fatalf("unexpected flattened tool names: %+v", chat.Tools)
+	}
+	longChatName := chat.Tools[4].Function.Name
+	if len(longChatName) > maxChatToolNameLength {
+		t.Fatalf("long tool name %q exceeds %d chars", longChatName, maxChatToolNameLength)
+	}
+	choiceMap, ok := chat.ToolChoice.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected tool_choice: %+v", chat.ToolChoice)
+	}
+	fnChoice, ok := choiceMap["function"].(map[string]any)
+	if !ok || fnChoice["name"] != "functions__exec" {
+		t.Fatalf("tool_choice did not resolve namespace: %+v", chat.ToolChoice)
+	}
+	if chat.Messages[1].ToolCalls[0].Function.Name != "functions__exec" {
+		t.Fatalf("replayed custom_tool_call lost namespace encoding: %+v", chat.Messages[1].ToolCalls)
+	}
+
+	reply := &ChatCompletionResponse{Choices: []ChatCompletionChoice{{Message: ChatMessage{
+		ToolCalls: []ChatToolCall{
+			{ID: "call_2", Type: "function", Function: ChatToolFunction{Name: "functions__exec", Arguments: `{"input":"text(1)"}`}},
+			{ID: "call_3", Type: "function", Function: ChatToolFunction{Name: "other__run", Arguments: `{}`}},
+			{ID: "call_4", Type: "function", Function: ChatToolFunction{Name: longChatName, Arguments: `{}`}},
+		},
+	}}}}
+	response := ResponseObjectFromChat("resp_ns", &request, reply)
+	if len(response.Output) != 3 {
+		t.Fatalf("got %d output items, want 3: %+v", len(response.Output), response.Output)
+	}
+	if response.Output[0].Type != "custom_tool_call" || response.Output[0].Namespace != "functions" || response.Output[0].Name != "exec" || response.Output[0].Input != "text(1)" {
+		t.Fatalf("unexpected custom_tool_call egress: %+v", response.Output[0])
+	}
+	if response.Output[1].Type != "function_call" || response.Output[1].Namespace != "other" || response.Output[1].Name != "run" {
+		t.Fatalf("unexpected function_call egress: %+v", response.Output[1])
+	}
+	if response.Output[2].Type != "function_call" || response.Output[2].Namespace != "other" || response.Output[2].Name != "very_long_tool_name_exceeding_the_sixty_four_character_limit_for_chat_tools" {
+		t.Fatalf("unexpected truncated tool egress: %+v", response.Output[2])
+	}
+	events := ResponseStreamEvents(response)
+	if events[1].Data["item"].(ResponseOutputItem).Namespace != "functions" {
+		t.Fatalf("SSE output_item.added missing namespace: %+v", events[1].Data)
+	}
+}
+
+func TestResponseRequestAdditionalToolsWithoutMessagesRejected(t *testing.T) {
+	raw := `{
+		"model": "codex/gpt-6-luna",
+		"input": [{"type": "additional_tools", "role": "developer", "tools": [{"type": "function", "name": "x"}]}]
+	}`
+	request := decodeResponseRequest(t, raw)
+	chat, err := request.ToChat()
+	if err != nil {
+		t.Fatalf("to chat: %v", err)
+	}
+	if len(chat.Messages) != 0 || len(chat.Tools) != 1 {
+		t.Fatalf("expected 0 messages and 1 tool, got messages=%d tools=%d", len(chat.Messages), len(chat.Tools))
+	}
+}

@@ -147,7 +147,7 @@ func (s *Service) CreateResponse(
 	if err != nil {
 		return nil, err
 	}
-	output := responseFromChat(models.NewResponseID(), request, response)
+	output := responseFromChat(models.NewResponseID(), state.request, response)
 	if request.Store == nil || *request.Store {
 		if err := s.responseService.Create(ctx, &models.ResponseRecord{
 			ID:         output.ID,

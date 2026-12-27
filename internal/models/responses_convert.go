@@ -11,8 +11,8 @@ import (
 // input is one user turn. Item arrays map per item type: messages keep their
 // role (input_image and input_file blocks become content parts), function
 // calls become assistant tool calls, function call outputs become tool turns,
-// and reasoning or built-in tool items carry no chat turn.
-func responseInputMessages(raw json.RawMessage) ([]ChatMessage, error) {
+// and additional_tools, reasoning or built-in tool items carry no chat turn.
+func responseInputMessages(raw json.RawMessage, tools responseToolSet) ([]ChatMessage, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
 		return nil, nil
@@ -53,7 +53,7 @@ func responseInputMessages(raw json.RawMessage) ([]ChatMessage, error) {
 			call := ChatToolCall{
 				ID:       callID,
 				Type:     "function",
-				Function: ChatToolFunction{Name: item.Name, Arguments: arguments},
+				Function: ChatToolFunction{Name: tools.chatNameFor(item.Namespace, item.Name), Arguments: arguments},
 			}
 			// Text and calls of one assistant turn are separate items here
 			// and one message in chat: a chat upstream wants every call of a
@@ -184,16 +184,26 @@ func ResponseObjectFromChat(id string, request *ResponseRequest, response *ChatC
 	if message.Content != "" {
 		output.Output = append(output.Output, messageItem(id, message.Content))
 	}
-	customTools := request.CustomToolNames()
+	tools := request.resolveResponseTools()
 	for _, toolCall := range message.ToolCalls {
-		if customTools[toolCall.Function.Name] {
+		resolved, known := tools.byChatName[toolCall.Function.Name]
+		name := toolCall.Function.Name
+		namespace := ""
+		isCustom := false
+		if known {
+			name = resolved.Name
+			namespace = resolved.Namespace
+			isCustom = resolved.IsCustom
+		}
+		if isCustom {
 			output.Output = append(output.Output, ResponseOutputItem{
-				Type:   "custom_tool_call",
-				ID:     "ctc_" + toolCall.ID,
-				Status: "completed",
-				Name:   toolCall.Function.Name,
-				CallID: toolCall.ID,
-				Input:  unwrapCustomToolInput(toolCall.Function.Arguments),
+				Type:      "custom_tool_call",
+				ID:        "ctc_" + toolCall.ID,
+				Status:    "completed",
+				Name:      name,
+				Namespace: namespace,
+				CallID:    toolCall.ID,
+				Input:     unwrapCustomToolInput(toolCall.Function.Arguments),
 			})
 			continue
 		}
@@ -201,7 +211,8 @@ func ResponseObjectFromChat(id string, request *ResponseRequest, response *ChatC
 			Type:      "function_call",
 			ID:        "fc_" + toolCall.ID,
 			Status:    "completed",
-			Name:      toolCall.Function.Name,
+			Name:      name,
+			Namespace: namespace,
 			CallID:    toolCall.ID,
 			Arguments: toolCall.Function.Arguments,
 		})
