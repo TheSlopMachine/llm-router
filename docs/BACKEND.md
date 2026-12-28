@@ -334,7 +334,12 @@ the kiro keys peers share, pooled under that id. No id names a network.
 - The manifest table `docker = { images, builds, limits }` enables `ctx.docker`
   (`luaplugin/docker.go`) and owns the policy. `DockerManifest.Directives()`
   turns it into `dockerhost.Directives`. Without the table every `ctx.docker`
-  call fails.
+  call fails. Optional `limits.configurable` and `allocation` keep Plugin API
+  3.0. Every Docker policy build goes through `luaplugin` budget helper: it
+  loads `plugin_docker_budgets` (no row means the default `docker.limits`
+  budget), clamps to the aggregate minima and Docker host `NCPU`/`MemTotal`,
+  and writes per-container limits. Non-opt-in plugins keep per-container
+  ceilings. Gateway and netns limits stay fixed and outside the budget.
 - The user approves the permissions of a plugin at install.
   `InstallRequest.ApprovedDigest` must match them. A mismatch returns
   `ErrPermissionsChanged` (409).
@@ -348,7 +353,7 @@ the kiro keys peers share, pooled under that id. No id names a network.
 - Leaving a host (`PutConnection` with a new endpoint or namespace, removal included) first runs `clearNamespace` on the stored session: it holds the lock of every owning or installed plugin and removes every object of the namespace. A failure returns `ErrHostCleanup` (dashboard code `docker_cleanup_failed`) and keeps the stored connection. `LeaveHostObjects` (`?leave_host_objects=true`) skips the removal.
 - Objects carry `io.llm-router.*` labels (namespace, plugin, key, service, role, spec hash). Names `<namespace>.<author>.<plugin>.<key>[.<service>]-<hash8>` make creation atomic. A name match without our labels is an ownership conflict.
 - Containers join an internal network per plugin (standalone) or per compose project. One gateway container per plugin joins those networks and the `<namespace>.egress` bridge. Its proxy applies `netguard.HostAllowList` and public-address dials; containers get proxy variables with a per-gateway token.
-- Reconcile renders the engine config, hashes it with the files into the spec label and recreates on change. A container whose image ID differs from the one its reference resolves to is recreated too. Images prepare in background tasks keyed by reference; builds download the context through `httpclient.New`. The gateway image is imported from the embedded payload.
+- Reconcile renders the engine config, hashes it with the files into the spec label and recreates on change. Memory and CPU stay out of that hash. A memory or CPU drift updates the container in place. An update failure keeps the previous limits and does not recreate. A container whose image ID differs from the one its reference resolves to is recreated too. Images prepare in background tasks keyed by reference; builds download the context through `httpclient.New`. The gateway image is imported from the embedded payload.
 - `open_http` clients dial per new connection: `route` dials the container address on the host or through SSH `direct-tcpip`, `relay` runs `gateway relay` by exec. Transports are cached per plugin, target and port.
 - Cleanup: plugin delete waits for the `uninstall` hook, then removes every plugin object. A failed removal fails the delete and keeps the plugin row. Plugin disable stops its containers, shutdown stops every namespace container after the hooks, an hourly sweep removes objects of plugins no longer declaring Docker. Every 30 s the router polls gateway logs for blocked egress and stops the running containers of inactive plugins (`StopInactive`, `Policy.Active`): the daemon starts on-failure containers again after its own restart.
 - Locks (`dockerhost/service.go`): target operations hold the plugin lock shared plus a per-target mutex. Plugin-wide teardown (`RemovePlugin`, `StopPlugin`, each swept owner) holds the plugin lock exclusively, so no target operation overlaps a removal. The sweep checks an owner again under that lock.
@@ -453,7 +458,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 
 | File | Variable | Release default | Holds |
 |---|---|---|---|
-| Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins, network memberships, roster records, invites, shares |
+| Database | `DB_PATH` | `~/.local/share/llm-router/llm-router.sqlite3` | Instance settings, dashboard password, proxy pools and entries, tokens and rules, providers, credentials, model overrides, virtual models, provider virtual settings, plugin repos, plugins, hosts, durable plugin storage, Docker connection, registry logins, plugin Docker budgets, network memberships, roster records, invites, shares |
 | Cache | `CACHE_PATH` | `~/.cache/llm-router/llm-router.cache.sqlite3` | Rebuildable state: sessions, proxy states, model info snapshots and rows, model imports, the downloaded model ranking, credential blocks and health, TTL plugin storage, metric buckets and dimensions, video jobs, response records, message batches, network node states |
 | Events | `EVENTS_PATH` | `~/.local/state/llm-router/llm-router.events.sqlite3` | Operator telemetry, pruned on startup and hourly after `EVENTS_RETENTION_DAYS` (default 3, minimum 1), `auto_vacuum=INCREMENTAL` |
 
@@ -467,7 +472,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 - Reads and writes go through `internal/db/query` with typed clauses (`make sql-policy-test`). `repository.GormRepository` owns the generic operations: 500-row upsert batches, `Clear` as the only `AllowGlobalUpdate` path. `maintenance.go` owns the only raw statements: checkpoint, vacuum, freelist count, optimize, backup, events prune.
 - The DSN pins foreign keys, WAL, synchronous NORMAL, busy timeout and the immediate lock.
 - Cache rows reference database rows without foreign keys. Deletes clear related cache rows explicitly. Deleting the cache file while stopped signs operators out, and the cache refills.
-- Foreign keys cascade: a provider delete removes its credentials, model overrides, managed virtual models, virtual members, virtual setting and token allow-list rows. A plugin delete removes hosts and durable storage. A metric bucket delete removes its dimension rows.
+- Foreign keys cascade: a provider delete removes its credentials, model overrides, managed virtual models, virtual members, virtual setting and token allow-list rows. A plugin delete removes hosts, durable storage and the Docker budget. A metric bucket delete removes its dimension rows.
 - Provider `proxy.pool` references `proxy_pools` with RESTRICT.
 - `virtual_models.name_key` is UNIQUE and signals duplicate names.
 - `plugin_storage.expires_at` routes a row: TTL rows live in the cache, durable rows in the database.
@@ -489,7 +494,7 @@ SQLite (`internal/db/sqlite.go`, `OpenSQLite`) owns three files.
 ### Backups, orphans, and cache
 
 - `datamanagement` owns backups, orphan credential cleanup, and rebuildable cache clearing. A backup is a zip: `manifest.json` (format version, router version, sections, secrets mode), `data.json`, one `plugins/<plugin id>.lua` per plugin without a stored store repository. Format version 1 carried every plugin source and still imports.
-- A full export includes every available section in `sectionOrder`: `settings`, `plugins`, `proxy`, `providers`, `virtual_models`, `tokens` (`tokens` is omitted when `secrets` is `none`). `provider_ids` scopes an export to those providers plus the plugins and proxy pools they need (`sectionRequirements`). Docker settings and discovered proxies never enter new backups; older archives that contain them are accepted on read and those sections are ignored.
+- A full export includes every available section in `sectionOrder`: `settings`, `plugins`, `proxy`, `providers`, `virtual_models`, `tokens` (`tokens` is omitted when `secrets` is `none`). `provider_ids` scopes an export to those providers plus the plugins and proxy pools they need (`sectionRequirements`). Docker settings, plugin Docker budgets and discovered proxies never enter new backups; older archives that contain them are accepted on read and those sections are ignored.
 - The plugins section holds every store repository, built-in ones too. A store plugin is a reference: repository, file path and the digest of its approved permissions. The import downloads it and refuses a file with another plugin ID or other permissions. A plugin uploaded by hand, or one whose repository was removed, carries its source.
 - The virtual provider row and provider-managed virtual models stay out: every router rebuilds them (`provider.RouterManaged`). Network-backed provider rows travel so token rules and virtual members keep their references; network memberships, roster records, invites and shares never enter a backup.
 - `credentials.provider_id` is a soft reference (no FK cascade from `provider_instances`). Uninstalling a plugin deletes its provider instances while keeping its credentials as orphans without running `on_delete` hooks; reinstalling the plugin recreates the default provider row and reattaches those credentials. `credential.ListAll` excludes orphans; `ListOrphans` and `DeleteOrphan` inspect and delete them. Explicit provider `Delete` and `PurgeProvider` remove the provider's credentials as before.

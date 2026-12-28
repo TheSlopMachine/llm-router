@@ -196,7 +196,7 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 	host := dockerengine.HostConfig{
 		Memory:         memory,
 		MemorySwap:     memory,
-		NanoCPUs:       int64(spec.CPULimit * 1e9),
+		NanoCPUs:       nanoCPUs(spec.CPULimit),
 		PidsLimit:      int64(policy.Directives.PidsLimit),
 		ShmSize:        int64(spec.ShmSizeMB) << 20,
 		CapDrop:        []string{"NET_RAW", "MKNOD", "AUDIT_WRITE"},
@@ -332,12 +332,20 @@ func (service *Service) ensureNetns(ctx context.Context, current *session, polic
 }
 
 // configHash identifies a rendered config plus its files. A changed hash
-// recreates the container.
+// recreates the container. Memory and CPU stay out of the hash so a live
+// resource update does not recreate the container on the next Ensure.
 func configHash(config dockerengine.ContainerConfig, files map[string]string) string {
+	memory, swap, nano := config.HostConfig.Memory, config.HostConfig.MemorySwap, config.HostConfig.NanoCPUs
+	config.HostConfig.Memory = 0
+	config.HostConfig.MemorySwap = 0
+	config.HostConfig.NanoCPUs = 0
 	encoded, err := json.Marshal(struct {
 		Config dockerengine.ContainerConfig `json:"config"`
 		Files  map[string]string            `json:"files"`
 	}{config, files})
+	config.HostConfig.Memory = memory
+	config.HostConfig.MemorySwap = swap
+	config.HostConfig.NanoCPUs = nano
 	if err != nil {
 		panic("encode container config: " + err.Error())
 	}
@@ -387,6 +395,16 @@ func (service *Service) reconcile(ctx context.Context, current *session, policy 
 			return Status{}, err
 		}
 		if !stale {
+			if resourcesChanged(*existing, config.HostConfig) {
+				if err := service.updateResources(ctx, current, place.target, existing.ID, config.HostConfig); err != nil {
+					return Status{}, err
+				}
+				details, err := current.client.ContainerInspect(ctx, existing.ID)
+				if err != nil {
+					return Status{}, service.faultFromError(err, "inspect container %s", place.target)
+				}
+				return statusOf(place.target, &details), nil
+			}
 			return statusOf(place.target, existing), nil
 		}
 	}
@@ -446,7 +464,7 @@ func (service *Service) Ensure(ctx context.Context, policy Policy, key string, s
 	if spec.DependsOn != nil {
 		return Status{}, specError("depends_on is a compose field")
 	}
-	if err := validateContainer(&spec, policy, key); err != nil {
+	if err := validateContainer(&spec, policy, key, key); err != nil {
 		return Status{}, err
 	}
 	current, err := service.session(ctx)
@@ -477,7 +495,7 @@ func (service *Service) Compose(ctx context.Context, policy Policy, key string, 
 	if !ValidKey(key) {
 		return ProjectStatus{}, specError("key %q must match %s", key, keyPattern.String())
 	}
-	if err := validateProject(&project, policy); err != nil {
+	if err := validateProject(&project, policy, key); err != nil {
 		return ProjectStatus{}, err
 	}
 	current, err := service.session(ctx)

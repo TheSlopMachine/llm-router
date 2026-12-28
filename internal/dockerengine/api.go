@@ -275,6 +275,24 @@ func (client *Client) ContainerCreate(ctx context.Context, name string, config C
 	return created.ID, err
 }
 
+// ContainerResources is the POST /containers/{id}/update body for memory
+// and CPU. MemorySwap stays equal to Memory, matching create.
+type ContainerResources struct {
+	Memory     int64 `json:"Memory,omitempty"`
+	MemorySwap int64 `json:"MemorySwap,omitempty"`
+	NanoCPUs   int64 `json:"NanoCpus,omitempty"`
+}
+
+// ContainerUpdate changes memory and CPU of a container in place.
+func (client *Client) ContainerUpdate(ctx context.Context, id string, resources ContainerResources) error {
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return err
+	}
+	_, err = client.doJSON(ctx, http.MethodPost, "/containers/"+escaped+"/update", nil, resources, nil)
+	return err
+}
+
 func escapePathSegment(name, value string) (string, error) {
 	if value == "" || value == "." || value == ".." {
 		return "", fmt.Errorf("invalid docker %s %q", name, value)
@@ -347,6 +365,10 @@ type ContainerDetails struct {
 	NetworkSettings struct {
 		Networks map[string]ContainerNetwork `json:"Networks"`
 	} `json:"NetworkSettings"`
+	HostConfig struct {
+		Memory   int64 `json:"Memory"`
+		NanoCPUs int64 `json:"NanoCpus"`
+	} `json:"HostConfig"`
 	Mounts []ContainerMount `json:"Mounts"`
 }
 

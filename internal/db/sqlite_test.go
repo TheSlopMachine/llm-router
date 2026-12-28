@@ -67,6 +67,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 		"network_share_models",
 		"network_share_credentials",
 		"budgets",
+		"plugin_docker_budgets",
 	}
 	primaryMigrator := database.Handle.Migrator()
 	for _, table := range primaryTables {
@@ -74,8 +75,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 			t.Errorf("primary missing table %s", table)
 		}
 	}
-	if len(primaryTables) != 32 {
-		t.Errorf("primary schema holds %d tables, want 32", len(primaryTables))
+	if len(primaryTables) != 33 {
+		t.Errorf("primary schema holds %d tables, want 33", len(primaryTables))
 	}
 	cacheTables := []string{
 		"schema_migrations",

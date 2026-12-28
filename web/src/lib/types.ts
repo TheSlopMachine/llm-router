@@ -769,6 +769,8 @@ export interface PluginDockerLimits {
   containers: number
   gpus: number
   shm_bytes: number
+  /** opt-in plugins treat memory and CPU as a floor the operator may raise */
+  configurable?: boolean
 }
 
 /** what the operator approves on install; docker is null when the plugin needs no Docker */
@@ -995,10 +997,30 @@ export interface DockerImageStatus {
   error?: string
 }
 
+export interface DockerResourceBudget {
+  cpu: number
+  memory_bytes: number
+}
+
+/** plugin container budget on the provider Docker payload */
+export interface DockerPluginLimits {
+  configurable: boolean
+  minimum: DockerResourceBudget
+  allocated: DockerResourceBudget
+  maximum: DockerResourceBudget
+  shared: boolean
+}
+
+export interface DockerPluginLimitsUpdate {
+  cpu: number
+  memory_bytes: number
+}
+
 export interface ProviderDocker {
   plugin_id: string
   uses_docker: boolean
   view?: DockerPluginView
+  limits?: DockerPluginLimits
 }
 
 /** a test answer: the daemon facts, or the failure with the stage that broke */

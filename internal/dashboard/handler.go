@@ -295,6 +295,7 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/llm-router/dashboard/docker/registries/{host}", h.requireAuth(h.apiDockerRegistryPut))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/docker/registries/{host}", h.requireAuth(h.apiDockerRegistryDelete))
 	mux.HandleFunc("GET /api/llm-router/dashboard/providers/{id}/docker", h.requireAuth(h.apiProviderDocker))
+	mux.HandleFunc("PUT /api/llm-router/dashboard/plugins/{id}/docker/limits", h.requireAuth(h.apiPluginDockerLimitsPut))
 	mux.HandleFunc("POST /api/llm-router/dashboard/plugins/{id}/docker/containers/{action}", h.requireAuth(h.apiPluginDockerAction))
 	mux.HandleFunc("GET /api/llm-router/dashboard/plugins/{id}/docker/logs", h.requireAuth(h.apiPluginDockerLogs))
 

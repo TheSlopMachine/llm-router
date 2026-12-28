@@ -615,8 +615,16 @@ func (parser composeParser) deploy(node *yaml.Node, field string, spec *Containe
 					var err error
 					switch limit {
 					case "memory":
+						if parser.policy.Configurable {
+							err = specError("%s: memory comes from the plugin allocation", limitField)
+							break
+						}
 						spec.MemoryLimitMB, err = megabytesValue(limitNode, limitField)
 					case "cpus":
+						if parser.policy.Configurable {
+							err = specError("%s: cpu comes from the plugin allocation", limitField)
+							break
+						}
 						var text string
 						text, err = scalar(limitNode, limitField)
 						if err == nil {

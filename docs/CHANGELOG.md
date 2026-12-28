@@ -2,6 +2,8 @@
 
 ## Done (2026-12-28, v4.0.0)
 
+- **Provider Docker limits.** Opt-in plugins show CPU and memory sliders on the provider Docker tab. The operator can raise the plugin budget up to the Docker host capacity. The plugin allocation table splits that budget across its containers. Saving new limits updates existing containers in place.
+
 - **Metrics Models dropdown search.** The Models filter on Metrics now includes a search field, matching the Provider filter.
 
 - **Proxy pool telemetry at debug.** Periodic snapshots, limit ramps, feed ingest, demand flow, starved flips, and good or degraded network changes moved from info to debug. A pool panic moved to error. A down network and an open breaker stayed at warning. Mode changes and breaker close stayed at info.

@@ -351,6 +351,14 @@ func (fake *fakeDocker) StopPlugin(_ context.Context, pluginID string) error {
 	return nil
 }
 
+func (fake *fakeDocker) HostCapacity(context.Context) (float64, int64, error) {
+	return 8, 16 << 30, nil
+}
+
+func (fake *fakeDocker) ApplyResources(context.Context, dockerhost.Policy) error {
+	return nil
+}
+
 func (fake *fakeDocker) RemovePlugin(_ context.Context, pluginID string) error {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()

@@ -32,6 +32,8 @@ type DockerHost interface {
 	Refresh(policy dockerhost.Policy, pullTags bool)
 	StopPlugin(ctx context.Context, pluginID string) error
 	RemovePlugin(ctx context.Context, pluginID string) error
+	HostCapacity(ctx context.Context) (cpu float64, memoryBytes int64, err error)
+	ApplyResources(ctx context.Context, policy dockerhost.Policy) error
 }
 
 var _ DockerHost = (*dockerhost.Service)(nil)
@@ -87,7 +89,10 @@ func (inv *invocation) dockerPolicy(L *lua.LState) (DockerHost, dockerhost.Polic
 	if service == nil {
 		luaerror.Raise(L, dockerError(&dockerhost.Fault{Reason: dockerhost.ReasonUnconfigured, Message: "docker is not available in this router"}))
 	}
-	policy, declared := inv.record.Manifest().DockerPolicy(inv.record.ID)
+	policy, declared, err := inv.service.effectiveDockerPolicy(inv.ctx, inv.record)
+	if err != nil {
+		inv.dockerFailure(L, "ctx.docker", err)
+	}
 	if !declared {
 		L.RaiseError("ctx.docker: the manifest declares no docker table")
 	}
@@ -140,6 +145,11 @@ func (inv *invocation) readContainerSpec(L *lua.LState, value lua.LValue, caller
 		User: options.String("user", ""), Volumes: options.StringMap("volumes"), Files: options.StringMap("files"),
 		ReadOnly: options.Bool("read_only", false), ProxyProvider: options.String("proxy_provider", ""),
 		CPULimit: options.Number("cpu", 0, 0, 64), GPUs: options.Integer("gpus", 0, 0, 16),
+	}
+	if docker := inv.record.Manifest().Docker; docker != nil && docker.Limits.Configurable {
+		if options.Has("memory") || options.Has("cpu") {
+			L.RaiseError("%s: memory and cpu come from the plugin allocation", caller)
+		}
 	}
 	if (spec.Image == "") == (spec.Build == "") {
 		L.RaiseError("%s: set exactly one of image and build", caller)
@@ -297,7 +307,7 @@ func (inv *invocation) readProject(L *lua.LState, value lua.LValue, caller strin
 				}
 			})
 		}
-		policy, _ := inv.record.Manifest().DockerPolicy(inv.record.ID)
+		_, policy := inv.dockerPolicy(L)
 		project, err := dockerhost.ParseCompose(options.String("yaml", ""), variables, policy)
 		if err != nil {
 			L.RaiseError("%s: %s", caller, err.Error())
@@ -587,7 +597,10 @@ func (s *Service) DockerPolicies(ctx context.Context) ([]dockerhost.Policy, erro
 	}
 	policies := []dockerhost.Policy{}
 	for _, pluginRecord := range records {
-		policy, declared := pluginRecord.Manifest().DockerPolicy(pluginRecord.ID)
+		policy, declared, err := s.effectiveDockerPolicy(ctx, pluginRecord)
+		if err != nil {
+			return nil, err
+		}
 		if !declared {
 			policies = append(policies, dockerhost.Policy{PluginID: pluginRecord.ID, AllowHosts: pluginRecord.AllowHosts})
 			continue
@@ -610,8 +623,7 @@ func (s *Service) DockerPolicy(ctx context.Context, pluginID string) (dockerhost
 	if err != nil {
 		return dockerhost.Policy{}, false, err
 	}
-	policy, declared := pluginRecord.Manifest().DockerPolicy(pluginRecord.ID)
-	return policy, declared, nil
+	return s.effectiveDockerPolicy(ctx, pluginRecord)
 }
 
 // waitsForDocker reports whether a plugin must stay disabled: it declares

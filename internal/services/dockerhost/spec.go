@@ -108,7 +108,7 @@ func (project ProjectSpec) ServiceNames() []string {
 
 // validateContainer checks one spec against the plugin policy and fills
 // defaults: memory and CPU default to the ceilings, restart to "no".
-func validateContainer(spec *ContainerSpec, policy Policy, field string) error {
+func validateContainer(spec *ContainerSpec, policy Policy, field, allocationKey string) error {
 	directives := policy.Directives
 	switch {
 	case spec.Image != "" && spec.Build != "":
@@ -183,6 +183,17 @@ func validateContainer(spec *ContainerSpec, policy Policy, field string) error {
 	default:
 		return specError("%s: restart must be %q or %q", field, RestartNo, RestartOnFailure)
 	}
+	if policy.Configurable {
+		allocated, ok := policy.Allocated[allocationKey]
+		if !ok {
+			return specError("%s: container %q is not in docker.allocation", field, allocationKey)
+		}
+		if spec.MemoryLimitMB != 0 || spec.CPULimit != 0 {
+			return specError("%s: memory and cpu come from the plugin allocation", field)
+		}
+		spec.MemoryLimitMB = allocated.MemoryLimitMB
+		spec.CPULimit = allocated.CPU
+	}
 	if spec.MemoryLimitMB == 0 {
 		spec.MemoryLimitMB = directives.MemoryLimitMB
 	}
@@ -232,7 +243,7 @@ func isProxyVariable(name string) bool {
 
 // validateProject checks every service, the dependency graph and the
 // container limit.
-func validateProject(project *ProjectSpec, policy Policy) error {
+func validateProject(project *ProjectSpec, policy Policy, projectKey string) error {
 	if len(project.Services) == 0 {
 		return specError("compose: services must not be empty")
 	}
@@ -244,7 +255,7 @@ func validateProject(project *ProjectSpec, policy Policy) error {
 			return specError("compose: service name %q must match %s", name, keyPattern.String())
 		}
 		field := "services." + name
-		if err := validateContainer(&service, policy, field); err != nil {
+		if err := validateContainer(&service, policy, field, AllocationKey(projectKey, name)); err != nil {
 			return err
 		}
 		for dependency, condition := range service.DependsOn {

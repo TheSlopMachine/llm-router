@@ -246,6 +246,10 @@ func TestPluginDeleteCascades(t *testing.T) {
 	if err := storage.Upsert(ctx, record.PluginStorage{PluginID: "plugin", Scope: "scope", Key: "key", Value: []byte("{}")}); err != nil {
 		t.Fatalf("seed storage: %v", err)
 	}
+	budgets := repository.NewGormRepository[record.PluginDockerBudget](database.Handle, "plugin_id")
+	if err := budgets.Upsert(ctx, record.PluginDockerBudget{PluginID: "plugin", CPUMillicores: 1000, MemoryBytes: 1 << 30, UpdatedAt: now}); err != nil {
+		t.Fatalf("seed docker budget: %v", err)
+	}
 
 	if _, err := plugins.Delete(ctx, clause.Eq{Column: "id", Value: "plugin"}); err != nil {
 		t.Fatalf("delete plugin: %v", err)
@@ -255,6 +259,9 @@ func TestPluginDeleteCascades(t *testing.T) {
 	}
 	if got := countRows[record.PluginStorage](t, ctx, database.Handle, "plugin_id", "scope", "key"); got != 0 {
 		t.Errorf("storage holds %d rows, want 0 cascade", got)
+	}
+	if got := countRows[record.PluginDockerBudget](t, ctx, database.Handle, "plugin_id"); got != 0 {
+		t.Errorf("docker budgets hold %d rows, want 0 cascade", got)
 	}
 }
 

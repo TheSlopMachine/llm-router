@@ -3,10 +3,12 @@ package dashboard
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 )
 
 // errorCodeDockerCleanupFailed reports that a connection change kept the
@@ -270,11 +272,13 @@ func (h *Handler) pluginDockerPolicy(w http.ResponseWriter, r *http.Request) (do
 }
 
 // providerDockerView is the Docker state behind one provider. View is set
-// only when the provider's plugin declares @require_api docker.
+// only when the provider's plugin declares docker. Limits is set only when
+// the plugin opted in to a configurable budget.
 type providerDockerView struct {
-	PluginID   string                 `json:"plugin_id"`
-	UsesDocker bool                   `json:"uses_docker"`
-	View       *dockerhost.PluginView `json:"view,omitempty"`
+	PluginID   string                      `json:"plugin_id"`
+	UsesDocker bool                        `json:"uses_docker"`
+	View       *dockerhost.PluginView      `json:"view,omitempty"`
+	Limits     *luaplugin.DockerLimitsView `json:"limits,omitempty"`
 }
 
 // apiProviderDocker returns the Docker state of the plugin behind one provider.
@@ -319,8 +323,74 @@ func (h *Handler) apiProviderDocker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer.View = &view
+		limits, err := h.luaService.DockerLimits(r.Context(), record.ID, h.pluginDockerShared(r, record))
+		if err != nil {
+			h.dockerError(w, err)
+			return
+		}
+		if limits.Configurable {
+			answer.Limits = &limits
+		}
 	}
 	h.json(w, http.StatusOK, answer)
+}
+
+func (h *Handler) pluginDockerShared(r *http.Request, record *luaplugin.PluginRecord) bool {
+	if h.gormProviderService == nil || record == nil {
+		return false
+	}
+	providers, err := h.gormProviderService.List(r.Context())
+	if err != nil {
+		return false
+	}
+	count := 0
+	keys := record.TypeKeys()
+	for _, instance := range providers {
+		if slices.Contains(keys, instance.TypeKey) {
+			count++
+		}
+	}
+	return count > 1
+}
+
+// apiPluginDockerLimitsPut stores the operator CPU and memory budget of one
+// plugin and applies it to existing containers in place.
+// @Summary      Update plugin Docker limits
+// @Description  Stores the CPU and memory budget of an opt-in Docker plugin and applies it in place.
+// @Tags         Docker
+// @Accept       json
+// @Produce      json
+// @Param        id path string true "Plugin ID"
+// @Param        body body luaplugin.DockerBudgetUpdate true "Budget"
+// @Success      200 {object} luaplugin.DockerLimitsView
+// @Failure      400 {object} models.ErrorResponse
+// @Failure      401 {object} models.ErrorResponse
+// @Failure      404 {object} models.ErrorResponse
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/plugins/{id}/docker/limits [put]
+func (h *Handler) apiPluginDockerLimitsPut(w http.ResponseWriter, r *http.Request) {
+	if !h.dockerReady(w) {
+		return
+	}
+	record, err := h.luaService.GetSQLite(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.jsonErr(w, http.StatusNotFound, "plugin not found")
+		return
+	}
+	var body luaplugin.DockerBudgetUpdate
+	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
+		return
+	}
+	limits, err := h.luaService.PutDockerLimits(r.Context(), record.ID, body, h.pluginDockerShared(r, record))
+	if err != nil {
+		if errors.Is(err, apierrors.ErrInvalidInput) {
+			h.jsonErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		h.dockerError(w, err)
+		return
+	}
+	h.json(w, http.StatusOK, limits)
 }
 
 // apiPluginDockerAction starts, stops or removes one plugin container.

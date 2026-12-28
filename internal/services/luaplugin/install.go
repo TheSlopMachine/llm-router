@@ -565,7 +565,12 @@ func (s *Service) refreshDocker(pluginRecord *PluginRecord, pullTags bool) {
 	if service == nil {
 		return
 	}
-	if policy, declared := pluginRecord.Manifest().DockerPolicy(pluginRecord.ID); declared {
+	policy, declared, err := s.effectiveDockerPolicy(context.Background(), pluginRecord)
+	if err != nil {
+		s.getLogger().Warn("Docker budget not applied", "plugin", pluginRecord.ID, "error", err)
+		return
+	}
+	if declared {
 		service.Refresh(policy, pullTags)
 	}
 }

@@ -45,6 +45,7 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 29, Name: "direct_ipv6", Up: upDirectIPv6},
 	{Version: 30, Name: "orphan_credentials", Up: upOrphanCredentials},
 	{Version: 31, Name: "deduplicate_virtual_members", Up: upDeduplicateVirtualMembers},
+	{Version: 32, Name: "plugin_docker_budgets", Up: upPluginDockerBudgets},
 }
 
 type instanceSettingSnapshot struct {

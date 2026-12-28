@@ -204,6 +204,33 @@ type Policy struct {
 	Active bool `json:"-"`
 	// DefaultProviderID is the provider instance serving the current call.
 	DefaultProviderID string `json:"-"`
+	// Configurable reports an opt-in plugin whose containers take limits
+	// from the operator budget and the allocation table.
+	Configurable bool `json:"configurable,omitempty"`
+	// Allocation is the flattened container allocation table. Keys are
+	// container keys or project/service.
+	Allocation map[string]ContainerAllocation `json:"-"`
+	// Allocated holds the per-container limits of the current budget.
+	Allocated map[string]AllocatedLimit `json:"allocated,omitempty"`
+	// BudgetCPU and BudgetMemoryBytes are the effective plugin budget.
+	BudgetCPU         float64 `json:"budget_cpu,omitempty"`
+	BudgetMemoryBytes int64   `json:"budget_memory_bytes,omitempty"`
+	// MinimumCPU and MinimumMemoryBytes are the aggregate floors.
+	MinimumCPU         float64 `json:"minimum_cpu,omitempty"`
+	MinimumMemoryBytes int64   `json:"minimum_memory_bytes,omitempty"`
+	// HostCPU and HostMemoryBytes are Docker host capacity. Zero means
+	// unknown.
+	HostCPU         float64 `json:"host_cpu,omitempty"`
+	HostMemoryBytes int64   `json:"host_memory_bytes,omitempty"`
+}
+
+// AllocationKey names one allocated container: a standalone key, or
+// project/service.
+func AllocationKey(key, service string) string {
+	if service == "" {
+		return key
+	}
+	return key + "/" + service
 }
 
 // ImageDeclared reports whether reference is listed in @docker.image.

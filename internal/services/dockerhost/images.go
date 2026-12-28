@@ -459,7 +459,7 @@ func (service *Service) buildImage(ctx context.Context, current *session, reques
 		Dockerfile:     request.source.Dockerfile,
 		Labels:         labels,
 		MemoryBytes:    int64(policy.MemoryLimitMB) << 20,
-		NanoCPUs:       int64(policy.CPULimit * 1e9),
+		NanoCPUs:       nanoCPUs(policy.CPULimit),
 		RegistryConfig: registryConfig,
 		Progress:       func(event dockerengine.ProgressEvent) { service.recordProgress(task, event) },
 	})

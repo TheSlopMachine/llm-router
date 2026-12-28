@@ -27,11 +27,11 @@ func TestValidationRejectsNonFiniteFloats(t *testing.T) {
 	}
 	policy := Policy{PluginID: "p", Directives: base}
 	spec := ContainerSpec{Image: "alpine:latest", CPULimit: math.NaN()}
-	if err := validateContainer(&spec, policy, "container"); err == nil {
+	if err := validateContainer(&spec, policy, "container", "container"); err == nil {
 		t.Fatal("expected NaN cpu_limit in container spec to be rejected")
 	}
 	spec = ContainerSpec{Image: "alpine:latest", CPULimit: math.Inf(1)}
-	if err := validateContainer(&spec, policy, "container"); err == nil {
+	if err := validateContainer(&spec, policy, "container", "container"); err == nil {
 		t.Fatal("expected Inf cpu_limit in container spec to be rejected")
 	}
 	health := &HealthSpec{Command: []string{"true"}, IntervalSeconds: math.NaN()}

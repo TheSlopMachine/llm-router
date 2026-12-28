@@ -85,7 +85,7 @@ func TestDirectives(t *testing.T) {
 func TestValidateContainer(t *testing.T) {
 	policy := testPolicy(t)
 	valid := ContainerSpec{Image: "node:20-alpine", Ports: []int{8080, 80}, Volumes: map[string]string{"data": "/data"}, Files: map[string]string{"/app/config.yaml": "a: 1"}}
-	if err := validateContainer(&valid, policy, "mock"); err != nil {
+	if err := validateContainer(&valid, policy, "mock", "mock"); err != nil {
 		t.Fatalf("valid spec rejected: %v", err)
 	}
 	if valid.MemoryLimitMB != 512 || valid.CPULimit != 1.5 || valid.Restart != RestartNo || !reflect.DeepEqual(valid.Ports, []int{80, 8080}) {
@@ -104,7 +104,7 @@ func TestValidateContainer(t *testing.T) {
 		"bad restart":      {Image: "node:20-alpine", Restart: "always"},
 	}
 	for name, spec := range cases {
-		err := validateContainer(&spec, policy, "mock")
+		err := validateContainer(&spec, policy, "mock", "mock")
 		var specErr *SpecError
 		if !errors.As(err, &specErr) {
 			t.Errorf("%s: error = %v, want SpecError", name, err)
@@ -167,7 +167,7 @@ volumes:
 	if !reflect.DeepEqual(cache.Health.Command, []string{"/bin/sh", "-c", "wget -q -O- http://127.0.0.1/"}) {
 		t.Errorf("health command = %q", cache.Health.Command)
 	}
-	if err := validateProject(&project, policy); err != nil {
+	if err := validateProject(&project, policy, "app"); err != nil {
 		t.Fatalf("validateProject = %v", err)
 	}
 	if order := project.ServiceNames(); !reflect.DeepEqual(order, []string{"cache", "api"}) {

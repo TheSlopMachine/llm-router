@@ -25,13 +25,16 @@ type fakeNetwork struct {
 }
 
 type fakeContainer struct {
-	id        string
-	name      string
-	labels    map[string]string
-	running   bool
-	endpoints map[string]string // network ID to network name
-	reference string
-	imageID   string
+	id         string
+	name       string
+	labels     map[string]string
+	running    bool
+	endpoints  map[string]string // network ID to network name
+	reference  string
+	imageID    string
+	memory     int64
+	memorySwap int64
+	nanoCPUs   int64
 }
 
 // images maps a reference to its image ID. A reference missing from it
@@ -45,6 +48,9 @@ type fakeDaemon struct {
 	images      map[string]string
 	volumes     map[string]map[string]string
 	builtImages map[string]map[string]string
+	cpuCount    int
+	memoryTotal int64
+	updateError error
 	// events are what GET /events streams.
 	events chan dockerengine.ContainerEvent
 }
@@ -57,6 +63,8 @@ func newFakeDaemon() *fakeDaemon {
 		images:      map[string]string{},
 		volumes:     map[string]map[string]string{},
 		builtImages: map[string]map[string]string{},
+		cpuCount:    8,
+		memoryTotal: 16 << 30,
 	}
 }
 
@@ -95,7 +103,7 @@ func newFakeSession(t *testing.T) (*Service, *session, *fakeDaemon) {
 	t.Cleanup(func() { _ = client.Close() })
 	lifetime, end := context.WithCancel(context.Background())
 	t.Cleanup(end)
-	current := &session{lifetime: lifetime, end: end, client: client, endpoint: endpoint, namespace: "test", gatewayImage: "gateway:test", dialMode: DialModeRelay}
+	current := &session{lifetime: lifetime, end: end, client: client, endpoint: endpoint, namespace: "test", gatewayImage: "gateway:test", dialMode: DialModeRelay, info: dockerengine.SystemInfo{OSType: "linux", CPUCount: 8, MemoryTotal: 16 << 30}}
 	service := &Service{images: map[string]*imageTask{}, transports: map[transportKey]*http.Transport{}}
 	service.uplink = newUplinkManager(service)
 	t.Cleanup(func() { service.uplink.stopAll(nil) })
@@ -163,6 +171,7 @@ func (daemon *fakeDaemon) inspectBody(container *fakeContainer) map[string]any {
 		"Image":           container.imageID,
 		"State":           map[string]any{"Running": container.running},
 		"Config":          map[string]any{"Image": container.reference, "Labels": container.labels},
+		"HostConfig":      map[string]any{"Memory": container.memory, "NanoCpus": container.nanoCPUs},
 		"NetworkSettings": map[string]any{"Networks": networks},
 	}
 }
@@ -199,7 +208,7 @@ func (daemon *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/version":
 		writeJSON(w, http.StatusOK, map[string]string{"Version": "fake", "ApiVersion": dockerengine.APIVersion})
 	case r.Method == http.MethodGet && path == "/info":
-		writeJSON(w, http.StatusOK, map[string]string{"OSType": "linux"})
+		writeJSON(w, http.StatusOK, map[string]any{"OSType": "linux", "NCPU": daemon.cpuCount, "MemTotal": daemon.memoryTotal})
 	case r.Method == http.MethodGet && path == "/images/json":
 		listed := []map[string]any{}
 		for id, labels := range daemon.builtImages {
@@ -314,11 +323,16 @@ func (daemon *fakeDaemon) serveContainers(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, listed)
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "create":
 		var body struct {
-			Hostname         string
-			Image            string
-			Labels           map[string]string
-			ExposedPorts     map[string]struct{}
-			HostConfig       struct{ NetworkMode string }
+			Hostname     string
+			Image        string
+			Labels       map[string]string
+			ExposedPorts map[string]struct{}
+			HostConfig   struct {
+				NetworkMode string
+				Memory      int64
+				MemorySwap  int64
+				NanoCpus    int64
+			}
 			NetworkingConfig any
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -341,7 +355,7 @@ func (daemon *fakeDaemon) serveContainers(w http.ResponseWriter, r *http.Request
 			writeDaemonError(w, http.StatusConflict, "container %s exists", name)
 			return
 		}
-		container := &fakeContainer{id: daemon.nextID("container"), name: name, labels: body.Labels, endpoints: map[string]string{}, reference: body.Image, imageID: daemon.imageID(body.Image)}
+		container := &fakeContainer{id: daemon.nextID("container"), name: name, labels: body.Labels, endpoints: map[string]string{}, reference: body.Image, imageID: daemon.imageID(body.Image), memory: body.HostConfig.Memory, memorySwap: body.HostConfig.MemorySwap, nanoCPUs: body.HostConfig.NanoCpus}
 		if network := daemon.network(body.HostConfig.NetworkMode); network != nil {
 			container.endpoints[network.id] = network.name
 		}
@@ -383,6 +397,27 @@ func (daemon *fakeDaemon) serveContainerAction(w http.ResponseWriter, r *http.Re
 	case r.Method == http.MethodPost && action == "stop":
 		container.running = false
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && action == "update":
+		if daemon.updateError != nil {
+			writeDaemonError(w, http.StatusInternalServerError, "%s", daemon.updateError.Error())
+			return
+		}
+		var body struct {
+			Memory     int64
+			MemorySwap int64
+			NanoCpus   int64
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Memory > 0 {
+			container.memory = body.Memory
+		}
+		if body.MemorySwap > 0 {
+			container.memorySwap = body.MemorySwap
+		}
+		if body.NanoCpus > 0 {
+			container.nanoCPUs = body.NanoCpus
+		}
+		w.WriteHeader(http.StatusOK)
 	default:
 		writeDaemonError(w, http.StatusNotImplemented, "fake daemon container action: %s %s", r.Method, action)
 	}

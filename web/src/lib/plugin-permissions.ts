@@ -1,7 +1,7 @@
 // Diffs the permissions requested by a plugin update against what the operator already approved.
 import type { DockerDirectives, PluginDockerLimits, PluginDockerManifest, PluginPermissions } from './types'
 
-export type DockerLimitField = keyof PluginDockerLimits
+export type DockerLimitField = 'memory_bytes' | 'cpu' | 'pids' | 'containers' | 'gpus' | 'shm_bytes'
 
 export interface DockerLimitChange {
   field: DockerLimitField
@@ -98,13 +98,15 @@ export function diffPermissions(current: PluginPermissions, next: PluginPermissi
     dockerStatus = 'removed'
   } else if (current.docker && next.docker) {
     const candidate = diffDocker(current.docker, next.docker)
+    const configurableChanged = Boolean(current.docker.limits.configurable) !== Boolean(next.docker.limits.configurable)
     const anyDockerChange =
       candidate.addedImages.length > 0 ||
       candidate.removedImages.length > 0 ||
       candidate.addedBuilds.length > 0 ||
       candidate.removedBuilds.length > 0 ||
       candidate.changedBuilds.length > 0 ||
-      candidate.limitChanges.length > 0
+      candidate.limitChanges.length > 0 ||
+      configurableChanged
     if (anyDockerChange) {
       dockerStatus = 'changed'
       dockerDiff = candidate

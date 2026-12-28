@@ -213,6 +213,7 @@ var (
 		{Name: "images", Type: "table<string, string>", Doc: "Image references by name."},
 		{Name: "builds", Type: "table<string, DockerBuild>", Doc: "Images built from source, by name."},
 		{Name: "limits", Type: "DockerLimits", Doc: "Most the plugin may use. Required."},
+		{Name: "allocation", Type: "table<string, DockerAllocation>", Doc: "How an opt-in plugin splits the operator budget across containers. Required with limits.configurable."},
 	}}
 	DockerBuild = Declaration{Name: "Docker build", Parent: "Docker manifest", Fields: []Field{
 		{Name: "url", Type: "string", Doc: "https address of the source."},
@@ -225,6 +226,20 @@ var (
 		{Name: "containers", Type: "integer", Doc: "Containers, from 1 to 32. Default 4."},
 		{Name: "gpus", Type: "integer", Doc: "GPUs, up to 16. Default 0."},
 		{Name: "shm", Type: "string", Doc: "Shared memory, from 1 MiB to 64 GiB. Default 64 MiB."},
+		{Name: "configurable", Type: "boolean", Doc: "The operator may raise the CPU and memory budget up to the Docker host. Default false."},
+	}}
+	DockerAllocation = Declaration{Name: "Docker allocation", Parent: "Docker manifest", Fields: []Field{
+		{Name: "memory", Type: "DockerMemoryShare", Doc: "Memory claim of a standalone container."},
+		{Name: "cpu", Type: "DockerCPUShare", Doc: "CPU claim of a standalone container."},
+		{Name: "services", Type: "table<string, DockerAllocation>", Doc: "Compose services of this project key."},
+	}}
+	DockerMemoryShare = Declaration{Name: "Docker memory share", Parent: "Docker allocation", Fields: []Field{
+		{Name: "minimum", Type: "string", Doc: "Least memory the container receives. Required."},
+		{Name: "share", Type: "string", Doc: "Percent of the remainder after fixed minima, such as 50%. Omit for a fixed container."},
+	}}
+	DockerCPUShare = Declaration{Name: "Docker CPU share", Parent: "Docker allocation", Fields: []Field{
+		{Name: "minimum", Type: "number", Doc: "Least CPU cores the container receives. Required."},
+		{Name: "share", Type: "string", Doc: "Percent of the remainder after fixed minima, such as 50%. Omit for a fixed container."},
 	}}
 	ContainerSpec = Declaration{Name: "Container spec", Parent: "", Fields: []Field{
 		{Name: "image", Type: "string", Doc: "Name from docker.images. Use this or build."},
@@ -289,6 +304,9 @@ var Declarations = []Declaration{
 	DockerManifest,
 	DockerBuild,
 	DockerLimits,
+	DockerAllocation,
+	DockerMemoryShare,
+	DockerCPUShare,
 	ContainerSpec,
 	ContainerHealth,
 	Compose,

@@ -2014,12 +2014,31 @@ docker = {
 |---|---|
 | `images` | Name to reference, at most 32. A digest pins the content. Names match `^[a-z0-9][a-z0-9_-]{0,31}$`. |
 | `builds` | Name to `{ url, dockerfile }`. `url` is an https `.tar` or `.tar.gz` (at most 512 MiB). A single top-level directory is stripped. |
-| `limits.memory` | Required, `"16MiB"` to `"64GiB"`, swap included, per container and per build. |
-| `limits.cpu` | Required, 0.1 to 64. |
+| `limits.memory` | Required, `"16MiB"` to `"64GiB"`, swap included. Without `configurable`, this is the per-container and per-build ceiling. With `configurable`, this is the default budget of all plugin containers. |
+| `limits.cpu` | Required, 0.1 to 64. Same ceiling or default-budget rule as `limits.memory`. |
 | `limits.pids` | Default 256, 16 to 8192. |
 | `limits.containers` | Default 4, 1 to 32, compose services included. |
 | `limits.gpus` | Default 0, at most 16. NVIDIA only. |
 | `limits.shm` | Default `"64MiB"`, up to `"64GiB"`. |
+| `limits.configurable` | Optional. `true` lets the operator raise the CPU and memory budget up to the Docker host. Requires `allocation`. |
+| `allocation` | Required with `configurable`. Container key, or compose project with nested `services`, to `{ memory, cpu }`. Every container the plugin creates must appear. |
+
+```lua
+docker = {
+  images = {
+    llama = "ghcr.io/example/llama:1@sha256:...",
+    egress = "ghcr.io/example/egress:1@sha256:...",
+  },
+  limits = { memory = "16GiB", cpu = 8, configurable = true, containers = 3 },
+  allocation = {
+    ["llama-cpp-1"] = { memory = { minimum = "1GiB", share = "50%" }, cpu = { minimum = 1, share = "50%" } },
+    ["llama-cpp-2"] = { memory = { minimum = "1GiB", share = "50%" }, cpu = { minimum = 1, share = "50%" } },
+    egress = { memory = { minimum = "128MiB" }, cpu = { minimum = 0.1 } },
+  },
+}
+```
+
+`memory.minimum` uses the same size strings as `limits.memory`. `cpu.minimum` uses the same 0.1 to 64 range. `share` is a percent string in `(0, 100]`. Shares of one resource sum to at most 100%. Omit `share` for a fixed container that keeps its minimum. Shares split the remainder after fixed minima. `limits.memory` and `limits.cpu` must be at least the aggregate minima. An opt-in plugin must not set container `memory` or `cpu`. The router writes the calculated values. `pids`, `containers`, `gpus` and `shm` stay plugin ceilings.
 
 ### Containers
 
@@ -2053,13 +2072,13 @@ belong to the plugin.
 | `files` | Path to text, written before the first start, 1 MiB in total. |
 | `health` | `{ command, interval, timeout, start_period, retries }`. `command` runs without a shell. |
 | `restart` | `"no"` (default) or `"on_failure"` (up to 5 restarts). |
-| `memory`, `cpu`, `gpus`, `shm` | Defaults and ceilings come from `limits`. |
+| `memory`, `cpu`, `gpus`, `shm` | Defaults and ceilings come from `limits`. An opt-in plugin leaves out `memory` and `cpu`. |
 | `read_only` | Read-only root filesystem. |
 | `proxy_provider` | Provider whose proxy configuration governs the container egress. Default: the provider of the call. |
 
 | Method | Meaning |
 |---|---|
-| `container:ensure()` | Makes the container match the spec. The same spec is a no-op. A change recreates it and keeps volumes. A missing image starts preparing in the background. Returns the status. |
+| `container:ensure()` | Makes the container match the spec. The same spec is a no-op. A memory or CPU change updates the container in place. Any other change recreates it and keeps volumes. A missing image starts preparing in the background. Returns the status. |
 | `container:up { port, timeout }` | `ensure`, `start`, then `wait`. Raises `errors.unavailable` with `reason = "preparing"` and `retry_after = "30s"` while the image prepares. The common call. |
 | `container:start()`, `container:stop { timeout }`, `container:remove { volumes }` | Lifecycle. Each is a no-op when already in that state. |
 | `container:status()` | `{ state, health, exit_code, started_at, image }`. `state` is a Docker state, `"missing"` or `"preparing"`. |
@@ -2648,8 +2667,9 @@ What a plugin can and cannot do, in one place. Each rule has its section.
 | Change what later calls see | Globals and library tables are read-only. Module locals live in one state only. |
 
 Install and every update that widens `hosts`, `docker` or `libraries` need
-the operator's approval. `hosts = { "*" }` marks the plugin unsafe and the
-dashboard keeps saying so.
+the operator's approval. Turning `docker.limits.configurable` on, raising
+allocation minima, or raising the default Docker budget also widens.
+`hosts = { "*" }` marks the plugin unsafe and the dashboard keeps saying so.
 
 ## Limits
 
@@ -2754,7 +2774,7 @@ the other.
 | Lifecycle | `install`, `update`, `uninstall`, `start`, `stop` | [Lifecycle](#lifecycle) |
 | View | `init`, `render`, `actions`, `data`, `close`, `secrets` | [A view](#a-view) |
 | Model card | `name`, `display_name`, `description`, `serves`, `context_window`, `max_output_tokens`, `limits`, `input_modalities`, `output_modalities`, `parameters`, `reasoning`, `stream`, `max_messages`, `rank`, `pricing`, `meter_group` | [Models](#models) |
-| Docker manifest | `images`, `builds`, `limits` | [Docker](#docker) |
+| Docker manifest | `images`, `builds`, `limits`, `allocation` | [Docker](#docker) |
 | Container spec | `image`, `build`, `command`, `entrypoint`, `environment`, `working_directory`, `user`, `ports`, `volumes`, `files`, `health`, `restart`, `memory`, `cpu`, `gpus`, `shm`, `read_only`, `proxy_provider`, `depends_on` | [Containers](#containers) |
 
 ## Migration from 2.x

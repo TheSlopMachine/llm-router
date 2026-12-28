@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
@@ -37,19 +39,42 @@ func ValidID(id string) bool {
 
 // DockerManifest is the manifest docker table.
 type DockerManifest struct {
-	Images map[string]string                 `json:"images"`
-	Builds map[string]dockerhost.BuildSource `json:"builds"`
-	Limits DockerLimits                      `json:"limits"`
+	Images     map[string]string                 `json:"images"`
+	Builds     map[string]dockerhost.BuildSource `json:"builds"`
+	Limits     DockerLimits                      `json:"limits"`
+	Allocation map[string]DockerAllocation       `json:"allocation,omitempty"`
 }
 
 // DockerLimits are the ceilings of the plugin's containers and builds.
+// For an opt-in plugin, MemoryBytes and CPU are the default budget.
 type DockerLimits struct {
-	MemoryBytes int64   `json:"memory_bytes"`
-	CPU         float64 `json:"cpu"`
-	Pids        int     `json:"pids"`
-	Containers  int     `json:"containers"`
-	GPUs        int     `json:"gpus"`
-	ShmBytes    int64   `json:"shm_bytes"`
+	MemoryBytes  int64   `json:"memory_bytes"`
+	CPU          float64 `json:"cpu"`
+	Pids         int     `json:"pids"`
+	Containers   int     `json:"containers"`
+	GPUs         int     `json:"gpus"`
+	ShmBytes     int64   `json:"shm_bytes"`
+	Configurable bool    `json:"configurable,omitempty"`
+}
+
+// DockerAllocation is one allocation table entry: a standalone container,
+// or a compose project with nested services.
+type DockerAllocation struct {
+	Memory   *DockerMemoryShare          `json:"memory,omitempty"`
+	CPU      *DockerCPUShare             `json:"cpu,omitempty"`
+	Services map[string]DockerAllocation `json:"services,omitempty"`
+}
+
+// DockerMemoryShare is the memory claim of one container.
+type DockerMemoryShare struct {
+	MinimumBytes int64   `json:"minimum_bytes"`
+	Share        float64 `json:"share,omitempty"`
+}
+
+// DockerCPUShare is the CPU claim of one container.
+type DockerCPUShare struct {
+	Minimum float64 `json:"minimum"`
+	Share   float64 `json:"share,omitempty"`
 }
 
 // Directives converts the table to the dockerhost policy shape.
@@ -296,14 +321,190 @@ func readDockerManifest(L *lua.LState, table *lua.LTable) *DockerManifest {
 		limits.Fail("cpu", "is required")
 	}
 	docker.Limits = DockerLimits{
-		MemoryBytes: limits.Size("memory", 0, 16<<20, 64<<30),
-		CPU:         limits.Number("cpu", 0, 0.1, 64),
-		Pids:        limits.Integer("pids", 256, 16, 8192),
-		Containers:  limits.Integer("containers", 4, 1, 32),
-		GPUs:        limits.Integer("gpus", 0, 0, 16),
-		ShmBytes:    limits.Size("shm", 64<<20, 1<<20, 64<<30),
+		MemoryBytes:  limits.Size("memory", 0, 16<<20, 64<<30),
+		CPU:          limits.Number("cpu", 0, 0.1, 64),
+		Pids:         limits.Integer("pids", 256, 16, 8192),
+		Containers:   limits.Integer("containers", 4, 1, 32),
+		GPUs:         limits.Integer("gpus", 0, 0, 16),
+		ShmBytes:     limits.Size("shm", 64<<20, 1<<20, 64<<30),
+		Configurable: limits.Bool("configurable", false),
+	}
+	if allocation := options.TableField("allocation"); allocation != nil {
+		docker.Allocation = readDockerAllocation(L, allocation, "plugin.manifest: docker.allocation")
+	}
+	if err := validateDockerAllocation(docker); err != nil {
+		options.Fail("allocation", "%s", err.Error())
 	}
 	return docker
+}
+
+func readDockerAllocation(L *lua.LState, table *lua.LTable, caller string) map[string]DockerAllocation {
+	allocation := map[string]DockerAllocation{}
+	table.ForEach(func(key, value lua.LValue) {
+		name, ok := key.(lua.LString)
+		if !ok || !dockerhost.ValidKey(string(name)) {
+			L.RaiseError("%s: keys must match %s, got %q", caller, dockerNamePattern.String(), key.String())
+		}
+		allocation[string(name)] = readDockerAllocationEntry(L, value, caller+"."+string(name), true)
+	})
+	return allocation
+}
+
+func readDockerAllocationEntry(L *lua.LState, value lua.LValue, caller string, allowServices bool) DockerAllocation {
+	options := luavalue.CheckOptions(L, value, caller, spec.DockerAllocation.Names()...)
+	entry := DockerAllocation{}
+	if options.Has("services") {
+		if !allowServices {
+			options.Fail("services", "is only valid on a compose project key")
+		}
+		if options.Has("memory") || options.Has("cpu") {
+			L.RaiseError("%s: a compose project lists services, not memory or cpu", caller)
+		}
+		services := options.TableField("services")
+		if services == nil || countTable(services) == 0 {
+			options.Fail("services", "must list at least one service")
+		}
+		entry.Services = map[string]DockerAllocation{}
+		services.ForEach(func(key, item lua.LValue) {
+			name, ok := key.(lua.LString)
+			if !ok || !dockerhost.ValidKey(string(name)) {
+				L.RaiseError("%s.services: keys must match %s, got %q", caller, dockerNamePattern.String(), key.String())
+			}
+			entry.Services[string(name)] = readDockerAllocationEntry(L, item, caller+".services."+string(name), false)
+		})
+		if len(entry.Services) == 0 {
+			options.Fail("services", "must list at least one service")
+		}
+		return entry
+	}
+	if !options.Has("memory") {
+		options.Fail("memory", "is required")
+	}
+	if !options.Has("cpu") {
+		options.Fail("cpu", "is required")
+	}
+	entry.Memory = readDockerMemoryShare(L, options.Get("memory"), caller+".memory")
+	entry.CPU = readDockerCPUShare(L, options.Get("cpu"), caller+".cpu")
+	return entry
+}
+
+func countTable(table *lua.LTable) int {
+	count := 0
+	table.ForEach(func(_, _ lua.LValue) { count++ })
+	return count
+}
+
+func readDockerMemoryShare(L *lua.LState, value lua.LValue, caller string) *DockerMemoryShare {
+	options := luavalue.CheckOptions(L, value, caller, spec.DockerMemoryShare.Names()...)
+	if !options.Has("minimum") {
+		options.Fail("minimum", "is required")
+	}
+	share := &DockerMemoryShare{MinimumBytes: options.Size("minimum", 0, 16<<20, 64<<30)}
+	if options.Has("share") {
+		parsed, err := parseShare(options.String("share", ""))
+		if err != nil {
+			options.Fail("share", "%s", err.Error())
+		}
+		share.Share = parsed
+	}
+	return share
+}
+
+func readDockerCPUShare(L *lua.LState, value lua.LValue, caller string) *DockerCPUShare {
+	options := luavalue.CheckOptions(L, value, caller, spec.DockerCPUShare.Names()...)
+	if !options.Has("minimum") {
+		options.Fail("minimum", "is required")
+	}
+	share := &DockerCPUShare{Minimum: options.Number("minimum", 0, 0.1, 64)}
+	if options.Has("share") {
+		parsed, err := parseShare(options.String("share", ""))
+		if err != nil {
+			options.Fail("share", "%s", err.Error())
+		}
+		share.Share = parsed
+	}
+	return share
+}
+
+func parseShare(text string) (float64, error) {
+	text = strings.TrimSpace(text)
+	if !strings.HasSuffix(text, "%") {
+		return 0, fmt.Errorf("must be a percent such as \"50%%\"")
+	}
+	number, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(text, "%")), 64)
+	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 || number > 100 {
+		return 0, fmt.Errorf("must be in (0, 100]")
+	}
+	return number / 100, nil
+}
+
+func validateDockerAllocation(docker *DockerManifest) error {
+	if docker.Limits.Configurable && len(docker.Allocation) == 0 {
+		return fmt.Errorf("configurable requires allocation")
+	}
+	if !docker.Limits.Configurable && len(docker.Allocation) > 0 {
+		return fmt.Errorf("allocation requires limits.configurable")
+	}
+	if !docker.Limits.Configurable {
+		return nil
+	}
+	flattened := FlattenAllocation(docker.Allocation)
+	if len(flattened) == 0 {
+		return fmt.Errorf("must list every container")
+	}
+	var memoryShare, cpuShare float64
+	for _, item := range flattened {
+		memoryShare += item.MemoryShare
+		cpuShare += item.CPUShare
+	}
+	if memoryShare > 1+1e-9 {
+		return fmt.Errorf("memory shares sum to more than 100%%")
+	}
+	if cpuShare > 1+1e-9 {
+		return fmt.Errorf("cpu shares sum to more than 100%%")
+	}
+	cpuMinimum, memoryMinimum, err := dockerhost.AggregateMinima(flattened)
+	if err != nil {
+		return err
+	}
+	if docker.Limits.MemoryBytes < memoryMinimum {
+		return fmt.Errorf("limits.memory is below the aggregate minimum")
+	}
+	if docker.Limits.CPU+1e-9 < cpuMinimum {
+		return fmt.Errorf("limits.cpu is below the aggregate minimum")
+	}
+	return nil
+}
+
+// FlattenAllocation turns nested compose allocation into container keys.
+func FlattenAllocation(allocation map[string]DockerAllocation) map[string]dockerhost.ContainerAllocation {
+	flattened := map[string]dockerhost.ContainerAllocation{}
+	for key, entry := range allocation {
+		if len(entry.Services) > 0 {
+			for service, nested := range entry.Services {
+				if nested.Memory == nil || nested.CPU == nil {
+					continue
+				}
+				flattened[dockerhost.AllocationKey(key, service)] = dockerhost.ContainerAllocation{
+					MemoryMinimumBytes: nested.Memory.MinimumBytes,
+					MemoryShare:        nested.Memory.Share,
+					CPUMinimum:         nested.CPU.Minimum,
+					CPUShare:           nested.CPU.Share,
+				}
+			}
+			continue
+		}
+		if entry.Memory == nil || entry.CPU == nil {
+			continue
+		}
+		flattened[key] = dockerhost.ContainerAllocation{
+			MemoryMinimumBytes: entry.Memory.MinimumBytes,
+			MemoryShare:        entry.Memory.Share,
+			CPUMinimum:         entry.CPU.Minimum,
+			CPUShare:           entry.CPU.Share,
+		}
+	}
+	return flattened
 }
 
 // Permissions are what the operator approves: hosts, the Docker table and
@@ -389,8 +590,28 @@ func (permissions Permissions) Widens(previous Permissions) bool {
 		}
 	}
 	current, old := permissions.Docker.Limits, previous.Docker.Limits
-	return current.MemoryBytes > old.MemoryBytes || current.CPU > old.CPU || current.Pids > old.Pids ||
-		current.Containers > old.Containers || current.GPUs > old.GPUs || current.ShmBytes > old.ShmBytes
+	if current.MemoryBytes > old.MemoryBytes || current.CPU > old.CPU || current.Pids > old.Pids ||
+		current.Containers > old.Containers || current.GPUs > old.GPUs || current.ShmBytes > old.ShmBytes {
+		return true
+	}
+	if current.Configurable && !old.Configurable {
+		return true
+	}
+	if current.Configurable {
+		nextCPU, nextMemory, nextErr := dockerhost.AggregateMinima(FlattenAllocation(permissions.Docker.Allocation))
+		previousCPU, previousMemory := 0.0, int64(0)
+		if old.Configurable {
+			var previousErr error
+			previousCPU, previousMemory, previousErr = dockerhost.AggregateMinima(FlattenAllocation(previous.Docker.Allocation))
+			if previousErr != nil {
+				return true
+			}
+		}
+		if nextErr != nil || nextCPU > previousCPU || nextMemory > previousMemory {
+			return true
+		}
+	}
+	return false
 }
 
 // DockerPolicy returns the Docker policy of a manifest, or false when it
@@ -399,5 +620,14 @@ func (manifest *Manifest) DockerPolicy(pluginID string) (dockerhost.Policy, bool
 	if manifest.Docker == nil {
 		return dockerhost.Policy{}, false
 	}
-	return dockerhost.Policy{PluginID: pluginID, Directives: manifest.Docker.Directives(), AllowHosts: manifest.Hosts}, true
+	policy := dockerhost.Policy{PluginID: pluginID, Directives: manifest.Docker.Directives(), AllowHosts: manifest.Hosts}
+	if manifest.Docker.Limits.Configurable {
+		policy.Configurable = true
+		policy.Allocation = FlattenAllocation(manifest.Docker.Allocation)
+		if cpu, memory, err := dockerhost.AggregateMinima(policy.Allocation); err == nil {
+			policy.MinimumCPU = cpu
+			policy.MinimumMemoryBytes = memory
+		}
+	}
+	return policy, true
 }

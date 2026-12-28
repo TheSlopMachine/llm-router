@@ -3,7 +3,68 @@
 import { t, tx } from './i18n.svelte'
 import type { TranslationKey } from './i18n.svelte'
 import { formatBytes } from './format'
-import type { DockerContainerStatus, DockerImageStatus, DockerPluginView, DockerStage } from './types'
+import type { DockerContainerStatus, DockerImageStatus, DockerPluginLimits, DockerPluginView, DockerStage } from './types'
+
+const MEBIBYTE = 1024 * 1024
+
+export const CPU_LIMIT_STEP = 0.1
+export const MEMORY_LIMIT_STEP_MEBIBYTES = 256
+
+export function bytesToMebibytes(bytes: number): number {
+  return bytes / MEBIBYTE
+}
+
+export function mebibytesToBytes(mebibytes: number): number {
+  return Math.round(mebibytes * MEBIBYTE)
+}
+
+export function formatCpuLimit(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1)
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+/** keep a CPU value on the 0.1 grid and inside [min, max] */
+export function snapCpuLimit(value: number, min: number, max: number): number {
+  const snapped = Number((Math.round(value / CPU_LIMIT_STEP) * CPU_LIMIT_STEP).toFixed(1))
+  return clampNumber(snapped, min, max)
+}
+
+/** keep a memory value on the 256 MiB grid, with min and max always allowed */
+export function snapMemoryLimit(mebibytes: number, min: number, max: number): number {
+  if (mebibytes <= min) return min
+  if (mebibytes >= max) return max
+  const snapped = Math.round(mebibytes / MEMORY_LIMIT_STEP_MEBIBYTES) * MEMORY_LIMIT_STEP_MEBIBYTES
+  return clampNumber(snapped, min, max)
+}
+
+export function hostCapacityKnown(limits: DockerPluginLimits): boolean {
+  return limits.maximum.cpu > 0 && limits.maximum.memory_bytes > 0
+}
+
+export function hostFitsMinimum(limits: DockerPluginLimits): boolean {
+  return limits.maximum.cpu >= limits.minimum.cpu && limits.maximum.memory_bytes >= limits.minimum.memory_bytes
+}
+
+/** slider max: host capacity when it is known and at least the minimum, else a range that can still show the current value */
+export function cpuSliderMax(limits: DockerPluginLimits): number {
+  if (hostCapacityKnown(limits) && limits.maximum.cpu >= limits.minimum.cpu) return limits.maximum.cpu
+  return Math.max(limits.minimum.cpu, limits.allocated.cpu, hostCapacityKnown(limits) ? limits.maximum.cpu : 0)
+}
+
+export function memorySliderMax(limits: DockerPluginLimits): number {
+  const minimum = bytesToMebibytes(limits.minimum.memory_bytes)
+  const allocated = bytesToMebibytes(limits.allocated.memory_bytes)
+  const maximum = bytesToMebibytes(limits.maximum.memory_bytes)
+  if (hostCapacityKnown(limits) && maximum >= minimum) return maximum
+  return Math.max(minimum, allocated, hostCapacityKnown(limits) ? maximum : 0)
+}
+
+export function sameDockerLimits(left: DockerPluginLimits | null, right: DockerPluginLimits | null): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
 
 /** a container on its way to running: created, restarting, or running with its health check pending */
 export function containerStarting(container: DockerContainerStatus): boolean {

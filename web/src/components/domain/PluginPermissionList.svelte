@@ -26,7 +26,7 @@
     return field === 'memory_bytes' ? Math.round(value / megabyte) : value
   }
 
-  function formatLimit(key: 'plugins.permissions.memory.label' | 'plugins.permissions.cpu.label' | 'plugins.permissions.gpu.label' | 'plugins.permissions.container_limit.label', value: number, field: DockerLimitField): { text: string; changed: boolean } {
+  function formatLimit(key: 'plugins.permissions.memory.label' | 'plugins.permissions.cpu.label' | 'plugins.permissions.memory_floor.label' | 'plugins.permissions.cpu_floor.label' | 'plugins.permissions.gpu.label' | 'plugins.permissions.container_limit.label', value: number, field: DockerLimitField): { text: string; changed: boolean } {
     const change = limitChange(field)
     if (change) {
       return {
@@ -89,8 +89,8 @@
         {#if diff?.dockerStatus === 'removed'}
           <Text size="sm" foregroundStyle="secondary">{t('plugins.permissions.docker_removed.desc')}</Text>
         {:else if docker}
-          {@const memory = formatLimit('plugins.permissions.memory.label', docker.limits.memory_bytes, 'memory_bytes')}
-          {@const cpu = formatLimit('plugins.permissions.cpu.label', docker.limits.cpu, 'cpu')}
+          {@const memory = formatLimit(docker.limits.configurable === true ? 'plugins.permissions.memory_floor.label' : 'plugins.permissions.memory.label', docker.limits.memory_bytes, 'memory_bytes')}
+          {@const cpu = formatLimit(docker.limits.configurable === true ? 'plugins.permissions.cpu_floor.label' : 'plugins.permissions.cpu.label', docker.limits.cpu, 'cpu')}
           {@const containers = formatLimit('plugins.permissions.container_limit.label', docker.limits.containers, 'containers')}
           {@const gpu = formatLimit('plugins.permissions.gpu.label', docker.limits.gpus, 'gpus')}
           <Text size="sm" foregroundStyle="secondary">{t('plugins.permissions.docker.desc')}</Text>
