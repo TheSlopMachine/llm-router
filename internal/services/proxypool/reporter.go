@@ -54,22 +54,22 @@ func (r *slogReporter) ReportStats(stats proxypoollib.PoolStats) {
 	r.mu.RLock()
 	logger := r.logger
 	r.mu.RUnlock()
-	if logger == nil {
+	if logger == nil || !logger.Enabled(context.Background(), slog.LevelDebug) {
 		return
 	}
-	logger.Info("Proxy pool stats",
+	logger.Debug("Proxy pool stats",
 		"count", stats.Alive+stats.Suspect+stats.Banned,
 		"limit", stats.Limit,
 		"operation", string(stats.Mode),
 	)
 	for _, lane := range stats.Lanes {
-		logger.Info("Proxy lane stats",
+		logger.Debug("Proxy lane stats",
 			"lane", lane.Lane,
 			"count", lane.Queued,
 		)
 	}
 	for _, source := range stats.Sources {
-		logger.Info("Proxy source stats",
+		logger.Debug("Proxy source stats",
 			"source", source.Source,
 			"count", source.Alive+source.Suspect+source.Banned,
 			"reason", formatBanReasons(source.BanReasons),
@@ -84,7 +84,7 @@ func (r *slogReporter) reportDemands(logger *slog.Logger, demands []proxypoollib
 		if len(demand.Countries) > 0 {
 			countries = strings.Join(demand.Countries, ",")
 		}
-		logger.Info("Proxy demand stats",
+		logger.Debug("Proxy demand stats",
 			"countries", countries,
 			"operation", demand.State,
 			"count", demand.Waiters,
@@ -99,9 +99,9 @@ func (r *slogReporter) ReportEvent(event proxypoollib.PoolEvent) {
 	if logger == nil {
 		return
 	}
-	warn := event.Kind == "breaker_open"
-	if event.Kind == "net_change" && event.Fields != nil && event.Fields["to"] == string(proxypoollib.NetDown) {
-		warn = true
+	level := poolEventLevel(event)
+	if !logger.Enabled(context.Background(), level) {
+		return
 	}
 	attrs := []any{"operation", event.Kind, "count", len(event.Fields)}
 	keys := make([]string, 0, len(event.Fields))
@@ -112,11 +112,27 @@ func (r *slogReporter) ReportEvent(event proxypoollib.PoolEvent) {
 	for _, key := range keys {
 		attrs = append(attrs, key, event.Fields[key])
 	}
-	if warn {
-		logger.Warn("Proxy pool event", attrs...)
-		return
+	logger.Log(context.Background(), level, "Proxy pool event", attrs...)
+}
+
+func poolEventLevel(event proxypoollib.PoolEvent) slog.Level {
+	switch event.Kind {
+	case "panic":
+		return slog.LevelError
+	case "breaker_open":
+		return slog.LevelWarn
+	case "net_change":
+		if event.Fields != nil && event.Fields["to"] == string(proxypoollib.NetDown) {
+			return slog.LevelWarn
+		}
+		return slog.LevelDebug
+	case "mode_change", "breaker_close":
+		return slog.LevelInfo
+	case "limit_change", "ingest_done", "demand_created", "demand_satisfied", "demand_expired", "require_timeout", "starved_change":
+		return slog.LevelDebug
+	default:
+		return slog.LevelInfo
 	}
-	logger.Info("Proxy pool event", attrs...)
 }
 
 func formatBanReasons(reasons map[proxypoollib.FailReason]int) string {

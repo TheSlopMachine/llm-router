@@ -4,6 +4,8 @@
 
 - **Metrics Models dropdown search.** The Models filter on Metrics now includes a search field, matching the Provider filter.
 
+- **Proxy pool telemetry at debug.** Periodic snapshots, limit ramps, feed ingest, demand flow, starved flips, and good or degraded network changes moved from info to debug. A pool panic moved to error. A down network and an open breaker stayed at warning. Mode changes and breaker close stayed at info.
+
 - **Plugin preview no longer kept compiled source.** Previewing or reading a plugin file no longer left that compile in memory after the preview ended. Installed plugins still reused their compiled programs.
 
 - **Sticky routing forgot deleted models and providers.** A virtual model that was deleted or updated, and a custom provider that was deleted, no longer kept the last winning member or key.
