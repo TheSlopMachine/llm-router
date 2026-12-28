@@ -460,14 +460,19 @@ func (s *Service) rebuild(ctx context.Context) error {
 	registry := map[string]*PluginRecord{}
 	disabled := map[string]bool{}
 	sources := map[string]*PluginRecord{}
+	livePrograms := map[string]struct{}{}
 	for _, record := range records {
+		compatible := CheckAPI(record.PluginAPI) == nil && record.Descriptor != nil
+		if compatible {
+			livePrograms[record.ID+"@"+record.Version] = struct{}{}
+		}
 		if record.Disabled {
 			for _, key := range record.TypeKeys() {
 				disabled[key] = true
 			}
 			continue
 		}
-		if err := CheckAPI(record.PluginAPI); err != nil || record.Descriptor == nil {
+		if !compatible {
 			s.getLogger().Warn("Plugin API is incompatible", "plugin_id", record.ID, "version", record.Version, "reason", Compatibility(record.PluginAPI).Reason)
 			continue
 		}
@@ -485,7 +490,17 @@ func (s *Service) rebuild(ctx context.Context) error {
 	s.registry = registry
 	s.disabledTypes = disabled
 	s.sources = sources
-	s.programs = map[string]*program{}
+	// Keep compiled programs for installed compatible versions, including
+	// disabled plugins. Replacing the map would recompile every other
+	// plugin on a single install.
+	if s.programs == nil {
+		s.programs = map[string]*program{}
+	}
+	for key := range s.programs {
+		if _, ok := livePrograms[key]; !ok {
+			delete(s.programs, key)
+		}
+	}
 	s.mu.Unlock()
 	return nil
 }

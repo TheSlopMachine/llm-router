@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
 const echoPlugin = `
@@ -207,5 +208,101 @@ func TestStatesAreReused(t *testing.T) {
 	if extra, again := service.pool.Acquire(bucket); again {
 		extra.Close()
 		t.Fatal("sequential calls built more than one state")
+	}
+}
+
+func TestDropProgramsEvictsOnlyTargetPlugin(t *testing.T) {
+	service := newService(nil)
+	service.programs = map[string]*program{
+		"test/alpha@1.0.0": {},
+		"test/alpha@1.1.0": {},
+		"test/beta@1.0.0":  {},
+	}
+	service.dropPrograms("test/alpha")
+	if len(service.programs) != 1 {
+		t.Fatalf("expected 1 remaining program, got %d", len(service.programs))
+	}
+	if _, ok := service.programs["test/beta@1.0.0"]; !ok {
+		t.Fatal("dropPrograms evicted another plugin's program")
+	}
+}
+
+func pluginSource(id, version, provider string) string {
+	return `
+local plugin = require("plugin")
+plugin.manifest {
+  id = "` + id + `",
+  name = "` + provider + `",
+  version = "` + version + `",
+  api = "3.0",
+  hosts = { "` + provider + `.example" },
+}
+plugin.provider("` + provider + `", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+}
+
+func TestRebuildDropsStaleProgramsKeepsOthers(t *testing.T) {
+	database := testutil.SetupTestSQLite(t)
+	service, err := New(database, nil)
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+	t.Cleanup(service.Close)
+	ctx := context.Background()
+	if _, err := service.Install(ctx, InstallRequest{Source: []byte(pluginSource("test/alpha", "1.0.0", "alpha"))}); err != nil {
+		t.Fatalf("install alpha: %v", err)
+	}
+	if _, err := service.Install(ctx, InstallRequest{Source: []byte(pluginSource("test/beta", "1.0.0", "beta"))}); err != nil {
+		t.Fatalf("install beta: %v", err)
+	}
+	updated, err := service.GetSQLite(ctx, "test/alpha")
+	if err != nil {
+		t.Fatalf("get alpha: %v", err)
+	}
+	updated.Version = "1.1.0"
+	if err := service.writeRecord(ctx, updated); err != nil {
+		t.Fatalf("write alpha 1.1.0: %v", err)
+	}
+	service.mu.Lock()
+	service.programs["test/alpha@1.0.0"] = &program{}
+	service.programs["test/beta@1.0.0"] = &program{}
+	service.mu.Unlock()
+	if err := service.rebuild(ctx); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	service.mu.Lock()
+	_, oldAlpha := service.programs["test/alpha@1.0.0"]
+	_, betaKept := service.programs["test/beta@1.0.0"]
+	service.mu.Unlock()
+	if oldAlpha {
+		t.Fatal("rebuild kept the old alpha program")
+	}
+	if !betaKept {
+		t.Fatal("rebuild dropped another plugin's program")
+	}
+}
+
+func TestProgramForDoesNotRecacheStaleVersion(t *testing.T) {
+	service := newService(nil)
+	stale := installTestRecord(t, service, echoPlugin)
+	current := *stale
+	current.Version = "1.1.0"
+	service.mu.Lock()
+	service.registry["echo"] = &current
+	service.mu.Unlock()
+	compiled, err := service.programFor(stale)
+	if err != nil {
+		t.Fatalf("programFor: %v", err)
+	}
+	if compiled == nil {
+		t.Fatal("in-flight call needs the compiled program")
+	}
+	service.mu.Lock()
+	_, recached := service.programs["test/echo@1.0.0"]
+	service.mu.Unlock()
+	if recached {
+		t.Fatal("programFor re-cached a stale version")
 	}
 }

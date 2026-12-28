@@ -268,9 +268,36 @@ func (s *Service) programFor(record *PluginRecord) (*program, error) {
 	if s.programs == nil {
 		s.programs = map[string]*program{}
 	}
-	s.programs[key] = compiled
+	// An in-flight call may still hold a record that rebuild already
+	// replaced. Cache only the version the registry currently serves.
+	if s.programVersionLive(record) {
+		s.programs[key] = compiled
+	}
 	s.mu.Unlock()
 	return compiled, nil
+}
+
+// programVersionLive reports whether record is the installed version of
+// its plugin. Caller holds s.mu.
+func (s *Service) programVersionLive(record *PluginRecord) bool {
+	for _, current := range s.registry {
+		if current.ID == record.ID && current.Version == record.Version {
+			return true
+		}
+	}
+	return false
+}
+
+// dropPrograms removes every cached compiled program belonging to pluginID.
+func (s *Service) dropPrograms(pluginID string) {
+	prefix := pluginID + "@"
+	s.mu.Lock()
+	for key := range s.programs {
+		if strings.HasPrefix(key, prefix) {
+			delete(s.programs, key)
+		}
+	}
+	s.mu.Unlock()
 }
 
 // Close releases the state.

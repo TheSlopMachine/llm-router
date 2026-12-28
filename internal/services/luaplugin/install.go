@@ -532,6 +532,7 @@ func (s *Service) applyInstall(ctx context.Context, existing, installed *PluginR
 	}
 	s.pool.Drop(installed.ID + "@")
 	s.caches.drop(installed.ID)
+	s.dropPrograms(installed.ID)
 	previousKeys := []string{}
 	if updating {
 		previousKeys = existing.TypeKeys()
@@ -904,6 +905,7 @@ func (s *Service) applyDelete(ctx context.Context, existing *PluginRecord) error
 	}
 	s.pool.Drop(existing.ID + "@")
 	s.caches.drop(existing.ID)
+	s.dropPrograms(existing.ID)
 	s.logMu.Lock()
 	delete(s.crashes, existing.ID)
 	s.logMu.Unlock()
