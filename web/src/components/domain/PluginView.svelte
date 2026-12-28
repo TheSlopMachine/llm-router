@@ -86,7 +86,11 @@
   function syncValues(): void {
     const next: Record<string, unknown> = {}
     walk(tree, (node) => {
-      if (node.bind && node.value !== undefined) next[node.bind] = node.value
+      if (!node.bind) return
+      if (node.value !== undefined) next[node.bind] = node.value
+      // The server never echoes secret values back, so keep what the user typed
+      // while the secret node stays in the tree instead of wiping other secret fields.
+      else if (node.type === 'secret' && values[node.bind] !== undefined) next[node.bind] = values[node.bind]
     })
     values = { ...next, ...sending, ...dirty }
   }

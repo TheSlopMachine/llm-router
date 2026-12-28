@@ -52,7 +52,7 @@ type modelInfo struct {
 	Streaming           *bool               `json:"streaming"`
 	MaxMessages         int64               `json:"max_messages"`
 	Disabled            bool                `json:"disabled"`
-	Rank                int                 `json:"rank"`
+	Rank                float64             `json:"rank"`
 }
 
 func (m modelInfo) servesChat() bool {

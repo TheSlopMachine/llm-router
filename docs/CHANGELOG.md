@@ -2,6 +2,8 @@
 
 ## Done (2026-12-25, v4.0.0)
 
+- **Keep typed `ui.secret` values across plugin view re-renders.** Typing into one secret field in a plugin view no longer wipes other secret fields when a render arrives.
+
 - **Normalize reasoning controls per model.** Unsupported `reasoning_effort` values now clamp to the model's nearest supported effort, `reasoning_effort` translates to `reasoning.max_tokens` for budget-only models (such as Gemini 2.5) and vice versa, and reasoning controls strip cleanly for non-reasoning models.
 - **Preserve images and files in tool results.** Tool outputs arriving through the Responses (`function_call_output`), Anthropic (`tool_result`), and Gemini (`functionResponse.parts`) endpoints now keep image and file attachments instead of dropping them to plain text.
 - **Accept `system` role messages in `/v1/messages`.** Anthropic message requests that include inline `role: "system"` entries (such as Claude Code session-start hooks) now convert to system chat turns instead of failing validation.

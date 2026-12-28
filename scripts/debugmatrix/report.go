@@ -130,7 +130,7 @@ func renderCellReport(cell cellResult) string {
 			cell.Resolved.Model.Reasoning.SupportedEfforts, cell.Resolved.Model.Reasoning.MaxBudgetTokens)
 	}
 	if cell.Resolved.Model.ContextWindow > 0 {
-		fmt.Fprintf(&out, "- Context window: `%d` (rank `%d`)\n", cell.Resolved.Model.ContextWindow, cell.Resolved.Model.Rank)
+		fmt.Fprintf(&out, "- Context window: `%d` (rank `%g`)\n", cell.Resolved.Model.ContextWindow, cell.Resolved.Model.Rank)
 	}
 
 	out.WriteString("\n## Automated Findings\n\n")
