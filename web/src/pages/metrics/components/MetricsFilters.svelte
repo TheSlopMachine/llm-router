@@ -59,6 +59,7 @@
       options={modelOptions}
       placeholder={t('models.list.all')}
       ariaLabel={t('models.list.title')}
+      searchable
       onpick={onpickmodels}
     />
   </Field>

@@ -2,6 +2,8 @@
 
 ## Done (2026-12-28, v4.0.0)
 
+- **Metrics Models dropdown search.** The Models filter on Metrics now includes a search field, matching the Provider filter.
+
 - **Plugin preview no longer kept compiled source.** Previewing or reading a plugin file no longer left that compile in memory after the preview ended. Installed plugins still reused their compiled programs.
 
 - **Sticky routing forgot deleted models and providers.** A virtual model that was deleted or updated, and a custom provider that was deleted, no longer kept the last winning member or key.
