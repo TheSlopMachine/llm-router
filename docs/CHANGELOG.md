@@ -10,6 +10,8 @@
 
 - **Development pprof.** A development build serves the standard Go profiler on the loopback admin port. Release builds and the public listener do not serve it.
 
+- **Updated `proxypool` (`v2.2.0`).** The proxy pool drops retained maps after mass deletes, caps the unchecked candidate queue, and skips new candidates while the network is down.
+
 - **Keep typed `ui.secret` values across plugin view re-renders.** Typing into one secret field in a plugin view no longer wipes other secret fields when a render arrives.
 
 - **Normalize reasoning controls per model.** Unsupported `reasoning_effort` values now clamp to the model's nearest supported effort, `reasoning_effort` translates to `reasoning.max_tokens` for budget-only models (such as Gemini 2.5) and vice versa, and reasoning controls strip cleanly for non-reasoning models.
