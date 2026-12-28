@@ -285,7 +285,7 @@ func (rt *runtime) try(ctx context.Context, chosen candidate, attempt AttemptFun
 	defer rt.mutex.Unlock()
 	if err == nil {
 		delete(rt.pathMutes, chosen.nodeID)
-		rt.pathDelay[chosen.nodeID] = 0
+		delete(rt.pathDelay, chosen.nodeID)
 		return next, nil
 	}
 	if next.Mute > 0 {

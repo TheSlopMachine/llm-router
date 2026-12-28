@@ -100,6 +100,16 @@ func (a *Adapter) rememberCredential(ctx context.Context, providerID, credential
 	}
 }
 
+// ForgetProvider drops the sticky credential of a deleted provider.
+func (a *Adapter) ForgetProvider(providerID string) {
+	if a == nil || providerID == "" {
+		return
+	}
+	a.stickyMutex.Lock()
+	delete(a.stickyCredentials, providerID)
+	a.stickyMutex.Unlock()
+}
+
 func (a *Adapter) clearStickyCredentialIf(providerID, credentialID string) {
 	if providerID == "" || credentialID == "" {
 		return

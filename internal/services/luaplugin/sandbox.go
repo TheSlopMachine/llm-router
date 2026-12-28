@@ -49,6 +49,7 @@ type Library struct {
 // compiledChunk is one compiled Lua file.
 type compiledChunk struct {
 	name  string
+	key   string
 	proto *lua.FunctionProto
 }
 
@@ -61,9 +62,25 @@ func SourceDigest(source []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// compileSource parses and compiles a file once per content.
+func compileCacheKey(name string, source []byte) string {
+	return name + "\x00" + SourceDigest(source)
+}
+
+// compileSource parses and compiles a file once per content. The cache
+// keeps a chunk only while a live program or an embedded @router script
+// still names it.
 func compileSource(name string, source []byte) (*compiledChunk, error) {
-	key := name + "\x00" + SourceDigest(source)
+	return compileChunk(name, source, true)
+}
+
+// compileOnce compiles a file without leaving a cache entry. Manifest
+// reads use it so a preview of unique source cannot pin the proto.
+func compileOnce(name string, source []byte) (*compiledChunk, error) {
+	return compileChunk(name, source, false)
+}
+
+func compileChunk(name string, source []byte, store bool) (*compiledChunk, error) {
+	key := compileCacheKey(name, source)
 	if cached, ok := compileCache.Load(key); ok {
 		return cached.(*compiledChunk), nil
 	}
@@ -75,9 +92,56 @@ func compileSource(name string, source []byte) (*compiledChunk, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	compiled := &compiledChunk{name: name, proto: proto}
-	compileCache.Store(key, compiled)
+	compiled := &compiledChunk{name: name, key: key, proto: proto}
+	if store {
+		compileCache.Store(key, compiled)
+	}
 	return compiled, nil
+}
+
+// pruneCompileCache drops cached chunks that no live program holds.
+// Embedded @router scripts stay: every state loads the same files.
+func pruneCompileCache(programs map[string]*program) {
+	keep := map[string]struct{}{}
+	for _, compiled := range programs {
+		if compiled == nil {
+			continue
+		}
+		if compiled.chunk != nil && compiled.chunk.key != "" {
+			keep[compiled.chunk.key] = struct{}{}
+		}
+		for _, library := range compiled.libraries {
+			if library != nil && library.key != "" {
+				keep[library.key] = struct{}{}
+			}
+		}
+	}
+	compileCache.Range(func(key, _ any) bool {
+		text, _ := key.(string)
+		if strings.HasPrefix(text, "@router/") {
+			return true
+		}
+		if _, held := keep[text]; !held {
+			compileCache.Delete(key)
+		}
+		return true
+	})
+}
+
+func compileCacheLen() int {
+	count := 0
+	compileCache.Range(func(_, _ any) bool {
+		count++
+		return true
+	})
+	return count
+}
+
+// pruneCompileCache drops chunks no remaining program of this service holds.
+func (s *Service) pruneCompileCache() {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	pruneCompileCache(s.programs)
 }
 
 // program is one plugin version with its locked libraries, compiled.

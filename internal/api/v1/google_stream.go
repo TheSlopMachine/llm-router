@@ -16,6 +16,9 @@ import (
 // indices so a malformed or hostile stream cannot panic or exhaust memory.
 const maxGooglePendingTools = 128
 
+// maxGoogleToolArgumentBytes bounds the buffered arguments of one tool call.
+const maxGoogleToolArgumentBytes = 1 << 20
+
 type googlePendingTool struct {
 	id               string
 	name             string
@@ -153,7 +156,11 @@ func (s *googleStreamWriter) handleDelta(choice models.StreamChunkChoice) error 
 			}
 		}
 		if toolCall.Function.Arguments != "" && toolIndex < len(s.pendingTools) {
-			s.pendingTools[toolIndex].arguments.WriteString(toolCall.Function.Arguments)
+			pending := s.pendingTools[toolIndex]
+			if pending.arguments.Len()+len(toolCall.Function.Arguments) > maxGoogleToolArgumentBytes {
+				return fmt.Errorf("tool arguments exceed %d bytes", maxGoogleToolArgumentBytes)
+			}
+			pending.arguments.WriteString(toolCall.Function.Arguments)
 		}
 	}
 	return nil

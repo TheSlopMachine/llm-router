@@ -451,8 +451,13 @@ func TestVideoLifecycleOverTheAdapter(t *testing.T) {
 		t.Fatalf("poll: %+v %v", polled, err)
 	}
 	content, err := adapter.VideoContent(context.Background(), pool, model, "job-9", 2, configFor(server))
-	if err != nil || content.ContentType != "video/mp4" || string(content.Video[4:8]) != "ftyp" {
+	if err != nil || content.ContentType != "video/mp4" || content.Body == nil {
 		t.Fatalf("content: %+v %v", content, err)
+	}
+	video, err := io.ReadAll(content.Body)
+	_ = content.Body.Close()
+	if err != nil || string(video[4:8]) != "ftyp" {
+		t.Fatalf("content body: %q %v", video, err)
 	}
 }
 

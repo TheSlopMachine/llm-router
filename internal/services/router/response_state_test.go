@@ -147,3 +147,22 @@ func TestConversationKeepsEveryTurn(t *testing.T) {
 		t.Fatalf("both ids: %v", err)
 	}
 }
+
+func TestRouterStateRejectsPreviousResponseCycle(t *testing.T) {
+	service, _, _, providerID := setupLuaRouter(t, statefulFixture("router"))
+	model := providerID + "/m"
+	first, _ := createText(t, service, responseRequest(model, "one"))
+	second, _ := createText(t, service, continuedRequest(model, "two", first))
+	record, err := service.responseService.Get(context.Background(), first, models.ResponseRecordResponse)
+	if err != nil {
+		t.Fatalf("load first: %v", err)
+	}
+	record.RefID = second
+	if err := service.responseService.Update(context.Background(), record); err != nil {
+		t.Fatalf("cycle: %v", err)
+	}
+	_, err = service.CreateResponse(context.Background(), continuedRequest(model, "three", second), nil)
+	if err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("cycle walk: %v", err)
+	}
+}

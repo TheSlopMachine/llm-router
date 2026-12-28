@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/TheSlopMachine/llm-router/internal/adapters/generic"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
@@ -76,7 +77,7 @@ func startupCleanup(logger *slog.Logger, credentialService *credential.GormServi
 // providers or plugins change. Credential changes never invalidate a model
 // list: discovery uses the first answering key, so the upstream list does not
 // depend on the pool.
-func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, credentialService *credential.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service, proxyService *proxypool.Service, dockerService *dockerhost.Service, meterService *meters.Service) {
+func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, credentialService *credential.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service, proxyService *proxypool.Service, dockerService *dockerhost.Service, meterService *meters.Service, genericAdapter *generic.Adapter) {
 	ctx := context.Background()
 	reevaluateMeters := func(providerID string) {
 		if err := meterService.Reevaluate(ctx, providerID); err != nil {
@@ -95,6 +96,12 @@ func wireInvalidation(logger *slog.Logger, providerService *provider.GormService
 			}
 			if err := luaService.ForgetProvider(ctx, change.ProviderID); err != nil {
 				logger.Warn("Plugin catalog cleanup fails", "subsystem", "plugins", "provider_id", change.ProviderID, "error", err)
+			}
+			if genericAdapter != nil {
+				genericAdapter.ForgetProvider(change.ProviderID)
+			}
+			if proxyService != nil {
+				proxyService.ForgetProvider(change.ProviderID)
 			}
 		} else {
 			reevaluateMeters(change.ProviderID)

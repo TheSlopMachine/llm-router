@@ -182,7 +182,13 @@ func (caches *pluginCaches) lookup(pluginID, key string) ([]byte, *cacheComputat
 func (caches *pluginCaches) finish(pluginID, key string, computation *cacheComputation, value []byte, ttl time.Duration) {
 	caches.mutex.Lock()
 	defer caches.mutex.Unlock()
-	cache := caches.cacheOf(pluginID)
+	cache, ok := caches.caches[pluginID]
+	if !ok {
+		// drop already removed the store. Recreating it would pin values
+		// of a plugin that is gone. Waiters still need the wake.
+		close(computation.done)
+		return
+	}
 	if cache.pending[key] == computation {
 		delete(cache.pending, key)
 	}
@@ -211,7 +217,10 @@ func (cache *pluginCache) remove(element *list.Element) {
 func (caches *pluginCaches) forget(pluginID, key string) {
 	caches.mutex.Lock()
 	defer caches.mutex.Unlock()
-	cache := caches.cacheOf(pluginID)
+	cache, ok := caches.caches[pluginID]
+	if !ok {
+		return
+	}
 	if element, ok := cache.entries[key]; ok {
 		cache.remove(element)
 	}

@@ -419,6 +419,33 @@ func TestNetworkConcurrencyLimit(t *testing.T) {
 	}
 }
 
+func TestRemovedMemberDropsRuntimeMaps(t *testing.T) {
+	networkID, nodes := buildNetwork(t)
+	alpha, delta := nodes[0], nodes[3]
+	deltaID := delta.nodeID(networkID)
+	runtime := alpha.service.runtime(networkID)
+	runtime.mutex.Lock()
+	runtime.pathDelay[deltaID] = time.Second
+	runtime.pathMutes[deltaID] = time.Now().Add(time.Minute)
+	runtime.stale[deltaID] = 1
+	runtime.problems[deltaID] = "gone"
+	runtime.dialDelay[deltaID] = time.Second
+	runtime.mutex.Unlock()
+	if err := alpha.service.RemoveMember(context.Background(), networkID, deltaID); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	testutil.Eventually(t, 30*time.Second, func() bool {
+		runtime.mutex.RLock()
+		defer runtime.mutex.RUnlock()
+		_, delay := runtime.pathDelay[deltaID]
+		_, mute := runtime.pathMutes[deltaID]
+		_, stale := runtime.stale[deltaID]
+		_, problem := runtime.problems[deltaID]
+		_, dial := runtime.dialDelay[deltaID]
+		return !delay && !mute && !stale && !problem && !dial
+	}, "removed node maps are dropped")
+}
+
 func TestNetworkRemovalAndLeave(t *testing.T) {
 	networkID, nodes := buildNetwork(t)
 	alpha, beta, delta := nodes[0], nodes[1], nodes[3]

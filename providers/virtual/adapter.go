@@ -57,7 +57,11 @@ func (a *Adapter) orderedMembers(agent *models.VirtualModel, endpoint string, me
 	a.stickyMutex.RLock()
 	target, found := a.sticky[key]
 	a.stickyMutex.RUnlock()
-	if !found || target.version != agent.Version {
+	if !found {
+		return members, ""
+	}
+	if target.version != agent.Version {
+		a.forgetStickyModel(agent.ID)
 		return members, ""
 	}
 	stickyIndex := -1
@@ -104,6 +108,23 @@ func (a *Adapter) clearStickyIf(agent *models.VirtualModel, endpoint string, mem
 	a.stickyMutex.Unlock()
 }
 
+// forgetStickyModel drops every sticky key of a virtual model. Call it
+// when the model is deleted or its version changes.
+func (a *Adapter) forgetStickyModel(virtualModelID string) {
+	a.stickyMutex.Lock()
+	defer a.stickyMutex.Unlock()
+	for key := range a.sticky {
+		if key.virtualModelID == virtualModelID {
+			delete(a.sticky, key)
+		}
+	}
+}
+
+// ForgetModel drops sticky selection of a deleted virtual model.
+func (a *Adapter) ForgetModel(virtualModelID string) {
+	a.forgetStickyModel(virtualModelID)
+}
+
 func (a *Adapter) currentLogger() *slog.Logger {
 	if a == nil || a.logger == nil {
 		return slog.Default()
@@ -139,6 +160,7 @@ func (a *Adapter) members(ctx context.Context, model models.ModelId, endpoint st
 	}
 	agent, err := a.virtualService.Get(ctx, agentID)
 	if err != nil {
+		a.forgetStickyModel(agentID)
 		fault := &models.ProviderError{StatusCode: 400, Code: "invalid_request_error", Message: fmt.Sprintf("virtual model %q not found", agentID)}
 		logger.Error("Resolving virtual model failed", "provider_id", agentID, "model", model.String(), "endpoint", endpoint, "error", err)
 		return nil, nil, fault

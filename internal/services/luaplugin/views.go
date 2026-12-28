@@ -296,6 +296,21 @@ func (s *Service) startViewJanitor() {
 	})
 }
 
+// stopAllViews shuts every open session so its timers cannot fire after
+// Close starts waiting for background work.
+func (s *Service) stopAllViews() {
+	s.views.mutex.Lock()
+	sessions := make([]*viewSession, 0, len(s.views.sessions))
+	for _, session := range s.views.sessions {
+		sessions = append(sessions, session)
+	}
+	s.views.mutex.Unlock()
+	for _, session := range sessions {
+		s.views.remove(session.id)
+		session.shutdown()
+	}
+}
+
 // closePluginViews closes every session of a plugin, on update, disable
 // and removal.
 func (s *Service) closePluginViews(pluginID string) {

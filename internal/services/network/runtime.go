@@ -285,6 +285,11 @@ func (rt *runtime) applyRecords(records []SignedRecord) bool {
 			delete(rt.states, nodeID)
 			forgotten = append(forgotten, nodeID)
 		}
+		delete(rt.pathDelay, nodeID)
+		delete(rt.pathMutes, nodeID)
+		delete(rt.stale, nodeID)
+		delete(rt.problems, nodeID)
+		delete(rt.dialDelay, nodeID)
 	}
 	rt.dropUnusedCatalogsLocked()
 	rt.mutex.Unlock()

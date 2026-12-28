@@ -218,8 +218,21 @@ func TestShareValidationUpdateDeleteAndKeyCounting(t *testing.T) {
 	if _, err := service.UpdateShare(ctx, created.ID, "missing-share", models.NetworkShareInput{AllModels: true, AllCredentials: true}); !errors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("update missing share = %v, want ErrNotFound", err)
 	}
+	if runtime := service.runtime(created.ID); runtime != nil {
+		runtime.mutex.Lock()
+		runtime.shareServed[createdShare.ID] = 3
+		runtime.mutex.Unlock()
+	}
 	if err := service.DeleteShare(ctx, created.ID, createdShare.ID); err != nil {
 		t.Fatalf("delete share: %v", err)
+	}
+	if runtime := service.runtime(created.ID); runtime != nil {
+		runtime.mutex.RLock()
+		_, kept := runtime.shareServed[createdShare.ID]
+		runtime.mutex.RUnlock()
+		if kept {
+			t.Fatal("shareServed keeps a deleted share")
+		}
 	}
 	if err := service.DeleteShare(ctx, created.ID, createdShare.ID); !errors.Is(err, apierrors.ErrNotFound) {
 		t.Fatalf("delete missing share = %v, want ErrNotFound", err)

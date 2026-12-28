@@ -1,6 +1,14 @@
 # Changelog
 
-## Done (2026-12-25, v4.0.0)
+## Done (2026-12-28, v4.0.0)
+
+- **Plugin preview no longer kept compiled source.** Previewing or reading a plugin file no longer left that compile in memory after the preview ended. Installed plugins still reused their compiled programs.
+
+- **Sticky routing forgot deleted models and providers.** A virtual model that was deleted or updated, and a custom provider that was deleted, no longer kept the last winning member or key.
+
+- **Usage history stayed bounded when a flush could not store.** If the calendar could not be read, meters and metrics kept pending minutes up to 24 hours and dropped the oldest minutes past that.
+
+- **Development pprof.** A development build serves the standard Go profiler on the loopback admin port. Release builds and the public listener do not serve it.
 
 - **Keep typed `ui.secret` values across plugin view re-renders.** Typing into one secret field in a plugin view no longer wipes other secret fields when a render arrives.
 

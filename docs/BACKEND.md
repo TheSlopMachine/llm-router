@@ -51,7 +51,7 @@ internal/dockergateway/  gateway program of plugin containers (yamux uplink, nft
 internal/credentialcipher/ AES-256-GCM sealing of credentials.data (credential_cipher GORM serializer, key from CREDENTIALS_KEY or CREDENTIALS_KEY_FILE)
 internal/logging/        bracket stderr renderer plus events handler (persist and display by LOG_LEVEL)
 internal/requestsource/  RequestSource in request context (public, private listener, peer request with its grant) and the network execution mark
-internal/httpapi/        shared route tables + public/private mux builders
+internal/httpapi/        shared route tables + public/private mux builders; a development build also mounts `/debug/pprof` on the private mux
 internal/errors/         domain sentinels + ToAPIError + response header allow-list
 internal/db/             SQLite open (database + cache + events files), DSN, migrations, record shapes, maintenance allowlist
 internal/dialogue/       cross-protocol canonical message prefix hashing, SSE stream accumulator, 15m TTL session tracker backed by cache plugin_storage

@@ -151,3 +151,22 @@ func TestAnthropicStreamWriter_PreservesWhitespaceOnlyDeltas(t *testing.T) {
 		}
 	}
 }
+
+func TestAnthropicStreamWriter_RejectsOversizedToolIndexAndArguments(t *testing.T) {
+	var builder strings.Builder
+	writer := newAnthropicStreamWriter(&builder, nil, "mock/m")
+	tooFar := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"tool_calls":[{"index":128,"id":"toolu_x","type":"function","function":{"name":"big","arguments":"{}"}}]}}]}`
+	if _, err := writer.Write([]byte("data: " + tooFar + "\n\n")); err == nil {
+		t.Fatal("tool index 128 was accepted")
+	}
+	writer = newAnthropicStreamWriter(&builder, nil, "mock/m")
+	start := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"toolu_1","type":"function","function":{"name":"big","arguments":""}}]}}]}`
+	if _, err := writer.Write([]byte("data: " + start + "\n\n")); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	writer.toolArgBytes[0] = maxAnthropicToolArgumentBytes
+	overflow := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"mock/m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"x"}}]}}]}`
+	if _, err := writer.Write([]byte("data: " + overflow + "\n\n")); err == nil {
+		t.Fatal("oversized tool arguments were accepted")
+	}
+}

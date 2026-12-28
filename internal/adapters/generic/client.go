@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,8 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 )
+
+const maxVideoContentBytes = 512 << 20
 
 const (
 	upstreamTimeout      = 60 * time.Second
@@ -433,23 +436,61 @@ func (c *Client) VideoContent(ctx context.Context, apiKey, upstreamJobID string,
 		c.currentLogger().Warn("Upstream request fails", "endpoint", "/videos/content", "error", err)
 		return nil, fmt.Errorf("http request: %w", err)
 	}
-	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
 		bodyBytes, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
 		classified := classifyHTTPError(response.StatusCode, string(bodyBytes))
 		c.currentLogger().Warn("Upstream response reports error", "endpoint", "/videos/content", "status", response.StatusCode, "body", truncateBody(string(bodyBytes)))
 		return nil, classified
 	}
-	video, err := io.ReadAll(io.LimitReader(response.Body, 512<<20))
-	if err != nil {
+	if response.ContentLength > maxVideoContentBytes {
+		response.Body.Close()
+		return nil, fmt.Errorf("decode response: video is larger than %d bytes", maxVideoContentBytes)
+	}
+	var first [1]byte
+	n, err := response.Body.Read(first[:])
+	if err != nil && !errors.Is(err, io.EOF) {
+		response.Body.Close()
 		c.currentLogger().Warn("Upstream video read fails", "endpoint", "/videos/content", "error", err)
 		return nil, fmt.Errorf("read video: %w", err)
 	}
-	if len(video) == 0 {
+	if n == 0 {
+		response.Body.Close()
 		c.currentLogger().Warn("Upstream response decoding fails", "endpoint", "/videos/content", "reason", "empty video")
 		return nil, fmt.Errorf("decode response: empty video")
 	}
-	return &models.VideoContentResponse{Video: video, ContentType: response.Header.Get("Content-Type")}, nil
+	body := &cappedVideoBody{
+		reader: io.MultiReader(bytes.NewReader(first[:n]), response.Body),
+		closer: response.Body,
+		left:   maxVideoContentBytes - int64(n),
+	}
+	return &models.VideoContentResponse{Body: body, ContentType: response.Header.Get("Content-Type")}, nil
+}
+
+// cappedVideoBody streams a video and rejects a body past maxVideoContentBytes.
+type cappedVideoBody struct {
+	reader io.Reader
+	closer io.Closer
+	left   int64
+}
+
+func (body *cappedVideoBody) Read(p []byte) (int, error) {
+	if body.left < 0 {
+		return 0, fmt.Errorf("video is larger than %d bytes", maxVideoContentBytes)
+	}
+	if int64(len(p)) > body.left+1 {
+		p = p[:body.left+1]
+	}
+	n, err := body.reader.Read(p)
+	body.left -= int64(n)
+	if body.left < 0 {
+		return n, fmt.Errorf("video is larger than %d bytes", maxVideoContentBytes)
+	}
+	return n, err
+}
+
+func (body *cappedVideoBody) Close() error {
+	return body.closer.Close()
 }
 
 // ListVideoModels fetches the upstream video model catalog. A 404 is not

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
@@ -136,31 +137,32 @@ func toProviderError(e *luaerror.Error) *models.ProviderError {
 
 // invocation is one running call into a plugin.
 type invocation struct {
-	service     *Service
-	sb          *sandbox
-	ctx         context.Context
-	kind        callKind
-	record      *PluginRecord
-	providerKey string
-	provider    *ProviderDescriptor
-	functions   *providerFunctions
-	instance    *models.ProviderInstance
-	settings    map[string]any
-	route       *Route
-	session     *Session
-	event       map[string]any
-	locale      string
-	allowed     []string
-	restricted  bool
-	probe       bool
-	label       string
-	pluginLevel bool
-	reply       *replyWriter
-	view        *viewSession
-	closers     []func()
-	secrets     map[string]bool
-	used        map[string]*models.Credential
-	started     time.Time
+	service      *Service
+	sb           *sandbox
+	ctx          context.Context
+	kind         callKind
+	record       *PluginRecord
+	providerKey  string
+	provider     *ProviderDescriptor
+	functions    *providerFunctions
+	instance     *models.ProviderInstance
+	settings     map[string]any
+	route        *Route
+	session      *Session
+	event        map[string]any
+	locale       string
+	allowed      []string
+	restricted   bool
+	probe        bool
+	label        string
+	pluginLevel  bool
+	reply        *replyWriter
+	view         *viewSession
+	closersMutex sync.Mutex
+	closers      []func()
+	secrets      map[string]bool
+	used         map[string]*models.Credential
+	started      time.Time
 	// ctxValueCache, clientCache and attempts belong to the call.
 	ctxValueCache lua.LValue
 	clientCache   lua.LValue
@@ -184,14 +186,19 @@ type invocation struct {
 }
 
 func (inv *invocation) onClose(closer func()) {
+	inv.closersMutex.Lock()
 	inv.closers = append(inv.closers, closer)
+	inv.closersMutex.Unlock()
 }
 
 func (inv *invocation) close() {
-	for i := len(inv.closers) - 1; i >= 0; i-- {
-		inv.closers[i]()
-	}
+	inv.closersMutex.Lock()
+	closers := inv.closers
 	inv.closers = nil
+	inv.closersMutex.Unlock()
+	for i := len(closers) - 1; i >= 0; i-- {
+		closers[i]()
+	}
 }
 
 // providerID returns the provider instance id, or "".
@@ -270,10 +277,14 @@ func (s *Service) programFor(record *PluginRecord) (*program, error) {
 	}
 	// An in-flight call may still hold a record that rebuild already
 	// replaced. Cache only the version the registry currently serves.
-	if s.programVersionLive(record) {
+	live := s.programVersionLive(record)
+	if live {
 		s.programs[key] = compiled
 	}
 	s.mu.Unlock()
+	if !live {
+		s.pruneCompileCache()
+	}
 	return compiled, nil
 }
 
@@ -298,6 +309,7 @@ func (s *Service) dropPrograms(pluginID string) {
 		}
 	}
 	s.mu.Unlock()
+	s.pruneCompileCache()
 }
 
 // Close releases the state.
@@ -310,6 +322,14 @@ func (sb *sandbox) Close() {
 // run executes body on a pooled state of the plugin. body pushes the
 // function and its arguments and calls inv.call.
 func (s *Service) run(spec callSpec, body func(inv *invocation) error) (resultError error) {
+	s.closeMu.Lock()
+	if s.closed.Load() {
+		s.closeMu.Unlock()
+		return errors.New("the plugin service is closed")
+	}
+	s.runs.Add(1)
+	s.closeMu.Unlock()
+	defer s.runs.Done()
 	record := spec.record
 	part := "plugin"
 	switch {
@@ -427,6 +447,10 @@ func (s *Service) run(spec callSpec, body func(inv *invocation) error) (resultEr
 		}
 		if size > limits.StateRetained {
 			s.getLogger().Debug("Plugin state keeps too much memory", "plugin", record.ID, "type", spec.providerKey, "count", size)
+			sb.Close()
+			return
+		}
+		if s.closed.Load() {
 			sb.Close()
 			return
 		}

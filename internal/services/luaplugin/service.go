@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -195,6 +196,11 @@ type Service struct {
 	crashes map[string][]CrashEntry
 
 	pool *statepool.Pool[*sandbox]
+	// closed stops pooling. runs counts calls still inside run, so Close
+	// can wait for them before the final Drop.
+	closed  atomic.Bool
+	closeMu sync.Mutex
+	runs    sync.WaitGroup
 
 	limitsMu      sync.RWMutex
 	runtimeLimits Limits
@@ -502,6 +508,7 @@ func (s *Service) rebuild(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
+	s.pruneCompileCache()
 	return nil
 }
 

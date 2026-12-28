@@ -160,12 +160,14 @@ func (s *Service) armViewTimer(session *viewSession) {
 // runDueViewTimers fires the due timers of a session one after another, so
 // timers with the same period do not push each other out.
 func (s *Service) runDueViewTimers(session *viewSession) {
+	// Add before the cancel check: stopBackground can Wait between Err and
+	// Add, and then miss this goroutine.
+	s.background.Add(1)
+	defer s.background.Done()
 	background := s.backgroundContext()
 	if background.Err() != nil {
 		return
 	}
-	s.background.Add(1)
-	defer s.background.Done()
 	session.mutex.Lock()
 	if session.ticking {
 		session.mutex.Unlock()

@@ -91,12 +91,17 @@ func (inv *invocation) newResponse(response *http.Response, options requestOptio
 		return nil, err
 	}
 	result := &httpResponse{inv: inv, response: response, reader: reader, options: options, exitURL: exitURL, elapsed: elapsed}
-	inv.onClose(func() {
-		if !result.passThrough {
-			result.close()
+	return result, nil
+}
+
+// hold registers the closer of a response. client:all builds responses on
+// worker goroutines, so the Lua goroutine calls this after Wait.
+func (r *httpResponse) hold() {
+	r.inv.onClose(func() {
+		if !r.passThrough {
+			r.close()
 		}
 	})
-	return result, nil
 }
 
 func (r *httpResponse) close() {

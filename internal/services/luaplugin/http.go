@@ -664,6 +664,7 @@ func (client *httpClient) luaRequest(L *lua.LState, method, rawURL string, optio
 	if err != nil {
 		luaerror.Raise(L, client.transportError(err, direct))
 	}
+	result.hold()
 	if !item.options.stream {
 		if err := result.buffer(L); err != nil {
 			luaerror.Raise(L, client.transportError(err, direct))
@@ -766,6 +767,11 @@ func (client *httpClient) luaAll(L *lua.LState) int {
 		}(index)
 	}
 	group.Wait()
+	for _, result := range outcomes {
+		if result.response != nil {
+			result.response.hold()
+		}
+	}
 	results := L.CreateTable(count, 0)
 	for index, result := range outcomes {
 		if result.err != nil {

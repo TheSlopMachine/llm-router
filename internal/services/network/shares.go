@@ -250,6 +250,11 @@ func (s *Service) DeleteShare(ctx context.Context, networkID, shareID string) er
 		return err
 	}
 	s.logger.Info("Network share deleted", "network_id", networkID, "share_id", shareID)
+	if runtime := s.runtime(networkID); runtime != nil {
+		runtime.mutex.Lock()
+		delete(runtime.shareServed, shareID)
+		runtime.mutex.Unlock()
+	}
 	s.offersChanged(networkID)
 	return nil
 }

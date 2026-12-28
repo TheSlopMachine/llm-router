@@ -196,6 +196,27 @@ func TestComplete_VirtualModelVersionInvalidatesStickyMember(t *testing.T) {
 	if !slices.Equal(fake.attempted, []string{"demo/model-a"}) {
 		t.Fatalf("post-update attempt = %v, want [demo/model-a]", fake.attempted)
 	}
+	adapter.stickyMutex.RLock()
+	remaining := 0
+	for key := range adapter.sticky {
+		if key.virtualModelID == virtualModel.ID {
+			remaining++
+		}
+	}
+	adapter.stickyMutex.RUnlock()
+	if remaining != 1 {
+		t.Fatalf("sticky keys after version change = %d, want 1 for the new success", remaining)
+	}
+	if err := virtualService.Delete(context.Background(), virtualModel.ID); err != nil {
+		t.Fatalf("delete virtual model: %v", err)
+	}
+	adapter.ForgetModel(virtualModel.ID)
+	adapter.stickyMutex.RLock()
+	_, kept := adapter.sticky[stickyKey{virtualModelID: virtualModel.ID, endpoint: models.EndpointChatCompletions}]
+	adapter.stickyMutex.RUnlock()
+	if kept {
+		t.Fatal("sticky key remains after the virtual model is deleted")
+	}
 }
 
 func TestComplete_TriesEveryMemberInOrder(t *testing.T) {

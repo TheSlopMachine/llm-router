@@ -11,6 +11,13 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 )
 
+// maxResponseHistoryHops and maxResponseHistoryBytes bound the
+// previous_response_id walk so a cycle or a long chain cannot exhaust memory.
+const (
+	maxResponseHistoryHops  = 64
+	maxResponseHistoryBytes = 32 << 20
+)
+
 // responseState is the conversation a Responses request continues.
 type responseState struct {
 	// request carries the whole conversation as its input, and turn only
@@ -39,7 +46,18 @@ func (s *Service) responseState(ctx context.Context, request *models.ResponseReq
 	var history []json.RawMessage
 	switch {
 	case request.PreviousResponseID != "":
+		seen := map[string]struct{}{}
+		historyBytes := 0
+		hops := 0
 		for id := request.PreviousResponseID; id != ""; {
+			if _, cycle := seen[id]; cycle {
+				return nil, invalidRequest("previous_response_id forms a cycle")
+			}
+			seen[id] = struct{}{}
+			hops++
+			if hops > maxResponseHistoryHops {
+				return nil, invalidRequest("previous_response_id chain is too long")
+			}
 			record, err := s.storedState(ctx, id, models.ResponseRecordResponse, grant)
 			if err != nil {
 				return nil, err
@@ -50,6 +68,12 @@ func (s *Service) responseState(ctx context.Context, request *models.ResponseReq
 			turn, err := responseTurn(record)
 			if err != nil {
 				return nil, err
+			}
+			for _, item := range turn {
+				historyBytes += len(item)
+			}
+			if historyBytes > maxResponseHistoryBytes {
+				return nil, invalidRequest("previous_response_id history is too large")
 			}
 			history = append(turn, history...)
 			id = record.RefID

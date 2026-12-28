@@ -25,6 +25,9 @@ const (
 	writeBatch       = 200
 	// staleAfter drops states whose upstream stopped reporting.
 	staleAfter = 62 * 24 * time.Hour
+	// maxConsumptionMinutes bounds pending consumption when a flush cannot
+	// store it (24 hours of 1-minute keys), matching metrics.
+	maxConsumptionMinutes = 24 * 60
 )
 
 // consumptionKey names one row of consumption before it reaches the tiers.
@@ -98,6 +101,10 @@ func (s *Service) flushLogged() {
 func (s *Service) Flush(ctx context.Context) error {
 	zone, err := s.calendar(ctx)
 	if err != nil {
+		s.mutex.Lock()
+		dropped := s.capConsumptionLocked()
+		s.mutex.Unlock()
+		s.logConsumptionDrop(dropped)
 		return fmt.Errorf("read calendar: %w", err)
 	}
 	s.flushMutex.Lock()
@@ -152,7 +159,6 @@ func (s *Service) Flush(ctx context.Context) error {
 		return nil
 	}
 	s.mutex.Lock()
-	defer s.mutex.Unlock()
 	s.blocksChanged = s.blocksChanged || blocksChanged
 	for _, row := range rows {
 		if state := s.states[scopeOf(row)]; state != nil {
@@ -162,7 +168,43 @@ func (s *Service) Flush(ctx context.Context) error {
 	for key, amount := range consumption {
 		s.consumption[key] = s.consumption[key].plus(amount)
 	}
+	dropped := s.capConsumptionLocked()
+	s.mutex.Unlock()
+	s.logConsumptionDrop(dropped)
 	return fmt.Errorf("store meters: %w", err)
+}
+
+// capConsumptionLocked drops the oldest minute keys above
+// maxConsumptionMinutes. The caller holds the mutex.
+func (s *Service) capConsumptionLocked() int {
+	minutes := map[time.Time]struct{}{}
+	for key := range s.consumption {
+		minutes[key.minute] = struct{}{}
+	}
+	dropped := 0
+	for len(minutes) > maxConsumptionMinutes {
+		var oldest time.Time
+		for minute := range minutes {
+			if oldest.IsZero() || minute.Before(oldest) {
+				oldest = minute
+			}
+		}
+		for key := range s.consumption {
+			if key.minute.Equal(oldest) {
+				delete(s.consumption, key)
+			}
+		}
+		delete(minutes, oldest)
+		dropped++
+	}
+	return dropped
+}
+
+func (s *Service) logConsumptionDrop(dropped int) {
+	if dropped == 0 || s.logger == nil {
+		return
+	}
+	s.logger.Warn("Meter oldest consumption dropped after persist failures", "subsystem", "meters", "count", dropped)
 }
 
 // blockRows copies the blocks. The caller holds the mutex.

@@ -189,9 +189,15 @@ func (s *Service) RunLifecycleHook(ctx context.Context, instance *models.Provide
 }
 
 // Close stops the background work and closes the idle states. Calls in
-// flight finish first.
+// flight finish first. A state that returns after Close is closed instead
+// of pooled.
 func (s *Service) Close() {
+	s.closeMu.Lock()
+	s.closed.Store(true)
+	s.closeMu.Unlock()
+	s.stopAllViews()
 	s.stopBackground()
+	s.runs.Wait()
 	s.pool.Drop("")
 }
 

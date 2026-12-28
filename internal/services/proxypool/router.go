@@ -139,6 +139,17 @@ func (s *Service) InvalidateProviderPolicy(providerID string) {
 	s.router.policyMu.Unlock()
 }
 
+// ForgetProvider drops the last Docker exit of a removed provider.
+func (s *Service) ForgetProvider(providerID string) {
+	if s == nil || providerID == "" {
+		return
+	}
+	parks := s.ensureRouterState().parks
+	parks.mu.Lock()
+	delete(parks.lastExits, providerID)
+	parks.mu.Unlock()
+}
+
 // invalidateCustomPools drops everything derived from custom pool rows: the
 // pool cache, the routers keyed by pool references and the entry cooldowns.
 // Routers live per reference string, so without the drop every renamed or

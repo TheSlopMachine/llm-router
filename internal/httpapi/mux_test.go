@@ -134,6 +134,95 @@ func withSource(method, path string, source requestsource.RequestSource) *http.R
 	return request.WithContext(requestsource.ContextWithSource(request.Context(), source))
 }
 
+// TestPublicMuxOmitsProfilerByDefault pins that the shared public mux
+// does not serve pprof until a development build registers it.
+func TestPublicMuxOmitsProfilerByDefault(t *testing.T) {
+	mux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}, http.NotFoundHandler())
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil))
+	if strings.Contains(recorder.Body.String(), "Types of profiles available") {
+		t.Fatal("public mux served the pprof index without RegisterProfiler")
+	}
+}
+
+// TestRegisterProfilerServesLeakProfiles checks the standard endpoints a
+// heap investigation needs: index, heap with gc=1, and goroutine dumps.
+func TestRegisterProfilerServesLeakProfiles(t *testing.T) {
+	mux := BuildPrivateMux(&v1.Handler{}, &dashboard.Handler{})
+	RegisterProfiler(mux)
+
+	index := httptest.NewRecorder()
+	mux.ServeHTTP(index, httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil))
+	if index.Code != http.StatusOK {
+		t.Fatalf("GET /debug/pprof/: status %d", index.Code)
+	}
+	body := index.Body.String()
+	for _, name := range []string{"heap", "allocs", "goroutine", "threadcreate", "block", "mutex", "cmdline"} {
+		if !strings.Contains(body, name) {
+			t.Errorf("pprof index missing %q", name)
+		}
+	}
+
+	heap := httptest.NewRecorder()
+	mux.ServeHTTP(heap, httptest.NewRequest(http.MethodGet, "/debug/pprof/heap?gc=1", nil))
+	if heap.Code != http.StatusOK {
+		t.Fatalf("GET /debug/pprof/heap?gc=1: status %d", heap.Code)
+	}
+	if contentType := heap.Header().Get("Content-Type"); contentType != "application/octet-stream" {
+		t.Errorf("heap Content-Type = %q, want application/octet-stream", contentType)
+	}
+	if heap.Body.Len() < 2 || heap.Body.Bytes()[0] != 0x1f || heap.Body.Bytes()[1] != 0x8b {
+		t.Error("heap profile is not gzip pprof data")
+	}
+
+	for _, debug := range []string{"1", "2"} {
+		dump := httptest.NewRecorder()
+		mux.ServeHTTP(dump, httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine?debug="+debug, nil))
+		if dump.Code != http.StatusOK {
+			t.Fatalf("GET /debug/pprof/goroutine?debug=%s: status %d", debug, dump.Code)
+		}
+		if !strings.Contains(dump.Body.String(), "goroutine") {
+			t.Errorf("goroutine debug=%s dump missing goroutine text", debug)
+		}
+	}
+
+	cmdline := httptest.NewRecorder()
+	mux.ServeHTTP(cmdline, httptest.NewRequest(http.MethodGet, "/debug/pprof/cmdline", nil))
+	if cmdline.Code != http.StatusOK {
+		t.Fatalf("GET /debug/pprof/cmdline: status %d", cmdline.Code)
+	}
+}
+
+// TestPrivateMuxOmitsProfilerByDefault pins that the admin mux does not
+// serve pprof until a development build registers it.
+func TestPrivateMuxOmitsProfilerByDefault(t *testing.T) {
+	mux := BuildPrivateMux(&v1.Handler{}, &dashboard.Handler{})
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, withSource(http.MethodGet, "/debug/pprof/heap", requestsource.RequestSourcePrivate))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("private GET /debug/pprof/heap: got %d, want 404", recorder.Code)
+	}
+	if strings.Contains(recorder.Header().Get("Content-Type"), "octet-stream") {
+		t.Fatal("private mux served a heap profile")
+	}
+}
+
+// TestPublicMuxOmitsProfilerAfterPrivateRegister keeps pprof off the
+// public listener when the admin mux serves it.
+func TestPublicMuxOmitsProfilerAfterPrivateRegister(t *testing.T) {
+	privateMux := BuildPrivateMux(&v1.Handler{}, &dashboard.Handler{})
+	RegisterProfiler(privateMux)
+	publicMux := BuildPublicMux(&v1.Handler{}, &dashboard.Handler{}, http.NotFoundHandler())
+	recorder := httptest.NewRecorder()
+	publicMux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/debug/pprof/heap", nil))
+	if strings.Contains(recorder.Header().Get("Content-Type"), "octet-stream") {
+		t.Fatal("public mux served a heap profile")
+	}
+	if strings.Contains(recorder.Body.String(), "goroutine profile") {
+		t.Fatal("public mux served the pprof index")
+	}
+}
+
 // TestShutdownRouteIsGone verifies that neither mux serves the removed
 // shutdown route: `daemon stop` stops the server gracefully instead.
 func TestShutdownRouteIsGone(t *testing.T) {

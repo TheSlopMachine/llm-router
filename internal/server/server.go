@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/TheSlopMachine/lifecycle/version"
+
 	"github.com/TheSlopMachine/llm-router/internal/adapters/generic"
 	v1 "github.com/TheSlopMachine/llm-router/internal/api/v1"
 	"github.com/TheSlopMachine/llm-router/internal/config"
@@ -345,7 +347,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 
 	startupCleanup(logger, credentialService, providerService)
 
-	wireInvalidation(logger, providerService, credentialService, modelInfoService, luaService, proxyService, dockerService, meterService)
+	wireInvalidation(logger, providerService, credentialService, modelInfoService, luaService, proxyService, dockerService, meterService, genericAdapter)
 
 	dashboardHandler, err := dashboard.New(dashboard.Params{
 		AdminSvc: adminService, ProviderSvc: providerService, CredSvc: credentialService,
@@ -384,6 +386,11 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		return nil, err
 	}
 	privateMux := httpapi.BuildPrivateMux(apiV1, dashboardHandler)
+	// A development build has no release version. Only the loopback
+	// admin listener serves pprof.
+	if developmentBuild(applicationConfig.Version) {
+		httpapi.RegisterProfiler(privateMux)
+	}
 	publicHandler := securityHeadersMiddleware(requestsource.Middleware(requestsource.RequestSourcePublic)(
 		requestLogger(logger, publicMux)))
 	privateHandler := loopbackHostMiddleware(applicationConfig.AdminAddr, logger)(
@@ -673,6 +680,7 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 			if !handler.Drain(eventsDrainTimeout) && s.logger != nil {
 				s.logger.Warn("Events drain times out", "wait", eventsDrainTimeout)
 			}
+			handler.Close()
 		}
 	}
 	select {
@@ -699,4 +707,11 @@ func (s *Server) EventsService() *events.Service {
 		return nil
 	}
 	return s.eventsService
+}
+
+// developmentBuild reports whether version is a development stamp.
+// Lifecycle treats any value that is not a release version as development.
+func developmentBuild(buildVersion string) bool {
+	_, err := version.Parse(buildVersion)
+	return err != nil
 }

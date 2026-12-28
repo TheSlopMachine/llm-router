@@ -5,7 +5,8 @@
 // dashboard.RegisterAPI and v1.Register and mounted on both muxes; only
 // the "/" catch-all differs (SPA fallback vs JSON 404). Authentication
 // behavior comes from the requestsource in the request context, so the
-// same handler instances serve both listeners.
+// same handler instances serve both listeners. A development build may
+// also mount /debug/pprof on the private mux only.
 package httpapi
 
 import (

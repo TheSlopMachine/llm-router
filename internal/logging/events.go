@@ -37,8 +37,19 @@ type EventsHandler struct {
 	attributes []slog.Attr
 	groups     []string
 
-	service *atomic.Pointer[events.Service]
-	queue   chan pendingEvent
+	sink *eventsSink
+}
+
+// eventsSink is the queue and writer goroutine shared by a handler and
+// every WithAttrs or WithGroup clone. Close is safe on the root handler
+// because clones share this sink.
+type eventsSink struct {
+	service   *atomic.Pointer[events.Service]
+	queue     chan pendingEvent
+	done      chan struct{}
+	sendMu    sync.Mutex
+	closed    bool
+	closeOnce sync.Once
 }
 
 // NewEventsHandler builds an EventsHandler writing display lines to writer
@@ -46,14 +57,18 @@ type EventsHandler struct {
 func NewEventsHandler(writer io.Writer, level slog.Level, service *events.Service) *EventsHandler {
 	servicePointer := &atomic.Pointer[events.Service]{}
 	servicePointer.Store(service)
+	sink := &eventsSink{
+		service: servicePointer,
+		queue:   make(chan pendingEvent, EventsQueueSize),
+		done:    make(chan struct{}),
+	}
 	handler := &EventsHandler{
 		level:    level,
 		writer:   writer,
 		writerMu: &sync.Mutex{},
-		service:  servicePointer,
-		queue:    make(chan pendingEvent, EventsQueueSize),
+		sink:     sink,
 	}
-	go handler.run()
+	go sink.run()
 	return handler
 }
 
@@ -61,10 +76,26 @@ func NewEventsHandler(writer io.Writer, level slog.Level, service *events.Servic
 // creates the handler before the events database opens; the server sets
 // the service once it exists. Display never waits for this.
 func (h *EventsHandler) SetService(service *events.Service) {
-	if h == nil || h.service == nil {
+	if h == nil || h.sink == nil || h.sink.service == nil {
 		return
 	}
-	h.service.Store(service)
+	h.sink.service.Store(service)
+}
+
+// Close stops the writer after the queue is closed. Drain first so the
+// last lines persist. WithAttrs and WithGroup share the sink, so Close
+// on the root handler stops every clone.
+func (h *EventsHandler) Close() {
+	if h == nil || h.sink == nil {
+		return
+	}
+	h.sink.closeOnce.Do(func() {
+		h.sink.sendMu.Lock()
+		h.sink.closed = true
+		close(h.sink.queue)
+		h.sink.sendMu.Unlock()
+		<-h.sink.done
+	})
 }
 
 // Drain waits until the pending queue empties or timeout elapses,
@@ -73,10 +104,10 @@ func (h *EventsHandler) SetService(service *events.Service) {
 // vacuums. The writer keeps running; Drain only observes.
 func (h *EventsHandler) Drain(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
-	for len(h.queue) > 0 {
+	for len(h.sink.queue) > 0 {
 		if time.Now().After(deadline) {
 			observed := slog.NewRecord(time.Now(), slog.LevelWarn, "Event drain times out", 0)
-			observed.Add(slog.Int("count", len(h.queue)))
+			observed.Add(slog.Int("count", len(h.sink.queue)))
 			_ = h.render(observed, time.Now())
 			return false
 		}
@@ -97,8 +128,7 @@ func (h *EventsHandler) WithAttrs(attributes []slog.Attr) slog.Handler {
 		level:    h.level,
 		writer:   h.writer,
 		writerMu: h.writerMu,
-		service:  h.service,
-		queue:    h.queue,
+		sink:     h.sink,
 	}
 	cloned.groups = append([]string(nil), h.groups...)
 	cloned.attributes = append(append([]slog.Attr(nil), h.attributes...), qualify(h.groups, attributes)...)
@@ -114,8 +144,7 @@ func (h *EventsHandler) WithGroup(name string) slog.Handler {
 		level:    h.level,
 		writer:   h.writer,
 		writerMu: h.writerMu,
-		service:  h.service,
-		queue:    h.queue,
+		sink:     h.sink,
 	}
 	cloned.groups = append(append([]string(nil), h.groups...), name)
 	cloned.attributes = append([]slog.Attr(nil), h.attributes...)
@@ -148,15 +177,20 @@ func (h *EventsHandler) Handle(_ context.Context, record slog.Record) error {
 	if err := h.render(record, timestamp); err != nil {
 		return err
 	}
-	if h.service == nil || h.service.Load() == nil || h.queue == nil {
+	if h.sink == nil || h.sink.service == nil || h.sink.service.Load() == nil || h.sink.queue == nil {
 		return nil
 	}
-	if cap(h.queue) > 0 && len(h.queue) >= cap(h.queue) {
+	h.sink.sendMu.Lock()
+	defer h.sink.sendMu.Unlock()
+	if h.sink.closed {
+		return nil
+	}
+	if cap(h.sink.queue) > 0 && len(h.sink.queue) >= cap(h.sink.queue) {
 		observed := slog.NewRecord(time.Now(), slog.LevelWarn, "Event queue is full", 0)
-		observed.Add(slog.Int("count", len(h.queue)))
+		observed.Add(slog.Int("count", len(h.sink.queue)))
 		_ = h.render(observed, time.Now())
 	}
-	h.queue <- pendingEvent{timestamp: timestamp, severity: severity, message: redactLogText(record.Message), keys: keys}
+	h.sink.queue <- pendingEvent{timestamp: timestamp, severity: severity, message: redactLogText(record.Message), keys: keys}
 	return nil
 }
 
@@ -177,15 +211,18 @@ func (h *EventsHandler) Fatal(message string, attributes ...any) {
 		}
 	}
 	_ = h.render(record, timestamp)
-	if service := h.service.Load(); service != nil {
-		_ = service.Append(context.Background(), timestamp, events.SeverityFatal, redactLogText(message), keys)
+	if h.sink != nil && h.sink.service != nil {
+		if service := h.sink.service.Load(); service != nil {
+			_ = service.Append(context.Background(), timestamp, events.SeverityFatal, redactLogText(message), keys)
+		}
 	}
 	os.Exit(1)
 }
 
-func (h *EventsHandler) run() {
-	for event := range h.queue {
-		service := h.service.Load()
+func (sink *eventsSink) run() {
+	defer close(sink.done)
+	for event := range sink.queue {
+		service := sink.service.Load()
 		if service == nil {
 			continue
 		}

@@ -131,7 +131,7 @@ var offlineService = newService(nil)
 // ParseManifest reads the manifest of a plugin source without running the
 // rest of the file.
 func ParseManifest(source []byte) (*Manifest, error) {
-	chunk, err := compileSource("plugin.lua", source)
+	chunk, err := compileOnce("plugin.lua", source)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func ParseLibraryManifest(id string, source []byte) (*Manifest, error) {
 	if id == "" {
 		name = "library.lua"
 	}
-	chunk, err := compileSource(name, source)
+	chunk, err := compileOnce(name, source)
 	if err != nil {
 		return nil, err
 	}
@@ -389,8 +389,11 @@ func (s *Service) prepare(ctx context.Context, request InstallRequest) (*prepare
 	}
 	compiled, err := newProgram(manifest.ID, request.Source, libraries)
 	if err != nil {
+		s.pruneCompileCache()
 		return nil, err
 	}
+	// Preview and install dry-runs compile a program that is not stored.
+	defer s.pruneCompileCache()
 	sb, err := s.newSandbox(compiled, loadDryRun)
 	if err != nil {
 		return nil, fmt.Errorf("dry-run: %w", err)

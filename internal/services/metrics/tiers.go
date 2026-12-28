@@ -25,6 +25,7 @@ func (s *Service) flush() error {
 	ctx := context.Background()
 	zone, err := s.calendar(ctx)
 	if err != nil {
+		s.capRecentBuckets()
 		return fmt.Errorf("read calendar: %w", err)
 	}
 
@@ -61,6 +62,21 @@ func (s *Service) restoreBuckets(pending map[time.Time]*MetricBucket) {
 		}
 		s.recentBuckets[timestamp] = bucket
 	}
+	s.dropOldestBucketsLocked()
+}
+
+// capRecentBuckets drops the oldest in-memory minutes above
+// maxRecentBuckets. Calendar read failures skip the flush swap, so the
+// map would otherwise grow without bound.
+func (s *Service) capRecentBuckets() {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.dropOldestBucketsLocked()
+}
+
+// dropOldestBucketsLocked evicts minutes above maxRecentBuckets. The
+// caller holds mutex.
+func (s *Service) dropOldestBucketsLocked() {
 	dropped := 0
 	for len(s.recentBuckets) > maxRecentBuckets {
 		var oldest time.Time
@@ -72,7 +88,7 @@ func (s *Service) restoreBuckets(pending map[time.Time]*MetricBucket) {
 		delete(s.recentBuckets, oldest)
 		dropped++
 	}
-	if dropped > 0 {
+	if dropped > 0 && s.logger != nil {
 		s.logger.Warn("Metrics oldest buckets evicted after persist failures", "operation", "evict", "count", dropped)
 	}
 }

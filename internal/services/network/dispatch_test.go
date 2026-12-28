@@ -115,9 +115,10 @@ func TestRunErrorsAndBackoff(t *testing.T) {
 	networkRuntime.mutex.RLock()
 	resetDelay := networkRuntime.pathDelay[remoteID]
 	_, stillMuted := networkRuntime.pathMutes[remoteID]
+	_, delayKept := networkRuntime.pathDelay[remoteID]
 	networkRuntime.mutex.RUnlock()
-	if resetDelay != 0 || stillMuted {
-		t.Fatalf("path backoff not cleared on success: delay=%v muted=%v", resetDelay, stillMuted)
+	if resetDelay != 0 || stillMuted || delayKept {
+		t.Fatalf("path backoff not cleared on success: delay=%v muted=%v kept=%v", resetDelay, stillMuted, delayKept)
 	}
 
 	// A new mute drops the mutes that already ended.

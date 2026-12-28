@@ -6,7 +6,23 @@ import (
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/provider"
 )
+
+// forgetVirtualSticky drops adapter sticky keys after a virtual model
+// update or delete. The adapter also drops them on the next request.
+func (h *Handler) forgetVirtualSticky(id string) {
+	if h.gormProviderService == nil {
+		return
+	}
+	adapter, ok := h.gormProviderService.GoAdapterFor(provider.TypeVirtual)
+	if !ok {
+		return
+	}
+	if forgetter, ok := adapter.(interface{ ForgetModel(string) }); ok {
+		forgetter.ForgetModel(id)
+	}
+}
 
 // ─────────────────────────────────────────────
 // Virtual Model API Handlers
@@ -161,6 +177,7 @@ func (h *Handler) apiVirtualModelsUpdate(w http.ResponseWriter, r *http.Request)
 		h.failService(w, http.StatusBadRequest, "Virtual model update fails", err, "model", id)
 		return
 	}
+	h.forgetVirtualSticky(id)
 
 	// Fetch updated virtual model
 	updated, err := h.gormVirtualService.Get(r.Context(), id)
@@ -198,6 +215,7 @@ func (h *Handler) apiVirtualModelsDelete(w http.ResponseWriter, r *http.Request)
 		h.jsonErr(w, http.StatusInternalServerError, "failed to delete virtual model")
 		return
 	}
+	h.forgetVirtualSticky(id)
 
 	h.logInfo("Virtual model deleted", "model", id)
 	w.WriteHeader(http.StatusNoContent)

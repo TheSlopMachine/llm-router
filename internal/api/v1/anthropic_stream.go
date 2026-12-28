@@ -17,6 +17,12 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
+// maxAnthropicToolBlocks bounds tool_use slots from upstream chunk indices.
+const maxAnthropicToolBlocks = 128
+
+// maxAnthropicToolArgumentBytes bounds the argument bytes of one tool call.
+const maxAnthropicToolArgumentBytes = 1 << 20
+
 type anthropicStreamWriter struct {
 	w       io.Writer
 	flusher interface{ Flush() }
@@ -28,6 +34,7 @@ type anthropicStreamWriter struct {
 	blockIndex    int    // Anthropic block index of the open block
 	nextBlock     int    // next Anthropic block index to assign
 	toolBlocks    map[int]int
+	toolArgBytes  map[int]int
 	openToolIndex int // OpenAI tool_calls index of the open tool block
 	finishReason  string
 	inputTokens   int
@@ -42,6 +49,7 @@ func newAnthropicStreamWriter(w io.Writer, flusher interface{ Flush() }, model s
 		flusher:       flusher,
 		model:         model,
 		toolBlocks:    map[int]int{},
+		toolArgBytes:  map[int]int{},
 		openToolIndex: -1,
 	}
 }
@@ -170,6 +178,9 @@ func (s *anthropicStreamWriter) handleDelta(choice models.StreamChunkChoice) err
 		if toolCall.Index != nil {
 			toolIndex = *toolCall.Index
 		}
+		if toolIndex < 0 || toolIndex >= maxAnthropicToolBlocks {
+			return fmt.Errorf("tool index %d is outside 0..%d", toolIndex, maxAnthropicToolBlocks-1)
+		}
 		if toolCall.ID != "" {
 			if mapped, ok := s.toolBlocks[toolIndex]; !ok || s.blockType != "tool_use" || s.openToolIndex != toolIndex || s.blockIndex != mapped {
 				if err := s.openBlock("tool_use", toolIndex, toolCall.ID, toolCall.Function.Name); err != nil {
@@ -178,6 +189,10 @@ func (s *anthropicStreamWriter) handleDelta(choice models.StreamChunkChoice) err
 			}
 		}
 		if toolCall.Function.Arguments != "" {
+			s.toolArgBytes[toolIndex] += len(toolCall.Function.Arguments)
+			if s.toolArgBytes[toolIndex] > maxAnthropicToolArgumentBytes {
+				return fmt.Errorf("tool arguments exceed %d bytes", maxAnthropicToolArgumentBytes)
+			}
 			targetBlock := -1
 			if s.blockType == "tool_use" && s.openToolIndex == toolIndex {
 				targetBlock = s.blockIndex

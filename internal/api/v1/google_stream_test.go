@@ -128,3 +128,17 @@ func TestGoogleStreamWriter_IgnoresOutOfBoundsToolIndex(t *testing.T) {
 		t.Fatalf("valid text chunk missing: %s", builder.String())
 	}
 }
+
+func TestGoogleStreamWriter_RejectsOversizedToolArguments(t *testing.T) {
+	var builder strings.Builder
+	writer := newGoogleStreamWriter(&builder, nil, "google/gemini-2.5-flash", true, false)
+	start := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"google/gemini-2.5-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"big","arguments":""}}]}}]}`
+	if _, err := writer.Write([]byte("data: " + start + "\n\n")); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	writer.pendingTools[0].arguments.WriteString(strings.Repeat("a", maxGoogleToolArgumentBytes))
+	overflow := `{"id":"c1","object":"chat.completion.chunk","created":1,"model":"google/gemini-2.5-flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"x"}}]}}]}`
+	if _, err := writer.Write([]byte("data: " + overflow + "\n\n")); err == nil {
+		t.Fatal("oversized tool arguments were accepted")
+	}
+}

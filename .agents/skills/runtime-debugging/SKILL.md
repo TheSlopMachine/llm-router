@@ -20,6 +20,7 @@ Follow this order: state and logs, then direct reproduction, then fix, restart, 
 
 - Public listener (`HOST:PORT`, default `localhost:38080`): Vite serves the SPA and proxies `/api`, `/v1`, `/v1beta`, and `/v1internal` to the backend on `HOST:38081`. `/v1` requires `Authorization: Bearer <token>` and `/api/llm-router/*` requires a session cookie; a `401` without them is expected. The dev dashboard password is `123` (a fresh dev database prints its generated password once). When verifying the UI with a browser tool, try `123` first; skip browser verification only if `123` fails, and explicitly tell the user you could not verify it.
 - Admin listener (`127.0.0.1:ADMIN_PORT`, default `38082`): loopback JSON API only, no auth required. Never enable `ADMIN_PORT` outside local dev.
+- Development builds serve `net/http/pprof` on the admin listener (`127.0.0.1:38082`). The public listener and Vite do not. Release builds do not register it. Heap: `GET /debug/pprof/heap?gc=1`. Goroutine dumps: `GET /debug/pprof/goroutine?debug=1` and `debug=2`.
 - When runtime facts require the human's own instance, ask for exact commands and outputs (for example: "Please run `make status` and `make log LINES=200`, and paste both outputs.").
 
 ## Event logs (`make log`)
