@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Budget, BudgetInput, ProviderMeter, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, OrphanCredential, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, DockerPluginLimits, DockerPluginLimitsUpdate, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Budget, BudgetInput, ProviderMeter, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, OrphanCredential, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, DockerLogResult, DockerLogsQuery, DockerPluginLimits, DockerPluginLimitsUpdate, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -638,9 +638,12 @@ export const api = {
     action: (pluginId: string, action: 'start' | 'stop' | 'remove', target: string): Promise<void> =>
       postJson(`/api/llm-router/dashboard/plugins/${encodeURIComponent(pluginId)}/docker/containers/${action}?target=${encodeURIComponent(target)}`, {}),
 
-    logs: async (pluginId: string, target: string): Promise<string> => {
-      const answer = await fetch(`/api/llm-router/dashboard/plugins/${encodeURIComponent(pluginId)}/docker/logs?target=${encodeURIComponent(target)}`).then(assertOk)
-      return answer.logs as string
+    logs: (pluginId: string, target: string, query: DockerLogsQuery = {}): Promise<DockerLogResult> => {
+      const params = new URLSearchParams({ target })
+      if (query.tail !== undefined) params.set('tail', String(query.tail))
+      if (query.since) params.set('since', query.since)
+      if (query.until) params.set('until', query.until)
+      return fetch(`/api/llm-router/dashboard/plugins/${encodeURIComponent(pluginId)}/docker/logs?${params.toString()}`).then(assertOk)
     },
   },
 

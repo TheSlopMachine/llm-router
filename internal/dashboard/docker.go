@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
@@ -432,15 +433,17 @@ func (h *Handler) apiPluginDockerAction(w http.ResponseWriter, r *http.Request) 
 	h.json(w, http.StatusOK, map[string]string{"message": "done"})
 }
 
-// apiPluginDockerLogs returns the last log lines of one plugin container.
+// apiPluginDockerLogs returns structured log lines of one plugin container.
 // @Summary      Get plugin container logs
-// @Description  Returns the last log lines of one container, stdout and stderr merged.
+// @Description  Returns timestamped log lines of one container in chronological order.
 // @Tags         Docker
 // @Produce      json
 // @Param        id path string true "Plugin ID"
 // @Param        target query string true "Container key or project/service"
-// @Param        tail query int false "Line count, default 200"
-// @Success      200 {object} object{logs=string}
+// @Param        tail query int false "Line count, default 500"
+// @Param        since query string false "RFC3339 start (inclusive)"
+// @Param        until query string false "RFC3339 end (inclusive)"
+// @Success      200 {object} dockerhost.LogResult
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      404 {object} models.ErrorResponse
@@ -451,19 +454,40 @@ func (h *Handler) apiPluginDockerLogs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tail := 200
-	if raw := r.URL.Query().Get("tail"); raw != "" {
+	query := dockerhost.LogQuery{Tail: 500}
+	urlQuery := r.URL.Query()
+	if raw := urlQuery.Get("tail"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 1 || parsed > 10000 {
 			h.jsonErr(w, http.StatusBadRequest, "tail must be a whole number from 1 to 10000")
 			return
 		}
-		tail = parsed
+		query.Tail = parsed
 	}
-	logs, err := h.dockerService.Logs(r.Context(), policy, r.URL.Query().Get("target"), tail)
+	if raw := urlQuery.Get("since"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			h.jsonErr(w, http.StatusBadRequest, "since must be an RFC3339 timestamp")
+			return
+		}
+		query.Since = parsed
+	}
+	if raw := urlQuery.Get("until"); raw != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			h.jsonErr(w, http.StatusBadRequest, "until must be an RFC3339 timestamp")
+			return
+		}
+		query.Until = parsed
+	}
+	if !query.Since.IsZero() && !query.Until.IsZero() && query.Until.Before(query.Since) {
+		h.jsonErr(w, http.StatusBadRequest, "until must not be before since")
+		return
+	}
+	result, err := h.dockerService.LogEntries(r.Context(), policy, urlQuery.Get("target"), query)
 	if err != nil {
 		h.dockerError(w, err)
 		return
 	}
-	h.json(w, http.StatusOK, map[string]string{"logs": logs})
+	h.json(w, http.StatusOK, result)
 }

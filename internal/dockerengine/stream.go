@@ -46,6 +46,113 @@ func (reader *frameReader) next() (byte, int, error) {
 	return reader.header[0], size, nil
 }
 
+// LogLine is one line read from a container's stdout or stderr stream.
+type LogLine struct {
+	Stream string
+	Text   string
+}
+
+// DemultiplexLines reads a multiplexed log stream into ordered lines tagged
+// with their source stream ("stdout" or "stderr"). limit caps total retained
+// line bytes (0 = no cap); excess oldest lines are dropped and reported as
+// truncated.
+func DemultiplexLines(source io.Reader, limit int) ([]LogLine, bool, error) {
+	reader := &frameReader{source: bufio.NewReader(source)}
+	var stdoutPending, stderrPending []byte
+	var lines []LogLine
+	start := 0
+	totalBytes := 0
+	truncated := false
+
+	appendLine := func(stream string, raw []byte) {
+		raw = bytes.TrimSuffix(raw, []byte{'\r'})
+		if limit > 0 && len(raw) > limit {
+			raw = raw[len(raw)-limit:]
+			truncated = true
+		}
+		lines = append(lines, LogLine{Stream: stream, Text: string(raw)})
+		totalBytes += len(raw)
+		if limit <= 0 {
+			return
+		}
+		for totalBytes > limit && start < len(lines) {
+			totalBytes -= len(lines[start].Text)
+			lines[start] = LogLine{}
+			start++
+			truncated = true
+		}
+		if start > 0 && start*2 >= len(lines) {
+			remaining := copy(lines, lines[start:])
+			clear(lines[remaining:])
+			lines = lines[:remaining]
+			start = 0
+		}
+	}
+
+	appendPending := func(pending *[]byte, stream string, chunk []byte) {
+		*pending = append(*pending, chunk...)
+		for {
+			newline := bytes.IndexByte(*pending, '\n')
+			if newline < 0 {
+				break
+			}
+			appendLine(stream, (*pending)[:newline])
+			remaining := copy(*pending, (*pending)[newline+1:])
+			*pending = (*pending)[:remaining]
+		}
+		if limit > 0 && len(*pending) > limit {
+			cut := len(*pending) - limit
+			remaining := copy(*pending, (*pending)[cut:])
+			*pending = (*pending)[:remaining]
+			truncated = true
+		}
+	}
+
+	scratch := make([]byte, 32<<10)
+	for {
+		stream, size, err := reader.next()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return lines[start:], truncated, fmt.Errorf("read stream frame: %w", err)
+		}
+		var pending *[]byte
+		streamName := "stdout"
+		switch stream {
+		case streamStdout, streamStdin:
+			pending = &stdoutPending
+		case streamStderr:
+			pending = &stderrPending
+			streamName = "stderr"
+		default:
+			return lines[start:], truncated, fmt.Errorf("read stream frame: unknown stream %d", stream)
+		}
+		remaining := size
+		for remaining > 0 {
+			chunk := scratch
+			if len(chunk) > remaining {
+				chunk = chunk[:remaining]
+			}
+			readCount, err := io.ReadFull(reader.source, chunk)
+			if err != nil {
+				return lines[start:], truncated, fmt.Errorf("read stream frame: %w", err)
+			}
+			remaining -= readCount
+			appendPending(pending, streamName, chunk[:readCount])
+		}
+	}
+	if len(stdoutPending) > 0 {
+		appendLine("stdout", stdoutPending)
+	}
+	if len(stderrPending) > 0 {
+		appendLine("stderr", stderrPending)
+	}
+	result := make([]LogLine, len(lines)-start)
+	copy(result, lines[start:])
+	return result, truncated, nil
+}
+
 // Demultiplex splits a multiplexed stream into stdout and stderr. limit caps
 // each stream (0 = no cap); excess is discarded and reported as
 // ErrOutputLimit after the stream ends.

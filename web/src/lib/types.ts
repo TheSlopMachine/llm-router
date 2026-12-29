@@ -1041,6 +1041,22 @@ export interface DockerPluginLimitsUpdate {
   memory_bytes: number
 }
 
+export interface DockerLogEntry {
+  timestamp?: string
+  text: string
+}
+
+export interface DockerLogResult {
+  entries: DockerLogEntry[]
+  truncated: boolean
+}
+
+export interface DockerLogsQuery {
+  tail?: number
+  since?: string
+  until?: string
+}
+
 export interface ProviderDocker {
   plugin_id: string
   uses_docker: boolean

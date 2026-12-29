@@ -132,6 +132,73 @@ func TestDemultiplex(t *testing.T) {
 	}
 }
 
+func TestDemultiplexLines(t *testing.T) {
+	var input bytes.Buffer
+	input.Write(frame(streamStdout, "first "))
+	input.Write(frame(streamStderr, "err-one\r\nerr-two\n"))
+	input.Write(frame(streamStdout, "line\nsecond\npartial"))
+	lines, truncated, err := DemultiplexLines(&input, 0)
+	if err != nil || truncated {
+		t.Fatalf("DemultiplexLines error=%v truncated=%v", err, truncated)
+	}
+	want := []LogLine{
+		{Stream: "stderr", Text: "err-one"},
+		{Stream: "stderr", Text: "err-two"},
+		{Stream: "stdout", Text: "first line"},
+		{Stream: "stdout", Text: "second"},
+		{Stream: "stdout", Text: "partial"},
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("lines = %#v, want %#v", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Fatalf("lines[%d] = %#v, want %#v", i, lines[i], want[i])
+		}
+	}
+
+	input.Reset()
+	input.Write(frame(streamStdout, "alpha\nbeta\ngamma\n"))
+	lines, truncated, err = DemultiplexLines(&input, 10)
+	if err != nil || !truncated || len(lines) != 2 || lines[0].Text != "beta" || lines[1].Text != "gamma" {
+		t.Fatalf("ring cap = %#v truncated=%v err=%v", lines, truncated, err)
+	}
+
+	input.Reset()
+	input.Write(frame(streamStdout, "0123456789abcdef"))
+	lines, truncated, err = DemultiplexLines(&input, 6)
+	if err != nil || !truncated || len(lines) != 1 || lines[0].Text != "abcdef" {
+		t.Fatalf("long line cap = %#v truncated=%v err=%v", lines, truncated, err)
+	}
+}
+
+func TestContainerLogLinesQuery(t *testing.T) {
+	var seenQuery string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1.41/containers/c1/logs", func(w http.ResponseWriter, r *http.Request) {
+		seenQuery = r.URL.RawQuery
+		_, _ = w.Write(frame(streamStderr, "2026-12-29T23:00:01.000000000Z boom\n"))
+	})
+	client := fakeDaemon(t, mux)
+	since := time.Date(2026, 12, 29, 23, 0, 0, 123456789, time.UTC)
+	until := since.Add(time.Minute)
+	lines, truncated, err := client.ContainerLogLines(context.Background(), "c1", LogOptions{
+		Tail:       250,
+		Since:      since,
+		Until:      until,
+		Timestamps: true,
+		Limit:      1024,
+	})
+	if err != nil || truncated || len(lines) != 1 || lines[0].Stream != "stderr" {
+		t.Fatalf("ContainerLogLines = %#v truncated=%v err=%v", lines, truncated, err)
+	}
+	for _, part := range []string{"stdout=1", "stderr=1", "tail=250", "timestamps=1", "since=1798585200.123456789", "until=1798585260.123456789"} {
+		if !strings.Contains(seenQuery, part) {
+			t.Fatalf("query %q missing %q", seenQuery, part)
+		}
+	}
+}
+
 // fakeDaemon serves a few Engine API routes over loopback TCP.
 func fakeDaemon(t *testing.T, handler http.Handler) *Client {
 	t.Helper()

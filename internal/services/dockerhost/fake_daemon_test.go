@@ -52,6 +52,7 @@ type fakeDaemon struct {
 	memoryTotal int64
 	updateError error
 	// events are what GET /events streams.
+	logs   func(r *http.Request) []byte
 	events chan dockerengine.ContainerEvent
 }
 
@@ -397,6 +398,12 @@ func (daemon *fakeDaemon) serveContainerAction(w http.ResponseWriter, r *http.Re
 	case r.Method == http.MethodPost && action == "stop":
 		container.running = false
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && action == "logs":
+		if daemon.logs != nil {
+			_, _ = w.Write(daemon.logs(r))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodPost && action == "update":
 		if daemon.updateError != nil {
 			writeDaemonError(w, http.StatusInternalServerError, "%s", daemon.updateError.Error())

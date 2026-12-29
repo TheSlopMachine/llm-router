@@ -2,6 +2,8 @@
 
 ## Done (2026-12-29, v4.0.0)
 
+- **Docker container logs page.** Replaced the container logs modal with a full page (`#/providers/<provider>/docker/logs/<target>`) backed by structured timestamped lines in chronological order, a 4 MiB tail cap, best-effort level detection and filtering (`All levels`, `Warn+`, `Error`), since window presets (`15m`, `1h`, `6h`, `24h`, `All time`), tail line count, live polling, search with match-case and regex toggles, timestamp and wrap toggles, line detail modal with JSON formatting and surrounding-lines view, multi-select copy, `.log` download, and container start/stop/restart actions.
+
 - **Multi-select and JSONL copy in Logs.** Added row checkboxes and a selection bar (`Select all`, `Copy`) to Metrics Logs so multiple events can be copied as JSONL (one compact JSON line per entry). Copying a single event from the detail modal now also copies a single-line JSON payload.
 
 - **Dashboard log level setting.** Added a `Logging` card in Settings to switch the router log level (`Debug`, `Info`, `Warn`, `Error`) immediately without restarting. The chosen level persists across restarts and overrides `LLM_ROUTER_LOG_LEVEL` when set.

@@ -977,23 +977,50 @@ func (service *Service) runningContainer(ctx context.Context, current *session, 
 	return parsed, containers[0], nil
 }
 
+// LogEntry is one line read from a container's stdout or stderr.
+type LogEntry struct {
+	Timestamp string `json:"timestamp,omitempty"`
+	Text      string `json:"text"`
+}
+
+// LogQuery selects lines for LogEntries.
+type LogQuery struct {
+	Tail  int
+	Since time.Time
+	Until time.Time
+}
+
+// LogResult holds container log lines in chronological order.
+type LogResult struct {
+	Entries   []LogEntry `json:"entries"`
+	Truncated bool       `json:"truncated"`
+}
+
+func (service *Service) resolveSingleContainer(ctx context.Context, current *session, policy Policy, text string) (target, *dockerengine.ContainerDetails, error) {
+	parsed, targets, containers, err := service.targetContainers(ctx, current, policy, text)
+	if err != nil {
+		return target{}, nil, err
+	}
+	if len(targets) != 1 || targets[0] != parsed {
+		return target{}, nil, specError("target %q is a compose project: name a service as %s/<service>", text, parsed.key)
+	}
+	if containers[0] == nil {
+		return parsed, nil, newFault(ReasonNotFound, nil, "container %s does not exist", parsed)
+	}
+	return parsed, containers[0], nil
+}
+
 // Logs reads the last lines of one container, stdout and stderr merged.
 func (service *Service) Logs(ctx context.Context, policy Policy, text string, tail int) (string, error) {
 	current, err := service.session(ctx)
 	if err != nil {
 		return "", err
 	}
-	parsed, targets, containers, err := service.targetContainers(ctx, current, policy, text)
+	parsed, details, err := service.resolveSingleContainer(ctx, current, policy, text)
 	if err != nil {
 		return "", err
 	}
-	if len(targets) != 1 || targets[0] != parsed {
-		return "", specError("target %q is a compose project: name a service as %s/<service>", text, parsed.key)
-	}
-	if containers[0] == nil {
-		return "", newFault(ReasonNotFound, nil, "container %s does not exist", parsed)
-	}
-	stdout, stderr, err := current.client.ContainerLogs(ctx, containers[0].ID, tail, 0, false, maximumLogBytes)
+	stdout, stderr, err := current.client.ContainerLogs(ctx, details.ID, tail, 0, false, maximumLogBytes)
 	if err != nil && !errors.Is(err, dockerengine.ErrOutputLimit) {
 		return "", service.faultFromError(err, "read logs of %s", parsed)
 	}
@@ -1004,8 +1031,73 @@ func (service *Service) Logs(ctx context.Context, policy Policy, text string, ta
 	return combined, nil
 }
 
-// maximumLogBytes caps one logs answer.
+// LogEntries reads structured timestamped lines of one container with stdout
+// and stderr interleaved in chronological order.
+func (service *Service) LogEntries(ctx context.Context, policy Policy, text string, query LogQuery) (LogResult, error) {
+	current, err := service.session(ctx)
+	if err != nil {
+		return LogResult{}, err
+	}
+	parsed, details, err := service.resolveSingleContainer(ctx, current, policy, text)
+	if err != nil {
+		return LogResult{}, err
+	}
+	lines, truncated, err := current.client.ContainerLogLines(ctx, details.ID, dockerengine.LogOptions{
+		Tail:       query.Tail,
+		Since:      query.Since,
+		Until:      query.Until,
+		Timestamps: true,
+		Limit:      maximumDashboardLogBytes,
+	})
+	if err != nil {
+		return LogResult{}, service.faultFromError(err, "read logs of %s", parsed)
+	}
+	type sortableEntry struct {
+		entry    LogEntry
+		sortTime time.Time
+		hasTime  bool
+		index    int
+	}
+	items := make([]sortableEntry, 0, len(lines))
+	var lastTime time.Time
+	hasLastTime := false
+	for index, line := range lines {
+		entry := LogEntry{Text: line.Text}
+		sortTime := lastTime
+		hasTime := hasLastTime
+		if rawTimestamp, rest, ok := strings.Cut(line.Text, " "); ok {
+			if parsedTime, parseErr := time.Parse(time.RFC3339Nano, rawTimestamp); parseErr == nil {
+				entry.Timestamp = rawTimestamp
+				entry.Text = rest
+				sortTime = parsedTime
+				hasTime = true
+				lastTime = parsedTime
+				hasLastTime = true
+			}
+		}
+		items = append(items, sortableEntry{entry: entry, sortTime: sortTime, hasTime: hasTime, index: index})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].hasTime != items[j].hasTime {
+			return items[i].hasTime
+		}
+		if items[i].hasTime && !items[i].sortTime.Equal(items[j].sortTime) {
+			return items[i].sortTime.Before(items[j].sortTime)
+		}
+		return items[i].index < items[j].index
+	})
+	entries := make([]LogEntry, 0, len(items))
+	for _, item := range items {
+		entries = append(entries, item.entry)
+	}
+	return LogResult{Entries: entries, Truncated: truncated}, nil
+}
+
+// maximumLogBytes caps one plugin logs answer.
 const maximumLogBytes = pluginspec.DockerLogBytes
+
+// maximumDashboardLogBytes caps one dashboard container logs answer.
+const maximumDashboardLogBytes = 4 << 20
 
 // Maximum output of one exec stream.
 const maximumExecOutput = pluginspec.DockerExecBytes

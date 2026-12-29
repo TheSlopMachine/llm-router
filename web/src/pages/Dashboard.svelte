@@ -10,6 +10,7 @@
   import Plugins from './plugins/Plugins.svelte'
   import VirtualModelEditorPage from './virtual-models/VirtualModelEditPage.svelte'
   import ProviderDetailPage from './providers/ProviderDetailPage.svelte'
+  import DockerLogsPage from './providers/DockerLogsPage.svelte'
   import PluginPage from './plugins/PluginPage.svelte'
   import { hashSegments, matchPluginPage, pluginPageKey } from '../lib/plugin-pages'
   import ProxyPage from './proxy/ProxyPage.svelte'
@@ -103,11 +104,22 @@
     { id: 'proxy',        label: 'proxy.title',      icon: PROXIES_ICON },
   ]
 
+  // #/providers/{providerId}/docker/logs/{encodedTarget}
+  const isProviderDockerLogs = $derived(
+    panel === 'providers' &&
+      routeSegments.length === 4 &&
+      Boolean(routeSegments[0]) &&
+      routeSegments[1] === 'docker' &&
+      routeSegments[2] === 'logs' &&
+      Boolean(routeSegments[3]),
+  )
+
   // A new page animates in. The detail pages count as one page per provider or virtual model; tabs
   // animate inside their page.
   let pluginPage = $derived(matchPluginPage(panel, routeSegments))
   let pageKey = $derived.by(() => {
     if (pluginPage) return pluginPageKey(pluginPage)
+    if (isProviderDockerLogs) return `providers/${routeSegments[0]}/docker/logs/${encodeURIComponent(routeSegments[3])}`
     if (panel === 'providers' || panel === 'virtual') return `${panel}/${routeSegments[0] ?? ''}`
     return panel
   })
@@ -193,6 +205,8 @@
       {:else if panel === 'providers'}
         {#if pluginPage}
           <PluginPage match={pluginPage} />
+        {:else if isProviderDockerLogs}
+          <DockerLogsPage providerId={routeSegments[0] ?? ''} target={routeSegments[3] ?? ''} />
         {:else if routeSegments[0]}
           <ProviderDetailPage
             providerId={routeSegments[0]}

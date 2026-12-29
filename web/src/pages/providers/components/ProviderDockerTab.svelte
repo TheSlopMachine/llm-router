@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Button, ContentUnavailable, DeleteButton, Field, Form, HStack, RowText, Section, Slider, Table, Text, VStack, confirmAt, modal, toast, type TableColumn } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, DeleteButton, Field, Form, HStack, RowText, Section, Slider, Table, Text, VStack, confirmAt, toast, type TableColumn } from '@fuckyouryan/fui'
   import {
     CPU_LIMIT_STEP,
     bytesToMebibytes,
@@ -17,11 +17,11 @@
     stageHint,
     type DockerRow,
   } from '$lib/docker'
+  import { dockerLogsHref } from '$lib/docker-logs'
   import { getErrorMessage } from '$lib/errors'
   import { formatBytes } from '$lib/format'
   import { t, tx } from '$lib/i18n.svelte'
   import type { DockerContainerStatus } from '$lib/types'
-  import DockerLogs from './DockerLogs.svelte'
   import type { ProviderDockerState } from './docker-state.svelte'
 
   let { docker }: { docker: ProviderDockerState } = $props()
@@ -75,14 +75,7 @@
   }
 
   function openLogs(container: DockerContainerStatus): void {
-    const target = containerTarget(container)
-    modal.open({
-      title: tx('providers.docker.logs.title', { target }),
-      content: DockerLogs,
-      size: 'lg',
-      severity: 'low',
-      props: { pluginId: docker.pluginId, target },
-    })
+    window.location.hash = dockerLogsHref(docker.providerId, containerTarget(container))
   }
 
   function revertLimits(): void {
@@ -236,7 +229,7 @@
         <Button buttonStyle="text" icon={{ name: 'restart_alt' }} ariaLabel={t('providers.docker.restart.action')} title={t('providers.docker.restart.action')} disabled={docker.acting} onclick={() => void docker.act(container, ['stop', 'start'])} />
         <Button buttonStyle="text" icon={{ name: 'stop', filled: true }} ariaLabel={t('providers.docker.stop.action')} title={t('providers.docker.stop.action')} disabled={docker.acting} onclick={() => void docker.act(container, ['stop'])} />
       {:else}
-        <Button buttonStyle="text" icon={{ name: 'play_arrow' }} ariaLabel={t('providers.docker.start.action')} title={t('providers.docker.start.action')} disabled={docker.acting} onclick={() => void docker.act(container, ['start'])} />
+        <Button buttonStyle="text" icon={{ name: 'play_arrow', filled: true }} ariaLabel={t('providers.docker.start.action')} title={t('providers.docker.start.action')} disabled={docker.acting} onclick={() => void docker.act(container, ['start'])} />
       {/if}
       <Button buttonStyle="text" icon={{ name: 'article' }} ariaLabel={t('providers.docker.logs.action')} title={t('providers.docker.logs.action')} onclick={() => openLogs(container)} />
       <DeleteButton label={t('providers.docker.delete.title')} disabled={docker.acting} onclick={(e) => remove(container, e.currentTarget as HTMLElement)} />

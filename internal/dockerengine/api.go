@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // VersionInfo is the GET /version answer.
@@ -452,6 +453,51 @@ func (client *Client) ContainerLogs(ctx context.Context, id string, tail int, si
 	defer response.Body.Close()
 	stdout, stderr, err := Demultiplex(response.Body, limit)
 	return string(stdout), string(stderr), err
+}
+
+// LogOptions selects which lines ContainerLogLines reads.
+type LogOptions struct {
+	Tail       int
+	Since      time.Time
+	Until      time.Time
+	Timestamps bool
+	Limit      int
+}
+
+// formatDockerTimestamp formats a timestamp as fractional Unix seconds, which
+// every supported Engine API version accepts for since and until.
+func formatDockerTimestamp(moment time.Time) string {
+	utc := moment.UTC()
+	return fmt.Sprintf("%d.%09d", utc.Unix(), utc.Nanosecond())
+}
+
+// ContainerLogLines reads demultiplexed logs line by line, keeping each line's
+// source stream and dropping the oldest lines when total retained bytes exceed
+// options.Limit.
+func (client *Client) ContainerLogLines(ctx context.Context, id string, options LogOptions) ([]LogLine, bool, error) {
+	query := url.Values{"stdout": {"1"}, "stderr": {"1"}}
+	if options.Tail > 0 {
+		query.Set("tail", strconv.Itoa(options.Tail))
+	}
+	if !options.Since.IsZero() {
+		query.Set("since", formatDockerTimestamp(options.Since))
+	}
+	if !options.Until.IsZero() {
+		query.Set("until", formatDockerTimestamp(options.Until))
+	}
+	if options.Timestamps {
+		query.Set("timestamps", "1")
+	}
+	escaped, err := escapePathSegment("container id", id)
+	if err != nil {
+		return nil, false, err
+	}
+	response, err := client.do(ctx, request{method: http.MethodGet, path: "/containers/" + escaped + "/logs", query: query})
+	if err != nil {
+		return nil, false, err
+	}
+	defer response.Body.Close()
+	return DemultiplexLines(response.Body, options.Limit)
 }
 
 // ContainerPutArchive extracts a tar archive into path inside a container.

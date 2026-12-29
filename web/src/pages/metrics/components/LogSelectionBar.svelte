@@ -2,6 +2,7 @@
   // Bulk actions over the picked log entries.
   import { onDestroy } from 'svelte'
   import { Button, SelectionBar, toast } from '@fuckyouryan/fui'
+  import { copyText } from '$lib/clipboard'
   import { formatEntriesJsonl } from '$lib/events'
   import { t } from '$lib/i18n.svelte'
   import type { EventEntry } from '$lib/types'
@@ -24,30 +25,10 @@
 
   async function copy(): Promise<void> {
     if (entries.length === 0) return
-    const text = formatEntriesJsonl(entries)
-    try {
-      await navigator.clipboard.writeText(text)
-    } catch {
-      // Clipboard API fails on insecure origins and older browsers; fall back to execCommand.
-      const area = document.createElement('textarea')
-      area.value = text
-      area.setAttribute('readonly', '')
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      let succeeded = false
-      try {
-        area.select()
-        succeeded = document.execCommand('copy')
-      } catch {
-        succeeded = false
-      } finally {
-        area.remove()
-      }
-      if (!succeeded) {
-        toast.error(t('fui.copy_failed'))
-        return
-      }
+    const ok = await copyText(formatEntriesJsonl(entries))
+    if (!ok) {
+      toast.error(t('fui.copy_failed'))
+      return
     }
     copied = true
     if (copyTimer !== undefined) window.clearTimeout(copyTimer)
