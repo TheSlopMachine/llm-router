@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
+	appconfig "github.com/TheSlopMachine/llm-router/internal/config"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
@@ -27,9 +29,11 @@ const instanceRowID int64 = 1
 
 // Service manages RouterConfiguration.
 type Service struct {
-	sqlite   *db.Database
-	settings *repository.GormRepository[record.InstanceSetting]
-	logger   *slog.Logger
+	sqlite     *db.Database
+	settings   *repository.GormRepository[record.InstanceSetting]
+	logger     *slog.Logger
+	callbackMu sync.RWMutex
+	onLogLevel func(string)
 }
 
 // New constructs a config Service on the SQLite handle.
@@ -43,6 +47,14 @@ func New(sqlite *db.Database) *Service {
 
 // SetLogger wires structured logging.
 func (s *Service) SetLogger(l *slog.Logger) { s.logger = l }
+
+// SetOnLogLevel registers a callback invoked after PutSettings commits a
+// log_level change. The argument is the normalized stored value ("" when unset).
+func (s *Service) SetOnLogLevel(callback func(string)) {
+	s.callbackMu.Lock()
+	s.onLogLevel = callback
+	s.callbackMu.Unlock()
+}
 
 // GetSettings returns the stored RouterConfiguration from instance_settings.
 // A missing row returns the zero configuration, matching the previous behavior.
@@ -104,6 +116,19 @@ func (s *Service) DirectIPv6(ctx context.Context) (bool, error) {
 	return row.DirectIPv6, nil
 }
 
+// LogLevel returns the stored log level override, or "" when unset.
+func (s *Service) LogLevel(ctx context.Context) (string, error) {
+	sqlite, err := s.requireDatabase()
+	if err != nil {
+		return "", err
+	}
+	row, err := loadInstanceRow(ctx, sqlite.Handle)
+	if err != nil {
+		return "", err
+	}
+	return row.LogLevel, nil
+}
+
 // PutSettings validates and persists RouterConfiguration to
 // instance_settings. One transaction reads the row and upserts the merged
 // record through the transaction handle only.
@@ -121,6 +146,7 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 		}
 		return err
 	}
+	var updatedLogLevel string
 	if err := sqlite.Handle.Transaction(func(transaction *gorm.DB) error {
 		existing, err := loadInstanceRow(ctx, transaction)
 		if err != nil {
@@ -140,6 +166,19 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 			}
 			row.WeekStart = int(day)
 		}
+		row.LogLevel = existing.LogLevel
+		if configuration.LogLevel != nil {
+			if *configuration.LogLevel == "" {
+				row.LogLevel = ""
+			} else {
+				parsed, err := appconfig.ParseLogLevel(*configuration.LogLevel)
+				if err != nil {
+					return err
+				}
+				row.LogLevel = string(parsed)
+			}
+		}
+		updatedLogLevel = row.LogLevel
 		if configuration.ProxyMaxChecks == nil {
 			row.ProxyMaxChecks = existing.ProxyMaxChecks
 		}
@@ -159,6 +198,14 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 			s.logger.Debug("Put settings fails", "models_filter", configuration.ModelsFilter, "error", translated)
 		}
 		return translated
+	}
+	if configuration.LogLevel != nil {
+		s.callbackMu.RLock()
+		callback := s.onLogLevel
+		s.callbackMu.RUnlock()
+		if callback != nil {
+			callback(updatedLogLevel)
+		}
 	}
 	if s.logger != nil {
 		s.logger.Info("Settings updated", "models_filter", configuration.ModelsFilter, "disable_telemetry", configuration.DisableTelemetry)
@@ -244,9 +291,11 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 	directIPv6 := row.DirectIPv6
 	timeZone := row.TimeZone
 	weekStart := calendar.WeekdayName(time.Weekday(row.WeekStart))
+	logLevel := row.LogLevel
 	return models.RouterConfiguration{
 		TimeZone:         &timeZone,
 		WeekStart:        &weekStart,
+		LogLevel:         &logLevel,
 		DisableTelemetry: row.DisableTelemetry,
 		ModelsFilter:     row.ModelsFilter,
 		ProxyMaxChecks:   &maxChecks,

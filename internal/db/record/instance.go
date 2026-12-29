@@ -22,7 +22,9 @@ type InstanceSetting struct {
 	TimeZone string `gorm:"not null;default:''"`
 	// WeekStart is a time.Weekday. The tag names no default: GORM would
 	// store it in place of zero, which is Sunday.
-	WeekStart int       `gorm:"not null"`
+	WeekStart int `gorm:"not null"`
+	// LogLevel overrides LLM_ROUTER_LOG_LEVEL when non-empty.
+	LogLevel  string    `gorm:"column:log_level;not null;default:'';check:log_level IN ('','debug','info','warn','error')"`
 	UpdatedAt time.Time `gorm:"not null"`
 }
 

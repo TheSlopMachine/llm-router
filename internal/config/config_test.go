@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
@@ -129,5 +130,19 @@ func TestParseLogLevel(t *testing.T) {
 	}
 	if _, err := ParseLogLevel("trace"); err == nil {
 		t.Error("ParseLogLevel(trace) succeeded")
+	}
+}
+
+func TestLogLevelFromSlog(t *testing.T) {
+	for raw, want := range map[slog.Level]LogLevel{
+		slog.LevelDebug:     LogLevelDebug,
+		slog.LevelInfo:      LogLevelInfo,
+		slog.LevelWarn:      LogLevelWarn,
+		slog.LevelError:     LogLevelError,
+		slog.LevelError + 4: LogLevelError,
+	} {
+		if got := LogLevelFromSlog(raw); got != want {
+			t.Errorf("LogLevelFromSlog(%v) = %q, want %q", raw, got, want)
+		}
 	}
 }

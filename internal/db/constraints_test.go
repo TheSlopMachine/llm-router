@@ -93,6 +93,9 @@ func TestInstanceSettingsIDCheck(t *testing.T) {
 	if err := settings.Upsert(ctx, record.InstanceSetting{ID: 1, ModelsFilter: "bogus", UpdatedAt: time.Now().UTC()}); !errors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
 		t.Errorf("settings filter bogus returns %v, want invalid input", err)
 	}
+	if err := settings.Upsert(ctx, record.InstanceSetting{ID: 1, ModelsFilter: "all", LogLevel: "trace", UpdatedAt: time.Now().UTC()}); !errors.Is(db.Translate(err), apierrors.ErrInvalidInput) {
+		t.Errorf("settings log_level trace returns %v, want invalid input", err)
+	}
 }
 
 func TestMetricDimensionCheck(t *testing.T) {

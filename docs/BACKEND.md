@@ -49,7 +49,7 @@ internal/netguard/       outbound-address policy: public-only destinations, pinn
 internal/dockerengine/   minimal Docker Engine API client: unix, tcp (TLS outside loopback) and ssh transports, exec hijack, stream demultiplexing; no Docker CLI
 internal/dockergateway/  gateway program of plugin containers (yamux uplink, nftables + Fake-IP DNS netns sidecar, allow-list proxy, port relay, Docker host counters); `make init` cross-compiles it into dockerhost/payload
 internal/credentialcipher/ AES-256-GCM sealing of credentials.data (credential_cipher GORM serializer, key from CREDENTIALS_KEY or CREDENTIALS_KEY_FILE)
-internal/logging/        bracket stderr renderer plus events handler (persist and display by LOG_LEVEL)
+internal/logging/        bracket stderr renderer plus events handler (persist and display by active log level)
 internal/requestsource/  RequestSource in request context (public, private listener, peer request with its grant) and the network execution mark
 internal/httpapi/        shared route tables + public/private mux builders; a development build also mounts `/debug/pprof` on the private mux
 internal/errors/         domain sentinels + ToAPIError + response header allow-list

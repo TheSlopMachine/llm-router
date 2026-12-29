@@ -179,3 +179,52 @@ func TestEventsHandlerSetServiceIsRaceFreeAndVisibleToDerivedLoggers(t *testing.
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestEventsHandlerSetLevelUpdatesClones(t *testing.T) {
+	service := openEventsService(t)
+	var buffer bytes.Buffer
+	handler := NewEventsHandler(&buffer, slog.LevelError, service)
+	attrChild := slog.New(handler).With("component", "attrs")
+	groupChild := slog.New(handler).WithGroup("group")
+
+	attrChild.Info("dropped info")
+	groupChild.Debug("dropped debug")
+	if handler.Level() != slog.LevelError {
+		t.Fatalf("Level() = %v, want error", handler.Level())
+	}
+
+	handler.SetLevel(slog.LevelDebug)
+	attrChild.Info("kept info")
+	groupChild.Debug("kept debug")
+
+	var waitGroup sync.WaitGroup
+	waitGroup.Add(2)
+	go func() {
+		defer waitGroup.Done()
+		for i := 0; i < 50; i++ {
+			attrChild.Debug("concurrent debug")
+		}
+	}()
+	go func() {
+		defer waitGroup.Done()
+		for i := 0; i < 50; i++ {
+			if i%2 == 0 {
+				handler.SetLevel(slog.LevelWarn)
+			} else {
+				handler.SetLevel(slog.LevelDebug)
+			}
+		}
+	}()
+	waitGroup.Wait()
+
+	if !handler.Drain(5 * time.Second) {
+		t.Fatal("queue did not drain within 5s")
+	}
+	display := buffer.String()
+	if strings.Contains(display, "dropped info") || strings.Contains(display, "dropped debug") {
+		t.Fatalf("display contains records logged below initial level: %q", display)
+	}
+	if !strings.Contains(display, "kept info") || !strings.Contains(display, "kept debug") {
+		t.Fatalf("display misses records logged after SetLevel(debug): %q", display)
+	}
+}

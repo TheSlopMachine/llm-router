@@ -58,6 +58,20 @@ func (level LogLevel) SlogLevel() slog.Level {
 	}
 }
 
+// LogLevelFromSlog returns the LogLevel matching a slog.Level threshold.
+func LogLevelFromSlog(level slog.Level) LogLevel {
+	switch {
+	case level < slog.LevelInfo:
+		return LogLevelDebug
+	case level < slog.LevelWarn:
+		return LogLevelInfo
+	case level < slog.LevelError:
+		return LogLevelWarn
+	default:
+		return LogLevelError
+	}
+}
+
 // Schema lists the settings of llm-router.
 var Schema = configuration.NewSchema()
 

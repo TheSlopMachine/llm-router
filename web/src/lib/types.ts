@@ -536,6 +536,10 @@ export interface RouterConfiguration {
   time_zone?: string
   /** first day of the week, in lower case */
   week_start?: string
+  /** persisted log level override; empty follows LLM_ROUTER_LOG_LEVEL */
+  log_level?: string
+  /** active minimum log level of the running server (read-only) */
+  effective_log_level?: string
 }
 
 export interface SurfaceMethod {

@@ -585,6 +585,8 @@ export const en: TranslationRecord = {
   'settings.calendar.server_time.label': 'Server Time',
   'settings.connections.title': 'Connections',
   'settings.connections.ipv6.label': 'Use IPv6',
+  'settings.logging.title': 'Logging',
+  'settings.logging.level.label': 'Log Level',
   'settings.budgets.title': 'Budgets',
   'settings.budgets.empty': 'No budgets yet.',
   'settings.budgets.add.action': 'Add Budget',

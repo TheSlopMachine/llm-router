@@ -31,7 +31,7 @@ type pendingEvent struct {
 // database and renders them to stderr in bracket format. Records below
 // the level are dropped: never persisted, never rendered.
 type EventsHandler struct {
-	level      slog.Level
+	level      *slog.LevelVar
 	writer     io.Writer
 	writerMu   *sync.Mutex
 	attributes []slog.Attr
@@ -57,19 +57,38 @@ type eventsSink struct {
 func NewEventsHandler(writer io.Writer, level slog.Level, service *events.Service) *EventsHandler {
 	servicePointer := &atomic.Pointer[events.Service]{}
 	servicePointer.Store(service)
+	levelVariable := &slog.LevelVar{}
+	levelVariable.Set(level)
 	sink := &eventsSink{
 		service: servicePointer,
 		queue:   make(chan pendingEvent, EventsQueueSize),
 		done:    make(chan struct{}),
 	}
 	handler := &EventsHandler{
-		level:    level,
+		level:    levelVariable,
 		writer:   writer,
 		writerMu: &sync.Mutex{},
 		sink:     sink,
 	}
 	go sink.run()
 	return handler
+}
+
+// Level returns the current minimum severity threshold.
+func (h *EventsHandler) Level() slog.Level {
+	if h == nil || h.level == nil {
+		return slog.LevelInfo
+	}
+	return h.level.Level()
+}
+
+// SetLevel updates the minimum severity threshold on this handler and every
+// WithAttrs or WithGroup clone sharing it.
+func (h *EventsHandler) SetLevel(level slog.Level) {
+	if h == nil || h.level == nil {
+		return
+	}
+	h.level.Set(level)
 }
 
 // SetService wires the persistence target after construction. Startup
@@ -119,7 +138,7 @@ func (h *EventsHandler) Drain(timeout time.Duration) bool {
 // Enabled reports whether the record meets the persistence threshold.
 // slog filters before Handle, so records below the level never reach it.
 func (h *EventsHandler) Enabled(_ context.Context, level slog.Level) bool {
-	return level >= h.level
+	return level >= h.Level()
 }
 
 // WithAttrs returns a Handler with attributes appended, qualified by groups.
@@ -155,7 +174,7 @@ func (h *EventsHandler) WithGroup(name string) slog.Handler {
 // and enqueues the record for persistence. The send blocks when the
 // queue is full.
 func (h *EventsHandler) Handle(_ context.Context, record slog.Record) error {
-	if record.Level < h.level {
+	if record.Level < h.Level() {
 		return nil
 	}
 	timestamp := record.Time

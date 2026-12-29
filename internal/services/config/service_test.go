@@ -59,6 +59,50 @@ func TestConfigCalendar(t *testing.T) {
 	}
 }
 
+func TestConfigLogLevel(t *testing.T) {
+	ctx := context.Background()
+	service := setupSQLiteService(t)
+	var notified []string
+	service.SetOnLogLevel(func(level string) {
+		notified = append(notified, level)
+	})
+	check := func(step, want string) {
+		t.Helper()
+		got, err := service.LogLevel(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", step, got, want)
+		}
+	}
+	put := func(configuration models.RouterConfiguration) {
+		t.Helper()
+		if err := service.PutSettings(ctx, configuration); err != nil {
+			t.Fatalf("put %+v: %v", configuration, err)
+		}
+	}
+	check("no row", "")
+	put(models.RouterConfiguration{})
+	check("row without log level", "")
+	put(models.RouterConfiguration{LogLevel: text("debug")})
+	check("debug stored", "debug")
+	put(models.RouterConfiguration{DisableTelemetry: true})
+	check("unrelated write preserves log level", "debug")
+	put(models.RouterConfiguration{LogLevel: text("warning")})
+	check("warning normalized to warn", "warn")
+	put(models.RouterConfiguration{LogLevel: text("")})
+	check("cleared to default", "")
+
+	if err := service.PutSettings(ctx, models.RouterConfiguration{LogLevel: text("trace")}); err == nil {
+		t.Errorf("put trace succeeded, want validation error")
+	}
+	wantNotified := []string{"debug", "warn", ""}
+	if !reflect.DeepEqual(notified, wantNotified) {
+		t.Errorf("notified = %v, want %v", notified, wantNotified)
+	}
+}
+
 func TestConfigDirectIPv6(t *testing.T) {
 	ctx := context.Background()
 	service := setupSQLiteService(t)
@@ -100,7 +144,7 @@ func TestConfigPutSettingsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	service := setupSQLiteService(t)
 
-	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true), DirectIPv6: flag(true), TimeZone: text("Asia/Kathmandu"), WeekStart: text("sunday")}
+	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true), DirectIPv6: flag(true), TimeZone: text("Asia/Kathmandu"), WeekStart: text("sunday"), LogLevel: text("debug")}
 	if err := service.PutSettings(ctx, want); err != nil {
 		t.Fatalf("put settings: %v", err)
 	}

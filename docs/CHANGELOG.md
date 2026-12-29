@@ -2,6 +2,8 @@
 
 ## Done (2026-12-29, v4.0.0)
 
+- **Dashboard log level setting.** Added a `Logging` card in Settings to switch the router log level (`Debug`, `Info`, `Warn`, `Error`) immediately without restarting. The chosen level persists across restarts and overrides `LLM_ROUTER_LOG_LEVEL` when set.
+
 - **Unified plugin details and permissions modal.** The plugin install, update, upload, and version review modal now shows the plugin icon, description, and compact metadata above grouped permission rows with small domain chips (subdomains grouped under their primary domain with exact hosts in tooltips), short Docker limit chips, and library versions without source hashes or file paths. The info button on plugin rows now opens the same modal with a `Close` button instead of a floating popover.
 
 - **Inline plugin versions.** Plugin rows now show the version as a plain gray label between the title and info icon instead of a right-side chip, with optical bleed alignment on the info button (`fui v6.4`).

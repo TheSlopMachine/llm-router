@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
+	"github.com/TheSlopMachine/llm-router/internal/config"
 )
 
 // RouterVersion is obsolete: router identity ships via main.RouterVersion,
@@ -2440,6 +2441,12 @@ type RouterConfiguration struct {
 	// WeekStart is the first day of the week in lower case. A nil value on
 	// write keeps the stored setting; the default is "monday".
 	WeekStart *string `json:"week_start,omitempty" enums:"monday,tuesday,wednesday,thursday,friday,saturday,sunday"`
+	// LogLevel overrides LLM_ROUTER_LOG_LEVEL when non-empty. A nil value on
+	// write keeps the stored setting.
+	LogLevel *string `json:"log_level,omitempty" enums:",debug,info,warn,error"`
+	// EffectiveLogLevel is the active minimum log level of the running
+	// server. Read-only: writes and backups ignore it.
+	EffectiveLogLevel string `json:"effective_log_level,omitempty" enums:"debug,info,warn,error"`
 }
 
 // MaxProxyChecks is the highest accepted RouterConfiguration.ProxyMaxChecks.
@@ -2463,6 +2470,11 @@ func (c RouterConfiguration) Validate() error {
 	if c.WeekStart != nil {
 		if _, err := calendar.ParseWeekday(*c.WeekStart); err != nil {
 			return fmt.Errorf("week_start: %w", err)
+		}
+	}
+	if c.LogLevel != nil && *c.LogLevel != "" {
+		if _, err := config.ParseLogLevel(*c.LogLevel); err != nil {
+			return fmt.Errorf("log_level: %w", err)
 		}
 	}
 	return nil

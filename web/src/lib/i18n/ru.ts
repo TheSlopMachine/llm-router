@@ -584,6 +584,8 @@ export const ru: TranslationRecord = {
   'settings.calendar.server_time.label': 'Время сервера',
   'settings.connections.title': 'Соединения',
   'settings.connections.ipv6.label': 'Использовать IPv6',
+  'settings.logging.title': 'Логирование',
+  'settings.logging.level.label': 'Уровень логов',
   'settings.budgets.title': 'Бюджеты',
   'settings.budgets.empty': 'Бюджетов пока нет.',
   'settings.budgets.add.action': 'Добавить бюджет',

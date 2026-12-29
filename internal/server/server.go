@@ -172,6 +172,28 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	virtualService := virtual.NewGorm(sqliteDatabase, providerService, modelInfoService)
 	configService := configservice.New(sqliteDatabase)
 	configService.SetLogger(logger)
+	if logger != nil {
+		if handler, ok := logger.Handler().(*logging.EventsHandler); ok {
+			applyLogLevel := func(stored string) {
+				target := applicationConfig.LogLevel.SlogLevel()
+				if stored != "" {
+					parsed, parseErr := config.ParseLogLevel(stored)
+					if parseErr != nil {
+						logger.Warn("Stored log level ignored", "detail", stored, "error", parseErr)
+						return
+					}
+					target = parsed.SlogLevel()
+				}
+				handler.SetLevel(target)
+			}
+			storedLevel, levelErr := configService.LogLevel(context.Background())
+			if levelErr != nil {
+				return nil, fmt.Errorf("read stored log level: %w", levelErr)
+			}
+			applyLogLevel(storedLevel)
+			configService.SetOnLogLevel(applyLogLevel)
+		}
+	}
 	repositoryService := pluginrepo.New(sqliteDatabase)
 	repositoryService.SetLogger(logger)
 	repositoryService.SetDescriber(func(ctx context.Context, source []byte, libraries []luaplugin.Library) (luaplugin.Description, error) {

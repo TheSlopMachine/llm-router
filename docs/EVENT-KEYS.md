@@ -32,9 +32,9 @@ so filtering always targets keys, never substrings.
 - `EVENT_FILTERS` splits on whitespace, so values with spaces cannot pass
   through `make log`: query `/api/events` directly with URL-encoded values
   instead. A leading `!` marks exclusion (`!event`, `!event=stream`).
-- Entries below the configured `LOG_LEVEL` never persist, plugin lines
-  included. Missing `debug` lines
-  on an `info` stack are not evidence the path never ran.
+- Entries below the active log level never persist, plugin lines
+  included. The dashboard Logging setting overrides `LOG_LEVEL` when set.
+  Missing `debug` lines on an `info` stack are not evidence the path never ran.
 - Retention is `EVENTS_RETENTION_DAYS` (default 3); older rows are pruned and
   cannot be queried back.
 

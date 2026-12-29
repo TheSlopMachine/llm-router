@@ -584,6 +584,8 @@ export type TranslationKey =
   | 'settings.calendar.server_time.label'
   | 'settings.connections.title'
   | 'settings.connections.ipv6.label'
+  | 'settings.logging.title'
+  | 'settings.logging.level.label'
   | 'settings.budgets.title'
   | 'settings.budgets.empty'
   | 'settings.budgets.add.action'
