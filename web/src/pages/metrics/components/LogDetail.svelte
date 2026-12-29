@@ -2,7 +2,7 @@
   // Body of the event detail modal. Rendered by the shared Modal shell (title, close button).
   import { Button, Chip, CopyButton, Card, HStack, Spacer, Text, VStack } from '@fuckyouryan/fui'
   import { keyLabel } from '$lib/event-labels'
-  import { severityLabel, severityTint } from '$lib/events'
+  import { formatEntryJson, severityLabel, severityTint } from '$lib/events'
   import { locale, t } from '$lib/i18n.svelte'
   import type { EventEntry } from '$lib/types'
 
@@ -31,7 +31,7 @@
     <Chip tint={severityTint(entry.severity)} text={t(severityLabel(entry.severity))} />
     <Text size="sm" mono foregroundStyle="secondary">{moment}</Text>
     <Spacer />
-    <CopyButton text={JSON.stringify(entry, null, 2)} />
+    <CopyButton text={formatEntryJson(entry)} />
   </HStack>
 
   <Text>{entry.message}</Text>

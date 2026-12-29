@@ -14,7 +14,7 @@
   import { Button, Checkbox, ContentUnavailable, DeleteButton, HStack, Picker, ProgressView, SearchField, Section, Swap, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
   import { hasFeature } from '$lib/capabilities'
   import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
-  import { ModelSelection } from '$lib/model-selection.svelte'
+  import { RowSelection } from '$lib/row-selection.svelte'
   import { rankModels, matchesVirtualModel } from '$lib/model-search'
   import { unionMembers as unionIds, minPositive, maxPositive } from '$lib/model-aggregates'
   import { setPendingClone } from '$lib/virtual-clone'
@@ -28,7 +28,7 @@
   const statusChoice = new Persisted<ModelStatus>('llm-router:models-status', 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) })
 
   const checks = new ModelChecks()
-  const selection = new ModelSelection()
+  const selection = new RowSelection<string>()
   // Filters: modalities and capabilities; a model must match every picked one.
   let featureFilter = $state<string[]>([])
 
@@ -429,9 +429,9 @@
       {/if}
     {/snippet}
   </ModelsTable>
-  {#if kind === 'real' && selection.keys.length > 0}
+  {#if kind === 'real' && selection.size > 0}
     <ModelSelectionBar
-      count={selection.keys.length}
+      count={selection.size}
       allSelected={selection.covers(visibleKeys)}
       canSelectAll={visibleKeys.length > 0}
       busy={bulkBusy}

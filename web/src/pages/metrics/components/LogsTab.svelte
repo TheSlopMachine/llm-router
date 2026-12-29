@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import {
-    Banner, Button, Card, ContentUnavailable, ScrollProxy, Table, Text, VStack, ZStack, modal, pop,
+    Banner, Button, Card, Checkbox, ContentUnavailable, ScrollProxy, Table, Text, VStack, ZStack, modal, pop,
     type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
@@ -12,12 +12,14 @@
   } from '$lib/events'
   import { locale, t } from '$lib/i18n.svelte'
   import { dateTimeToEpoch, periodZone, toISODate, toTimeHHMM } from '$lib/period'
+  import { RowSelection } from '$lib/row-selection.svelte'
   import { viewport } from '$lib/viewport.svelte'
   import type { EventEntry, EventKeyFilter, MetricsPeriod, PeriodName } from '$lib/types'
   import LogDetail from './LogDetail.svelte'
   import LogFacets from './LogFacets.svelte'
   import LogFilterBuilder from './LogFilterBuilder.svelte'
   import LogCell, { type LogColumn } from './LogCell.svelte'
+  import LogSelectionBar from './LogSelectionBar.svelte'
   import LogToolbar from './LogToolbar.svelte'
   import type { PeriodChoice } from './PeriodPicker.svelte'
 
@@ -57,6 +59,7 @@
   let olderAvailable = $state(false)
   let error = $state('')
   let facetsOpen = $state(false)
+  const selection = new RowSelection<number>()
 
   let latestRequest = 0
   // When the loaded period ends, on the browser's clock.
@@ -86,6 +89,8 @@
   const liveAvailable = $derived(period === null ? range.end === null : offset === 0)
   const needle = $derived(search.trim())
   const visible = $derived(needle === '' ? entries : entries.filter((entry) => matchesSearch(entry, needle)))
+  const visibleIds = $derived(visible.map((entry) => entry.id))
+  const pickedEntries = $derived(entries.filter((entry) => selection.has(entry.id)))
   const keys = $derived(selectableKeys(entries))
   const showOlder = $derived(olderAvailable && scrollProxy.atBottom)
   const facets = $derived(facetsOpen || viewport.mobile ? facetGroups(entries, FACET_KEYS, 8) : [])
@@ -119,6 +124,7 @@
   }
 
   const columns = $derived<TableColumn[]>([
+    { key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' },
     { key: 'level', contentWidth: 'var(--fui-ctl-tile-sm)' },
     {
       key: 'time',
@@ -134,8 +140,16 @@
     scrollProxy.scrollToEdge('top', false)
   }
 
+  function pruneSelection(): void {
+    if (selection.size === 0) return
+    selection.retain(new Set(entries.map((entry) => entry.id)))
+  }
+
   function showPending(): void {
-    if (pending.length > 0) entries = mergeEntries(entries, pending, BUFFER_CAP)
+    if (pending.length > 0) {
+      entries = mergeEntries(entries, pending, BUFFER_CAP)
+      pruneSelection()
+    }
     pending = []
     void scrollToTop()
   }
@@ -160,6 +174,7 @@
       })
       if (request !== latestRequest) return
       entries = mergeEntries([], result, BUFFER_CAP)
+      pruneSelection()
       pending = []
       olderAvailable = result.length >= PAGE_SIZE
       follow = true
@@ -201,6 +216,7 @@
       if (fresh.length === 0) return
       if (follow) {
         entries = mergeEntries(entries, fresh, BUFFER_CAP)
+        pruneSelection()
         void scrollToTop()
       } else {
         // Rows inserted above the reader would push the rows in view down.
@@ -232,6 +248,7 @@
       olderAvailable = result.length >= PAGE_SIZE
       // Older events go below the loaded ones: the rows in view stay put.
       entries = mergeEntries(entries, older, BUFFER_CAP)
+      pruneSelection()
     } catch (err) {
       error = getErrorMessage(err)
     } finally {
@@ -394,7 +411,15 @@
       onrowclick={openDetail}
     >
       {#snippet cell({ column, row })}
-        <LogCell column={column.key as LogColumn} entry={row} {formatTime} />
+        {#if column.key === 'select'}
+          <Checkbox
+            checked={selection.has(row.id)}
+            ariaLabel={t('metrics.logs.select_row.label')}
+            onchange={(next) => selection.set(row.id, next)}
+          />
+        {:else}
+          <LogCell column={column.key as LogColumn} entry={row} {formatTime} />
+        {/if}
       {/snippet}
       {#snippet empty()}
         <ContentUnavailable title={t('metrics.logs.empty.title')} />
@@ -426,6 +451,15 @@
       </VStack>
     {/if}
   </ZStack>
+  {#if pickedEntries.length > 0}
+    <LogSelectionBar
+      entries={pickedEntries}
+      allSelected={selection.covers(visibleIds)}
+      canSelectAll={visibleIds.length > 0}
+      onclear={() => selection.clear()}
+      ontoggleall={() => selection.toggleAll(visibleIds)}
+    />
+  {/if}
 </VStack>
 
 <style>

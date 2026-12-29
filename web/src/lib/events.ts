@@ -153,3 +153,12 @@ export interface RangeBounds {
 export function isoOrUndefined(moment: number | null): string | undefined {
   return moment === null ? undefined : new Date(moment).toISOString()
 }
+
+// Single-line JSON; escape Unicode line terminators so line-based JSONL readers keep one row per line.
+export function formatEntryJson(entry: EventEntry): string {
+  return JSON.stringify(entry).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+}
+
+export function formatEntriesJsonl(entries: ReadonlyArray<EventEntry>): string {
+  return entries.map((entry) => formatEntryJson(entry)).join('\n')
+}

@@ -13,7 +13,7 @@
   import { t, tx } from '$lib/i18n.svelte'
   import { openFormModal } from '$lib/modal-helpers'
   import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
-  import { ModelSelection } from '$lib/model-selection.svelte'
+  import { RowSelection } from '$lib/row-selection.svelte'
   import { Persisted, oneOf } from '$lib/persisted.svelte'
   import { viewport } from '$lib/viewport.svelte'
   import type { MeterScopeState, Provider, ProviderMeter, ProviderModel, SurfaceMeter } from '$lib/types'
@@ -68,7 +68,7 @@
   type ModelFilter = 'all' | 'enabled' | 'disabled'
   const filterChoice = $derived(new Persisted<ModelFilter>(`llm-router:model-filter:${providerId}`, 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
   const checks = new ModelChecks()
-  const selection = new ModelSelection()
+  const selection = new RowSelection<string>()
 
   onMount(() => {
     if (initialModels !== undefined || initialModelsError) {
@@ -450,9 +450,9 @@
         {/snippet}
       </ModelsTable>
 
-      {#if selection.keys.length > 0}
+      {#if selection.size > 0}
         <ModelSelectionBar
-          count={selection.keys.length}
+          count={selection.size}
           allSelected={selection.covers(visibleKeys)}
           canSelectAll={visibleKeys.length > 0}
           busy={bulkBusy}
