@@ -11,7 +11,11 @@ import (
 
 func TestIsPublicAddress(t *testing.T) {
 	cases := map[string]bool{
-		"203.0.113.7":      true,
+		"93.184.216.34":    true,
+		"192.0.2.1":        false,
+		"198.51.100.1":     false,
+		"203.0.113.7":      false,
+		"2001:db8::1":      false,
 		"8.8.8.8":          true,
 		"2606:4700::1111":  true,
 		"127.0.0.1":        false,
@@ -57,13 +61,13 @@ func (r staticResolver) LookupIP(_ context.Context, _ string, host string) ([]ne
 func TestResolvePublicRejectsPrivateAnswers(t *testing.T) {
 	resolver := staticResolver{
 		"rebind.example": {net.ParseIP("127.0.0.1")},
-		"mixed.example":  {net.ParseIP("10.0.0.1"), net.ParseIP("203.0.113.5")},
+		"mixed.example":  {net.ParseIP("10.0.0.1"), net.ParseIP("93.184.216.34")},
 	}
 	if _, err := ResolvePublic(context.Background(), resolver, "rebind.example", false); !errors.Is(err, ErrBlockedAddress) {
 		t.Fatalf("private-only answer must block, got %v", err)
 	}
 	ip, err := ResolvePublic(context.Background(), resolver, "mixed.example", false)
-	if err != nil || ip.String() != "203.0.113.5" {
+	if err != nil || ip.String() != "93.184.216.34" {
 		t.Fatalf("mixed answer must pick the public address, got %v %v", ip, err)
 	}
 	if _, err := ResolvePublic(context.Background(), resolver, "localhost", false); !errors.Is(err, ErrBlockedAddress) {

@@ -184,6 +184,14 @@ func (s *DNSServer) handleQuery(ctx context.Context, pkt []byte) []byte {
 		return nil
 	}
 	lower := strings.ToLower(strings.TrimSuffix(name, "."))
+	// Refuse host-local names before forwarding or issuing a Fake-IP; keep
+	// .internal and .local on Docker DNS for internal container discovery.
+	if netguard.IsLocalHostname(lower) && !strings.HasSuffix(lower, ".internal") && !strings.HasSuffix(lower, ".local") {
+		if s.onBlocked != nil {
+			s.onBlocked(lower, "not_public")
+		}
+		return buildDNSResponse(pkt, qend, 5, nil) // REFUSED
+	}
 	if lower == "" || !strings.Contains(lower, ".") || strings.HasSuffix(lower, ".internal") || strings.HasSuffix(lower, ".local") {
 		if resp, err := s.forwardUpstream(ctx, pkt); err == nil {
 			return resp

@@ -78,6 +78,22 @@ func TestFakeIPAndDNSServer(t *testing.T) {
 	if blockedHost != "evil.example.org" || blockedReason != "not_allowed" {
 		t.Fatalf("unexpected blocked event: host=%q reason=%q", blockedHost, blockedReason)
 	}
+
+	// 4. Local hostnames return REFUSED even when hosts = { "*" }.
+	wildcardDNS := NewDNSServer([]string{"*"}, NewFakeIPPool(), "", nil, func(host, reason string) {
+		blockedHost = host
+		blockedReason = reason
+	})
+	for _, localHost := range []string{"localhost", "app.localhost", "router.lan", "nas.home.arpa"} {
+		blockedHost, blockedReason = "", ""
+		respLocal := wildcardDNS.handleQuery(context.Background(), buildTestDNSQuery(localHost, 1))
+		if len(respLocal) < 12 || respLocal[3]&0x0F != 5 {
+			t.Fatalf("%s: expected REFUSED (5), got %x", localHost, respLocal)
+		}
+		if blockedHost != localHost || blockedReason != "not_public" {
+			t.Fatalf("%s: unexpected blocked event: host=%q reason=%q", localHost, blockedHost, blockedReason)
+		}
+	}
 }
 
 func TestUplinkServerPolicyAndRelay(t *testing.T) {

@@ -15,7 +15,7 @@ const combinedProxyExport = `{
 	"version": 1,
 	"settings": {"enabled": true, "pool_enabled": true, "max_checks": 0},
 	"pools": [{"id": "mine", "name": "Mine", "entries": [{"url": "http://192.0.2.21:8080"}]}],
-	"proxies": [{"url": "http://203.0.113.1:8080", "country": "de"}]
+	"proxies": [{"url": "http://93.184.216.34:8080", "country": "de"}]
 }`
 
 func TestSplitProxyDataImportsCombinedExport(t *testing.T) {
@@ -68,7 +68,7 @@ func TestClearProxiesKeepsPoolsAndClearPoolsKeepsProxies(t *testing.T) {
 		t.Helper()
 		bundle := &models.DiscoveredProxiesBundle{
 			Version: models.ProxyDataVersion,
-			Proxies: []models.ProxyDataEntry{{URL: "http://203.0.113.1:8080"}},
+			Proxies: []models.ProxyDataEntry{{URL: "http://93.184.216.34:8080"}},
 		}
 		if err := service.ImportProxies(ctx, bundle); err != nil {
 			t.Fatalf("import proxies: %v", err)
