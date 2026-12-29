@@ -96,7 +96,6 @@
       <Chip text={compatibilityLabel(row.incompatibleDetail)} tint="danger" size="sm" />
     {/if}
     {#if row.permissions?.docker}<Chip text={t('plugins.docker.label')} tint="warning" size="sm" />{/if}
-    {#if row.permissions?.unsafe}<Chip text={t('plugins.network.unrestricted')} tint="danger" size="sm" />{/if}
     {#if row.version}
       <Chip text={row.update ? describeUpdate(row.update) : `v${row.version}`} tint="accent" size="sm" />
     {/if}
