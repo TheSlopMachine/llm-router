@@ -94,15 +94,14 @@
 </script>
 
 {#snippet chips(row: PluginRow)}
-  <HStack spacing="tight" valign="center">
-    {#if row.incompatible}
-      <Chip text={compatibilityLabel(row.incompatibleDetail)} tint="danger" size="sm" />
-    {/if}
-    {#if row.permissions?.docker && dockerConfigured === false}<Chip text={t('plugins.docker.needed')} tint="warning" size="sm" />{/if}
-    {#if row.version}
-      <Chip text={row.update ? describeUpdate(row.update) : `v${row.version}`} tint="accent" size="sm" />
-    {/if}
-  </HStack>
+  {#if row.incompatible || (row.permissions?.docker && dockerConfigured === false)}
+    <HStack spacing="tight" valign="center">
+      {#if row.incompatible}
+        <Chip text={compatibilityLabel(row.incompatibleDetail)} tint="danger" size="sm" />
+      {/if}
+      {#if row.permissions?.docker && dockerConfigured === false}<Chip text={t('plugins.docker.needed')} tint="warning" size="sm" />{/if}
+    </HStack>
+  {/if}
 {/snippet}
 
 {#snippet actions(row: PluginRow)}
@@ -141,7 +140,10 @@
 
 {#snippet pluginRow(plugin: PluginRow, inlineChips: boolean)}
   {#snippet accessories()}
-    <Button buttonStyle="text" size="sm" icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
+    {#if plugin.version}
+      <Text size="sm" foregroundStyle="secondary">{plugin.update ? describeUpdate(plugin.update) : `v${plugin.version}`}</Text>
+    {/if}
+    <Button buttonStyle="text" size="sm" bleed icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
       onclick={(e) => ondetails(plugin, e.currentTarget as HTMLElement)} />
     {#if inlineChips}{@render chips(plugin)}{/if}
   {/snippet}
