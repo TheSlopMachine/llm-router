@@ -54,7 +54,7 @@ const JSON_LEVEL = /"(?:level|lvl|severity)"\s*:\s*"(trace|debug|info|warn|warni
 const KV_LEVEL = /(?:^|[\s,])(?:level|lvl)=("?)(trace|debug|info|warn|warning|err|error|fatal|panic|crit|critical)\1(?=$|[\s,])/i
 const BRACKET_LEVEL = /^\s*(?:\S+\s+){0,3}\[(trace|debug|info|warn|warning|err|error|fatal|panic|crit|critical)\]/i
 const CHROMIUM_LEVEL = /:(ERROR|WARNING|INFO|DEBUG|FATAL):/
-const LEADING_LEVEL = /^\s*(?:[\d/:.TZ+-]+[\s|]+){0,3}(trace|debug|info|warn|warning|err|error|fatal|panic|crit|critical)(?=\s|:|\]|$)/i
+const LEADING_LEVEL = /^\s*\[?(?:[\d/:.TZ+-]+[\s|]+){0,3}(trace|debug|info|warn|warning|err|error|fatal|panic|crit|critical)(?=\s|:|\]|$)/i
 
 // Best-effort level classification from explicit tokens only; plain lines return null.
 export function detectLogLevel(plainText: string): DockerLogLevel | null {
