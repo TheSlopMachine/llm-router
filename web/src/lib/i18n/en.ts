@@ -362,7 +362,7 @@ export const en: TranslationRecord = {
   'virtual.enable_decision': 'Enable decision-based routing',
   'virtual.no_decision_models': 'No models available for decision routing.',
   'virtual.models_priority_desc': 'Models are tried in order (top = highest priority). Add descriptions to help the decision model choose.',
-  'virtual.description_for_decision': 'Description (for decision model)',
+  'virtual.description_for_decision': 'Description',
   'virtual.description_example': 'e.g., Best for complex reasoning and analysis',
   'virtual.general_instructions': 'General instructions',
   'virtual.decision_model_optional': 'Decision model (optional)',

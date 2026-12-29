@@ -362,7 +362,7 @@ export const ru: TranslationRecord = {
   'virtual.enable_decision': 'Включить маршрутизацию через решающую модель',
   'virtual.no_decision_models': 'Нет моделей для решающей маршрутизации.',
   'virtual.models_priority_desc': 'Модели пробуются по порядку (верхняя — приоритетнее). Добавьте описания, чтобы помочь решающей модели.',
-  'virtual.description_for_decision': 'Описание (для решающей модели)',
+  'virtual.description_for_decision': 'Описание',
   'virtual.description_example': 'напр., Лучше для сложных рассуждений',
   'virtual.general_instructions': 'Общие инструкции',
   'virtual.decision_model_optional': 'Решающая модель (необязательно)',
