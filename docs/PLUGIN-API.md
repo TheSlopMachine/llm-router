@@ -1284,6 +1284,7 @@ settings = {
 | Field | Meaning |
 |---|---|
 | `view` | The settings view. See [Slots](#slots). Without it, settings exist only as `defaults`. |
+| `pages` | Hash-routed pages opened from the settings view. Each page is `{ id, title, view, params }`. `params` lists the path names in URL order. |
 | `defaults` | Values every provider starts with. `ctx.provider.settings` is `defaults` merged with the saved values, so handlers never see a missing key. |
 | `validate(ctx, values)` | Runs before every save, from the view or the API. It returns the values to store, or raises `errors.invalid_request`. |
 | `on_change(ctx, values, previous)` | Optional. Runs after a save, for example to restart a container with new options. |
@@ -1729,10 +1730,11 @@ local device_login = ui.view("device_login", {
 | Member | Meaning |
 |---|---|
 | `view.state` | Mutable state table. Saved after each action that returns without raising. JSON-compatible, at most 256 KiB. It never leaves the server. |
-| `view.props` | Slot input: `provider`, `credential` (reauth), `settings`, `page`. |
+| `view.props` | Slot input: `provider`, `credential` (reauth), `settings`, `page`. Settings pages also receive the declared path params. |
 | `view.locale`, `view:t(key, variables)` | Locale and translation. |
 | `view:reset(patch)` | Runs `init` again and merges `patch`. |
 | `view:go(view, props)` | Replaces this view with another view of the plugin in the same host. `view` is the value `ui.view` returns, or that view's id string. Multi-step flows can be one view per step. |
+| `view:open_page(id, params)` | Opens a declared settings page or plugin page. The dashboard writes the host href. Path params are percent-encoded. |
 | `view:commit()` | Renders and pushes now, in the middle of an action. Shows progress during long steps. |
 | `view:reload(table_key)` | Loads the rows of a loaded table again after the action. |
 | `view:toast(text, tint)` | Shows a toast. |
@@ -1771,7 +1773,7 @@ Functions of the `ui` module besides the widget builders:
 | `ui.tab { title, icon, badge, children... }` | One tab of `ui.tabs`. |
 | `ui.credential_form`, `ui.settings_form`, `ui.device_login`, `ui.raw_json_form` | Ready-made views. See [Ready-made views](#ready-made-views). |
 
-Every node takes `key`, `visible` (default true), `disabled` and `tooltip`.
+Every node takes `key`, `visible` (default true), `disabled` and `tooltip`. The host uses `tooltip` as the control title and accessible name.
 
 Props share one vocabulary across widgets:
 
@@ -1854,6 +1856,8 @@ data = {
 - **Static or loaded rows.** `rows` is a static array (from state) or a loader name.
 - **Windows.** A loader serves windows of at most 200 rows.
 - **Cells.** Cells are strings, numbers or nodes.
+- **Responsive columns.** Columns accept optional `min_width` (CSS length such as `"10rem"`) and `priority` (`1` always shown, `2` hides under 640px, `3` hides under 1024px). Below 640px, tables switch automatically to compact cards showing the first non-action column as the title, `actions` on the right, and the remaining fields below.
+- **Vertical fill.** Loaded tables and lists (and `table`, `list`, `vstack`, `section` or `tabs` with `grow = true`) fill the remaining viewport height on desktop and scroll internally while still hugging shorter content. Set `grow = false` on a loaded table or list to keep the fixed `32rem` height cap.
 - **Row selection.** `on_select` gets `args.key`.
 - **Lists.** `ui.list` takes the same `rows` and loader as `ui.table`. A list row is a node, or `{ title, subtitle, icon, trailing }` where `trailing` is a cell.
 - **Query fields.** `offset` and `limit` are always present. Empty `sort`, `direction` and `search` are omitted, so a loader can write `query.search or view.state.query`.
@@ -1864,11 +1868,14 @@ Layout:
 
 | Widget | Props |
 |---|---|
-| `vstack`, `hstack` | `gap`, `align`, `justify`, `wrap`, `padding` |
+| `vstack`, `hstack` | `gap`, `align`, `wrap`, `padding`, `grow` (for vstack). An `hstack` with one labelled field puts that label above the row and lines sibling controls up with the field. |
+| `form` | Groups fields the way a settings card does. |
 | `grid` | `columns` (1 to 6) or `min` (`"sm"`, `"md"`, `"lg"`), `gap` |
-| `section` | `title`, `subtitle`, `actions` (nodes on the right) |
+| `section` | `title`, `subtitle`, `actions` (nodes on the right), `grow` |
 | `card` | `title`, `subtitle`, `tint` |
-| `tabs` | Children are `ui.tab { title, icon, badge }`. `bind` holds the selected tab. |
+| `header` | `title`, `subtitle`, `actions`. Page hosts lift it into the bar. Back stays router-owned. |
+| `modal` | `title`, `subtitle`, `size` (`"sm"`, `"md"`, `"lg"`, `"xl"`), `stepper` (`{ current, labels }`), `on_close`. Presence means open. |
+| `tabs` | Children are `ui.tab { title, icon, badge }`. `bind` holds the selected tab. `grow`. |
 | `scroll` | `height` |
 | `divider`, `spacer` | `spacer.size`, `spacer.grow` |
 
@@ -1878,6 +1885,7 @@ Content:
 |---|---|
 | `text` | `style` (`"body"`, `"title"`, `"caption"`, `"mono"`), `tint` (`"neutral"` renders secondary text) |
 | `badge` | `tint`, `icon` |
+| `modalities` | `input`, `output` (modality name arrays, such as `text`, `image`, `audio`, `video`, `embedding`) |
 | `status` | `value` (`"healthy"`, `"warning"`, `"error"`, `"idle"` default, `"busy"`), plus text |
 | `icon` | Material symbol name, `tint` |
 | `image` | `src` (`https` or `data:image/`), `alt`, `width`, `height` |
@@ -1901,12 +1909,12 @@ Inputs (all take `bind`, `label`, `hint`, `required`, `on_change`, `disabled`):
 | `select` | `options` (`{ value, label }` pairs or strings), `searchable`, `placeholder` |
 | `multiselect` | `options`, `searchable`, `max` |
 | `switch`, `checkbox` | Boolean |
-| `segmented`, `radio` | `options` |
+| `segmented`, `radio` | `options` (for radio, object options accept optional `hint` and `disabled`). |
 | `slider` | `min`, `max`, `step` |
 | `date` | `min`, `max` |
 | `file` | `accept`, `max_size` (at most `"1MiB"`). The bound value is `{ name, type, data }`. |
-| `upload` | `accept`, `max_size` (required, at most `"128GiB"`), `multiple`, `target` (`{ container, port, path, authorization }`), `on_complete`. The browser streams the file to that container path. The complete action receives `{ name, type, size, upload_id }`. Lua never receives the bytes. |
-| `search` | `placeholder`. Debounced. `on_change` gets `event.query`. |
+| `upload` | `style` (`"button"` default, `"dropzone"`), `placeholder` (dropzone text), `accept`, `max_size` (required, at most `"128GiB"`), `multiple`, `target` (`{ container, port, path, authorization }`), `on_complete`. The browser streams the file to that container path. The complete action receives `{ name, type, size, upload_id }`. Lua never receives the bytes. |
+| `search` | `placeholder`, `grow`. Debounced. `on_change` gets `event.query`. |
 
 `ui.upload` streams one file into a running plugin container. The bytes never enter Lua or view state.
 
@@ -1937,7 +1945,7 @@ Actions:
 
 | Widget | Props |
 |---|---|
-| `button` | `style` (`"primary"`, `"secondary"` default, `"plain"`), `tint` (`"danger"` for destructive actions), `icon`, `on_click`, `confirm` (text of a confirm dialog), `busy` (shows busy on its own while its action runs) |
+| `button` | `style` (`"primary"`, `"secondary"` default, `"plain"`), `tint` (`"danger"` for destructive actions), `icon`, `filled` (filled icon glyph), `on_click`, `confirm` (text of a confirm dialog), `busy` (shows busy on its own while its action runs). An icon with no text is icon-only and needs a tooltip or text. |
 | `menu` | `icon` or `text`. Items are `{ text, icon, on_click, tint, confirm }` or `ui.divider()`. |
 | `copy` | `value`: a copy-to-clipboard button |
 
@@ -1957,9 +1965,33 @@ where the tree puts it. Other buttons render in place.
 |---|---|---|---|
 | Credential method | `credentials[i].view` | "Add credential" modal tab, and "Sign in again" with `reauth` | `{ provider, credential? }` |
 | Settings | `settings.view` | "Plugin settings" section of the provider page | `{ provider, settings }` |
+| Settings page | `settings.pages = { { id, title, view, params } }` | Hash page `#/providers/:id/settings/:page/:param...` | `{ provider, settings, page }` plus the path params |
 | Proxy fields | `proxy.view` | Below the proxy switch | `{ provider, settings }` |
 | Provider page | `pages = { { id, title, icon, view } }` | Tab of the provider page | `{ provider }` |
-| Plugin page | `plugin.page(id, { title, icon, view })` | Button in the plugin details that opens the view in a modal | `{ plugin }` |
+| Plugin page | `plugin.page(id, { title, icon, view })` | Hash page `#/plugins/:id/page/:page` | `{ plugin, page }` |
+
+Settings pages and plugin pages use the dashboard hash. Path params are percent-encoded, so a Hugging Face `org/name` stays one segment. An unknown page id fails closed. `view:close` on a page returns to the parent.
+
+```lua
+settings = {
+  view = store_view,
+  pages = {
+    { id = "model", title = t"llama.model", view = detail_view, params = { "id" } },
+    { id = "repo", title = t"llama.repo", view = repo_view, params = { "repo" } },
+  },
+}
+```
+
+```lua
+ui.when(state.configure_id, ui.modal {
+  title = t"llama.configure",
+  size = "lg",
+  on_close = "close_configure",
+  ui.button { t"llama.save", style = "primary", on_click = "save" },
+})
+```
+
+A settings or page host may open one `ui.modal`. A credential modal may not open another. Close, Escape and the backdrop send `on_close`.
 
 Settings bound to a `ui.secret` are stored encrypted, like credential data.
 API responses and logs show them redacted. Handlers read them in clear from
@@ -2006,7 +2038,7 @@ The plugin author never sees this. It is listed for completeness.
 
 | Route | Purpose |
 |---|---|
-| `POST /api/llm-router/dashboard/views` | Opens a session: `{ slot, provider_id, view, props }` to `{ session, revision, tree }`. |
+| `POST /api/llm-router/dashboard/views` | Opens a session: `{ slot, provider_id, plugin_id, view, page, params }` to `{ session, revision, tree }`. |
 | `GET .../views/{session}/stream` | Server-sent events: `render` (first the current one, then every new one) and `closed`. |
 | `POST .../views/{session}/events` | `{ revision, handle, values }`. Answers with the new render. |
 | `POST .../views/{session}/data` | `{ key, offset, limit, sort, direction, search }` to `{ total, rows }`. |
@@ -2667,7 +2699,7 @@ plugin's only provider is meant. Providers are created on first use.
 | `t:migrate(from_version)` | Marks the providers and credentials as migrated to `from_version` and runs the [data migrations](#data-migrations) up to the plugin's version. |
 | `t:meter(meter, scope)` | The projected meter state, as `ctx.usage:meter` returns it, or nil. `scope` is `{ provider, credential, model, group, exit }`. |
 | `t:request_record()` | What the last request reported besides the answer: usage, reported cost and meter consumption. |
-| `t:open_view(provider, view, props)` | Opens a view where the provider shows it: a credential method, the settings, the proxy section or a page. `props` takes `credential` (a reauth) and `locale`. The driver has `:click(text_or_action)`, `:set(bind, value)` (fires `on_change`), `:text()`, `:tree()`, `:rows(table_key)`, and the fields `saved_credential`, `toasts`, `effects`, `error` and `closed`. |
+| `t:open_view(provider, view, props)` | Opens a view where the provider shows it: a credential method, the settings, a settings page, the proxy section or a page. `props` takes `credential` (a reauth), `locale` and `params` (settings page path params). The driver has `:click(text_or_action)`, `:set(bind, value)` (fires `on_change`), `:text()`, `:tree()`, `:rows(table_key)`, `:close_modal()`, and the fields `saved_credential`, `toasts`, `effects`, `error` and `closed`. |
 | `t:advance(duration)` | Moves the frozen clock and fires the view timers that come due on the way. |
 | `t:equal(actual, expected, message)`, `t:contains(haystack, needle, message)`, `t:truthy(value, message)` | Assertions. Tables compare by content. `contains` takes a string and a substring, or a table and a value. |
 | `t:raises(code, body)` | Runs `body`, which must raise an error with `code`, and returns the error. |
@@ -2779,7 +2811,7 @@ the other.
 | `ctx.log` | `debug`, `info`, `warn`, `error` | [Logging](#logging) |
 | `ctx.docker` | `container`, `compose`, `list`, `allocation`, `park_exit` | [Docker](#docker) |
 | container, compose project | `ensure`, `up`, `start`, `stop`, `remove`, `status`, `wait`, `exec`, `logs`, `http`, `service` (projects) | [Containers](#containers) |
-| `view` | `state`, `props`, `locale`, `t`, `reset`, `go`, `commit`, `reload`, `toast`, `open`, `close`, `save_credential`, `save_settings` | [The view object](#the-view-object) |
+| `view` | `state`, `props`, `locale`, `t`, `reset`, `go`, `open_page`, `commit`, `reload`, `toast`, `open`, `close`, `save_credential`, `save_settings` | [The view object](#the-view-object) |
 | regex pattern | `test`, `match`, `find`, `find_all`, `replace`, `split` | [`regex`](#regex) |
 | text buffer | `add`, `add_line`, `length`, `result`, `clear` | [`text`](#text) |
 | test case `t` | `credentials`, `credential`, `settings`, `switches`, `http`, `chat`, `responses`, `migrate`, `meter`, `request_record`, `embeddings`, `images`, `speech`, `transcriptions`, `moderations`, `models`, `fetch_proxies`, `test_credential`, `test_model`, `run_job`, `lifecycle`, `open_view`, `advance`, `equal`, `contains`, `raises`, `truthy` | [Testing plugins](#testing-plugins) |
@@ -2792,7 +2824,7 @@ the other.
 | Library manifest | `id`, `version`, `api`, `description`, `license`, `homepage`, `libraries` | [Shared libraries](#shared-libraries) |
 | Provider | `icon`, `credentials`, `settings`, `proxy`, `pages`, `models`, `models_per_credential`, `model_overrides`, `meters`, `chat`, `responses`, `embeddings`, `images`, `speech`, `transcriptions`, `moderations`, `videos`, `test_credential`, `test_model`, `test_cooldown`, `jobs`, `lifecycle`, `billing`, `responses_state` | [Providers](#providers) |
 | Credentials | methods (array part), `validate`, `refresh`, `label`, `concurrency`, `queue`, `billing`, `on_create`, `on_update`, `on_delete` | [Credentials](#credentials) |
-| Settings | `view`, `defaults`, `validate`, `on_change` | [Settings](#settings) |
+| Settings | `view`, `pages`, `defaults`, `validate`, `on_change` | [Settings](#settings) |
 | Meter | `title`, `description`, `unit`, `unit_title`, `scope`, `groups`, `window`, `hidden`, `exhaust`, `overage` | [Meters](#meters) |
 | Meter observation | `used`, `limit`, `remaining`, `fraction`, `resets_at`, `resets_in`, `model`, `group`, `exit`, `exhausted`, `clear` | [Meters](#meters) |
 | Pricing | `currency`, `input`, `output`, `cached_input`, `cache_write`, `audio_input`, `audio_output`, `request`, `image_output`, `second`, `tiers` | [Prices](#prices) |

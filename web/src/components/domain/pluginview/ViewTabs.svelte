@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Picker, VStack } from '@fuckyouryan/fui'
   import type { ViewNode } from '$lib/types'
-  import { getViewHost, isNode } from './host'
+  import { getViewHost, isNode, treeHasGrow } from './host'
   import ViewNodes from './ViewNodes.svelte'
 
-  let { node }: { node: ViewNode } = $props()
+  let { node, allowGrow = false }: { node: ViewNode; allowGrow?: boolean } = $props()
 
   const host = getViewHost()
 
@@ -45,6 +45,8 @@
     const bound = boundValue()
     return tabs.find((tab) => tabKey(tab) === bound || tabTitle(tab) === bound) ?? tabs[0]
   })
+  const selectedChildren = $derived(selected ? (selected.children ?? []).filter(isNode) : [])
+  const grow = $derived(allowGrow && (node.grow === true || treeHasGrow(selectedChildren)))
 
   function select(value: string): void {
     if (node.bind) {
@@ -55,7 +57,7 @@
   }
 </script>
 
-<VStack spacing="default">
+<VStack spacing="default" {grow}>
   <Picker
     pickerStyle="segmented"
     value={selected ? optionValue(selected) : ''}
@@ -68,6 +70,6 @@
     onchange={select}
   />
   {#if selected}
-    <ViewNodes nodes={(selected.children ?? []).filter(isNode)} />
+    <ViewNodes nodes={selectedChildren} allowGrow={grow} />
   {/if}
 </VStack>

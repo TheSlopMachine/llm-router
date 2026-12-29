@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Banner, Button, HStack, Text, VStack, modal, type IconName } from '@fuckyouryan/fui'
+  import { Banner, Button, HStack, Text, VStack, type IconName } from '@fuckyouryan/fui'
   import PluginPermissionList from '../../../components/domain/PluginPermissionList.svelte'
-  import PluginView from '../../../components/domain/PluginView.svelte'
   import { t } from '$lib/i18n.svelte'
+  import { pluginPageHref } from '$lib/plugin-pages'
   import { describeCompatibility, type PluginRow } from '$lib/plugin-search'
   import type { SurfacePage } from '$lib/types'
 
@@ -11,17 +11,7 @@
   const source = $derived(row.repo ? (row.repo.title || row.repo.id) : row.plugin?.origin.manual ? t('plugins.installed_manually') : '')
 
   function openPage(pluginId: string, page: SurfacePage): void {
-    modal.open({
-      title: page.title,
-      content: PluginView,
-      severity: 'low',
-      size: 'lg',
-      props: {
-        request: { slot: 'plugin_page', plugin_id: pluginId, page: page.id, view: page.view },
-        onClose: () => modal.close(),
-        modalButtons: [{ label: t('common.actions.close'), buttonStyle: 'text', role: 'cancel', onclick: () => modal.close() }],
-      },
-    })
+    window.location.hash = pluginPageHref(pluginId, page.id)
   }
 </script>
 

@@ -375,6 +375,7 @@ export type TranslationKey =
   | 'plugins.view.upload.too_large.error'
   | 'plugins.view.upload.not_allowed.error'
   | 'plugins.view.number.invalid.error'
+  | 'plugins.page.unknown'
   | 'plugins.tabs.installed'
   | 'plugins.tabs.catalog'
   | 'plugins.tabs.updates'

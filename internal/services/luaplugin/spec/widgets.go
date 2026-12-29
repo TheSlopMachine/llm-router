@@ -34,16 +34,28 @@ var Widgets = []Widget{
 	{Name: "vstack", Kind: ContainerWidget, Props: []Field{
 		{Name: "gap", Type: "string"},
 		{Name: "align", Type: "string"},
-		{Name: "justify", Type: "string"},
 		{Name: "wrap", Type: "boolean"},
 		{Name: "padding", Type: "string"},
+		{Name: "grow", Type: "boolean"},
 	}},
 	{Name: "hstack", Kind: ContainerWidget, Props: []Field{
 		{Name: "gap", Type: "string"},
 		{Name: "align", Type: "string"},
-		{Name: "justify", Type: "string"},
 		{Name: "wrap", Type: "boolean"},
 		{Name: "padding", Type: "string"},
+	}},
+	{Name: "form", Kind: ContainerWidget},
+	{Name: "modal", Kind: ContainerWidget, Props: []Field{
+		{Name: "title", Type: "Text"},
+		{Name: "subtitle", Type: "Text"},
+		{Name: "size", Type: "string"},
+		{Name: "stepper", Type: "{ current: integer, labels: Text[] }"},
+		{Name: "on_close", Type: "any"},
+	}},
+	{Name: "header", Kind: LeafWidget, Props: []Field{
+		{Name: "title", Type: "Text"},
+		{Name: "subtitle", Type: "Text"},
+		{Name: "actions", Type: "Node[]"},
 	}},
 	{Name: "grid", Kind: ContainerWidget, Props: []Field{
 		{Name: "columns", Type: "integer"},
@@ -54,6 +66,7 @@ var Widgets = []Widget{
 		{Name: "title", Type: "Text"},
 		{Name: "subtitle", Type: "Text"},
 		{Name: "actions", Type: "Node[]"},
+		{Name: "grow", Type: "boolean"},
 	}},
 	{Name: "card", Kind: ContainerWidget, Props: []Field{
 		{Name: "title", Type: "Text"},
@@ -62,6 +75,7 @@ var Widgets = []Widget{
 	}},
 	{Name: "tabs", Kind: ContainerWidget, Props: []Field{
 		{Name: "bind", Type: "string"},
+		{Name: "grow", Type: "boolean"},
 	}},
 	{Name: "tab", Kind: ContainerWidget, Props: []Field{
 		{Name: "title", Type: "Text"},
@@ -83,6 +97,10 @@ var Widgets = []Widget{
 	{Name: "badge", Kind: LeafWidget, Props: []Field{
 		{Name: "tint", Type: "string"},
 		{Name: "icon", Type: "string"},
+	}},
+	{Name: "modalities", Kind: LeafWidget, Props: []Field{
+		{Name: "input", Type: "string[]"},
+		{Name: "output", Type: "string[]"},
 	}},
 	{Name: "status", Kind: LeafWidget, Props: []Field{
 		{Name: "value", Type: "string"},
@@ -140,6 +158,7 @@ var Widgets = []Widget{
 		{Name: "style", Type: "string"},
 		{Name: "tint", Type: "string"},
 		{Name: "icon", Type: "string"},
+		{Name: "filled", Type: "boolean"},
 		{Name: "on_click", Type: "any"},
 		{Name: "confirm", Type: "string|table"},
 		{Name: "busy", Type: "boolean"},
@@ -159,10 +178,12 @@ var Widgets = []Widget{
 		{Name: "columns", Type: "table[]"},
 		{Name: "empty", Type: "any"},
 		{Name: "on_select", Type: "any"},
+		{Name: "grow", Type: "boolean"},
 	}},
 	{Name: "list", Kind: LeafWidget, Props: []Field{
 		{Name: "key", Type: "string"},
 		{Name: "rows", Type: "table[]|string"},
+		{Name: "grow", Type: "boolean"},
 	}},
 	{Name: "interval", Kind: LeafWidget, Props: []Field{
 		{Name: "every", Type: "number|string"},
@@ -227,6 +248,8 @@ var Widgets = []Widget{
 		{Name: "max_size", Type: "integer|string"},
 	}},
 	{Name: "upload", Kind: InputWidget, Props: []Field{
+		{Name: "style", Type: "string"},
+		{Name: "placeholder", Type: "Text"},
 		{Name: "accept", Type: "string|string[]"},
 		{Name: "max_size", Type: "integer|string"},
 		{Name: "multiple", Type: "boolean"},
@@ -235,6 +258,7 @@ var Widgets = []Widget{
 	}},
 	{Name: "search", Kind: InputWidget, Props: []Field{
 		{Name: "placeholder", Type: "Text"},
+		{Name: "grow", Type: "boolean"},
 	}},
 }
 

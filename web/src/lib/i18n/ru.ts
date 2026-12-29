@@ -376,6 +376,7 @@ export const ru: TranslationRecord = {
   'plugins.view.upload.too_large.error': 'Файл больше {size}.',
   'plugins.view.upload.not_allowed.error': 'Этот тип файла не разрешён.',
   'plugins.view.number.invalid.error': 'Введите число.',
+  'plugins.page.unknown': 'Такой страницы плагина нет.',
   'plugins.tabs.installed': 'Установленные',
   'plugins.tabs.catalog': 'Каталог',
   'plugins.tabs.updates': 'Обновления',

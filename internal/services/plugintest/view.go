@@ -41,8 +41,22 @@ func openViewDriver(object *caseObject, key, viewID string, props *lua.LTable) (
 	if err != nil {
 		return nil, err
 	}
-	options := luavalue.CheckOptions(object.L, props, "t:open_view", "credential", "locale")
+	options := luavalue.CheckOptions(object.L, props, "t:open_view", "credential", "locale", "params")
 	open := luaplugin.ViewOpen{Login: viewLogin, ProviderID: instance.ID, PluginID: env.plugin.ID, View: viewID, Locale: options.String("locale", "en")}
+	if table := options.TableField("params"); table != nil {
+		converted, err := luavalue.ToMap(table)
+		if err != nil {
+			return nil, err
+		}
+		open.Params = map[string]string{}
+		for key, value := range converted {
+			text, ok := value.(string)
+			if !ok {
+				return nil, fmt.Errorf("params.%s must be a string", key)
+			}
+			open.Params[key] = text
+		}
+	}
 	if credential := options.String("credential", ""); credential != "" {
 		open.CredentialID, err = env.credentialID(credential)
 		if err != nil {
@@ -58,6 +72,8 @@ func openViewDriver(object *caseObject, key, viewID string, props *lua.LTable) (
 		open.Slot = luaplugin.SlotCredential
 	case descriptor.Settings != nil && descriptor.Settings.View == viewID:
 		open.Slot = luaplugin.SlotSettings
+	case descriptor.Settings != nil && settingsPageOfView(descriptor.Settings.Pages, viewID) != "":
+		open.Slot, open.Page = luaplugin.SlotSettingsPage, settingsPageOfView(descriptor.Settings.Pages, viewID)
 	case descriptor.Proxy != nil && descriptor.Proxy.View == viewID:
 		open.Slot = luaplugin.SlotProxy
 	default:
@@ -96,6 +112,15 @@ func pageOf(pages []luaplugin.PageDescriptor, viewID string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func settingsPageOfView(pages []luaplugin.SettingsPageDescriptor, viewID string) string {
+	for _, page := range pages {
+		if page.View == viewID {
+			return page.ID
+		}
+	}
+	return ""
 }
 
 // noteCredentials records the credentials of the provider. With report,
@@ -171,6 +196,9 @@ func walkNodes(nodes []any, visit func(map[string]any) bool) bool {
 		if children, ok := node["children"].([]any); ok && !walkNodes(children, visit) {
 			return false
 		}
+		if actions, ok := node["actions"].([]any); ok && !walkNodes(actions, visit) {
+			return false
+		}
 	}
 	return true
 }
@@ -215,9 +243,14 @@ func nodeText(node map[string]any) string {
 }
 
 // find returns the handle of the first node with an action prop whose
-// text or action name is target.
+// text or action name is target, or target itself when it is an action handle.
 func (driver *viewDriver) find(L *lua.LState, prop, target string) string {
 	env := driver.object.env
+	if prop == "on_click" {
+		if _, err := env.runtime.ViewActionName(viewLogin, driver.session, target); err == nil {
+			return target
+		}
+	}
 	found := ""
 	walkNodes(driver.tree, func(node map[string]any) bool {
 		handle, ok := node[prop].(string)
@@ -225,6 +258,10 @@ func (driver *viewDriver) find(L *lua.LState, prop, target string) string {
 			return true
 		}
 		if nodeText(node) == target {
+			found = handle
+			return false
+		}
+		if tooltip, ok := node["tooltip"].(string); ok && tooltip == target {
 			found = handle
 			return false
 		}
@@ -256,6 +293,21 @@ func (driver *viewDriver) value(L *lua.LState) *lua.LTable {
 	table := L.NewTable()
 	table.RawSetString("click", L.NewFunction(func(L *lua.LState) int {
 		driver.send(L, driver.find(L, "on_click", L.CheckString(2)), nil)
+		return 0
+	}))
+	table.RawSetString("close_modal", L.NewFunction(func(L *lua.LState) int {
+		handle := ""
+		walkNodes(driver.tree, func(node map[string]any) bool {
+			if node["type"] == "modal" {
+				handle, _ = node["on_close"].(string)
+				return false
+			}
+			return true
+		})
+		if handle == "" {
+			L.RaiseError("the view shows no modal")
+		}
+		driver.send(L, handle, nil)
 		return 0
 	}))
 	table.RawSetString("set", L.NewFunction(func(L *lua.LState) int {

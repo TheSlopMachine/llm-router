@@ -359,6 +359,14 @@ type surfacePage struct {
 	View  string `json:"view"`
 }
 
+// surfaceSettingsPage is one hash-routed settings page.
+type surfaceSettingsPage struct {
+	ID     string   `json:"id"`
+	Title  string   `json:"title"`
+	View   string   `json:"view"`
+	Params []string `json:"params"`
+}
+
 // surfaceMeter is one declared meter.
 type surfaceMeter struct {
 	Key         string `json:"key"`
@@ -411,18 +419,19 @@ func (h *Handler) pluginStatus(typeKey, statusJSON, locale string) *statusView {
 // providerSurface is what the provider page renders: the views a plugin
 // declares for each slot and the state the router keeps for the provider.
 type providerSurface struct {
-	CredentialsEnabled bool            `json:"credentials_enabled"`
-	CredentialMethods  []surfaceMethod `json:"credential_methods"`
-	SettingsView       string          `json:"settings_view"`
-	ProxiesEnabled     bool            `json:"proxies_enabled"`
-	AllowAutoPool      bool            `json:"allow_auto_pool"`
-	ProxyView          string          `json:"proxy_view"`
-	Pages              []surfacePage   `json:"pages"`
-	Meters             []surfaceMeter  `json:"meters"`
-	Status             *statusView     `json:"status"`
-	Migrating          bool            `json:"migrating"`
-	MigrationFailure   string          `json:"migration_failure"`
-	PendingDeleteHooks int64           `json:"pending_delete_hooks"`
+	CredentialsEnabled bool                  `json:"credentials_enabled"`
+	CredentialMethods  []surfaceMethod       `json:"credential_methods"`
+	SettingsView       string                `json:"settings_view"`
+	SettingsPages      []surfaceSettingsPage `json:"settings_pages"`
+	ProxiesEnabled     bool                  `json:"proxies_enabled"`
+	AllowAutoPool      bool                  `json:"allow_auto_pool"`
+	ProxyView          string                `json:"proxy_view"`
+	Pages              []surfacePage         `json:"pages"`
+	Meters             []surfaceMeter        `json:"meters"`
+	Status             *statusView           `json:"status"`
+	Migrating          bool                  `json:"migrating"`
+	MigrationFailure   string                `json:"migration_failure"`
+	PendingDeleteHooks int64                 `json:"pending_delete_hooks"`
 }
 
 // apiProviderSurface returns the view slots, meters and status of a provider.
@@ -446,7 +455,7 @@ func (h *Handler) apiProviderSurface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	surface := providerSurface{
-		CredentialMethods: []surfaceMethod{}, Pages: []surfacePage{}, Meters: []surfaceMeter{},
+		CredentialMethods: []surfaceMethod{}, Pages: []surfacePage{}, SettingsPages: []surfaceSettingsPage{}, Meters: []surfaceMeter{},
 		CredentialsEnabled: h.gormProviderService.CredentialsEnabled(instance.TypeKey),
 		ProxiesEnabled:     h.gormProviderService.ProxiesEnabled(instance.TypeKey),
 		AllowAutoPool:      h.gormProviderService.ProxyHints(instance.TypeKey).AutoPoolAllowed(),
@@ -474,6 +483,15 @@ func (h *Handler) apiProviderSurface(w http.ResponseWriter, r *http.Request) {
 	}
 	if descriptor.Settings != nil {
 		surface.SettingsView = descriptor.Settings.View
+		for _, page := range descriptor.Settings.Pages {
+			params := page.Params
+			if params == nil {
+				params = []string{}
+			}
+			surface.SettingsPages = append(surface.SettingsPages, surfaceSettingsPage{
+				ID: page.ID, Title: translate(page.Title), View: page.View, Params: params,
+			})
+		}
 	}
 	if descriptor.Proxy != nil {
 		surface.ProxyView = descriptor.Proxy.View

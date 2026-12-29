@@ -552,6 +552,13 @@ export interface SurfacePage {
   view: string
 }
 
+export interface SurfaceSettingsPage {
+  id: string
+  title: string
+  view: string
+  params: string[]
+}
+
 export interface SurfaceMeter {
   key: string
   title: string
@@ -577,6 +584,7 @@ export interface ProviderSurface {
   credentials_enabled: boolean
   credential_methods: SurfaceMethod[]
   settings_view: string
+  settings_pages: SurfaceSettingsPage[]
   proxies_enabled: boolean
   allow_auto_pool: boolean
   proxy_view: string
@@ -603,6 +611,7 @@ export interface ViewNode {
   style?: string
   tint?: string
   icon?: string
+  filled?: boolean
   url?: string
   src?: string
   alt?: string
@@ -622,14 +631,17 @@ export interface ViewNode {
   gap?: string
   padding?: string
   size?: string
+  stepper?: { current: number; labels: string[] }
   align?: string
-  justify?: string
   grow?: boolean
   columns?: number | ViewColumn[]
-  options?: (string | [string, string] | { value: string; label: string })[]
+  input?: string[]
+  output?: string[]
+  options?: (string | [string, string] | { value: string; label: string; hint?: string; disabled?: boolean })[]
   on_click?: string
   on_change?: string
   on_select?: string
+  on_close?: string
   on_tick?: string
   on_fire?: string
   on_event?: string
@@ -664,6 +676,8 @@ export interface ViewColumn {
   title?: string
   align?: string
   width?: string
+  min_width?: string
+  priority?: 1 | 2 | 3
   sortable?: boolean
 }
 
@@ -681,6 +695,8 @@ export interface ViewEffect {
   tint?: string
   url?: string
   table?: string
+  page?: string
+  params?: Record<string, string>
 }
 
 export interface ViewRender {
@@ -693,11 +709,12 @@ export interface ViewRender {
 }
 
 export interface ViewOpenRequest {
-  slot: 'credential' | 'settings' | 'proxy' | 'page' | 'plugin_page'
+  slot: 'credential' | 'settings' | 'settings_page' | 'proxy' | 'page' | 'plugin_page'
   provider_id?: string
   plugin_id?: string
   view: string
   page?: string
+  params?: Record<string, string>
   credential_id?: string
 }
 

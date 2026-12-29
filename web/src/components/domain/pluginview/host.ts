@@ -16,6 +16,8 @@ export interface ViewHost {
   readonly uploadBusy: boolean
   readonly uploadName: string
   readonly uploadRatio: number
+  /** True when rendered inside a plugin ui.modal. */
+  readonly inModal?: boolean
   /** Streams a ui.upload batch. The bytes never enter view state. */
   startUpload(node: ViewNode, files: File[]): Promise<void>
   cancelUpload(): void
@@ -23,7 +25,7 @@ export interface ViewHost {
 
 export const [getViewHost, setViewHost] = createContext<ViewHost>()
 
-export type Tint = 'neutral' | 'accent' | 'info' | 'success' | 'warning' | 'danger'
+export type Tint = 'neutral' | 'accent' | 'info' | 'success' | 'warning' | 'danger' | 'purple' | 'teal' | 'orange'
 
 export function tintOf(value: string | undefined): Tint {
   switch (value) {
@@ -32,6 +34,9 @@ export function tintOf(value: string | undefined): Tint {
     case 'success':
     case 'warning':
     case 'danger':
+    case 'purple':
+    case 'teal':
+    case 'orange':
       return value
     default:
       return 'neutral'
@@ -41,14 +46,16 @@ export function tintOf(value: string | undefined): Tint {
 export interface ViewOption {
   value: string
   label: string
+  hint?: string
+  disabled?: boolean
 }
 
-/** Options come as strings, [value, label] pairs or { value, label } objects. */
+/** Options come as strings, [value, label] pairs or { value, label, hint?, disabled? } objects. */
 export function optionsOf(node: ViewNode): ViewOption[] {
   return (node.options ?? []).map((item) => {
     if (typeof item === 'string') return { value: item, label: item }
     if (Array.isArray(item)) return { value: item[0], label: item[1] }
-    return { value: item.value, label: item.label }
+    return { value: item.value, label: item.label, hint: item.hint, disabled: item.disabled }
   })
 }
 
@@ -81,4 +88,89 @@ export function splitFooter(tree: ViewNode[]): { body: ViewNode[]; footer: ViewN
 
 export function isNode(value: unknown): value is ViewNode {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as ViewNode).type === 'string'
+}
+
+function walkViewNodes(nodes: ViewNode[], visit: (node: ViewNode) => void): void {
+  for (const node of nodes) {
+    visit(node)
+    walkViewNodes((node.children ?? []).filter(isNode), visit)
+    walkViewNodes(node.actions ?? [], visit)
+  }
+}
+
+/** Pulls at most one ui.modal out of the tree. Presence means the modal is open. */
+export function extractModal(tree: ViewNode[]): { body: ViewNode[]; modal: ViewNode | null } {
+  let modal: ViewNode | null = null
+  function strip(nodes: ViewNode[]): ViewNode[] {
+    const next: ViewNode[] = []
+    for (const node of nodes) {
+      if (node.type === 'modal') {
+        modal = node
+        continue
+      }
+      next.push({
+        ...node,
+        children: node.children ? strip((node.children ?? []).filter(isNode)) : node.children,
+        actions: node.actions ? strip(node.actions) : node.actions,
+      })
+    }
+    return next
+  }
+  return { body: strip(tree), modal }
+}
+
+/** Pulls ui.header out of a page tree. Back stays router-owned. */
+export function extractHeader(tree: ViewNode[]): { body: ViewNode[]; header: ViewNode | null } {
+  let header: ViewNode | null = null
+  const body: ViewNode[] = []
+  for (const node of tree) {
+    if (node.type === 'header') {
+      header = node
+      continue
+    }
+    if (node.type === 'vstack' && (node.children ?? []).some((child) => isNode(child) && child.type === 'header')) {
+      const children = (node.children ?? []).filter(isNode)
+      const kept: ViewNode[] = []
+      for (const child of children) {
+        if (child.type === 'header') header = child
+        else kept.push(child)
+      }
+      body.push({ ...node, children: kept })
+      continue
+    }
+    body.push(node)
+  }
+  return { body, header }
+}
+
+export function treeHasModal(tree: ViewNode[]): boolean {
+  let found = false
+  walkViewNodes(tree, (node) => {
+    if (node.type === 'modal') found = true
+  })
+  return found
+}
+
+/** True when a non-modal subtree wants to fill remaining viewport height. */
+export function treeHasGrow(nodes: ViewNode[]): boolean {
+  for (const node of nodes) {
+    if (
+      node.visible === false
+      || node.type === 'modal'
+      || node.type === 'card'
+      || node.type === 'scroll'
+      || node.type === 'form'
+      || node.type === 'hstack'
+    ) {
+      continue
+    }
+    if ((node.type === 'table' || node.type === 'list') && (node.grow === true || (node.loader === true && node.grow !== false))) {
+      return true
+    }
+    if ((node.type === 'vstack' || node.type === 'section' || node.type === 'tabs' || node.type === 'tab') && node.grow === true) {
+      return true
+    }
+    if (node.children && treeHasGrow(node.children.filter(isNode))) return true
+  }
+  return false
 }

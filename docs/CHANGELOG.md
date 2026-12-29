@@ -2,7 +2,15 @@
 
 ## Done (2026-12-29, v4.0.0)
 
-- **Plugin view uploads.** Plugins can declare `ui.upload` to stream a large file from the dashboard into one of their containers. The bytes never enter Lua or view state. The upload route checks the view session, revision and bind. File names with path separators are rejected. A plugin can send a container token on the upload without putting that token in the view tree.
+- **Buttons beside labelled plugin fields.** A button next to a labelled plugin field now lines up with the input. The label stays above the row.
+
+- **Plugin table icon buttons.** Icon-only plugin buttons draw as square row actions. Loaded tables ignore intrinsic column widths (`auto`, `min-content`, `max-content`, `fit-content`) so headers stay aligned with cells.
+
+- **Responsive plugin views and tables.** Loaded plugin tables and lists (and `vstack`, `section`, `tabs`, `table`, `list` with `grow = true`) now stretch to fill the remaining viewport height on desktop while still hugging shorter content. Plugin table columns support `min_width` and `priority`, and tables switch to compact cards below 640px.
+
+- **Plugin pages, modals and icon buttons.** Plugin settings opened hash-routed pages. A view showed `ui.modal` with optional `subtitle` and `stepper`. `ui.modalities` renders input and output modality flows. `ui.status` renders colored text without a dot. `ui.radio` object options accept `hint` and `disabled`. `ui.badge` supports `purple`, `teal` and `orange` tints. `ui.upload` supports `style = "dropzone"` and `placeholder`. `ui.search` supports `grow`. `button` supports `filled` icons. Icon-only buttons used the node tooltip as their name. `plugin.page` opened as a dashboard page instead of a modal.
+
+- **Plugin view uploads.** Plugins can declare `ui.upload` to stream a large file from the dashboard into one of their containers. The bytes never enter Lua or view state. The upload route checks the view session, revision and bind. File names with path separators are rejected. A plugin can send a container token on the upload without putting that token in the view tree. Inside `ui.modal`, an active upload replaces the modal footer buttons with Cancel and locks closing until the upload finishes or cancels.
 
 - **Read-only plugin volumes.** A container can mount a named volume read-only with `{ path, read_only = true }` or compose `:ro`.
 

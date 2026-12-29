@@ -376,6 +376,7 @@ export const en: TranslationRecord = {
   'plugins.view.upload.too_large.error': 'The file is larger than {size}.',
   'plugins.view.upload.not_allowed.error': 'The file type is not allowed.',
   'plugins.view.number.invalid.error': 'Enter a valid number.',
+  'plugins.page.unknown': 'This plugin page does not exist.',
   'plugins.tabs.installed': 'Installed',
   'plugins.tabs.catalog': 'Catalog',
   'plugins.tabs.updates': 'Updates',

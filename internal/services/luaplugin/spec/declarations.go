@@ -80,9 +80,16 @@ var (
 	}}
 	Settings = Declaration{Name: "Settings", Parent: "", Fields: []Field{
 		{Name: "view", Type: "View", Doc: "The settings view. Without it, settings exist only as `defaults`."},
+		{Name: "pages", Type: "SettingsPage[]", Doc: "Hash-routed pages opened from the settings view."},
 		{Name: "defaults", Type: "table", Doc: "Values every provider starts with. `ctx.provider.settings` is `defaults` merged with the saved values, so handlers never see a missing key."},
 		{Name: "validate", Type: "fun(ctx: Context, values: table): table", Doc: "Runs before every save, from the view or the API. It returns the values to store, or raises `errors.invalid_request`."},
 		{Name: "on_change", Type: "fun(ctx: Context, values: table, previous: table)", Doc: "Optional. Runs after a save, for example to restart a container with new options."},
+	}}
+	SettingsPage = Declaration{Name: "Settings page", Parent: "Settings", Fields: []Field{
+		{Name: "id", Type: "string", Doc: "Page id, unique in the settings pages."},
+		{Name: "title", Type: "Text", Doc: "Page title."},
+		{Name: "view", Type: "View", Doc: "View shown on the page."},
+		{Name: "params", Type: "string[]", Doc: "Path parameter names, in URL order."},
 	}}
 	Meter = Declaration{Name: "Meter", Parent: "", Fields: []Field{
 		{Name: "title", Type: "Text", Doc: "Dashboard text."},
@@ -286,6 +293,7 @@ var Declarations = []Declaration{
 	Credentials,
 	CredentialMethod,
 	Settings,
+	SettingsPage,
 	Meter,
 	Overage,
 	MeterObservation,

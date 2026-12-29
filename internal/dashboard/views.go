@@ -28,12 +28,13 @@ const privateViewLogin = "admin_listener"
 
 // viewOpenRequest opens a plugin view in one slot.
 type viewOpenRequest struct {
-	Slot         string `json:"slot"`
-	ProviderID   string `json:"provider_id"`
-	PluginID     string `json:"plugin_id"`
-	View         string `json:"view"`
-	Page         string `json:"page"`
-	CredentialID string `json:"credential_id"`
+	Slot         string            `json:"slot"`
+	ProviderID   string            `json:"provider_id"`
+	PluginID     string            `json:"plugin_id"`
+	View         string            `json:"view"`
+	Page         string            `json:"page"`
+	Params       map[string]string `json:"params"`
+	CredentialID string            `json:"credential_id"`
 }
 
 // viewEventRequest runs the action of one handle.
@@ -111,7 +112,7 @@ func (h *Handler) apiViewOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	render, err := h.luaService.OpenView(r.Context(), luaplugin.ViewOpen{
 		Login: login, Slot: body.Slot, ProviderID: body.ProviderID, PluginID: body.PluginID,
-		View: body.View, Page: body.Page, CredentialID: body.CredentialID, Locale: requestLocale(r),
+		View: body.View, Page: body.Page, Params: body.Params, CredentialID: body.CredentialID, Locale: requestLocale(r),
 	})
 	if err != nil {
 		h.logWarn("Plugin view open fails", "provider_id", body.ProviderID, "plugin_id", body.PluginID, "error", err)

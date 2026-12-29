@@ -180,6 +180,11 @@ func (d *declarations) finish(sb *sandbox) error {
 			views = append(views, provider.Settings.View)
 			provider.Settings.Secrets = d.secretBindings(provider.Settings.View)
 		}
+		if provider.Settings != nil {
+			for _, page := range provider.Settings.Pages {
+				views = append(views, page.View)
+			}
+		}
 		if provider.Proxy != nil && provider.Proxy.View != "" {
 			views = append(views, provider.Proxy.View)
 		}
@@ -747,7 +752,40 @@ func (sb *sandbox) readSettings(L *lua.LState, value lua.LValue, caller string, 
 	functions.settingsChange = options.Function("on_change")
 	descriptor.Validate = functions.settingsCheck != nil
 	descriptor.OnChange = functions.settingsChange != nil
+	if pages := options.TableField("pages"); pages != nil {
+		for i := 1; i <= pages.Len(); i++ {
+			page := sb.readSettingsPage(L, pages.RawGetInt(i), fmt.Sprintf("%s: pages[%d]", caller, i))
+			for _, existing := range descriptor.Pages {
+				if existing.ID == page.ID {
+					L.RaiseError("%s: page %q is declared twice", caller, page.ID)
+				}
+			}
+			descriptor.Pages = append(descriptor.Pages, page)
+		}
+	}
 	return descriptor
+}
+
+func (sb *sandbox) readSettingsPage(L *lua.LState, value lua.LValue, caller string) SettingsPageDescriptor {
+	options := luavalue.CheckOptions(L, value, caller, spec.SettingsPage.Names()...)
+	page := SettingsPageDescriptor{ID: options.String("id", "")}
+	if !declarationKeyPattern.MatchString(page.ID) {
+		options.Fail("id", "must match %s", declarationKeyPattern.String())
+	}
+	page.Title = sb.readText(L, options.Get("title"), caller+": title", true)
+	page.View = sb.viewReference(L, options.Get("view"), caller+": view")
+	page.Params = options.StringList("params")
+	seen := map[string]bool{}
+	for _, name := range page.Params {
+		if !declarationKeyPattern.MatchString(name) {
+			options.Fail("params", "name %q must match %s", name, declarationKeyPattern.String())
+		}
+		if seen[name] {
+			options.Fail("params", "name %q is declared twice", name)
+		}
+		seen[name] = true
+	}
+	return page
 }
 
 func (sb *sandbox) readMeters(L *lua.LState, table *lua.LTable, caller string) []MeterDescriptor {

@@ -13,6 +13,7 @@
     Divider,
     Field,
     FilePicker,
+    Form,
     Grid,
     HStack,
     Icon,
@@ -27,7 +28,6 @@
     Slider,
     Spacer,
     Stat,
-    StatusDot,
     Text,
     TextField,
     Toggle,
@@ -40,17 +40,20 @@
   } from '@fuckyouryan/fui'
   import { t, tx } from '$lib/i18n.svelte'
   import type { ViewNode } from '$lib/types'
-  import { getViewHost, isNode, optionsOf, tintOf } from './host'
+  import { getViewHost, isNode, optionsOf, tintOf, treeHasGrow } from './host'
+  import { getNumberFieldDrafts, hasNumberFieldDrafts, NumberFieldDrafts, setNumberFieldDrafts } from './drafts.svelte'
   import { acceptList } from './upload'
+  import ModalitiesFlow from '../ModalitiesFlow.svelte'
   import ViewNodes from './ViewNodes.svelte'
   import ViewMenu from './ViewMenu.svelte'
   import ViewQr from './ViewQr.svelte'
   import ViewTable from './ViewTable.svelte'
   import ViewTabs from './ViewTabs.svelte'
 
-  let { nodes }: { nodes: ViewNode[] } = $props()
+  let { nodes, bareLabels = false, allowGrow = false }: { nodes: ViewNode[]; bareLabels?: boolean; allowGrow?: boolean } = $props()
 
   const host = getViewHost()
+  const numberDrafts = numberFieldDrafts()
 
   const spacings = ['none', 'tight', 'default', 'group', 'section']
 
@@ -64,6 +67,56 @@
 
   function valignOf(value: string | undefined): VAlign {
     return value === 'start' || value === 'end' || value === 'stretch' ? value : 'center'
+  }
+
+  function numberFieldDrafts(): NumberFieldDrafts {
+    if (hasNumberFieldDrafts()) return getNumberFieldDrafts()
+    const created = new NumberFieldDrafts()
+    setNumberFieldDrafts(created)
+    return created
+  }
+
+  // Widgets that wrap a label in Field, so the label sits above the control.
+  const labelledFieldTypes = new Set([
+    'input', 'secret', 'number', 'date', 'search', 'select', 'segmented',
+    'radio', 'multiselect', 'file', 'upload', 'slider', 'code',
+  ])
+
+  const layoutTypes = new Set([
+    'vstack', 'hstack', 'form', 'grid', 'card', 'section', 'tabs', 'scroll', 'table', 'list',
+  ])
+
+  function isLabelledField(node: ViewNode): boolean {
+    return Boolean(node.label) && labelledFieldTypes.has(node.type)
+  }
+
+  function visibleChildren(node: ViewNode): ViewNode[] {
+    return childNodes(node).filter((child) => child.visible !== false)
+  }
+
+  // A labelled Field is taller than its control. Native forms put the label
+  // above the whole row so a sibling button lines up with the input.
+  function liftedField(node: ViewNode): ViewNode | null {
+    if (node.align) return null
+    const kids = visibleChildren(node)
+    const labelled = kids.filter(isLabelledField)
+    if (labelled.length !== 1 || kids.length < 2) return null
+    if (!kids.every((child) => child === labelled[0] || !layoutTypes.has(child.type))) return null
+    return labelled[0]
+  }
+
+  function hstackValign(node: ViewNode): VAlign {
+    if (node.align) return valignOf(node.align)
+    return visibleChildren(node).some(isLabelledField) ? 'end' : 'center'
+  }
+
+  function fieldHint(node: ViewNode): string {
+    if (node.type === 'upload') return uploadHint(node) ?? ''
+    return node.hint ?? ''
+  }
+
+  function fieldError(node: ViewNode): string {
+    return node.bind ? (numberDrafts.errors[node.bind] ?? '') : ''
   }
 
   function textOf(node: ViewNode): string {
@@ -124,12 +177,9 @@
     host.edit(node, { name: file.name, type: file.type, data: btoa(binary) })
   }
 
-  let numberDrafts = $state<Record<string, string>>({})
-  let numberErrors = $state<Record<string, string>>({})
-
   function numberFieldValue(node: ViewNode): string {
     const bind = node.bind
-    if (bind && numberDrafts[bind] !== undefined) return numberDrafts[bind]
+    if (bind && numberDrafts.values[bind] !== undefined) return numberDrafts.values[bind]
     return String(numberOf(node))
   }
 
@@ -143,25 +193,23 @@
     const outOfRange = !invalid && ((minimum !== undefined && parsed < minimum) || (maximum !== undefined && parsed > maximum))
     if (invalid || outOfRange) {
       if (!bind) return
-      numberDrafts = { ...numberDrafts, [bind]: value }
-      if (node.label) numberErrors = { ...numberErrors, [bind]: t('plugins.view.number.invalid.error') }
+      numberDrafts.values = { ...numberDrafts.values, [bind]: value }
+      if (node.label) numberDrafts.errors = { ...numberDrafts.errors, [bind]: t('plugins.view.number.invalid.error') }
       return
     }
     if (bind) {
-      const nextDrafts = { ...numberDrafts }
+      const nextDrafts = { ...numberDrafts.values }
       delete nextDrafts[bind]
-      numberDrafts = nextDrafts
-      const nextErrors = { ...numberErrors }
+      numberDrafts.values = nextDrafts
+      const nextErrors = { ...numberDrafts.errors }
       delete nextErrors[bind]
-      numberErrors = nextErrors
+      numberDrafts.errors = nextErrors
     }
     host.edit(node, parsed)
   }
 
   function uploadHint(node: ViewNode): string {
-    const accept = acceptList(node.accept)
-    if (node.hint && accept) return `${node.hint} ${accept}`
-    return node.hint ?? accept
+    return node.hint ?? acceptList(node.accept)
   }
 
   function dateOf(at: unknown): Date {
@@ -178,11 +226,11 @@
 </script>
 
 {#snippet control(node: ViewNode, body: import('svelte').Snippet)}
-  {#if node.label}
+  {#if node.label && !bareLabels}
     <Field
       label={node.label}
-      hint={node.type === 'upload' ? uploadHint(node) : node.hint}
-      error={node.bind ? (numberErrors[node.bind] ?? '') : ''}
+      hint={fieldHint(node)}
+      error={fieldError(node)}
       required={node.required === true}
     >{@render body()}</Field>
   {:else}
@@ -191,21 +239,46 @@
 {/snippet}
 
 {#each nodes as node, index (node.key ?? `${node.type}-${index}`)}
-  {#if node.visible !== false}
+  {#if node.visible !== false && node.type !== 'modal' && node.type !== 'header'}
+    <div class="tip" title={node.tooltip}>
     {#if node.type === 'vstack'}
-      <VStack spacing={spacingOf(node.gap, 'default')} halign={halignOf(node.align)} padding={spacingOf(node.padding, 'none')}>
-        <ViewNodes nodes={childNodes(node)} />
+      {@const kids = childNodes(node)}
+      {@const grow = allowGrow && (node.grow === true || treeHasGrow(kids))}
+      <VStack spacing={spacingOf(node.gap, 'default')} halign={halignOf(node.align)} padding={spacingOf(node.padding, 'none')} {grow}>
+        <ViewNodes nodes={kids} allowGrow={grow} />
       </VStack>
     {:else if node.type === 'hstack'}
-      <HStack
-        spacing={spacingOf(node.gap, 'default')}
-        halign={node.justify === 'center' || node.justify === 'end' ? node.justify : 'start'}
-        valign={valignOf(node.align)}
-        wrap={node.wrap === true}
-        padding={spacingOf(node.padding, 'none')}
-      >
+      {@const lift = liftedField(node)}
+      {#if lift}
+        <Field
+          label={lift.label ?? ''}
+          hint={fieldHint(lift)}
+          error={fieldError(lift)}
+          required={lift.required === true}
+        >
+          <HStack
+            spacing={spacingOf(node.gap, 'default')}
+            valign="center"
+            wrap={node.wrap === true}
+            padding={spacingOf(node.padding, 'none')}
+          >
+            <ViewNodes nodes={childNodes(node)} bareLabels />
+          </HStack>
+        </Field>
+      {:else}
+        <HStack
+          spacing={spacingOf(node.gap, 'default')}
+          valign={hstackValign(node)}
+          wrap={node.wrap === true}
+          padding={spacingOf(node.padding, 'none')}
+        >
+          <ViewNodes nodes={childNodes(node)} />
+        </HStack>
+      {/if}
+    {:else if node.type === 'form'}
+      <Form>
         <ViewNodes nodes={childNodes(node)} />
-      </HStack>
+      </Form>
     {:else if node.type === 'grid'}
       <Grid
         cols={typeof node.columns === 'number' ? node.columns : undefined}
@@ -219,16 +292,18 @@
         <ViewNodes nodes={childNodes(node)} />
       </Card>
     {:else if node.type === 'section'}
-      <Section title={node.title} subtitle={node.subtitle}>
+      {@const kids = childNodes(node)}
+      {@const grow = allowGrow && (node.grow === true || treeHasGrow(kids))}
+      <Section title={node.title} subtitle={node.subtitle} {grow} minHeight={grow ? 'var(--app-section-min-h)' : undefined}>
         {#snippet actions()}
           <ViewNodes nodes={node.actions ?? []} />
         {/snippet}
-        <ViewNodes nodes={childNodes(node)} />
+        <ViewNodes nodes={kids} allowGrow={grow} />
       </Section>
     {:else if node.type === 'tabs'}
-      <ViewTabs {node} />
+      <ViewTabs {node} {allowGrow} />
     {:else if node.type === 'scroll'}
-      <ScrollView maxHeight={typeof node.height === 'number' ? `${node.height}px` : node.height}>
+      <ScrollView grow={false} maxHeight={typeof node.height === 'number' ? `${node.height}px` : node.height}>
         <ViewNodes nodes={childNodes(node)} />
       </ScrollView>
     {:else if node.type === 'divider'}
@@ -254,12 +329,20 @@
     {:else if node.type === 'banner'}
       <Banner tint={node.tint ? tintOf(node.tint) : 'info'} text={node.title ? `${node.title}: ${node.text ?? ''}` : (node.text ?? '')} />
     {:else if node.type === 'badge'}
-      <Chip text={node.text} tint={tintOf(node.tint)} icon={node.icon as IconName | undefined} size="sm" />
+      <Chip text={node.text ?? ''} tint={tintOf(node.tint)} icon={node.icon as IconName | undefined} title={node.tooltip} size="sm" />
+    {:else if node.type === 'modalities'}
+      {#if (node.input?.length ?? 0) > 0 || (node.output?.length ?? 0) > 0}
+        <ModalitiesFlow modalities={{ input: node.input, output: node.output }} size="sm" />
+      {:else}
+        <Text size="sm" foregroundStyle="tertiary">—</Text>
+      {/if}
     {:else if node.type === 'status'}
-      <HStack spacing="tight" valign="center">
-        <StatusDot tint={statusTints[typeof node.value === 'string' ? node.value : 'idle'] ?? 'neutral'} />
-        <Text text={node.text} />
-      </HStack>
+      {@const statusTint = statusTints[typeof node.value === 'string' ? node.value : 'idle'] ?? 'neutral'}
+      {#if statusTint === 'neutral'}
+        <Text foregroundStyle="secondary" text={node.text} />
+      {:else}
+        <Text tint={statusTint} text={node.text} />
+      {/if}
     {:else if node.type === 'icon'}
       <Icon name={node.text as IconName} tint={node.tint ? tintOf(node.tint) : undefined} />
     {:else if node.type === 'image' && node.src}
@@ -331,6 +414,8 @@
         <HStack spacing="tight" valign="center">
           <TextField
             type="number"
+            step={node.step}
+            grow
             value={numberFieldValue(node)}
             disabled={disabledOf(node)}
             onchange={(value) => changeNumber(node, value)}
@@ -351,6 +436,7 @@
         <SearchField
           bind:value={() => textOf(node), (value) => host.edit(node, value, true)}
           placeholder={node.placeholder}
+          grow={node.grow === true}
           disabled={disabledOf(node)}
         />
       {/snippet}
@@ -372,7 +458,7 @@
       {#snippet field()}
         <ChoiceList
           value={textOf(node)}
-          options={optionsOf(node).map((option) => ({ value: option.value, title: option.label }))}
+          options={optionsOf(node).map((option) => ({ value: option.value, title: option.label, hint: option.hint, disabled: option.disabled }))}
           disabled={disabledOf(node)}
           onchange={(value) => host.edit(node, value)}
         />
@@ -400,13 +486,17 @@
       {/snippet}
       {@render control(node, field)}
     {:else if node.type === 'upload'}
+      {@const dropzone = node.style === 'dropzone'}
+      {@const defaultLabel = node.multiple === true ? t('fui.choose_files') : t('fui.choose_file')}
       {#snippet field()}
         <VStack spacing="tight">
           <FilePicker
+            variant={dropzone ? 'dropzone' : 'button'}
+            icon="upload_file"
             accept={acceptList(node.accept)}
             multiple={node.multiple === true}
-            label={node.multiple === true ? t('fui.choose_files') : t('fui.choose_file')}
-            buttonText={node.multiple === true ? t('fui.choose_files') : t('fui.choose_file')}
+            label={dropzone ? (node.placeholder ?? defaultLabel) : defaultLabel}
+            buttonText={defaultLabel}
             disabled={disabledOf(node) || host.uploadBusy}
             onpick={(files) => void host.startUpload(node, files)}
           />
@@ -415,7 +505,9 @@
               value={host.uploadRatio}
               label={tx('plugins.view.upload.progress', { name: host.uploadName, percent: Math.round(host.uploadRatio * 100) })}
             />
-            <Button buttonStyle="text" text={t('common.actions.cancel')} onclick={() => host.cancelUpload()} />
+            {#if !host.inModal}
+              <Button buttonStyle="text" text={t('common.actions.cancel')} onclick={() => host.cancelUpload()} />
+            {/if}
           {/if}
         </VStack>
       {/snippet}
@@ -423,8 +515,8 @@
         {@render control(node, field)}
       {:else}
         {@render field()}
-        {#if acceptList(node.accept)}
-          <Text variant="caption" text={acceptList(node.accept)} />
+        {#if fieldHint(node)}
+          <Text variant="caption" text={fieldHint(node)} />
         {/if}
       {/if}
     {:else if node.type === 'switch'}
@@ -447,23 +539,35 @@
       <Button
         buttonStyle={node.style === 'primary' ? 'prominent' : node.style === 'plain' ? 'text' : 'neutral'}
         role={node.tint === 'danger' ? 'destructive' : undefined}
-        icon={node.icon ? { name: node.icon as IconName } : undefined}
+        icon={node.icon ? { name: node.icon as IconName, filled: node.filled === true } : undefined}
+        text={node.text}
+        title={node.tooltip ?? ''}
+        ariaLabel={node.tooltip || node.text || undefined}
         loading={node.busy === true && host.busy && host.busyHandle === node.on_click}
-        disabled={host.busy || disabledOf(node)}
+        disabled={disabledOf(node) || (host.busy && host.busyHandle === node.on_click)}
         onclick={(event) => click(node, event)}
-      >
-        {node.text ?? ''}
-      </Button>
+      />
     {:else if node.type === 'menu'}
       <ViewMenu {node} />
     {:else if node.type === 'table' || node.type === 'list'}
-      <ViewTable {node} />
+      <ViewTable {node} {allowGrow} />
     {/if}
+    </div>
   {/if}
 {/each}
 
 <style>
   .markdown :global(p) {
     margin: 0;
+  }
+
+  .tip {
+    display: contents;
+  }
+
+  /* display: contents hides children from a parent column stack's > * rule,
+     so keep wrapped items at their content height at zero specificity. */
+  :global(:where(.stk:not(.stk-h), .section, .tab-panel, .content) > :where(.tip) > *) {
+    flex-shrink: 0;
   }
 </style>

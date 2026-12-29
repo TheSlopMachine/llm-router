@@ -78,8 +78,8 @@ Makefile                 thin launcher for scripts/ (targets: `make help`, `AGEN
 ```
 web/src/main.ts, App.svelte    boot: GET /status, then Login, Update (/update?requested=&deadline=) or Dashboard, switched in place through the history API
 web/src/pages/Update.svelte    waits through a self-update: polls GET /dashboard/update until the result of that update arrives
-web/src/pages/Dashboard.svelte sidebar and hash routing (#/<panel>/<segments>)
-web/src/pages/<panel>/         one folder per sidebar page: metrics, providers, models, plugins, tokens, network, proxy, settings
+web/src/pages/Dashboard.svelte sidebar and hash routing (#/<panel>/<segments>). Plugin page hosts live in `web/src/lib/plugin-pages.ts`
+web/src/pages/<panel>/         one folder per sidebar page: metrics, providers, models, plugins, tokens, network, proxy, settings. `plugins/PluginPage.svelte` renders a hash-routed plugin page
 web/src/pages/virtual-models/  virtual model editor (#/virtual/new, #/virtual/<id>); the list is the Models page
 web/src/pages/*/components/    widgets used by one page only
 web/src/components/domain/     widgets shared by pages: ModelsTable (windowed model lists), PluginView and pluginview/ (plugin views), ModalitiesFlow

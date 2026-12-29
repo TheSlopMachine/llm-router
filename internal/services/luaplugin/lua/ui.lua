@@ -50,7 +50,7 @@ return function(ui)
         return ui.vstack {
           gap = "group",
           fields,
-          ui.hstack { justify = "end",
+          ui.hstack {
             ui.button { t"router.save", style = "primary", on_click = "save", busy = true } },
         }
       end,
@@ -167,7 +167,7 @@ return function(ui)
         return ui.vstack {
           gap = "group",
           ui.input { bind = "json", label = t"router.raw_json", hint = t"router.raw_json_hint", multiline = true, rows = 8, max_length = 65536 },
-          ui.hstack { justify = "end",
+          ui.hstack {
             ui.button { t"router.save", style = "primary", on_click = "save", busy = true } },
         }
       end,

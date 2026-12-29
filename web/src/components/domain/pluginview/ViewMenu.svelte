@@ -27,14 +27,14 @@
   bind:element={anchor}
   buttonStyle="text"
   icon={node.icon ? { name: node.icon as IconName } : undefined}
-  ariaLabel={node.text ?? node.icon}
-  disabled={host.busy || node.disabled === true}
+  text={node.text}
+  ariaLabel={node.tooltip ?? node.text ?? node.icon}
+  title={node.tooltip ?? ''}
+  disabled={node.disabled === true}
   onclick={() => {
     open = !open
   }}
->
-  {node.text ?? ''}
-</Button>
+/>
 
 <FloatingView {open} {anchor} width="sm" role="menu" label={node.text ?? node.icon} onclose={() => (open = false)}>
   <Menu>

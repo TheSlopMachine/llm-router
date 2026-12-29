@@ -10,6 +10,8 @@
   import Plugins from './plugins/Plugins.svelte'
   import VirtualModelEditorPage from './virtual-models/VirtualModelEditPage.svelte'
   import ProviderDetailPage from './providers/ProviderDetailPage.svelte'
+  import PluginPage from './plugins/PluginPage.svelte'
+  import { hashSegments, matchPluginPage, pluginPageKey } from '../lib/plugin-pages'
   import ProxyPage from './proxy/ProxyPage.svelte'
   import Models from './models/Models.svelte'
   import Providers from './providers/Providers.svelte'
@@ -47,8 +49,7 @@
   }
 
   function applyRoute(): void {
-    const raw = window.location.hash.replace(/^#\/?/, '')
-    const segments = raw.split('/').filter(Boolean)
+    const segments = hashSegments(window.location.hash)
     if (segments[0] === 'store') {
       panel = 'plugins'
       routeSegments = ['catalog']
@@ -104,7 +105,12 @@
 
   // A new page animates in. The detail pages count as one page per provider or virtual model; tabs
   // animate inside their page.
-  let pageKey = $derived(panel === 'providers' || panel === 'virtual' ? `${panel}/${routeSegments[0] ?? ''}` : panel)
+  let pluginPage = $derived(matchPluginPage(panel, routeSegments))
+  let pageKey = $derived.by(() => {
+    if (pluginPage) return pluginPageKey(pluginPage)
+    if (panel === 'providers' || panel === 'virtual') return `${panel}/${routeSegments[0] ?? ''}`
+    return panel
+  })
 
   // #/plugins leaves the tab to the page, which picks it from what is installed and updatable.
   let pluginsTab = $derived<PluginsTab | undefined>(
@@ -185,7 +191,9 @@
       {#if panel === 'metrics'}
         <Metrics tab={metricsTab} ontabchange={selectMetricsTab} />
       {:else if panel === 'providers'}
-        {#if routeSegments[0]}
+        {#if pluginPage}
+          <PluginPage match={pluginPage} />
+        {:else if routeSegments[0]}
           <ProviderDetailPage
             providerId={routeSegments[0]}
             tab={providerTab}
@@ -203,7 +211,11 @@
       {:else if panel === 'network'}
         <Network networkId={routeSegments[0]} onselect={selectNetwork} />
       {:else if panel === 'plugins'}
-        <Plugins tab={pluginsTab} ontabchange={selectPluginsTab} />
+        {#if pluginPage}
+          <PluginPage match={pluginPage} />
+        {:else}
+          <Plugins tab={pluginsTab} ontabchange={selectPluginsTab} />
+        {/if}
       {:else if panel === 'proxy'}
         <ProxyPage tab={proxyTab} ontabchange={selectProxyTab} />
       {:else if panel === 'settings'}

@@ -84,12 +84,21 @@ type CredentialsDescriptor struct {
 
 // SettingsDescriptor is the static part of a settings declaration.
 type SettingsDescriptor struct {
-	View     string         `json:"view,omitempty"`
-	Defaults map[string]any `json:"defaults"`
-	Validate bool           `json:"validate,omitempty"`
-	OnChange bool           `json:"on_change,omitempty"`
+	View     string                   `json:"view,omitempty"`
+	Pages    []SettingsPageDescriptor `json:"pages,omitempty"`
+	Defaults map[string]any           `json:"defaults"`
+	Validate bool                     `json:"validate,omitempty"`
+	OnChange bool                     `json:"on_change,omitempty"`
 	// Secrets lists the setting keys bound to ui.secret in the view.
 	Secrets []string `json:"secrets,omitempty"`
+}
+
+// SettingsPageDescriptor is one hash-routed page of a settings view.
+type SettingsPageDescriptor struct {
+	ID     string   `json:"id"`
+	Title  Text     `json:"title"`
+	View   string   `json:"view"`
+	Params []string `json:"params,omitempty"`
 }
 
 // ProxyDescriptor is the proxy surface of a provider.

@@ -43,11 +43,12 @@ const (
 
 // View slots.
 const (
-	SlotCredential = "credential"
-	SlotSettings   = "settings"
-	SlotProxy      = "proxy"
-	SlotPage       = "page"
-	SlotPluginPage = "plugin_page"
+	SlotCredential   = "credential"
+	SlotSettings     = "settings"
+	SlotSettingsPage = "settings_page"
+	SlotProxy        = "proxy"
+	SlotPage         = "page"
+	SlotPluginPage   = "plugin_page"
 )
 
 // Errors of view calls the dashboard branches on.
@@ -68,6 +69,8 @@ type ViewOpen struct {
 	PluginID   string
 	View       string
 	Page       string
+	// Params are the path parameters of a settings page.
+	Params map[string]string
 	// CredentialID is the credential of a reauth method.
 	CredentialID string
 	Locale       string
@@ -75,11 +78,13 @@ type ViewOpen struct {
 
 // ViewEffect is a host effect of an action.
 type ViewEffect struct {
-	Kind  string `json:"kind"`
-	Text  string `json:"text,omitempty"`
-	Tint  string `json:"tint,omitempty"`
-	URL   string `json:"url,omitempty"`
-	Table string `json:"table,omitempty"`
+	Kind   string            `json:"kind"`
+	Text   string            `json:"text,omitempty"`
+	Tint   string            `json:"tint,omitempty"`
+	URL    string            `json:"url,omitempty"`
+	Table  string            `json:"table,omitempty"`
+	Page   string            `json:"page,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
 }
 
 // ViewRender is one rendered state of a session.
@@ -433,6 +438,14 @@ func (s *Service) resolveSlot(ctx context.Context, open ViewOpen) (*PluginRecord
 		if provider.Settings != nil && provider.Settings.View != "" {
 			allowed = append(allowed, provider.Settings.View)
 		}
+	case SlotSettingsPage:
+		if provider.Settings != nil {
+			for _, page := range provider.Settings.Pages {
+				if page.ID == open.Page {
+					allowed = append(allowed, page.View)
+				}
+			}
+		}
 	case SlotProxy:
 		if provider.Proxy != nil && provider.Proxy.View != "" {
 			allowed = append(allowed, provider.Proxy.View)
@@ -468,7 +481,7 @@ func (s *Service) OpenView(ctx context.Context, open ViewOpen) (*ViewRender, err
 	if instance != nil {
 		session.providerID, session.providerKey = instance.ID, instance.TypeKey
 		props["provider"] = map[string]any{"id": instance.ID, "key": instance.TypeKey, "name": instance.Name}
-		if open.Slot == SlotSettings || open.Slot == SlotProxy {
+		if open.Slot == SlotSettings || open.Slot == SlotSettingsPage || open.Slot == SlotProxy {
 			settings, err := s.mergedSettings(pluginRecord.Provider(instance.TypeKey), instance)
 			if err != nil {
 				return nil, err
@@ -477,6 +490,20 @@ func (s *Service) OpenView(ctx context.Context, open ViewOpen) (*ViewRender, err
 		}
 		if open.Slot == SlotPage {
 			props["page"] = map[string]any{"id": open.Page}
+		}
+		if open.Slot == SlotSettingsPage {
+			page, err := settingsPageOf(pluginRecord.Provider(instance.TypeKey), open.Page)
+			if err != nil {
+				return nil, err
+			}
+			params, err := settingsPageParams(page, open.Params)
+			if err != nil {
+				return nil, err
+			}
+			props["page"] = map[string]any{"id": open.Page, "params": params}
+			for name, value := range params {
+				props[name] = value
+			}
 		}
 		if open.CredentialID != "" {
 			_, store, _, _ := s.wiring()
@@ -794,6 +821,32 @@ func (inv *invocation) viewObject(session *viewSession) *lua.LTable {
 		}
 		return 0
 	})
+	method("open_page", func(L *lua.LState) int {
+		id := L.CheckString(2)
+		params := map[string]string{}
+		if table, ok := L.Get(3).(*lua.LTable); ok {
+			converted, err := luavalue.ToMap(table)
+			if err != nil {
+				L.ArgError(3, err.Error())
+			}
+			for key, value := range converted {
+				text, ok := value.(string)
+				if !ok {
+					L.ArgError(3, "params must be strings")
+				}
+				params[key] = text
+			}
+		} else if L.Get(3) != lua.LNil {
+			L.ArgError(3, "params must be a table")
+		}
+		if err := inv.checkOpenPage(session, id, params); err != nil {
+			L.RaiseError("view:open_page: %s", err.Error())
+		}
+		session.mutex.Lock()
+		session.effects = append(session.effects, ViewEffect{Kind: "navigate", Page: id, Params: params})
+		session.mutex.Unlock()
+		return 0
+	})
 	method("go", func(L *lua.LState) int {
 		target := inv.sb.viewTarget(L, L.Get(2), "view:go")
 		if inv.sb.declared.views[target] == nil {
@@ -909,7 +962,7 @@ func (inv *invocation) viewObject(session *viewSession) *lua.LTable {
 		return 0
 	})
 	method("save_settings", func(L *lua.LState) int {
-		if session.slot != SlotSettings && session.slot != SlotProxy {
+		if session.slot != SlotSettings && session.slot != SlotSettingsPage && session.slot != SlotProxy {
 			L.RaiseError("view:save_settings works in the settings slot only")
 		}
 		values, err := luavalue.ToMap(L.CheckTable(2))
@@ -1065,7 +1118,7 @@ func (inv *invocation) renderView(session *viewSession) (*ViewRender, error) {
 		return nil, err
 	}
 	state, _ := view.RawGetString("state").(*lua.LTable)
-	renderer := &treeRenderer{inv: inv, L: L, locale: session.locale, state: state, handles: map[string]viewAction{}, bindings: map[string]viewBinding{}, loaders: map[string]string{}}
+	renderer := &treeRenderer{inv: inv, L: L, locale: session.locale, slot: session.slot, state: state, handles: map[string]viewAction{}, bindings: map[string]viewBinding{}, loaders: map[string]string{}}
 	children := L.NewTable()
 	appendChildren(L, children, results[0], false, 0)
 	tree := make([]any, 0, children.Len())
@@ -1078,6 +1131,9 @@ func (inv *invocation) renderView(session *viewSession) (*ViewRender, error) {
 	}
 	if renderer.timers > maxViewTimers {
 		return nil, &crashError{cause: fmt.Sprintf("render: a view has at most %d timers and subscriptions", maxViewTimers)}
+	}
+	if err := renderer.checkTree(tree); err != nil {
+		return nil, &crashError{cause: "render: " + err.Error()}
 	}
 	session.mutex.Lock()
 	session.revision++
@@ -1160,6 +1216,7 @@ type treeRenderer struct {
 	inv           *invocation
 	L             *lua.LState
 	locale        string
+	slot          string
 	state         *lua.LTable
 	handles       map[string]viewAction
 	bindings      map[string]viewBinding
@@ -1169,7 +1226,7 @@ type treeRenderer struct {
 	timers        int
 }
 
-var actionProps = map[string]bool{"on_click": true, "on_change": true, "on_select": true, "on_tick": true, "on_fire": true, "on_event": true, "on_complete": true}
+var actionProps = map[string]bool{"on_click": true, "on_change": true, "on_select": true, "on_tick": true, "on_fire": true, "on_event": true, "on_complete": true, "on_close": true}
 
 var knownWidgets = func() map[string]bool {
 	known := map[string]bool{}
@@ -1490,7 +1547,170 @@ func (renderer *treeRenderer) node(value lua.LValue, depth int) (map[string]any,
 			}
 		}
 	}
+	if err := renderer.checkNode(node); err != nil {
+		return nil, err
+	}
 	return node, nil
+}
+
+func (renderer *treeRenderer) checkNode(node map[string]any) error {
+	kind, _ := node["type"].(string)
+	if kind == "button" {
+		icon, _ := node["icon"].(string)
+		text, _ := node["text"].(string)
+		tooltip, _ := node["tooltip"].(string)
+		if icon != "" && text == "" && tooltip == "" {
+			return errors.New("an icon-only button needs a tooltip or text")
+		}
+	}
+	if kind == "modal" {
+		title, _ := node["title"].(string)
+		if title == "" {
+			return errors.New("ui.modal needs a title")
+		}
+		if _, ok := node["on_close"].(string); !ok {
+			return errors.New("ui.modal needs on_close")
+		}
+		if size, ok := node["size"].(string); ok && size != "" && size != "sm" && size != "md" && size != "lg" && size != "xl" {
+			return errors.New("ui.modal size must be sm, md, lg or xl")
+		}
+		if raw, exists := node["stepper"]; exists && raw != nil {
+			stepper, ok := raw.(map[string]any)
+			if !ok {
+				return errors.New("ui.modal stepper must be a table")
+			}
+			labels, ok := stepper["labels"].([]any)
+			if !ok || len(labels) == 0 {
+				return errors.New("ui.modal stepper needs non-empty labels")
+			}
+			for _, label := range labels {
+				text, ok := label.(string)
+				if !ok || text == "" {
+					return errors.New("ui.modal stepper labels must be non-empty strings")
+				}
+			}
+			current, ok := stepper["current"].(float64)
+			if !ok || current != float64(int(current)) || int(current) < 1 || int(current) > len(labels) {
+				return errors.New("ui.modal stepper current must be a valid step index")
+			}
+		}
+	}
+	if kind == "upload" {
+		if style, ok := node["style"].(string); ok && style != "" && style != "button" && style != "dropzone" {
+			return errors.New("ui.upload style must be button or dropzone")
+		}
+	}
+	if kind == "header" {
+		title, _ := node["title"].(string)
+		if title == "" {
+			return errors.New("ui.header needs a title")
+		}
+	}
+	return nil
+}
+
+func (renderer *treeRenderer) checkTree(tree []any) error {
+	modals, headers := 0, 0
+	var walk func([]any)
+	walk = func(nodes []any) {
+		for _, item := range nodes {
+			node, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch node["type"] {
+			case "modal":
+				modals++
+			case "header":
+				headers++
+			}
+			if children, ok := node["children"].([]any); ok {
+				walk(children)
+			}
+			if actions, ok := node["actions"].([]any); ok {
+				walk(actions)
+			}
+		}
+	}
+	walk(tree)
+	if modals > 1 {
+		return errors.New("a view has at most one ui.modal")
+	}
+	if headers > 1 {
+		return errors.New("a view has at most one ui.header")
+	}
+	if modals > 0 && renderer.slot == SlotCredential {
+		return errors.New("a credential view cannot open ui.modal")
+	}
+	if headers > 0 && renderer.slot != SlotSettingsPage && renderer.slot != SlotPluginPage {
+		return errors.New("ui.header belongs on a plugin page")
+	}
+	return nil
+}
+
+func settingsPageOf(provider *ProviderDescriptor, id string) (SettingsPageDescriptor, error) {
+	if provider == nil || provider.Settings == nil {
+		return SettingsPageDescriptor{}, ErrViewSlot
+	}
+	for _, page := range provider.Settings.Pages {
+		if page.ID == id {
+			return page, nil
+		}
+	}
+	return SettingsPageDescriptor{}, ErrViewSlot
+}
+
+func settingsPageParams(page SettingsPageDescriptor, given map[string]string) (map[string]string, error) {
+	params := map[string]string{}
+	if given == nil {
+		given = map[string]string{}
+	}
+	if len(given) != len(page.Params) {
+		return nil, fmt.Errorf("settings page %q needs params %v: %w", page.ID, page.Params, ErrViewSlot)
+	}
+	for _, name := range page.Params {
+		value, ok := given[name]
+		if !ok || value == "" {
+			return nil, fmt.Errorf("settings page %q needs param %q: %w", page.ID, name, ErrViewSlot)
+		}
+		params[name] = value
+	}
+	for name := range given {
+		if _, ok := params[name]; !ok {
+			return nil, fmt.Errorf("settings page %q has no param %q: %w", page.ID, name, ErrViewSlot)
+		}
+	}
+	return params, nil
+}
+
+func (inv *invocation) checkOpenPage(session *viewSession, id string, params map[string]string) error {
+	pluginRecord, err := inv.service.GetSQLite(inv.ctx, session.pluginID)
+	if err != nil {
+		return err
+	}
+	switch session.slot {
+	case SlotSettings, SlotSettingsPage:
+		page, err := settingsPageOf(pluginRecord.Provider(session.providerKey), id)
+		if err != nil {
+			return fmt.Errorf("unknown page %q", id)
+		}
+		if _, err := settingsPageParams(page, params); err != nil {
+			return err
+		}
+		return nil
+	case SlotPluginPage:
+		for _, page := range pluginRecord.Descriptor.Pages {
+			if page.ID == id {
+				if len(params) > 0 {
+					return fmt.Errorf("plugin page %q takes no params", id)
+				}
+				return nil
+			}
+		}
+		return fmt.Errorf("unknown page %q", id)
+	default:
+		return errors.New("this slot cannot open a page")
+	}
 }
 
 // optionValues reads the values of { value, label } pairs or strings.

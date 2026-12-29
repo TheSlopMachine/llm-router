@@ -166,6 +166,7 @@ var Shapes = []Shape{
 		{Name: "tree", Type: "fun(self: TestView): table[]"},
 		{Name: "rows", Type: "fun(self: TestView, key: string): table[]"},
 		{Name: "upload", Type: "fun(self: TestView, bind: string, file?: { name?: string, type?: string, data?: string })"},
+		{Name: "close_modal", Type: "fun(self: TestView)"},
 		{Name: "saved_credential", Type: "table?"},
 		{Name: "toasts", Type: "string[]"},
 		{Name: "effects", Type: "table[]"},

@@ -17,16 +17,17 @@
   } from '@fuckyouryan/fui'
   import { t } from '$lib/i18n'
   import { getErrorMessage } from '$lib/errors'
-  import type { ViewNode, ViewRow } from '$lib/types'
+  import { viewport } from '$lib/viewport.svelte'
+  import type { ViewColumn, ViewNode, ViewRow } from '$lib/types'
   import { getViewHost, isNode } from './host'
   import ViewNodes from './ViewNodes.svelte'
 
-  let { node }: { node: ViewNode } = $props()
+  let { node, allowGrow = false }: { node: ViewNode; allowGrow?: boolean } = $props()
 
   const host = getViewHost()
 
   const pageSize = 100
-  // A loaded table scrolls inside this height and loads the next page near its end.
+  // Fallback height when a loaded table cannot grow to fill the page (modals, opt-out).
   const loadedHeight = '32rem'
   let requests = 0
   const scrollProxy = new ScrollProxy({
@@ -44,22 +45,113 @@
   let sortKey = $state<string | null>(null)
   let sortDir = $state<TableSortDir | null>(null)
 
+  // A loaded table renders its header and body as separate CSS grids, so an
+  // intrinsic width (auto, min-content, max-content, fit-content) resolves
+  // differently in each grid and shifts headers out of line with cells.
+  function isIntrinsicWidth(width: string | undefined): boolean {
+    if (!width) return false
+    const value = width.trim().toLowerCase()
+    return value === 'auto'
+      || value === 'min-content'
+      || value === 'max-content'
+      || value === 'fit-content'
+      || value.startsWith('fit-content(')
+  }
+
+  const rawColumns = $derived<ViewColumn[]>(Array.isArray(node.columns) ? node.columns : [])
+
   const columns = $derived<TableColumn[]>(
-    (Array.isArray(node.columns) ? node.columns : []).map((column) => ({
-      key: column.key,
-      title: column.title,
-      width: column.width,
-      sortable: column.sortable === true,
-      align: column.align === 'end' ? 'right' : column.align === 'center' ? 'center' : 'left',
-    })),
+    rawColumns.map((column) => {
+      const actions = column.key === 'actions'
+      const width = node.loader
+        ? (isIntrinsicWidth(column.width) ? undefined : column.width)
+        : (column.width ?? (actions ? 'auto' : undefined))
+      const priority = column.priority === 2 || column.priority === 3 ? column.priority : undefined
+      const minWidth = typeof column.min_width === 'string' && column.min_width.trim() ? column.min_width : undefined
+      return {
+        key: column.key,
+        title: column.title,
+        width,
+        minWidth,
+        priority,
+        sortable: column.sortable === true,
+        align: column.align === 'end' || (actions && !column.align)
+          ? 'right'
+          : column.align === 'center' ? 'center' : 'left',
+      }
+    }),
   )
 
-  const tableScroll = $derived<{ lazy: true; maxHeight: string } | { lazy?: false }>(
-    node.loader ? { lazy: true, maxHeight: loadedHeight } : {},
+  const primaryColumn = $derived(rawColumns.find((column) => column.key !== 'actions') ?? null)
+  const actionsColumn = $derived(rawColumns.find((column) => column.key === 'actions') ?? null)
+  const detailColumns = $derived(rawColumns.filter((column) => column !== primaryColumn && column !== actionsColumn))
+
+  const fillsHeight = $derived(
+    allowGrow && !host.inModal && !viewport.mobile && (node.grow === true || (node.loader === true && node.grow !== false)),
+  )
+
+  const tableScroll = $derived<{ lazy: true; grow: true } | { lazy: true; maxHeight: string } | { lazy?: false; grow?: boolean }>(
+    node.loader
+      ? (host.inModal
+        ? { lazy: true, maxHeight: loadedHeight }
+        : viewport.mobile
+          ? { lazy: true, maxHeight: '60vh' }
+          : fillsHeight
+            ? { lazy: true, grow: true }
+            : { lazy: true, maxHeight: loadedHeight })
+      : fillsHeight
+        ? { lazy: false, grow: true }
+        : {},
+  )
+
+  const listMaxHeight = $derived(
+    node.loader
+      ? (host.inModal
+        ? loadedHeight
+        : viewport.mobile
+          ? '60vh'
+          : fillsHeight
+            ? undefined
+            : loadedHeight)
+      : undefined,
   )
 
   function cellText(value: unknown): string {
     return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+  }
+
+  function isEmptyValue(value: unknown): boolean {
+    if (value === undefined || value === null) return true
+    if (typeof value === 'string' || typeof value === 'number') {
+      const valueText = String(value).trim()
+      return valueText === '' || valueText === '—' || valueText === '-'
+    }
+    if (isNode(value) && value.type === 'text') {
+      const valueText = (value.text ?? '').trim()
+      return valueText === '' || valueText === '—' || valueText === '-'
+    }
+    return false
+  }
+
+  function cardMeta(row: ViewRow): string[] {
+    const items: string[] = []
+    for (const column of detailColumns) {
+      const value = row[column.key]
+      if (isNode(value) || isEmptyValue(value)) continue
+      const text = cellText(value).trim()
+      items.push(column.title ? `${column.title}: ${text}` : text)
+    }
+    return items
+  }
+
+  function cardNodes(row: ViewRow): ViewNode[] {
+    const items: ViewNode[] = []
+    for (const column of detailColumns) {
+      const value = row[column.key]
+      if (!isNode(value) || isEmptyValue(value)) continue
+      items.push(value)
+    }
+    return items
   }
 
   // Static rows are filtered and sorted here; a loader does both on the server.
@@ -82,7 +174,7 @@
     return String(rows.indexOf(row))
   }
 
-  async function load(offset: number): Promise<void> {
+  async function load(offset: number, keepScroll = false): Promise<void> {
     if (!node.key) return
     const request = ++requests
     loading = true
@@ -97,8 +189,8 @@
         search: search.trim() || undefined,
       })
       if (request !== requests) return
-      // New rows start at the top.
-      if (offset === 0) scrollProxy.scrollToEdge('top', false)
+      // Query changes start at the top. view:reload keeps the current scroll.
+      if (offset === 0 && !keepScroll) scrollProxy.scrollToEdge('top', false)
       loaded = offset === 0 ? page.rows : [...loaded, ...page.rows]
       total = page.total
     } catch (e) {
@@ -110,14 +202,23 @@
 
   // Reload when the loader identity or query changes. A new node object from
   // the parent interval render is not a new query.
-  const loadToken = $derived.by(() => {
+  const queryToken = $derived.by(() => {
     if (!node.loader || !node.key) return ''
-    return `${node.key}\n${sortKey ?? ''}\n${sortDir ?? ''}\n${search}\n${host.reloads(node.key)}`
+    return `${node.key}\n${sortKey ?? ''}\n${sortDir ?? ''}\n${search}`
   })
+  const reloadCount = $derived(node.loader && node.key ? host.reloads(node.key) : 0)
+  let lastQuery = ''
 
   $effect(() => {
-    if (!loadToken) return
-    untrack(() => void load(0))
+    if (!queryToken) return
+    const query = queryToken
+    const reloads = reloadCount
+    untrack(() => {
+      const queryChanged = query !== lastQuery
+      lastQuery = query
+      void reloads
+      void load(0, !queryChanged)
+    })
   })
 
   function sort(key: string): void {
@@ -149,7 +250,7 @@
   <Text foregroundStyle="secondary" text={node.empty ?? ''} />
 {/snippet}
 
-<VStack spacing="tight">
+<div class="table-region" class:fills={fillsHeight}>
   {#if node.search}
     <SearchField bind:value={search} placeholder={node.placeholder} />
   {/if}
@@ -173,10 +274,54 @@
       {#snippet cell({ column, row })}
         {@render cellContent(row[column.key])}
       {/snippet}
+      {#snippet card({ row })}
+        {@const meta = cardMeta(row)}
+        {@const nodes = cardNodes(row)}
+        {@const statusNodes = nodes.filter((item) => item.type === 'status')}
+        {@const otherNodes = nodes.filter((item) => item.type !== 'status')}
+        <HStack valign="center" spacing="default">
+          <VStack spacing="tight" grow>
+            <div class="card-primary">
+              {#if primaryColumn}
+                {@const primaryValue = row[primaryColumn.key]}
+                {#if isNode(primaryValue)}
+                  <ViewNodes nodes={[primaryValue]} />
+                {:else}
+                  <Text variant="value" text={cellText(primaryValue)} />
+                {/if}
+              {/if}
+            </div>
+            {#if meta.length > 0}
+              <HStack wrap spacing="default" valign="center">
+                {#each meta as item, index (`${rowKey(row)}-meta-${index}`)}
+                  <Text variant="caption" text={item} />
+                {/each}
+              </HStack>
+            {/if}
+            {#if otherNodes.length > 0}
+              <HStack wrap spacing="default" valign="center">
+                <ViewNodes nodes={otherNodes} />
+              </HStack>
+            {/if}
+            {#if statusNodes.length > 0}
+              <HStack wrap spacing="default" valign="center">
+                <ViewNodes nodes={statusNodes} />
+              </HStack>
+            {/if}
+          </VStack>
+          {#if actionsColumn && row[actionsColumn.key] !== undefined}
+            <HStack spacing="tight" valign="center">
+              {@render cellContent(row[actionsColumn.key])}
+            </HStack>
+          {/if}
+        </HStack>
+      {/snippet}
     </Table>
   {:else}
     <List
-      maxHeight={node.loader ? loadedHeight : undefined}
+      maxHeight={listMaxHeight}
+      grow={fillsHeight || undefined}
+      style={fillsHeight ? 'flex: 0 1 auto; min-height: 0' : undefined}
       proxy={node.loader ? scrollProxy : undefined}
       items={rows}
       itemKey={rowKey}
@@ -208,4 +353,25 @@
       <Button buttonStyle="text" text={t('plugins.view.load_more')} loading={loading} onclick={() => void load(loaded.length)} />
     </HStack>
   {/if}
-</VStack>
+</div>
+
+<style>
+  .table-region {
+    display: flex;
+    flex-direction: column;
+    gap: var(--fui-spacing-tight);
+    min-width: 0;
+  }
+  /* Hugs shorter content and shrinks to the remaining viewport height when overflowing. */
+  .table-region.fills {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+  .table-region.fills > :global(*) {
+    flex-shrink: 0;
+  }
+  .card-primary {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+</style>

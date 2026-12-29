@@ -32,7 +32,7 @@ type pluginView struct {
 	Origin        luaplugin.PluginOrigin     `json:"origin"`
 	SourceDigest  string                     `json:"source_digest"`
 	Libraries     []luaplugin.LibraryLock    `json:"libraries"`
-	// Pages are the plugin.page views: tabs of the plugin details.
+	// Pages are the plugin.page views, opened as hash pages.
 	Pages       []surfacePage `json:"pages"`
 	InstalledAt time.Time     `json:"installed_at"`
 	UpdatedAt   time.Time     `json:"updated_at"`

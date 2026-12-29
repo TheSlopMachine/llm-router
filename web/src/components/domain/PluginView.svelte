@@ -2,13 +2,15 @@
   // Hosts one plugin view session (docs/PLUGIN-API.md "Views"): opens it, sends events,
   // follows the render stream and runs the effects. Timers run on the server.
   import { onDestroy, onMount } from 'svelte'
-  import { Banner, HStack, ModalChrome, ProgressView, VStack, toast, type ModalButton } from '@fuckyouryan/fui'
+  import { Banner, HStack, ModalChrome, ProgressView, VStack, modal, toast, type ModalButton, type ModalSize, type StepperConfig } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { t, tx } from '$lib/i18n.svelte'
+  import { viewport } from '$lib/viewport.svelte'
   import type { ViewEffect, ViewNode, ViewOpenRequest, ViewQuery, ViewRender, ViewRows } from '$lib/types'
-  import { isNode, setViewHost, splitFooter } from './pluginview/host'
+  import { extractHeader, extractModal, isNode, setViewHost, splitFooter, treeHasGrow, treeHasModal, type ViewHost } from './pluginview/host'
   import { acceptList, acceptsFile, isAbortError, parseSize, stripUploadSecrets, treeHasUpload } from './pluginview/upload'
+  import PluginModal from './pluginview/PluginModal.svelte'
   import ViewNodes from './pluginview/ViewNodes.svelte'
 
   let {
@@ -16,6 +18,11 @@
     label = '',
     onClose,
     modalButtons,
+    liftHeader = false,
+    onHeader,
+    onNavigate,
+    onGrowChange,
+    parentHref = '',
   }: {
     request: ViewOpenRequest
     /** Credential label the host collects next to the view. */
@@ -24,6 +31,14 @@
     /** Set when the view fills a modal: the host's own buttons, such as Cancel. The view's
      *  trailing buttons join them in the modal footer. */
     modalButtons?: ModalButton[]
+    /** Page hosts lift ui.header into the Scaffold bar. */
+    liftHeader?: boolean
+    onHeader?: (header: ViewNode | null) => void
+    onNavigate?: (page: string, params: Record<string, string>) => void
+    /** Reports when the rendered view contains a growing region for desktop vertical fill. */
+    onGrowChange?: (grow: boolean) => void
+    /** Page hosts go here when the view closes. */
+    parentHref?: string
   } = $props()
 
   let session = ''
@@ -89,8 +104,18 @@
         case 'close':
           // The server has closed the session already.
           session = ''
-          onClose?.()
+          if (parentHref) window.location.hash = parentHref
+          else onClose?.()
           break
+        case 'navigate': {
+          const page = effect.page ?? ''
+          if (!page || !onNavigate) {
+            showError(`unknown view effect ${effect.kind}`)
+            break
+          }
+          onNavigate(page, effect.params ?? {})
+          break
+        }
         default:
           showError(`unknown view effect ${effect.kind}`)
       }
@@ -111,11 +136,13 @@
 
   function showError(message: string): void {
     error = message
+    modalState.error = pluginModalOpen ? message : ''
     holdError = true
   }
 
   function clearHeldError(): void {
     error = ''
+    modalState.error = ''
     holdError = false
   }
 
@@ -130,8 +157,15 @@
 
   function applyTree(next: ViewNode[]): void {
     stripUploadSecrets(next)
+    if (modalButtons && treeHasModal(next)) {
+      showError('a credential view cannot open a modal')
+      return
+    }
     tree = next
     syncValues()
+    const pulled = extractModal(next)
+    if (liftHeader) onHeader?.(extractHeader(pulled.body).header)
+    syncPluginModal(pulled.modal)
   }
 
   function applyRender(render: ViewRender): void {
@@ -169,10 +203,12 @@
 
   async function drain(): Promise<void> {
     busy = true
+    modalState.busy = true
     try {
       while (queue.length > 0 && !destroyed) {
         const next = queue.shift()!
         busyHandle = next.handle
+        modalState.busyHandle = next.handle
         sending = dirty
         dirty = {}
         try {
@@ -197,6 +233,8 @@
     } finally {
       busy = false
       busyHandle = ''
+      modalState.busy = false
+      modalState.busyHandle = ''
     }
   }
 
@@ -223,7 +261,7 @@
     )
   }
 
-  setViewHost({
+  const viewHost: ViewHost = {
     get busy() {
       return busy
     },
@@ -246,7 +284,69 @@
     },
     startUpload,
     cancelUpload,
+  }
+  setViewHost(viewHost)
+
+  const extracted = $derived(extractModal(tree))
+  const headed = $derived(liftHeader ? extractHeader(extracted.body) : { body: extracted.body, header: null })
+  const modalState = $state({
+    title: '',
+    subtitle: '',
+    stepper: null as StepperConfig | null,
+    error: '',
+    nodes: [] as ViewNode[],
+    busy: false,
+    busyHandle: '',
   })
+  let pluginModalOpen = $state(false)
+  let closingModalFromTree = false
+  let currentModalOnClose = ''
+
+  function modalSize(value: string | undefined): ModalSize {
+    return value === 'sm' || value === 'lg' || value === 'xl' ? value : 'md'
+  }
+
+  function modalStepper(value: ViewNode['stepper']): StepperConfig | null {
+    if (!value || !Array.isArray(value.labels) || value.labels.length === 0) return null
+    return { current: value.current, total: value.labels.length, labels: value.labels }
+  }
+
+  function syncPluginModal(node: ViewNode | null): void {
+    modalState.title = node?.title ?? ''
+    modalState.subtitle = node?.subtitle ?? ''
+    modalState.stepper = modalStepper(node?.stepper)
+    modalState.nodes = (node?.children ?? []).filter(isNode)
+    modalState.busy = busy
+    modalState.busyHandle = busyHandle
+    currentModalOnClose = node?.on_close ?? ''
+    if (node && !pluginModalOpen) {
+      pluginModalOpen = true
+      modalState.error = error
+      modal.open({
+        title: modalState.title,
+        subtitle: modalState.subtitle || undefined,
+        stepper: modalState.stepper,
+        size: modalSize(node.size),
+        severity: 'low',
+        content: PluginModal,
+        props: { host: viewHost, state: modalState },
+        onClose: () => {
+          pluginModalOpen = false
+          modalState.error = ''
+          if (closingModalFromTree) return
+          if (currentModalOnClose) enqueue(currentModalOnClose)
+        },
+      })
+      return
+    }
+    if (!node && pluginModalOpen) {
+      closingModalFromTree = true
+      modal.close()
+      pluginModalOpen = false
+      modalState.error = ''
+      closingModalFromTree = false
+    }
+  }
 
   function cancelUpload(): void {
     uploadCancelled = true
@@ -306,14 +406,19 @@
 
   // The trailing buttons of the tree go to the modal footer, or to a right-aligned row at the
   // end of a panel (docs/PLUGIN-API.md "Widget catalog").
-  const layout = $derived(splitFooter(tree))
+  const layout = $derived(splitFooter(headed.body))
+  const shouldGrow = $derived(!modalButtons && !viewport.mobile && treeHasGrow(layout.body))
+
+  $effect(() => {
+    onGrowChange?.(shouldGrow)
+  })
 
   const footer = $derived<ModalButton[]>(
     layout.footer.map((node) => ({
       label: node.text ?? '',
       buttonStyle: node.style === 'primary' ? 'prominent' : node.style === 'plain' ? 'text' : 'neutral',
       role: node.tint === 'danger' ? 'destructive' : undefined,
-      disabled: busy || node.disabled === true,
+      disabled: node.disabled === true || (busy && busyHandle === node.on_click),
       loading: busy && node.busy === true && busyHandle === node.on_click,
       onclick: () => {
         if (node.on_click) enqueue(node.on_click)
@@ -361,12 +466,21 @@
     }
   })
 
+  export function send(handle: string): void {
+    enqueue(handle)
+  }
+
   onDestroy(() => {
     destroyed = true
     cancelUpload()
     for (const pending of debounces.values()) clearTimeout(pending)
     debounces.clear()
     stream?.close()
+    if (pluginModalOpen) {
+      closingModalFromTree = true
+      modal.close()
+      pluginModalOpen = false
+    }
     if (session) void api.views.close(session).catch(() => {})
   })
 </script>
@@ -378,11 +492,11 @@
 {#if loading}
   <ProgressView />
 {:else}
-  <VStack spacing="default">
-    {#if error}
+  <VStack spacing="default" grow={shouldGrow}>
+    {#if error && !pluginModalOpen}
       <Banner tint="danger" text={error} />
     {/if}
-    <ViewNodes nodes={layout.body} />
+    <ViewNodes nodes={layout.body} allowGrow={shouldGrow} />
     {#if !modalButtons && layout.footer.length > 0}
       <HStack halign="end">
         <ViewNodes nodes={layout.footer} />

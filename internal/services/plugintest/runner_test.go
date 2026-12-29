@@ -449,3 +449,85 @@ func TestRunUploadsViewFile(t *testing.T) {
 		}
 	}
 }
+
+const settingsPagePlugin = `
+local plugin = require("plugin")
+local ui = require("ui")
+
+plugin.manifest { id = "test/settings-page", name = "Settings Page", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+
+local store = ui.view("store", {
+  init = function() return { open = false } end,
+  render = function(view)
+    return ui.vstack {
+      ui.button { "Open model", on_click = "open_model" },
+      ui.button { "Configure", on_click = "configure" },
+      ui.when(view.state.open, ui.modal {
+        title = "Configure",
+        on_close = "close_configure",
+        ui.input { bind = "name", label = "Name" },
+        ui.button { "Save", style = "primary", on_click = "save" },
+      }),
+    }
+  end,
+  actions = {
+    open_model = function(view) view:open_page("model", { id = "org/name" }) end,
+    configure = function(view) view.state.open = true end,
+    close_configure = function(view) view.state.open = false end,
+    save = function(view) view.state.open = false end,
+  },
+})
+
+local detail = ui.view("detail", {
+  init = function(ctx, props) return { id = props.id } end,
+  render = function(view) return ui.text(view.props.id) end,
+})
+
+plugin.provider("settingspage", {
+  settings = {
+    view = store,
+    pages = {
+      { id = "model", title = "Model", view = detail, params = { "id" } },
+    },
+  },
+  models = { { name = "echo" } },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+
+const settingsPageTests = `
+local test = require("test")
+
+test.case("open_page emits navigate with params", function(t)
+  local view = t:open_view("settingspage", "store")
+  view:click("open_model")
+  t:equal(view.effects[#view.effects].kind, "navigate")
+  t:equal(view.effects[#view.effects].page, "model")
+  t:equal(view.effects[#view.effects].params.id, "org/name")
+end)
+
+test.case("settings page props carry the path params", function(t)
+  local view = t:open_view("settingspage", "detail", { params = { id = "org/name" } })
+  t:contains(view:text(), "org/name")
+end)
+
+test.case("configure modal closes through on_close", function(t)
+  local view = t:open_view("settingspage", "store")
+  view:click("Configure")
+  t:contains(view:text(), "Configure")
+  view:close_modal()
+  t:equal(view:text():find("Save"), nil)
+end)
+`
+
+func TestRunSettingsPagesAndModals(t *testing.T) {
+	report, err := Run(context.Background(), Options{Source: []byte(settingsPagePlugin), Tests: []byte(settingsPageTests)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range report.Cases {
+		if result.Failure != "" {
+			t.Errorf("%s failed: %s", result.Name, result.Failure)
+		}
+	}
+}

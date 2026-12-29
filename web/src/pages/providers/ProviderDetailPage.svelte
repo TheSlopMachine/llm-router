@@ -22,6 +22,8 @@
     Credential, MeterScopeState, Provider, ProviderMeter, ProviderModel,
     ProviderSurface, ProxyPool,
   } from '$lib/types'
+  import { settingsPageHref } from '$lib/plugin-pages'
+  import { viewport } from '$lib/viewport.svelte'
   import PluginView from '../../components/domain/PluginView.svelte'
   import CustomProviderWizard from '../../components/wizards/CustomProviderWizard.svelte'
   import ExportWizard from '../settings/ExportWizard.svelte'
@@ -59,6 +61,8 @@
   let initialVirtualEnabled = $state(false)
 
   let modelsTab = $state<ProviderModelsTab>()
+  let settingsGrow = $state(false)
+  let pageGrow = $state<Record<string, boolean>>({})
 
   // This page mounts once per providerId (Dashboard Swap key).
   // svelte-ignore state_referenced_locally
@@ -415,8 +419,18 @@
   {#if surface?.settings_view}
     <TabPanel active={activeTab === 'settings'}>
       {#if activeTab === 'settings'}
-        <Section>
-          <PluginView request={{ slot: 'settings', provider_id: p.id, view: surface.settings_view }} />
+        {@const grows = settingsGrow && !viewport.mobile}
+        <Section grow={grows} minHeight={grows ? 'var(--app-section-min-h)' : undefined}>
+          <PluginView
+            request={{ slot: 'settings', provider_id: p.id, view: surface.settings_view }}
+            onGrowChange={(next) => { settingsGrow = next }}
+            onNavigate={(page, params) => {
+              if (!surface) return
+              const declared = surface.settings_pages.find((item) => item.id === page)
+              if (!declared) return
+              window.location.hash = settingsPageHref(p.id, page, declared.params, params)
+            }}
+          />
         </Section>
       {/if}
     </TabPanel>
@@ -425,8 +439,12 @@
   {#each surface?.pages ?? [] as page (page.id)}
     <TabPanel active={activeTab === `page:${page.id}`}>
       {#if activeTab === `page:${page.id}`}
-        <Section>
-          <PluginView request={{ slot: 'page', provider_id: p.id, page: page.id, view: page.view }} />
+        {@const grows = pageGrow[page.id] === true && !viewport.mobile}
+        <Section grow={grows} minHeight={grows ? 'var(--app-section-min-h)' : undefined}>
+          <PluginView
+            request={{ slot: 'page', provider_id: p.id, page: page.id, view: page.view }}
+            onGrowChange={(next) => { pageGrow[page.id] = next }}
+          />
         </Section>
       {/if}
     </TabPanel>
