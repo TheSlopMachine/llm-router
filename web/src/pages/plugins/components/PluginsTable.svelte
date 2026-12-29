@@ -13,6 +13,7 @@
   let {
     rows,
     loading,
+    dockerConfigured,
     pluginState,
     ondetails,
     empty,
@@ -20,6 +21,8 @@
     rows: PluginRow[]
     /** the first load is running: placeholder rows stand in for the plugins */
     loading: boolean
+    /** null when Docker connection state could not be loaded */
+    dockerConfigured: boolean | null
     pluginState: ReturnType<typeof createPluginState>
     ondetails: (row: PluginRow, anchor: HTMLElement) => void
     empty: Snippet<[]>
@@ -95,7 +98,7 @@
     {#if row.incompatible}
       <Chip text={compatibilityLabel(row.incompatibleDetail)} tint="danger" size="sm" />
     {/if}
-    {#if row.permissions?.docker}<Chip text={t('plugins.docker.label')} tint="warning" size="sm" />{/if}
+    {#if row.permissions?.docker && dockerConfigured === false}<Chip text={t('plugins.docker.needed')} tint="warning" size="sm" />{/if}
     {#if row.version}
       <Chip text={row.update ? describeUpdate(row.update) : `v${row.version}`} tint="accent" size="sm" />
     {/if}

@@ -210,8 +210,9 @@
   }
 
   function finish(): void {
-    onComplete()
+    // Close first so an onComplete callback can open the next modal without replacing this frame.
     closeModal()
+    onComplete()
   }
 
   const stepper = $derived<StepperConfig>({ current: steps.indexOf(step) + 1, total: steps.length, labels: stepLabels })

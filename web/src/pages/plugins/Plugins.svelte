@@ -26,6 +26,7 @@
     plugins: Plugin[]
     repos: PluginRepoEntry[]
     updates: PluginUpdate[]
+    dockerConfigured: boolean | null
   }
 
   // Picked once from the first load, so updating the last plugin keeps the open tab.
@@ -33,15 +34,17 @@
 
   const resource = createListResource<PluginsData>(
     async () => {
-      const [plugins, search, updateList] = await Promise.all([
+      const [plugins, search, updateList, dockerConnection] = await Promise.all([
         api.plugins.list(),
         api.store.search().catch(() => ({ repos: [] })),
-        api.store.updates().catch(() => ({ updates: [] }))
+        api.store.updates().catch(() => ({ updates: [] })),
+        api.docker.connection().catch(() => null),
       ])
       const data = {
         plugins: plugins ?? [],
         repos: search.repos ?? [],
-        updates: updateList.updates ?? []
+        updates: updateList.updates ?? [],
+        dockerConfigured: dockerConnection ? Boolean(dockerConnection.endpoint) : null,
       }
       const compatibleUpdateExists = data.updates.some(
         (u) => u.update_available && (u.compatibility?.compatible ?? true) && u.new_permissions !== null,
@@ -49,7 +52,7 @@
       defaultTab ??= compatibleUpdateExists ? 'updates' : data.plugins.length === 0 ? 'catalog' : 'installed'
       return data
     },
-    { plugins: [], repos: [], updates: [] }
+    { plugins: [], repos: [], updates: [], dockerConfigured: null }
   )
 
   let query = $state('')
@@ -133,6 +136,9 @@
     onPluginSaved: applySaved,
     onPluginRemoved: applyRemoved,
     onUpdatesRefresh: refreshUpdates,
+    onDockerConfigured: (configured) => {
+      resource.data = { ...resource.data, dockerConfigured: configured }
+    },
     findPlugin: (id) => resource.data.plugins.find((plugin) => plugin.id === id) ?? null,
     findUpdate: (id) => resource.data.updates.find((update) => update.plugin_id === id) ?? null
   })
@@ -228,7 +234,7 @@
       {/each}
     {/if}
 
-    <PluginsTable rows={visibleRows} {loading} {pluginState} ondetails={(row, anchor) => { details = { row, anchor } }} {empty} />
+    <PluginsTable rows={visibleRows} {loading} dockerConfigured={resource.data.dockerConfigured} {pluginState} ondetails={(row, anchor) => { details = { row, anchor } }} {empty} />
   </Section>
 
   <FloatingView

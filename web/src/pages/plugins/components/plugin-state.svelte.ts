@@ -1,6 +1,7 @@
 import { api } from '$lib/api'
 import { confirmAt, modal, toast } from '@fuckyouryan/fui'
 import DockerWizard from '../../../components/domain/DockerWizard.svelte'
+import DockerRequiredModal from './DockerRequiredModal.svelte'
 import PluginPermissionsModal from './PluginPermissionsModal.svelte'
 import BatchUpdateModal, { type BatchPermissionChangeItem, type BatchUnchangedItem } from './BatchUpdateModal.svelte'
 import { errorCode, getErrorMessage } from '$lib/errors'
@@ -17,6 +18,7 @@ export function createPluginState(options: {
   onPluginSaved: (plugin: Plugin) => void
   onPluginRemoved: (id: string) => void
   onUpdatesRefresh: () => Promise<void>
+  onDockerConfigured: (configured: boolean) => void
   findPlugin: (id: string) => Plugin | null
   findUpdate: (id: string) => PluginUpdate | null
 }) {
@@ -38,13 +40,19 @@ export function createPluginState(options: {
     return updatingKeys.includes(key)
   }
 
+  async function ensureDockerConfigured(): Promise<boolean> {
+    const configured = Boolean((await api.docker.connection()).endpoint)
+    options.onDockerConfigured(configured)
+    return configured
+  }
+
   /** applies the switch; false when the plugin keeps its state */
   async function togglePlugin(plugin: Plugin, enabled: boolean): Promise<boolean> {
     if (togglingIds.includes(plugin.id)) return false
     togglingIds = [...togglingIds, plugin.id]
     try {
-      if (enabled && plugin.permissions.docker && !(await api.docker.connection()).endpoint) {
-        openDockerSetup(plugin)
+      if (enabled && plugin.permissions.docker && !(await ensureDockerConfigured())) {
+        openDockerSetup(() => void togglePlugin(plugin, true))
         return false
       }
       const rec = await api.plugins.update(plugin.id, { disabled: !enabled })
@@ -58,14 +66,33 @@ export function createPluginState(options: {
     }
   }
 
-  /** a Docker plugin turns on once a Docker host is set up */
-  function openDockerSetup(plugin: Plugin): void {
+  /** opens the Docker setup wizard and runs onComplete once a host is configured */
+  function openDockerSetup(onComplete: () => void): void {
     modal.open({
       title: t('settings.docker.wizard.title'),
       content: DockerWizard,
       size: 'md',
       severity: 'medium',
-      props: { onComplete: () => void togglePlugin(plugin, true) },
+      props: {
+        onComplete: () => {
+          options.onDockerConfigured(true)
+          onComplete()
+        },
+      },
+    })
+  }
+
+  function openDockerRequired(pluginName: string, onReady: () => void): void {
+    modal.open({
+      title: t('plugins.docker.required.title'),
+      subtitle: pluginName,
+      size: 'sm',
+      severity: 'medium',
+      content: DockerRequiredModal,
+      props: {
+        pluginName,
+        onSetup: () => openDockerSetup(onReady),
+      },
     })
   }
 
@@ -136,7 +163,7 @@ export function createPluginState(options: {
     }
   }
 
-  function openInstallReview(row: PluginRow): void {
+  function showInstallPermissions(row: PluginRow): void {
     const permissions = row.permissions
     if (!row.file || !permissions || row.incompatible) return
     modal.open({
@@ -152,6 +179,28 @@ export function createPluginState(options: {
         onConfirm: () => install(row, permissions.digest),
       },
     })
+  }
+
+  async function startInstallReview(row: PluginRow): Promise<void> {
+    const permissions = row.permissions
+    if (!row.file || !permissions || row.incompatible) return
+    if (!permissions.docker) {
+      showInstallPermissions(row)
+      return
+    }
+    if (installingKeys.includes(row.key)) return
+    installingKeys = [...installingKeys, row.key]
+    try {
+      if (!(await ensureDockerConfigured())) {
+        openDockerRequired(row.name, () => showInstallPermissions(row))
+        return
+      }
+      showInstallPermissions(row)
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    } finally {
+      installingKeys = installingKeys.filter((key) => key !== row.key)
+    }
   }
 
   function openUpdateReview(row: PluginRow, plugin: Plugin, update: PluginUpdate): void {
@@ -175,7 +224,7 @@ export function createPluginState(options: {
   /** starts an install or update: unchanged update permissions run immediately, changes open a modal */
   function reviewOrApply(row: PluginRow): void {
     if (!row.plugin) {
-      openInstallReview(row)
+      void startInstallReview(row)
       return
     }
     const { plugin, update } = row
@@ -288,25 +337,33 @@ export function createPluginState(options: {
     }
   }
 
+  function showFilePermissions(source: string, preview: PluginPreview, current: Plugin | null, target: Plugin | null): void {
+    modal.open({
+      title: preview.display_name,
+      subtitle: current ? `v${current.version} -> v${preview.version}` : `v${preview.version}`,
+      size: 'md',
+      severity: 'medium',
+      content: PluginPermissionsModal,
+      props: {
+        permissions: preview.permissions,
+        diff: current ? diffPermissions(current.permissions, preview.permissions) : null,
+        confirmLabel: current ? t('common.actions.update') : t('plugins.install'),
+        onConfirm: () => installReviewedFile(source, preview, target),
+      },
+    })
+  }
+
   /** reads an uploaded file and asks the operator to approve its permissions */
   async function reviewFile(file: File, target: Plugin | null): Promise<void> {
     try {
       const source = await file.text()
       const preview = await api.plugins.previewFile(source)
       const current = options.findPlugin(preview.id)
-      modal.open({
-        title: preview.display_name,
-        subtitle: current ? `v${current.version} -> v${preview.version}` : `v${preview.version}`,
-        size: 'md',
-        severity: 'medium',
-        content: PluginPermissionsModal,
-        props: {
-          permissions: preview.permissions,
-          diff: current ? diffPermissions(current.permissions, preview.permissions) : null,
-          confirmLabel: current ? t('common.actions.update') : t('plugins.install'),
-          onConfirm: () => installReviewedFile(source, preview, target),
-        },
-      })
+      if (!current && preview.permissions.docker && !(await ensureDockerConfigured())) {
+        openDockerRequired(preview.display_name, () => showFilePermissions(source, preview, current, target))
+        return
+      }
+      showFilePermissions(source, preview, current, target)
     } catch (e) {
       toast.error(getErrorMessage(e))
     }

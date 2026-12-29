@@ -2,6 +2,8 @@
 
 ## Done (2026-12-29, v4.0.0)
 
+- **Plugin Docker chip and setup prompt.** Plugin rows now show a yellow `Needs Docker` chip only when Docker is not configured. Installing a Docker plugin without Docker configured opens a prompt explaining that the plugin requires Docker, with `Cancel` and `Setup` buttons that open the `Set Up Docker` wizard.
+
 - **Clearer unrestricted network permission warning.** Plugins with `hosts = { "*" }` now show a danger banner across install, update, and details views stating that localhost, LAN, and private networks remain blocked. `netguard` now also blocks TEST-NET/documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), and the Docker DNS sidecar immediately refuses `localhost`, `.localhost`, `.lan`, and `.home.arpa`.
 
 - **Buttons beside labelled plugin fields.** A button next to a labelled plugin field now lines up with the input. The label stays above the row.
