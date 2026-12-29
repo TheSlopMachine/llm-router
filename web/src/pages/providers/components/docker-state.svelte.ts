@@ -14,6 +14,7 @@ export class ProviderDockerState {
   readonly providerId: string
   private readonly onReady: () => void
   private wasBusy = false
+  private loadVersion = 0
 
   pluginId = $state('')
   usesDocker = $state(false)
@@ -57,14 +58,17 @@ export class ProviderDockerState {
 
   async load(): Promise<void> {
     if (this.savingLimits) return
+    const version = ++this.loadVersion
     try {
       const answer = await api.docker.provider(this.providerId)
+      if (this.savingLimits || version !== this.loadVersion) return
       this.pluginId = answer.plugin_id
       this.usesDocker = answer.uses_docker
       this.view = answer.view ?? null
       this.setLimits(answer.limits === undefined ? null : answer.limits)
       this.error = ''
     } catch (e) {
+      if (this.savingLimits || version !== this.loadVersion) return
       this.error = getErrorMessage(e)
     }
     this.notify()
@@ -72,6 +76,7 @@ export class ProviderDockerState {
 
   async saveLimits(payload: DockerPluginLimitsUpdate): Promise<void> {
     this.savingLimits = true
+    this.loadVersion++
     try {
       const saved = await api.docker.saveLimits(this.pluginId, payload)
       this.setLimits(saved)

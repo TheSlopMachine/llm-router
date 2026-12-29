@@ -427,7 +427,10 @@
             onNavigate={(page, params) => {
               if (!surface) return
               const declared = surface.settings_pages.find((item) => item.id === page)
-              if (!declared) return
+              if (!declared || declared.params.some((name) => !params[name])) {
+                toast.error(t('plugins.page.unknown'))
+                return
+              }
               window.location.hash = settingsPageHref(p.id, page, declared.params, params)
             }}
           />

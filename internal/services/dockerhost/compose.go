@@ -485,6 +485,8 @@ func volumesValue(node *yaml.Node, field string) (map[string]string, map[string]
 		volumes[source] = target
 		if mountedReadOnly {
 			readOnly[source] = true
+		} else {
+			delete(readOnly, source)
 		}
 	}
 	if len(readOnly) == 0 {

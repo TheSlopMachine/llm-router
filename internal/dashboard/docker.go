@@ -323,7 +323,12 @@ func (h *Handler) apiProviderDocker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer.View = &view
-		limits, err := h.luaService.DockerLimits(r.Context(), record.ID, h.pluginDockerShared(r, record))
+		shared, err := h.pluginDockerShared(r, record)
+		if err != nil {
+			h.dockerError(w, err)
+			return
+		}
+		limits, err := h.luaService.DockerLimits(r.Context(), record.ID, shared)
 		if err != nil {
 			h.dockerError(w, err)
 			return
@@ -335,13 +340,13 @@ func (h *Handler) apiProviderDocker(w http.ResponseWriter, r *http.Request) {
 	h.json(w, http.StatusOK, answer)
 }
 
-func (h *Handler) pluginDockerShared(r *http.Request, record *luaplugin.PluginRecord) bool {
+func (h *Handler) pluginDockerShared(r *http.Request, record *luaplugin.PluginRecord) (bool, error) {
 	if h.gormProviderService == nil || record == nil {
-		return false
+		return false, nil
 	}
 	providers, err := h.gormProviderService.List(r.Context())
 	if err != nil {
-		return false
+		return false, err
 	}
 	count := 0
 	keys := record.TypeKeys()
@@ -350,7 +355,7 @@ func (h *Handler) pluginDockerShared(r *http.Request, record *luaplugin.PluginRe
 			count++
 		}
 	}
-	return count > 1
+	return count > 1, nil
 }
 
 // apiPluginDockerLimitsPut stores the operator CPU and memory budget of one
@@ -381,7 +386,12 @@ func (h *Handler) apiPluginDockerLimitsPut(w http.ResponseWriter, r *http.Reques
 	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
 	}
-	limits, err := h.luaService.PutDockerLimits(r.Context(), record.ID, body, h.pluginDockerShared(r, record))
+	shared, err := h.pluginDockerShared(r, record)
+	if err != nil {
+		h.dockerError(w, err)
+		return
+	}
+	limits, err := h.luaService.PutDockerLimits(r.Context(), record.ID, body, shared)
 	if err != nil {
 		if errors.Is(err, apierrors.ErrInvalidInput) {
 			h.jsonErr(w, http.StatusBadRequest, err.Error())

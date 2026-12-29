@@ -60,7 +60,7 @@ func AggregateMinimum(shares map[string]AllocationShare) (int64, error) {
 			fixed += item.Minimum
 			continue
 		}
-		if item.Share <= 0 || item.Share > 1 {
+		if math.IsNaN(item.Share) || math.IsInf(item.Share, 0) || item.Share <= 0 || item.Share > 1 {
 			return 0, fmt.Errorf("allocation %q: share must be in (0, 1]", key)
 		}
 		hasShare = true
@@ -160,14 +160,28 @@ func checkAllocations(budget int64, shares map[string]AllocationShare, allocated
 	return nil
 }
 
-// AllocateContainers splits a CPU and memory budget across the flattened
-// allocation table.
-func AllocateContainers(cpuBudget float64, memoryBudget int64, allocation map[string]ContainerAllocation) (map[string]AllocatedLimit, error) {
+func allocationShares(allocation map[string]ContainerAllocation) (map[string]AllocationShare, map[string]AllocationShare, error) {
 	memoryShares := make(map[string]AllocationShare, len(allocation))
 	cpuShares := make(map[string]AllocationShare, len(allocation))
 	for key, item := range allocation {
+		if math.IsNaN(item.CPUMinimum) || math.IsInf(item.CPUMinimum, 0) {
+			return nil, nil, fmt.Errorf("cpu: allocation %q: minimum must be finite", key)
+		}
 		memoryShares[key] = AllocationShare{Minimum: item.MemoryMinimumBytes, Share: item.MemoryShare}
 		cpuShares[key] = AllocationShare{Minimum: CPUMillicores(item.CPUMinimum), Share: item.CPUShare}
+	}
+	return memoryShares, cpuShares, nil
+}
+
+// AllocateContainers splits a CPU and memory budget across the flattened
+// allocation table.
+func AllocateContainers(cpuBudget float64, memoryBudget int64, allocation map[string]ContainerAllocation) (map[string]AllocatedLimit, error) {
+	if math.IsNaN(cpuBudget) || math.IsInf(cpuBudget, 0) || cpuBudget <= 0 {
+		return nil, fmt.Errorf("cpu: budget must be positive and finite")
+	}
+	memoryShares, cpuShares, err := allocationShares(allocation)
+	if err != nil {
+		return nil, err
 	}
 	memory, err := Allocate(memoryBudget, memoryShares, MemoryUnitBytes)
 	if err != nil {
@@ -191,11 +205,9 @@ func AllocateContainers(cpuBudget float64, memoryBudget int64, allocation map[st
 
 // AggregateMinima returns the CPU and memory floors of an allocation table.
 func AggregateMinima(allocation map[string]ContainerAllocation) (cpu float64, memoryBytes int64, err error) {
-	memoryShares := make(map[string]AllocationShare, len(allocation))
-	cpuShares := make(map[string]AllocationShare, len(allocation))
-	for key, item := range allocation {
-		memoryShares[key] = AllocationShare{Minimum: item.MemoryMinimumBytes, Share: item.MemoryShare}
-		cpuShares[key] = AllocationShare{Minimum: CPUMillicores(item.CPUMinimum), Share: item.CPUShare}
+	memoryShares, cpuShares, err := allocationShares(allocation)
+	if err != nil {
+		return 0, 0, err
 	}
 	memoryBytes, err = AggregateMinimum(memoryShares)
 	if err != nil {

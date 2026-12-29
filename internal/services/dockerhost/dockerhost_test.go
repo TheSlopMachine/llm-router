@@ -180,6 +180,22 @@ volumes:
 	if server.Volumes["data"] != "/models" || !server.ReadOnlyVolumes["data"] {
 		t.Fatalf("read-only volumes = %+v %+v", server.Volumes, server.ReadOnlyVolumes)
 	}
+	overrideProject, err := ParseCompose(`
+services:
+  server:
+    image: nginx:1.27-alpine
+    volumes:
+      - data:/models:ro
+      - data:/models:rw
+volumes:
+  data: {}
+`, nil, policy)
+	if err != nil {
+		t.Fatalf("override compose: %v", err)
+	}
+	if overrideProject.Services["server"].ReadOnlyVolumes["data"] {
+		t.Fatalf("rw override kept read_only flag: %+v", overrideProject.Services["server"].ReadOnlyVolumes)
+	}
 	if !reflect.DeepEqual(cache.Health.Command, []string{"/bin/sh", "-c", "wget -q -O- http://127.0.0.1/"}) {
 		t.Errorf("health command = %q", cache.Health.Command)
 	}

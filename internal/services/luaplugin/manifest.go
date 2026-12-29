@@ -599,15 +599,8 @@ func (permissions Permissions) Widens(previous Permissions) bool {
 	}
 	if current.Configurable {
 		nextCPU, nextMemory, nextErr := dockerhost.AggregateMinima(FlattenAllocation(permissions.Docker.Allocation))
-		previousCPU, previousMemory := 0.0, int64(0)
-		if old.Configurable {
-			var previousErr error
-			previousCPU, previousMemory, previousErr = dockerhost.AggregateMinima(FlattenAllocation(previous.Docker.Allocation))
-			if previousErr != nil {
-				return true
-			}
-		}
-		if nextErr != nil || nextCPU > previousCPU || nextMemory > previousMemory {
+		previousCPU, previousMemory, previousErr := dockerhost.AggregateMinima(FlattenAllocation(previous.Docker.Allocation))
+		if nextErr != nil || previousErr != nil || nextCPU > previousCPU || nextMemory > previousMemory {
 			return true
 		}
 	}

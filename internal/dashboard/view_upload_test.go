@@ -191,4 +191,30 @@ func TestViewUploadRouteRejectsSeparatorName(t *testing.T) {
 	if recorder.Code != http.StatusBadRequest || responseErrorCode(t, recorder) != errorCodeViewRejected {
 		t.Fatalf("separator name: got %d, body %s", recorder.Code, recorder.Body.String())
 	}
+
+	var buffer bytes.Buffer
+	writer := multipart.NewWriter(&buffer)
+	if err := writer.WriteField("extra", "value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	extra := privateRequest(http.MethodPost, "/api/llm-router/dashboard/views/"+render.Session+"/uploads?bind=model_file&revision="+jsonNumber(render.Revision), buffer.String())
+	extra.Header.Set("Content-Type", writer.FormDataContentType())
+	extra.SetPathValue("session", render.Session)
+	recorder = httptest.NewRecorder()
+	h.apiViewUpload(recorder, extra)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected field: got %d, body %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestUploadPartNameRejectsEncodedTraversal(t *testing.T) {
+	if got := uploadPartName(`form-data; name="file"; filename*=UTF-8''..%2Ftiny.gguf`); got != "../tiny.gguf" {
+		t.Fatalf("filename* = %q, want ../tiny.gguf", got)
+	}
+	if got := uploadPartName(`form-data; name="file"; filename="safe.gguf"; filename*=UTF-8''..%2Ftiny.gguf`); got != "../tiny.gguf" {
+		t.Fatalf("mixed filename* = %q, want ../tiny.gguf", got)
+	}
 }

@@ -1868,7 +1868,7 @@ Layout:
 
 | Widget | Props |
 |---|---|
-| `vstack`, `hstack` | `gap`, `align`, `wrap`, `padding`, `grow` (for vstack). An `hstack` with one labelled field puts that label above the row and lines sibling controls up with the field. |
+| `vstack`, `hstack` | `gap`, `align`, `wrap`, `padding`, `grow` (for vstack). An hstack with one labelled field puts that label above the row and lines sibling controls up with the field. |
 | `form` | Groups fields the way a settings card does. |
 | `grid` | `columns` (1 to 6) or `min` (`"sm"`, `"md"`, `"lg"`), `gap` |
 | `section` | `title`, `subtitle`, `actions` (nodes on the right), `grow` |

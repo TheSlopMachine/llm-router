@@ -215,7 +215,9 @@ export const api = {
         body.append('file', file)
         request.open('POST', `/api/llm-router/dashboard/views/${encodeURIComponent(session)}/uploads?bind=${encodeURIComponent(bind)}&revision=${encodeURIComponent(String(revision))}`)
         request.upload.onprogress = (event) => {
-          if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total)
+          if (event.lengthComputable && event.total > 0 && onProgress) {
+            onProgress(Math.min(1, Math.max(0, event.loaded / event.total)))
+          }
         }
         request.onload = () => {
           if (request.status >= 200 && request.status < 300) {
@@ -226,7 +228,11 @@ export const api = {
             }
             return
           }
-          void requestError(new Response(request.responseText, { status: request.status })).then(reject)
+          if (request.status >= 200 && request.status <= 599) {
+            void requestError(new Response(request.responseText, { status: request.status })).then(reject, reject)
+            return
+          }
+          reject(new Error('upload failed'))
         }
         request.onerror = () => reject(new Error('upload failed'))
         request.onabort = () => reject(new DOMException('The upload was cancelled.', 'AbortError'))

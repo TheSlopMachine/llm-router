@@ -28,13 +28,14 @@ function clampNumber(value: number, min: number, max: number): number {
 
 /** keep a CPU value on the 0.1 grid and inside [min, max] */
 export function snapCpuLimit(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
   const snapped = Number((Math.round(value / CPU_LIMIT_STEP) * CPU_LIMIT_STEP).toFixed(1))
   return clampNumber(snapped, min, max)
 }
 
 /** keep a memory value on the 256 MiB grid, with min and max always allowed */
 export function snapMemoryLimit(mebibytes: number, min: number, max: number): number {
-  if (mebibytes <= min) return min
+  if (!Number.isFinite(mebibytes) || mebibytes <= min) return min
   if (mebibytes >= max) return max
   const snapped = Math.round(mebibytes / MEMORY_LIMIT_STEP_MEBIBYTES) * MEMORY_LIMIT_STEP_MEBIBYTES
   return clampNumber(snapped, min, max)

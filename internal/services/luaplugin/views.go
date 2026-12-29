@@ -849,9 +849,6 @@ func (inv *invocation) viewObject(session *viewSession) *lua.LTable {
 	})
 	method("go", func(L *lua.LState) int {
 		target := inv.sb.viewTarget(L, L.Get(2), "view:go")
-		if inv.sb.declared.views[target] == nil {
-			L.ArgError(2, "no view "+target)
-		}
 		if props, ok := L.Get(3).(*lua.LTable); ok {
 			converted, err := luavalue.ToMap(props)
 			if err != nil {
@@ -1501,6 +1498,16 @@ func (renderer *treeRenderer) node(value lua.LValue, depth int) (map[string]any,
 			}
 		}
 	}
+	var upload *uploadBinding
+	if kind == "upload" {
+		// Always parse upload nodes so authorization is stripped and invalid
+		// targets fail even when bind is missing.
+		var err error
+		upload, err = readUploadBinding(node, renderer)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if bind, ok := node["bind"].(string); ok && bind != "" {
 		binding := viewBinding{kind: string(kind), secret: kind == "secret", maxLength: maxBoundText}
 		if length, ok := node["max_length"].(float64); ok && length > 0 && length <= 1<<20 {
@@ -1524,10 +1531,6 @@ func (renderer *treeRenderer) node(value lua.LValue, depth int) (map[string]any,
 			}
 		}
 		if kind == "upload" {
-			upload, err := readUploadBinding(node, renderer)
-			if err != nil {
-				return nil, err
-			}
 			binding.upload = upload
 			binding.maxSize = uploadMaxSize(node)
 		}
@@ -1559,7 +1562,7 @@ func (renderer *treeRenderer) checkNode(node map[string]any) error {
 		icon, _ := node["icon"].(string)
 		text, _ := node["text"].(string)
 		tooltip, _ := node["tooltip"].(string)
-		if icon != "" && text == "" && tooltip == "" {
+		if icon != "" && strings.TrimSpace(text) == "" && strings.TrimSpace(tooltip) == "" {
 			return errors.New("an icon-only button needs a tooltip or text")
 		}
 	}
@@ -1674,11 +1677,6 @@ func settingsPageParams(page SettingsPageDescriptor, given map[string]string) (m
 			return nil, fmt.Errorf("settings page %q needs param %q: %w", page.ID, name, ErrViewSlot)
 		}
 		params[name] = value
-	}
-	for name := range given {
-		if _, ok := params[name]; !ok {
-			return nil, fmt.Errorf("settings page %q has no param %q: %w", page.ID, name, ErrViewSlot)
-		}
 	}
 	return params, nil
 }

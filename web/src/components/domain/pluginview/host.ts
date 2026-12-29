@@ -14,6 +14,7 @@ export interface ViewHost {
   /** Counts the reload effects of a loaded table, so the table loads again when it changes. */
   reloads(key: string): number
   readonly uploadBusy: boolean
+  readonly uploadBind: string
   readonly uploadName: string
   readonly uploadRatio: number
   /** True when rendered inside a plugin ui.modal. */
@@ -24,6 +25,39 @@ export interface ViewHost {
 }
 
 export const [getViewHost, setViewHost] = createContext<ViewHost>()
+
+const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/
+
+/** Returns the URL when it uses an allowed scheme (http, https, mailto). */
+export function safeExternalUrl(value: string | undefined): string | null {
+  if (!value || CONTROL_CHAR_PATTERN.test(value)) return null
+  try {
+    const parsed = new URL(value)
+    return SAFE_EXTERNAL_PROTOCOLS.has(parsed.protocol) ? value : null
+  } catch {
+    return null
+  }
+}
+
+/** Validates a ui.link target; non-external links may also target in-app hash routes. */
+export function safeLinkUrl(value: string | undefined, external: boolean): string | null {
+  if (!value || CONTROL_CHAR_PATTERN.test(value)) return null
+  if (!external && value.startsWith('#/')) return value
+  return safeExternalUrl(value)
+}
+
+/** Allows http(s) URLs and data:image/ URIs for ui.image. */
+export function safeImageUrl(value: string | undefined): string | null {
+  if (!value || CONTROL_CHAR_PATTERN.test(value)) return null
+  if (/^data:image\//i.test(value)) return value
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? value : null
+  } catch {
+    return null
+  }
+}
 
 export type Tint = 'neutral' | 'accent' | 'info' | 'success' | 'warning' | 'danger' | 'purple' | 'teal' | 'orange'
 
@@ -67,7 +101,7 @@ function liftable(node: ViewNode): boolean {
  *  single root vstack, and an hstack of only buttons in that place. A button with a confirm
  *  dialog stays: the dialog anchors at the button. */
 export function splitFooter(tree: ViewNode[]): { body: ViewNode[]; footer: ViewNode[] } {
-  const wrapper = tree.length === 1 && tree[0].type === 'vstack' ? tree[0] : null
+  const wrapper = tree.length === 1 && tree[0].type === 'vstack' && tree[0].visible !== false && tree[0].disabled !== true ? tree[0] : null
   const nodes = wrapper ? (wrapper.children ?? []).filter(isNode) : tree
   const footer: ViewNode[] = []
   let end = nodes.length
@@ -75,7 +109,13 @@ export function splitFooter(tree: ViewNode[]): { body: ViewNode[]; footer: ViewN
     const last = nodes[end - 1]
     if (liftable(last)) {
       footer.unshift(last)
-    } else if (last.type === 'hstack' && (last.children ?? []).length > 0 && (last.children ?? []).every((child) => isNode(child) && liftable(child))) {
+    } else if (
+      last.type === 'hstack'
+      && last.visible !== false
+      && last.disabled !== true
+      && (last.children ?? []).length > 0
+      && (last.children ?? []).every((child) => isNode(child) && liftable(child))
+    ) {
       footer.unshift(...(last.children as ViewNode[]))
     } else {
       break
@@ -83,34 +123,43 @@ export function splitFooter(tree: ViewNode[]): { body: ViewNode[]; footer: ViewN
     end--
   }
   const rest = nodes.slice(0, end)
-  return { body: wrapper ? [{ ...wrapper, children: rest }] : rest, footer }
+  return { body: wrapper ? (rest.length > 0 ? [{ ...wrapper, children: rest }] : []) : rest, footer }
 }
 
 export function isNode(value: unknown): value is ViewNode {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as ViewNode).type === 'string'
 }
 
-function walkViewNodes(nodes: ViewNode[], visit: (node: ViewNode) => void): void {
+export function walkViewNodes(nodes: ViewNode[], visit: (node: ViewNode) => void): void {
   for (const node of nodes) {
     visit(node)
     walkViewNodes((node.children ?? []).filter(isNode), visit)
     walkViewNodes(node.actions ?? [], visit)
+    if (Array.isArray(node.rows)) {
+      for (const row of node.rows) {
+        if (isNode(row)) walkViewNodes([row], visit)
+        else if (row && typeof row === 'object') walkViewNodes(Object.values(row).filter(isNode), visit)
+      }
+    }
   }
 }
 
-/** Pulls at most one ui.modal out of the tree. Presence means the modal is open. */
+/** Pulls at most one visible ui.modal out of the tree. Presence means the modal is open. */
 export function extractModal(tree: ViewNode[]): { body: ViewNode[]; modal: ViewNode | null } {
   let modal: ViewNode | null = null
   function strip(nodes: ViewNode[]): ViewNode[] {
     const next: ViewNode[] = []
     for (const node of nodes) {
       if (node.type === 'modal') {
-        modal = node
+        if (node.visible !== false) modal = node
         continue
       }
       next.push({
         ...node,
-        children: node.children ? strip((node.children ?? []).filter(isNode)) : node.children,
+        // ui.menu stores plain ViewMenuItem entries (no type field) in children; keep them intact.
+        children: node.type === 'menu'
+          ? node.children
+          : node.children ? strip(node.children.filter(isNode)) : node.children,
         actions: node.actions ? strip(node.actions) : node.actions,
       })
     }
@@ -125,15 +174,22 @@ export function extractHeader(tree: ViewNode[]): { body: ViewNode[]; header: Vie
   const body: ViewNode[] = []
   for (const node of tree) {
     if (node.type === 'header') {
-      header = node
+      if (node.visible !== false) header = node
       continue
     }
-    if (node.type === 'vstack' && (node.children ?? []).some((child) => isNode(child) && child.type === 'header')) {
+    if (
+      node.type === 'vstack'
+      && node.visible !== false
+      && (node.children ?? []).some((child) => isNode(child) && child.type === 'header')
+    ) {
       const children = (node.children ?? []).filter(isNode)
       const kept: ViewNode[] = []
       for (const child of children) {
-        if (child.type === 'header') header = child
-        else kept.push(child)
+        if (child.type === 'header') {
+          if (child.visible !== false) header = child
+        } else {
+          kept.push(child)
+        }
       }
       body.push({ ...node, children: kept })
       continue
@@ -144,11 +200,13 @@ export function extractHeader(tree: ViewNode[]): { body: ViewNode[]; header: Vie
 }
 
 export function treeHasModal(tree: ViewNode[]): boolean {
-  let found = false
-  walkViewNodes(tree, (node) => {
-    if (node.type === 'modal') found = true
-  })
-  return found
+  for (const node of tree) {
+    if (node.visible === false) continue
+    if (node.type === 'modal') return true
+    if (node.children && treeHasModal(node.children.filter(isNode))) return true
+    if (node.actions && treeHasModal(node.actions)) return true
+  }
+  return false
 }
 
 /** True when a non-modal subtree wants to fill remaining viewport height. */

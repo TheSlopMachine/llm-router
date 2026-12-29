@@ -104,6 +104,64 @@ func TestIconOnlyButtonWithoutTooltipIsRejected(t *testing.T) {
 	if !render.Crashed || !strings.Contains(render.Error, "icon-only") {
 		t.Fatalf("icon-only button without a name: crashed=%v error=%q", render.Crashed, render.Error)
 	}
+
+	whitespace := strings.Replace(iconOnlyPlugin, `icon = "play_arrow", on_click = "load"`, `icon = "play_arrow", tooltip = "   ", on_click = "load"`, 1)
+	whitespace = strings.Replace(whitespace, `test/icon-only`, `test/icon-space`, 1)
+	wsService, wsRecord := installViewPlugin(t, whitespace)
+	wsRender, err := wsService.OpenView(context.Background(), ViewOpen{
+		Login: "login", Slot: SlotPluginPage, PluginID: wsRecord.ID, Page: "store", View: "store",
+	})
+	if err != nil {
+		t.Fatalf("open whitespace: %v", err)
+	}
+	if !wsRender.Crashed || !strings.Contains(wsRender.Error, "icon-only") {
+		t.Fatalf("whitespace tooltip accepted: crashed=%v error=%q", wsRender.Crashed, wsRender.Error)
+	}
+}
+
+func TestSettingsPageRejectsReservedParamsAndCollectsSecrets(t *testing.T) {
+	reserved := `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "test/reserved-param", name = "Reserved", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+local detail = ui.view("detail", { init = function() return {} end, render = function() return ui.text("x") end })
+plugin.provider("reserved", {
+  settings = { pages = { { id = "detail", title = "Detail", view = detail, params = { "provider" } } } },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+	database := testutil.SetupTestSQLite(t)
+	service, err := New(database, nil)
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+	t.Cleanup(service.Close)
+	if _, err := service.InstallSQLite(context.Background(), []byte(reserved), PluginOrigin{Manual: true}); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("reserved param accepted: %v", err)
+	}
+
+	secretPage := `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "test/secret-page", name = "Secret Page", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+local detail = ui.view("detail", {
+  secrets = { "api_token" },
+  init = function() return {} end,
+  render = function() return ui.secret { bind = "api_token", label = "Token" } end,
+})
+plugin.provider("secretpage", {
+  settings = { pages = { { id = "detail", title = "Detail", view = detail } } },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+	record, err := service.InstallSQLite(context.Background(), []byte(secretPage), PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install secret page: %v", err)
+	}
+	provider := record.Provider("secretpage")
+	if provider == nil || provider.Settings == nil || len(provider.Settings.Secrets) != 1 || provider.Settings.Secrets[0] != "api_token" {
+		t.Fatalf("settings page secrets not collected: %+v", provider)
+	}
 }
 
 func TestModalOnCloseClearsTheModal(t *testing.T) {

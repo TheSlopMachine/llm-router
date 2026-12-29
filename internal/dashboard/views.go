@@ -238,7 +238,8 @@ func (h *Handler) apiViewUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		if part.FormName() != "file" {
 			_ = part.Close()
-			continue
+			h.jsonErr(w, http.StatusBadRequest, "only the file field is supported")
+			return
 		}
 		render, err = h.luaService.ViewUpload(r.Context(), login, r.PathValue("session"), revision, bind, uploadPartName(part.Header.Get("Content-Disposition")), part.Header.Get("Content-Type"), r.ContentLength, part)
 		_ = part.Close()

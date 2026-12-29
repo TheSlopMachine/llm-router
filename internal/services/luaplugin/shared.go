@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,8 +92,8 @@ func (inv *invocation) lockError(err error) *luaerror.Error {
 // luaLock serves ctx:lock(name, timeout, body).
 func (inv *invocation) luaLock(L *lua.LState) int {
 	name := L.CheckString(2)
-	if name == "" || len(name) > maxLockNameBytes {
-		L.ArgError(2, "the lock name must be 1 to 256 bytes")
+	if name == "" || len(name) > maxLockNameBytes || strings.ContainsRune(name, 0) {
+		L.ArgError(2, "the lock name must be 1 to 256 bytes without null bytes")
 	}
 	timeout, err := luavalue.DurationValue(L.Get(3))
 	if err != nil || timeout <= 0 || timeout > maxLockTimeout {

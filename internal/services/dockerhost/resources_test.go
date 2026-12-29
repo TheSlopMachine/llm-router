@@ -94,3 +94,38 @@ func TestConfigurableEnsureRejectsUndeclaredKey(t *testing.T) {
 		t.Fatalf("declared key: %v", err)
 	}
 }
+
+func TestApplyResourcesSkipsForeignContainers(t *testing.T) {
+	ctx := context.Background()
+	service, current, daemon := newFakeSession(t)
+	current.instanceID = "router-a"
+	policy := testPolicy(t)
+	policy.Configurable = true
+	policy.Allocated = map[string]AllocatedLimit{
+		"web": {MemoryBytes: 512 << 20, MemoryLimitMB: 512, CPU: 2, CPUMillicores: 2000},
+	}
+	daemon.mu.Lock()
+	daemon.containers["foreign-id"] = &fakeContainer{
+		id:   "foreign-id",
+		name: "foreign",
+		labels: map[string]string{
+			labelNamespace: current.namespace,
+			labelInstance:  "router-b",
+			labelPlugin:    policy.PluginID,
+			labelRole:      roleContainer,
+			labelKey:       "web",
+		},
+		memory:   256 << 20,
+		nanoCPUs: 1_000_000_000,
+	}
+	daemon.mu.Unlock()
+	if err := service.ApplyResources(ctx, policy); err != nil {
+		t.Fatalf("ApplyResources: %v", err)
+	}
+	daemon.mu.Lock()
+	foreign := daemon.containers["foreign-id"]
+	daemon.mu.Unlock()
+	if foreign.memory != 256<<20 || foreign.nanoCPUs != 1_000_000_000 {
+		t.Fatalf("foreign container modified: memory=%d nano=%d", foreign.memory, foreign.nanoCPUs)
+	}
+}

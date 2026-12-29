@@ -170,7 +170,7 @@ var Objects = []Object{
 		{Name: "allocation", Type: "fun(self: DockerService): DockerAllocationStatus", Doc: "The current CPU and memory split, plus whether the Docker host has an NVIDIA runtime."},
 	}},
 	{Name: "container", Class: "Container", Members: []Member{
-		{Name: "ensure", Type: "fun(self: Container): ContainerStatus", Doc: "Makes the container match the spec. The same spec is a no-op. A change recreates it and keeps volumes. A missing image starts preparing in the background. Returns the status."},
+		{Name: "ensure", Type: "fun(self: Container): ContainerStatus", Doc: "Makes the container match the spec. The same spec is a no-op. A memory or CPU change updates the container in place. Any other change recreates it and keeps volumes. A missing image starts preparing in the background. Returns the status."},
 		{Name: "up", Type: "fun(self: Container, options?: { port?: integer, timeout?: Duration }): ContainerStatus", Doc: "`ensure`, `start`, then `wait`. Raises `errors.unavailable` with `reason = \"preparing\"` and `retry_after = \"30s\"` while the image prepares. The common call."},
 		{Name: "start", Type: "fun(self: Container): ContainerStatus", Doc: "Lifecycle. Each is a no-op when already in that state."},
 		{Name: "stop", Type: "fun(self: Container, options?: { timeout?: Duration }): ContainerStatus", Doc: "Lifecycle. Each is a no-op when already in that state."},

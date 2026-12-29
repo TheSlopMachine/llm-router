@@ -63,6 +63,9 @@ func (service *Service) ApplyResources(ctx context.Context, policy Policy) error
 		return err
 	}
 	for _, summary := range containers {
+		if current.foreign(summary.Labels) {
+			continue
+		}
 		place := target{key: summary.Labels[labelKey], service: summary.Labels[labelService]}
 		allocated, ok := policy.Allocated[place.String()]
 		if !ok {

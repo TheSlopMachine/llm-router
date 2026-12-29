@@ -124,7 +124,11 @@ func ParseSize(text string) (int64, error) {
 	if !ok {
 		return 0, fmt.Errorf("invalid size %q: unknown unit %q", text, text[end:])
 	}
-	return int64(amount * unit), nil
+	total := amount * unit
+	if math.IsNaN(total) || math.IsInf(total, 0) || total < 0 || total >= 0x1p63 {
+		return 0, fmt.Errorf("invalid size %q: out of range", text)
+	}
+	return int64(total), nil
 }
 
 // SizeValue reads a size string or a number of bytes.

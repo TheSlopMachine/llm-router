@@ -1,5 +1,5 @@
 import type { ViewNode } from '$lib/types'
-import { isNode } from './host'
+import { walkViewNodes } from './host'
 
 /** Native accept list used by the file picker and by the client check before upload. */
 export function acceptList(accept: string | string[] | undefined): string {
@@ -12,19 +12,20 @@ export function acceptsFile(accept: string, file: { name: string; type: string }
   const rules = accept.split(',').map((rule) => rule.trim().toLowerCase()).filter(Boolean)
   if (rules.length === 0) return true
   const name = file.name.toLowerCase()
+  const mime = file.type.toLowerCase()
   return rules.some((rule) =>
     rule.startsWith('.') ? name.endsWith(rule)
-    : rule.endsWith('/*') ? file.type.startsWith(rule.slice(0, -1))
-    : file.type === rule)
+    : rule.endsWith('/*') ? mime.startsWith(rule.slice(0, -1))
+    : mime === rule)
 }
 
 const sizeUnits: Record<string, number> = {
   '': 1,
   B: 1,
-  KiB: 1 << 10,
-  MiB: 1 << 20,
-  GiB: 1 << 30,
-  TiB: 1 << 40,
+  KiB: 1024,
+  MiB: 1024 ** 2,
+  GiB: 1024 ** 3,
+  TiB: 1024 ** 4,
   KB: 1e3,
   MB: 1e6,
   GB: 1e9,
@@ -46,17 +47,9 @@ export function parseSize(value: string | number | undefined): number | null {
   return Math.floor(amount * unit)
 }
 
-function walk(nodes: ViewNode[], visit: (node: ViewNode) => void): void {
-  for (const node of nodes) {
-    visit(node)
-    walk((node.children ?? []).filter(isNode), visit)
-    walk(node.actions ?? [], visit)
-  }
-}
-
 export function treeHasUpload(nodes: ViewNode[], bind: string): boolean {
   let found = false
-  walk(nodes, (node) => {
+  walkViewNodes(nodes, (node) => {
     if (node.type === 'upload' && node.bind === bind) found = true
   })
   return found
@@ -64,8 +57,8 @@ export function treeHasUpload(nodes: ViewNode[], bind: string): boolean {
 
 /** Drop upload target secrets from the client tree. The browser never sends them. */
 export function stripUploadSecrets(nodes: ViewNode[]): void {
-  walk(nodes, (node) => {
-    if (node.type !== 'upload' || !node.target) return
+  walkViewNodes(nodes, (node) => {
+    if (node.type !== 'upload' || !node.target || typeof node.target !== 'object' || Array.isArray(node.target)) return
     const target = node.target as { headers?: unknown; authorization?: unknown }
     if ('headers' in target) delete target.headers
     if ('authorization' in target) delete target.authorization

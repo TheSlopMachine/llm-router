@@ -134,3 +134,20 @@ func TestAllocateContainersSample(t *testing.T) {
 		t.Errorf("llama cpu millicores = %d and %d, want 3950", allocated["llama-cpp-1"].CPUMillicores, allocated["llama-cpp-2"].CPUMillicores)
 	}
 }
+
+func TestAllocationRejectsNonFiniteInputs(t *testing.T) {
+	nan := 0.0
+	nan = nan / nan
+	if _, err := AggregateMinimum(map[string]AllocationShare{"app": {Minimum: 100, Share: nan}}); err == nil {
+		t.Fatal("expected NaN share to fail")
+	}
+	if _, _, err := AggregateMinima(map[string]ContainerAllocation{"app": {MemoryMinimumBytes: 1 << 20, CPUMinimum: nan}}); err == nil {
+		t.Fatal("expected NaN cpu minimum to fail")
+	}
+	if _, err := AllocateContainers(nan, 1<<30, map[string]ContainerAllocation{"app": {MemoryMinimumBytes: 1 << 20, CPUMinimum: 1}}); err == nil {
+		t.Fatal("expected NaN cpu budget to fail")
+	}
+	if _, err := AllocateContainers(-1, 1<<30, map[string]ContainerAllocation{"app": {MemoryMinimumBytes: 1 << 20, CPUMinimum: 1}}); err == nil {
+		t.Fatal("expected negative cpu budget to fail")
+	}
+}

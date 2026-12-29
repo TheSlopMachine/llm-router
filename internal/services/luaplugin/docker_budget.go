@@ -36,11 +36,6 @@ type DockerBudgetUpdate struct {
 	MemoryBytes int64   `json:"memory_bytes"`
 }
 
-type dockerCapacity interface {
-	HostCapacity(ctx context.Context) (cpu float64, memoryBytes int64, err error)
-	ApplyResources(ctx context.Context, policy dockerhost.Policy) error
-}
-
 // effectiveDockerPolicy builds the Docker policy of one plugin, applying
 // the stored budget when the plugin opted in.
 func (s *Service) effectiveDockerPolicy(ctx context.Context, pluginRecord *PluginRecord) (dockerhost.Policy, bool, error) {
@@ -144,8 +139,8 @@ func (s *Service) storeDockerBudget(ctx context.Context, pluginID string, cpu fl
 }
 
 func (s *Service) hostCapacity(ctx context.Context) (float64, int64) {
-	host, ok := s.dockerHost().(dockerCapacity)
-	if !ok {
+	host := s.dockerHost()
+	if host == nil {
 		return 0, 0
 	}
 	cpu, memory, err := host.HostCapacity(ctx)
@@ -214,6 +209,9 @@ func (s *Service) PutDockerLimits(ctx context.Context, pluginID string, update D
 		return DockerLimitsView{}, fmt.Errorf("%w: plugin docker limits are not configurable", apierrors.ErrInvalidInput)
 	}
 	policy, _ := manifest.DockerPolicy(pluginRecord.ID)
+	if math.IsNaN(update.CPU) || math.IsInf(update.CPU, 0) {
+		return DockerLimitsView{}, fmt.Errorf("%w: cpu must be finite", apierrors.ErrInvalidInput)
+	}
 	if update.CPU < policy.MinimumCPU || update.MemoryBytes < policy.MinimumMemoryBytes {
 		return DockerLimitsView{}, fmt.Errorf("%w: docker limits are below the plugin minimum", apierrors.ErrInvalidInput)
 	}
@@ -230,32 +228,44 @@ func (s *Service) PutDockerLimits(ctx context.Context, pluginID string, update D
 	if update.CPU > hostCPU+1e-9 || update.MemoryBytes > hostMemory {
 		return DockerLimitsView{}, fmt.Errorf("%w: docker limits exceed the host capacity", apierrors.ErrInvalidInput)
 	}
-	if _, err := dockerhost.AllocateContainers(update.CPU, update.MemoryBytes, policy.Allocation); err != nil {
+	allocated, err := dockerhost.AllocateContainers(update.CPU, update.MemoryBytes, policy.Allocation)
+	if err != nil {
 		return DockerLimitsView{}, fmt.Errorf("%w: %s", apierrors.ErrInvalidInput, err.Error())
 	}
+	policy.HostCPU = hostCPU
+	policy.HostMemoryBytes = hostMemory
+	policy.BudgetCPU = update.CPU
+	policy.BudgetMemoryBytes = update.MemoryBytes
+	policy.Allocated = allocated
+	policy.Directives.CPULimit = update.CPU
+	policy.Directives.MemoryLimitMB = int(update.MemoryBytes >> 20)
 	unlock, err := s.lockDockerBudget(ctx, pluginID)
 	if err != nil {
 		return DockerLimitsView{}, err
 	}
 	defer unlock()
-	if err := s.storeDockerBudget(ctx, pluginID, update.CPU, update.MemoryBytes); err != nil {
-		return DockerLimitsView{}, err
-	}
-	effective, _, err := s.effectiveDockerPolicy(ctx, pluginRecord)
-	if err != nil {
-		return DockerLimitsView{}, err
-	}
-	if host, ok := s.dockerHost().(dockerCapacity); ok {
-		if err := host.ApplyResources(ctx, effective); err != nil {
+	// Apply live container limits before persisting so a failed update keeps
+	// the previously stored budget.
+	if host := s.dockerHost(); host != nil {
+		if err := host.ApplyResources(ctx, policy); err != nil {
 			return DockerLimitsView{}, err
 		}
 	}
-	return s.dockerLimitsOf(ctx, pluginRecord, shared)
+	if err := s.storeDockerBudget(ctx, pluginID, update.CPU, update.MemoryBytes); err != nil {
+		return DockerLimitsView{}, err
+	}
+	return DockerLimitsView{
+		Configurable: true,
+		Minimum:      DockerLimitAmount{CPU: policy.MinimumCPU, MemoryBytes: policy.MinimumMemoryBytes},
+		Allocated:    DockerLimitAmount{CPU: update.CPU, MemoryBytes: update.MemoryBytes},
+		Maximum:      DockerLimitAmount{CPU: hostCPU, MemoryBytes: hostMemory},
+		Shared:       shared,
+	}, nil
 }
 
 func (s *Service) lockDockerBudget(ctx context.Context, pluginID string) (func(), error) {
 	if s.locks == nil {
 		return func() {}, nil
 	}
-	return s.locks.acquire(ctx, pluginID, "docker-budget", 15*time.Minute)
+	return s.locks.acquire(ctx, pluginID, "\x00docker-budget", 15*time.Minute)
 }

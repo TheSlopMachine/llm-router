@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import {
-    Banner, ContentUnavailable, Header, ProgressView, VStack,
+    Banner, ContentUnavailable, Header, ProgressView, VStack, modal,
     type HeaderAction, type IconName,
   } from '@fuckyouryan/fui'
   import PluginView from '../../components/domain/PluginView.svelte'
+  import { tintOf } from '../../components/domain/pluginview/host'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { t } from '$lib/i18n.svelte'
@@ -38,21 +39,36 @@
 
   function headerActions(): HeaderAction[] {
     if (!header || !header.actions) return []
-    return header.actions.map((node, index) => ({
-      id: node.key ? node.key : `action-${index}`,
-      text: node.tooltip || node.text || '',
-      icon: node.icon as IconName | undefined,
-      iconOnly: Boolean(node.icon) && !node.text,
-      onclick: () => {
-        if (node.on_click && view) view.send(node.on_click)
-      },
-    }))
+    return header.actions
+      .filter((node) => node.visible !== false)
+      .map((node, index) => ({
+        id: node.key ? node.key : `action-${index}`,
+        text: node.text || node.tooltip || '',
+        icon: node.icon as IconName | undefined,
+        iconOnly: Boolean(node.icon) && !node.text,
+        disabled: node.disabled === true,
+        tint: node.tint ? tintOf(node.tint) : undefined,
+        onclick: () => {
+          const handle = node.on_click
+          if (!handle || !view) return
+          if (node.confirm) {
+            void modal.confirm({
+              title: node.confirm,
+              confirmRole: node.tint === 'danger' ? 'destructive' : 'default',
+            }).then((confirmed) => {
+              if (active && confirmed && view) view.send(handle)
+            })
+            return
+          }
+          view.send(handle)
+        },
+      }))
   }
 
   function navigate(page: string, params: Record<string, string>): void {
     if (match.host === 'settings_page' && match.providerId) {
       const declared = settingsPages.find((item) => item.id === page)
-      if (!declared) {
+      if (!declared || declared.params.some((name) => !params[name])) {
         error = t('plugins.page.unknown')
         return
       }
@@ -78,6 +94,11 @@
     return params
   }
 
+  let active = true
+  onDestroy(() => {
+    active = false
+  })
+
   onMount(async () => {
     try {
       if (match.host === 'settings_page' && match.providerId) {
@@ -85,6 +106,7 @@
           api.providers.list(),
           api.providers.surface(match.providerId),
         ])
+        if (!active) return
         const provider = (providers as Provider[]).find((item) => item.id === match.providerId) || null
         const page = (surface as ProviderSurface).settings_pages.find((item) => item.id === match.pageId)
         if (!provider || !page) {
@@ -112,6 +134,7 @@
       }
       if (match.host === 'plugin_page' && match.pluginId) {
         const plugin = await api.plugins.get(match.pluginId) as Plugin
+        if (!active) return
         const page = plugin.pages.find((item) => item.id === match.pageId)
         if (!page) {
           missing = true
@@ -130,9 +153,9 @@
         }
       }
     } catch (e) {
-      error = getErrorMessage(e)
+      if (active) error = getErrorMessage(e)
     } finally {
-      loading = false
+      if (active) loading = false
     }
   })
 </script>

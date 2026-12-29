@@ -8,7 +8,7 @@
   import { t, tx } from '$lib/i18n.svelte'
   import { viewport } from '$lib/viewport.svelte'
   import type { ViewEffect, ViewNode, ViewOpenRequest, ViewQuery, ViewRender, ViewRows } from '$lib/types'
-  import { extractHeader, extractModal, isNode, setViewHost, splitFooter, treeHasGrow, treeHasModal, type ViewHost } from './pluginview/host'
+  import { extractHeader, extractModal, isNode, safeExternalUrl, setViewHost, splitFooter, treeHasGrow, treeHasModal, walkViewNodes, type ViewHost } from './pluginview/host'
   import { acceptList, acceptsFile, isAbortError, parseSize, stripUploadSecrets, treeHasUpload } from './pluginview/upload'
   import PluginModal from './pluginview/PluginModal.svelte'
   import ViewNodes from './pluginview/ViewNodes.svelte'
@@ -56,7 +56,7 @@
   // Action and crash banners stay until the next user action. Interval renders
   // arrive every couple of seconds and would otherwise wipe them.
   let holdError = false
-  let uploadBind = ''
+  let uploadBind = $state('')
   let uploadCancelled = false
   let abortUpload: (() => void) | null = null
   // A per-file on_complete can drop the upload widget from the next tree. Keep
@@ -67,20 +67,22 @@
   let dirty: Record<string, unknown> = {}
   // Edits of the running event. A render of a timer that arrives meanwhile does not have them.
   let sending: Record<string, unknown> = {}
-  let queue: { handle: string; event?: Record<string, unknown> }[] = []
+  type QueuedEvent = {
+    handle: string
+    event?: Record<string, unknown>
+    source: 'tree' | 'modalClose' | 'other'
+  }
+  let queue: QueuedEvent[] = []
+  let currentTreeHandles = new Set<string>()
+  let previousTreeHandles = new Set<string>()
+  let currentBindNodes = new Map<string, ViewNode>()
+  let serverModalOpen = false
   // A render arrives twice, as the answer and on the stream. Its effects run once.
   const effectRevisions = new Set<number>()
   let stream: EventSource | null = null
   let destroyed = false
   const debounces = new Map<string, ReturnType<typeof setTimeout>>()
-
-  function walk(nodes: ViewNode[], visit: (node: ViewNode) => void): void {
-    for (const node of nodes) {
-      visit(node)
-      walk((node.children ?? []).filter(isNode), visit)
-      walk(node.actions ?? [], visit)
-    }
-  }
+  let appliedRevision = 0
 
   function applyEffects(effects: ViewEffect[]): void {
     for (const effect of effects) {
@@ -93,9 +95,15 @@
           else toast.info(text)
           break
         }
-        case 'open':
-          window.open(effect.url, '_blank', 'noopener,noreferrer')
+        case 'open': {
+          const url = safeExternalUrl(effect.url)
+          if (!url) {
+            showError('invalid view url')
+            break
+          }
+          window.open(url, '_blank', 'noopener,noreferrer')
           break
+        }
         case 'reload': {
           const key = effect.table ?? ''
           reloadCounts = { ...reloadCounts, [key]: (reloadCounts[key] ?? 0) + 1 }
@@ -124,7 +132,7 @@
 
   function syncValues(): void {
     const next: Record<string, unknown> = {}
-    walk(tree, (node) => {
+    walkViewNodes(tree, (node) => {
       if (!node.bind) return
       if (node.value !== undefined) next[node.bind] = node.value
       // The server never echoes secret values back, so keep what the user typed
@@ -155,11 +163,44 @@
     if (!holdError) error = ''
   }
 
-  function applyTree(next: ViewNode[]): void {
+  function indexTree(nodes: ViewNode[]): { handles: Set<string>; binds: Map<string, ViewNode> } {
+    const handles = new Set<string>()
+    const binds = new Map<string, ViewNode>()
+    walkViewNodes(nodes, (node) => {
+      if (node.bind) binds.set(node.bind, node)
+      if (node.on_click) handles.add(node.on_click)
+      if (node.on_change) handles.add(node.on_change)
+      if (node.on_select) handles.add(node.on_select)
+      if (node.on_close) handles.add(node.on_close)
+      if (node.type === 'menu' && Array.isArray(node.children)) {
+        for (const item of node.children) {
+          if (!isNode(item) && item.on_click) handles.add(item.on_click)
+        }
+      }
+    })
+    return { handles, binds }
+  }
+
+  function applyTree(next: ViewNode[], nextRevision: number): void {
+    if (destroyed) return
     stripUploadSecrets(next)
     if (modalButtons && treeHasModal(next)) {
       showError('a credential view cannot open a modal')
       return
+    }
+    const indexed = indexTree(next)
+    previousTreeHandles = appliedRevision > 0 && nextRevision > appliedRevision + 1 ? new Set<string>() : currentTreeHandles
+    currentTreeHandles = indexed.handles
+    currentBindNodes = indexed.binds
+    appliedRevision = nextRevision
+    for (const [bind, timer] of debounces) {
+      if (!currentBindNodes.has(bind)) {
+        clearTimeout(timer)
+        debounces.delete(bind)
+      }
+    }
+    for (const bind of Object.keys(dirty)) {
+      if (!currentBindNodes.has(bind)) delete dirty[bind]
     }
     tree = next
     syncValues()
@@ -169,6 +210,7 @@
   }
 
   function applyRender(render: ViewRender): void {
+    if (destroyed) return
     session = render.session
     if (render.crashed) {
       // A crash keeps the last tree.
@@ -183,7 +225,7 @@
         deferredRender = render
       } else {
         deferredRender = null
-        applyTree(render.tree)
+        applyTree(render.tree, render.revision)
       }
     }
     if (render.effects.length > 0 && !effectRevisions.has(render.revision)) {
@@ -192,12 +234,14 @@
     }
   }
 
-  function enqueue(handle: string, event?: Record<string, unknown>): void {
+  function enqueue(handle: string, event?: Record<string, unknown>, source?: QueuedEvent['source']): void {
     if (destroyed || !session) return
     // Every event carries all unsent values, so one queued values-only event is enough.
     if (handle === '' && queue.some((queued) => queued.handle === '')) return
+    const resolvedSource: QueuedEvent['source'] =
+      source ?? (handle !== '' && (currentTreeHandles.has(handle) || previousTreeHandles.has(handle)) ? 'tree' : 'other')
     clearHeldError()
-    queue.push({ handle, event })
+    queue.push({ handle, event, source: resolvedSource })
     if (!busy) void drain()
   }
 
@@ -207,14 +251,24 @@
     try {
       while (queue.length > 0 && !destroyed) {
         const next = queue.shift()!
-        busyHandle = next.handle
-        modalState.busyHandle = next.handle
+        let handle = next.handle
+        // A queued modalClose or tree handle can be invalidated by an intervening render
+        // (e.g. a button already closed the modal, or two renders evicted the handle from
+        // session.previous). Refresh modalClose if still open; drop evicted handles.
+        if (next.source === 'modalClose') {
+          if (!serverModalOpen || !currentModalOnClose) continue
+          handle = currentModalOnClose
+        } else if (next.source === 'tree' && handle !== '' && !currentTreeHandles.has(handle) && !previousTreeHandles.has(handle)) {
+          continue
+        }
+        busyHandle = handle
+        modalState.busyHandle = handle
         sending = dirty
         dirty = {}
         try {
           const render = await api.views.event(session, {
             revision,
-            handle: next.handle,
+            handle,
             values: sending,
             event: next.event,
             label: label || undefined,
@@ -225,7 +279,11 @@
           syncValues()
         } catch (e) {
           if (destroyed) return
-          dirty = { ...sending, ...dirty }
+          const kept: Record<string, unknown> = {}
+          for (const [bind, val] of Object.entries(sending)) {
+            if (currentBindNodes.has(bind)) kept[bind] = val
+          }
+          dirty = { ...kept, ...dirty }
           sending = {}
           showError(getErrorMessage(e))
         }
@@ -245,10 +303,12 @@
     dirty = { ...dirty, [bind]: value }
     // Without on_change the value goes alone (empty handle), so the view renders with it.
     const handle = node.on_change ?? ''
-    const event = handle === '' ? undefined : node.type === 'search' ? { query: value } : { value }
+    const kind: 'search' | 'value' = node.type === 'search' ? 'search' : 'value'
+    const event = handle === '' ? undefined : kind === 'search' ? { query: value } : { value }
     const pending = debounces.get(bind)
     if (pending) clearTimeout(pending)
     if (!debounce) {
+      debounces.delete(bind)
       enqueue(handle, event)
       return
     }
@@ -256,7 +316,15 @@
       bind,
       setTimeout(() => {
         debounces.delete(bind)
-        enqueue(handle, event)
+        // Resolve the handle from the current tree so rapid tab/modal switches never send
+        // a stale on_change handle captured 300ms earlier.
+        const currentNode = currentBindNodes.get(bind)
+        if (!currentNode) return
+        const currentValue = values[bind]
+        dirty = { ...dirty, [bind]: currentValue }
+        const currentHandle = currentNode.on_change ?? ''
+        const currentEvent = currentHandle === '' ? undefined : kind === 'search' ? { query: currentValue } : { value: currentValue }
+        enqueue(currentHandle, currentEvent)
       }, 300),
     )
   }
@@ -275,6 +343,9 @@
     reloads: (key: string) => reloadCounts[key] ?? 0,
     get uploadBusy() {
       return uploadBusy
+    },
+    get uploadBind() {
+      return uploadBind
     },
     get uploadName() {
       return uploadName
@@ -312,6 +383,10 @@
   }
 
   function syncPluginModal(node: ViewNode | null): void {
+    serverModalOpen = node !== null
+    if (!node) {
+      queue = queue.filter((item) => item.source !== 'modalClose')
+    }
     modalState.title = node?.title ?? ''
     modalState.subtitle = node?.subtitle ?? ''
     modalState.stepper = modalStepper(node?.stepper)
@@ -334,17 +409,20 @@
           pluginModalOpen = false
           modalState.error = ''
           if (closingModalFromTree) return
-          if (currentModalOnClose) enqueue(currentModalOnClose)
+          if (serverModalOpen && currentModalOnClose) enqueue(currentModalOnClose, undefined, 'modalClose')
         },
       })
       return
     }
     if (!node && pluginModalOpen) {
       closingModalFromTree = true
-      modal.close()
-      pluginModalOpen = false
-      modalState.error = ''
-      closingModalFromTree = false
+      try {
+        modal.close()
+      } finally {
+        pluginModalOpen = false
+        modalState.error = ''
+        closingModalFromTree = false
+      }
     }
   }
 
@@ -396,10 +474,12 @@
       uploadBind = ''
       uploadName = ''
       uploadRatio = 0
-      if (deferredRender) {
+      if (deferredRender && !destroyed && session) {
         const next = deferredRender
         deferredRender = null
-        applyTree(next.tree)
+        applyTree(next.tree, next.revision)
+      } else {
+        deferredRender = null
       }
     }
   }
@@ -418,8 +498,8 @@
       label: node.text ?? '',
       buttonStyle: node.style === 'primary' ? 'prominent' : node.style === 'plain' ? 'text' : 'neutral',
       role: node.tint === 'danger' ? 'destructive' : undefined,
-      disabled: node.disabled === true || (busy && busyHandle === node.on_click),
-      loading: busy && node.busy === true && busyHandle === node.on_click,
+      disabled: node.disabled === true || (Boolean(node.on_click) && busy && busyHandle === node.on_click),
+      loading: Boolean(node.on_click) && busy && node.busy === true && busyHandle === node.on_click,
       onclick: () => {
         if (node.on_click) enqueue(node.on_click)
       },
@@ -473,13 +553,17 @@
   onDestroy(() => {
     destroyed = true
     cancelUpload()
-    for (const pending of debounces.values()) clearTimeout(pending)
+    for (const timer of debounces.values()) clearTimeout(timer)
     debounces.clear()
     stream?.close()
     if (pluginModalOpen) {
       closingModalFromTree = true
-      modal.close()
-      pluginModalOpen = false
+      try {
+        modal.close()
+      } finally {
+        pluginModalOpen = false
+        closingModalFromTree = false
+      }
     }
     if (session) void api.views.close(session).catch(() => {})
   })

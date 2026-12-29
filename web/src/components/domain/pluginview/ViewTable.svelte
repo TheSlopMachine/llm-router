@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import {
     Banner,
     Button,
@@ -20,6 +20,7 @@
   import { viewport } from '$lib/viewport.svelte'
   import type { ViewColumn, ViewNode, ViewRow } from '$lib/types'
   import { getViewHost, isNode } from './host'
+  import { stripUploadSecrets } from './upload'
   import ViewNodes from './ViewNodes.svelte'
 
   let { node, allowGrow = false }: { node: ViewNode; allowGrow?: boolean } = $props()
@@ -30,6 +31,8 @@
   // Fallback height when a loaded table cannot grow to fill the page (modals, opt-out).
   const loadedHeight = '32rem'
   let requests = 0
+  let destroyed = false
+  let searchTimer: ReturnType<typeof setTimeout> | null = null
   const scrollProxy = new ScrollProxy({
     onscroll: (proxy) => {
       if (!node.loader || loading || failure || loaded.length >= total) return
@@ -42,8 +45,35 @@
   let loading = $state(false)
   let failure = $state('')
   let search = $state('')
+  let appliedSearch = $state('')
   let sortKey = $state<string | null>(null)
   let sortDir = $state<TableSortDir | null>(null)
+
+  function onSearchInput(value: string): void {
+    search = value
+    if (!node.loader || value === '') {
+      if (searchTimer) {
+        clearTimeout(searchTimer)
+        searchTimer = null
+      }
+      appliedSearch = value
+      return
+    }
+    if (searchTimer) clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => {
+      searchTimer = null
+      appliedSearch = value
+    }, 300)
+  }
+
+  onDestroy(() => {
+    destroyed = true
+    requests++
+    if (searchTimer) {
+      clearTimeout(searchTimer)
+      searchTimer = null
+    }
+  })
 
   // A loaded table renders its header and body as separate CSS grids, so an
   // intrinsic width (auto, min-content, max-content, fit-content) resolves
@@ -120,6 +150,16 @@
     return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
   }
 
+  function searchText(value: unknown): string {
+    if (typeof value === 'string' || typeof value === 'number') return String(value)
+    if (isNode(value)) {
+      if (typeof value.text === 'string') return value.text
+      if (typeof value.label === 'string') return value.label
+      if (typeof value.title === 'string') return value.title
+    }
+    return ''
+  }
+
   function isEmptyValue(value: unknown): boolean {
     if (value === undefined || value === null) return true
     if (typeof value === 'string' || typeof value === 'number') {
@@ -129,6 +169,9 @@
     if (isNode(value) && value.type === 'text') {
       const valueText = (value.text ?? '').trim()
       return valueText === '' || valueText === '—' || valueText === '-'
+    }
+    if (isNode(value) && value.type === 'modalities') {
+      return (value.input?.length ?? 0) === 0 && (value.output?.length ?? 0) === 0
     }
     return false
   }
@@ -158,24 +201,31 @@
   const rows = $derived.by(() => {
     if (node.loader) return loaded
     const source = Array.isArray(node.rows) ? node.rows : []
-    const needle = search.trim().toLowerCase()
+    const needle = appliedSearch.trim().toLowerCase()
     const filtered = needle
-      ? source.filter((row) => Object.values(row).some((value) => cellText(value).toLowerCase().includes(needle)))
+      ? source.filter((row) => Object.values(row).some((value) => searchText(value).toLowerCase().includes(needle)))
       : source
     if (!sortKey || !sortDir) return filtered
     const key = sortKey
     const sign = sortDir === 'asc' ? 1 : -1
-    return [...filtered].sort((a, b) => sign * cellText(a[key]).localeCompare(cellText(b[key]), undefined, { numeric: true }))
+    return [...filtered].sort((a, b) => sign * searchText(a[key]).localeCompare(searchText(b[key]), undefined, { numeric: true }))
+  })
+
+  const rowIndices = $derived.by(() => {
+    const map = new Map<ViewRow, number>()
+    if (node.row_key) return map
+    for (let index = 0; index < rows.length; index++) map.set(rows[index], index)
+    return map
   })
 
   function rowKey(row: ViewRow): string {
     const key = node.row_key ? row[node.row_key] : undefined
     if (typeof key === 'string' || typeof key === 'number') return String(key)
-    return String(rows.indexOf(row))
+    return String(rowIndices.get(row) ?? 0)
   }
 
   async function load(offset: number, keepScroll = false): Promise<void> {
-    if (!node.key) return
+    if (!node.key || destroyed) return
     const request = ++requests
     loading = true
     failure = ''
@@ -186,17 +236,18 @@
         limit: pageSize,
         sort: sortKey ?? undefined,
         direction: sortDir ?? undefined,
-        search: search.trim() || undefined,
+        search: appliedSearch.trim() || undefined,
       })
-      if (request !== requests) return
+      if (destroyed || request !== requests) return
+      stripUploadSecrets(page.rows.flatMap((row) => Object.values(row).filter(isNode)))
       // Query changes start at the top. view:reload keeps the current scroll.
       if (offset === 0 && !keepScroll) scrollProxy.scrollToEdge('top', false)
       loaded = offset === 0 ? page.rows : [...loaded, ...page.rows]
-      total = page.total
+      total = offset > 0 && page.rows.length === 0 ? loaded.length : page.total
     } catch (e) {
-      if (request === requests) failure = getErrorMessage(e)
+      if (!destroyed && request === requests) failure = getErrorMessage(e)
     } finally {
-      if (request === requests) loading = false
+      if (!destroyed && request === requests) loading = false
     }
   }
 
@@ -204,7 +255,7 @@
   // the parent interval render is not a new query.
   const queryToken = $derived.by(() => {
     if (!node.loader || !node.key) return ''
-    return `${node.key}\n${sortKey ?? ''}\n${sortDir ?? ''}\n${search}`
+    return `${node.key}\n${sortKey ?? ''}\n${sortDir ?? ''}\n${appliedSearch}`
   })
   const reloadCount = $derived(node.loader && node.key ? host.reloads(node.key) : 0)
   let lastQuery = ''
@@ -250,9 +301,9 @@
   <Text foregroundStyle="secondary" text={node.empty ?? ''} />
 {/snippet}
 
-<div class="table-region" class:fills={fillsHeight}>
+<div class="table-region" class:fills={fillsHeight} title={node.tooltip}>
   {#if node.search}
-    <SearchField bind:value={search} placeholder={node.placeholder} />
+    <SearchField bind:value={() => search, onSearchInput} placeholder={node.placeholder} />
   {/if}
   {#if failure}
     <Banner tint="danger" text={failure} />
@@ -309,7 +360,7 @@
               </HStack>
             {/if}
           </VStack>
-          {#if actionsColumn && row[actionsColumn.key] !== undefined}
+          {#if actionsColumn && !isEmptyValue(row[actionsColumn.key])}
             <HStack spacing="tight" valign="center">
               {@render cellContent(row[actionsColumn.key])}
             </HStack>
@@ -339,7 +390,7 @@
             icon={typeof item.icon === 'string' ? (item.icon as IconName) : undefined}
           >
             {#snippet trailing()}
-              {#if item.trailing !== undefined}
+              {#if item.trailing !== undefined && item.trailing !== null}
                 {@render cellContent(item.trailing)}
               {/if}
             {/snippet}

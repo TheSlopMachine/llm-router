@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"path"
@@ -35,6 +36,9 @@ func uploadMaxSize(node map[string]any) int64 {
 			return parsed
 		}
 	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value >= 0x1p63 || value != math.Trunc(value) {
+			return 0
+		}
 		return int64(value)
 	case int64:
 		return value
@@ -59,7 +63,9 @@ func readUploadBinding(node map[string]any, renderer *treeRenderer) (*uploadBind
 	port := 0
 	switch value := target["port"].(type) {
 	case float64:
-		port = int(value)
+		if !math.IsNaN(value) && !math.IsInf(value, 0) && value == math.Trunc(value) && value >= 1 && value <= 65535 {
+			port = int(value)
+		}
 	case int:
 		port = value
 	case int64:
@@ -109,11 +115,20 @@ func readUploadBinding(node map[string]any, renderer *treeRenderer) (*uploadBind
 	}, nil
 }
 
+func hasControlCharacter(text string) bool {
+	for _, r := range text {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func validUploadPath(pathValue string) bool {
 	if pathValue == "" || pathValue == "/" || !strings.HasPrefix(pathValue, "/") || strings.HasPrefix(pathValue, "//") {
 		return false
 	}
-	if strings.Contains(pathValue, "..") {
+	if strings.Contains(pathValue, "..") || strings.ContainsAny(pathValue, `?\#% `) || hasControlCharacter(pathValue) {
 		return false
 	}
 	return path.Clean(pathValue) == pathValue
@@ -125,10 +140,11 @@ func readUploadAuthorization(value any) (string, string, error) {
 	}
 	switch typed := value.(type) {
 	case string:
-		if typed == "" {
-			return "", "", errors.New("ui.upload target.authorization must not be empty")
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" || hasControlCharacter(trimmed) {
+			return "", "", errors.New("ui.upload target.authorization must be a non-empty header value")
 		}
-		return typed, "", nil
+		return trimmed, "", nil
 	case map[string]any:
 		environment, _ := typed["env"].(string)
 		if environment == "" || len(typed) != 1 || !environmentNamePattern.MatchString(environment) {
@@ -149,14 +165,15 @@ func stripUploadAuthorization(node map[string]any) {
 }
 
 func authorizationHeader(value string) string {
-	if strings.Contains(value, " ") {
-		return value
+	trimmed := strings.TrimSpace(value)
+	if strings.Contains(trimmed, " ") {
+		return trimmed
 	}
-	return "Bearer " + value
+	return "Bearer " + trimmed
 }
 
 func sanitizeUploadName(name string) (string, error) {
-	if name == "" || name == "." || name == ".." {
+	if name == "" || name == "." || name == ".." || hasControlCharacter(name) {
 		return "", fmt.Errorf("%w: the file name is not allowed", ErrViewRejected)
 	}
 	if strings.ContainsAny(name, `/\`) || path.IsAbs(name) || path.Base(name) != name {
@@ -192,7 +209,17 @@ func (s *Service) ViewUpload(ctx context.Context, login, sessionID string, revis
 	if err != nil {
 		return nil, err
 	}
+	if !session.action.TryLock() {
+		return nil, ErrViewBusy
+	}
+	defer session.action.Unlock()
+	// Check revision and binding after acquiring the action lock so a
+	// concurrent event cannot swap the view or binding in between.
 	session.mutex.Lock()
+	if session.closed {
+		session.mutex.Unlock()
+		return nil, ErrViewSessionMissing
+	}
 	if revision != session.revision {
 		session.mutex.Unlock()
 		return nil, ErrViewStale
@@ -213,10 +240,6 @@ func (s *Service) ViewUpload(ctx context.Context, login, sessionID string, revis
 	if size >= 0 && size > binding.maxSize+uploadFramingBytes {
 		return nil, fmt.Errorf("%w: the file is larger than max_size", ErrViewRejected)
 	}
-	if !session.action.TryLock() {
-		return nil, ErrViewBusy
-	}
-	defer session.action.Unlock()
 	session.mutex.Lock()
 	session.uploads++
 	session.lastActive = time.Now()
@@ -280,9 +303,9 @@ func (s *Service) resolveUploadAuthorization(ctx context.Context, host DockerHos
 	if err != nil {
 		return "", err
 	}
-	value := environment[binding.authorizationEnv]
-	if value == "" {
-		return "", fmt.Errorf("the container has no %s", binding.authorizationEnv)
+	value := strings.TrimSpace(environment[binding.authorizationEnv])
+	if value == "" || hasControlCharacter(value) {
+		return "", fmt.Errorf("the container has no valid %s", binding.authorizationEnv)
 	}
 	return authorizationHeader(value), nil
 }
@@ -316,24 +339,29 @@ func (s *Service) streamUpload(ctx context.Context, session *viewSession, bindin
 	writer := multipart.NewWriter(pipeWriter)
 	done := make(chan struct{})
 	var copied int64
+	var pipeErr error
 	go func() {
 		defer close(done)
 		part, err := writer.CreateFormFile("file", name)
 		if err != nil {
+			pipeErr = err
 			_ = pipeWriter.CloseWithError(err)
 			return
 		}
 		written, err := io.Copy(part, io.LimitReader(&activityReader{reader: body, session: session}, binding.maxSize+1))
 		copied = written
 		if err != nil {
+			pipeErr = err
 			_ = pipeWriter.CloseWithError(err)
 			return
 		}
 		if written > binding.maxSize {
-			_ = pipeWriter.CloseWithError(fmt.Errorf("%w: the file is larger than max_size", ErrViewRejected))
+			pipeErr = fmt.Errorf("%w: the file is larger than max_size", ErrViewRejected)
+			_ = pipeWriter.CloseWithError(pipeErr)
 			return
 		}
 		if err := writer.Close(); err != nil {
+			pipeErr = err
 			_ = pipeWriter.CloseWithError(err)
 			return
 		}
@@ -356,16 +384,32 @@ func (s *Service) streamUpload(ctx context.Context, session *viewSession, bindin
 	if err != nil {
 		_ = reader.CloseWithError(err)
 		<-done
+		if errors.Is(pipeErr, ErrViewRejected) {
+			return nil, pipeErr
+		}
 		return nil, err
 	}
 	defer response.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	// Close the pipe reader before waiting so an early container response
+	// that did not drain the request body cannot deadlock the writer goroutine.
+	_ = reader.Close()
 	<-done
+	if errors.Is(pipeErr, ErrViewRejected) {
+		return nil, pipeErr
+	}
 	if err != nil {
 		return nil, err
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return nil, fmt.Errorf("the container refused the upload: %s", strings.TrimSpace(string(answer)))
+		detail := strings.TrimSpace(string(answer))
+		if detail == "" {
+			detail = response.Status
+		}
+		return nil, fmt.Errorf("the container refused the upload: %s", detail)
+	}
+	if pipeErr != nil {
+		return nil, pipeErr
 	}
 	result := map[string]any{"name": name, "type": contentType, "size": copied}
 	if len(answer) > 0 {

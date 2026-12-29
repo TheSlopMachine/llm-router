@@ -2,6 +2,7 @@ package luaplugin
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,5 +217,67 @@ func TestTwoProvidersShareOnePluginBudget(t *testing.T) {
 	}
 	if first.Allocated != second.Allocated || !first.Shared || !second.Shared {
 		t.Fatalf("shared budgets differ: %+v vs %+v", first, second)
+	}
+}
+
+type failingApplyDocker struct {
+	stubDocker
+	err error
+}
+
+func (host failingApplyDocker) ApplyResources(context.Context, dockerhost.Policy) error {
+	return host.err
+}
+
+func TestPutDockerLimitsDoesNotPersistWhenApplyFails(t *testing.T) {
+	service, plugin := installBudgetPlugin(t, configurableDockerPlugin)
+	ctx := context.Background()
+	if _, err := service.PutDockerLimits(ctx, plugin.ID, DockerBudgetUpdate{CPU: 6, MemoryBytes: 12 << 30}, false); err != nil {
+		t.Fatalf("seed put: %v", err)
+	}
+	service.SetDocker(failingApplyDocker{stubDocker: stubDocker{cpu: 8, memory: 16 << 30}, err: context.DeadlineExceeded})
+	if _, err := service.PutDockerLimits(ctx, plugin.ID, DockerBudgetUpdate{CPU: 4, MemoryBytes: 8 << 30}, false); err == nil {
+		t.Fatal("expected apply failure")
+	}
+	row, err := query.First[record.PluginDockerBudget](ctx, service.database, clause.Eq{Column: "plugin_id", Value: plugin.ID})
+	if err != nil {
+		t.Fatalf("row: %v", err)
+	}
+	if row.CPUMillicores != 6000 || row.MemoryBytes != 12<<30 {
+		t.Fatalf("failed apply overwrote budget: %+v", row)
+	}
+}
+
+func TestPutDockerLimitsRejectsNonFiniteCPU(t *testing.T) {
+	service, plugin := installBudgetPlugin(t, configurableDockerPlugin)
+	nan := 0.0
+	nan = nan / nan
+	if _, err := service.PutDockerLimits(context.Background(), plugin.ID, DockerBudgetUpdate{CPU: nan, MemoryBytes: 8 << 30}, false); err == nil {
+		t.Fatal("expected NaN cpu to fail")
+	}
+}
+
+func TestLuaLockRejectsNullByte(t *testing.T) {
+	source := `
+local plugin = require("plugin")
+plugin.manifest { id = "test/lock-null", name = "Lock", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+plugin.provider("locknull", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+	service, record := installBudgetPlugin(t, source)
+	t.Cleanup(service.Close)
+	stateErr := service.run(callSpec{ctx: context.Background(), record: record, providerKey: "locknull", kind: kindRequest, timeout: 5 * time.Second}, func(inv *invocation) error {
+		L := inv.sb.L
+		fn, err := L.LoadString(`local ctx = ...; ctx:lock("\0docker-budget", "5s", function() end)`)
+		if err != nil {
+			return err
+		}
+		L.Push(fn)
+		L.Push(inv.ctxValue())
+		return L.PCall(1, 0, nil)
+	})
+	if stateErr == nil || !strings.Contains(stateErr.Error(), "null bytes") {
+		t.Fatalf("ctx:lock null byte err = %v", stateErr)
 	}
 }

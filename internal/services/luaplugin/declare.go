@@ -176,13 +176,18 @@ func (d *declarations) finish(sb *sandbox) error {
 				views = append(views, method.View)
 			}
 		}
-		if provider.Settings != nil && provider.Settings.View != "" {
-			views = append(views, provider.Settings.View)
-			provider.Settings.Secrets = d.secretBindings(provider.Settings.View)
-		}
 		if provider.Settings != nil {
+			if provider.Settings.View != "" {
+				views = append(views, provider.Settings.View)
+				provider.Settings.Secrets = append(provider.Settings.Secrets, d.secretBindings(provider.Settings.View)...)
+			}
 			for _, page := range provider.Settings.Pages {
 				views = append(views, page.View)
+				for _, secret := range d.secretBindings(page.View) {
+					if !slices.Contains(provider.Settings.Secrets, secret) {
+						provider.Settings.Secrets = append(provider.Settings.Secrets, secret)
+					}
+				}
 			}
 		}
 		if provider.Proxy != nil && provider.Proxy.View != "" {
@@ -779,6 +784,9 @@ func (sb *sandbox) readSettingsPage(L *lua.LState, value lua.LValue, caller stri
 	for _, name := range page.Params {
 		if !declarationKeyPattern.MatchString(name) {
 			options.Fail("params", "name %q must match %s", name, declarationKeyPattern.String())
+		}
+		if name == "provider" || name == "settings" || name == "page" || name == "credential" {
+			options.Fail("params", "name %q is reserved", name)
 		}
 		if seen[name] {
 			options.Fail("params", "name %q is declared twice", name)

@@ -8,7 +8,9 @@
 
   const host = getViewHost()
 
-  const tabs = $derived((node.children ?? []).filter(isNode).filter((child) => child.type === 'tab'))
+  const tabs = $derived(
+    (node.children ?? []).filter(isNode).filter((child) => child.type === 'tab' && child.visible !== false),
+  )
 
   // Without bind the selection is local to the browser.
   let localValue = $state('')
@@ -43,6 +45,7 @@
 
   const selected = $derived.by(() => {
     const bound = boundValue()
+    if (bound === '') return tabs[0]
     return tabs.find((tab) => tabKey(tab) === bound || tabTitle(tab) === bound) ?? tabs[0]
   })
   const selectedChildren = $derived(selected ? (selected.children ?? []).filter(isNode) : [])
@@ -57,19 +60,22 @@
   }
 </script>
 
-<VStack spacing="default" {grow}>
-  <Picker
-    pickerStyle="segmented"
-    value={selected ? optionValue(selected) : ''}
-    options={tabs.map((tab) => ({
-      value: optionValue(tab),
-      label: tabTitle(tab),
-      badge: tab.badge,
-    }))}
-    disabled={node.disabled === true}
-    onchange={select}
-  />
-  {#if selected}
-    <ViewNodes nodes={selectedChildren} allowGrow={grow} />
-  {/if}
-</VStack>
+{#if tabs.length > 0}
+  <VStack spacing="default" {grow} title={node.tooltip}>
+    <Picker
+      pickerStyle="segmented"
+      value={selected ? optionValue(selected) : ''}
+      options={tabs.map((tab) => ({
+        value: optionValue(tab),
+        label: tabTitle(tab),
+        badge: tab.badge,
+        disabled: tab.disabled === true,
+      }))}
+      disabled={node.disabled === true}
+      onchange={select}
+    />
+    {#if selected}
+      <ViewNodes nodes={selectedChildren} allowGrow={grow} />
+    {/if}
+  </VStack>
+{/if}

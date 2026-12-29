@@ -37,6 +37,9 @@
     get uploadBusy() {
       return host.uploadBusy
     },
+    get uploadBind() {
+      return host.uploadBind
+    },
     get uploadName() {
       return host.uploadName
     },
@@ -64,8 +67,8 @@
           label: node.text ?? '',
           buttonStyle: node.style === 'primary' ? 'prominent' : node.style === 'plain' ? 'text' : 'neutral',
           role: node.tint === 'danger' ? 'destructive' : undefined,
-          disabled: node.disabled === true || (state.busy && state.busyHandle === node.on_click),
-          loading: state.busy && node.busy === true && state.busyHandle === node.on_click,
+          disabled: node.disabled === true || (Boolean(node.on_click) && state.busy && state.busyHandle === node.on_click),
+          loading: Boolean(node.on_click) && state.busy && node.busy === true && state.busyHandle === node.on_click,
           onclick: () => {
             if (node.on_click) host.send(node.on_click)
           },

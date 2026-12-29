@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -27,7 +28,7 @@ func TestSanitizeUploadName(t *testing.T) {
 	if name != "model.gguf" {
 		t.Fatalf("name = %q", name)
 	}
-	for _, bad := range []string{"", ".", "..", `..\secret\model.gguf`, "../model.gguf", "dir/model.gguf", "/tmp/model.gguf"} {
+	for _, bad := range []string{"", ".", "..", `..\secret\model.gguf`, "../model.gguf", "dir/model.gguf", "/tmp/model.gguf", "bad\r\nname.gguf", "bad\x00name.gguf"} {
 		if _, err := sanitizeUploadName(bad); err == nil {
 			t.Fatalf("expected %q to fail", bad)
 		}
@@ -50,13 +51,32 @@ func TestUploadMaxSize(t *testing.T) {
 	if got := uploadMaxSize(map[string]any{}); got != 0 {
 		t.Fatalf("missing max size = %d", got)
 	}
+	for _, bad := range []any{math.NaN(), math.Inf(1), -1.0, 1.5, 1e20} {
+		if got := uploadMaxSize(map[string]any{"max_size": bad}); got != 0 {
+			t.Fatalf("bad max size %v = %d, want 0", bad, got)
+		}
+	}
+}
+
+func TestUploadAuthorizationValidation(t *testing.T) {
+	if got := authorizationHeader("  secret  "); got != "Bearer secret" {
+		t.Fatalf("trimmed token = %q", got)
+	}
+	if got := authorizationHeader("  Basic abc  "); got != "Basic abc" {
+		t.Fatalf("trimmed scheme = %q", got)
+	}
+	for _, bad := range []string{"", "   ", "tok\r\nen", "tok\x00en"} {
+		if _, _, err := readUploadAuthorization(bad); err == nil {
+			t.Fatalf("expected authorization %q to fail", bad)
+		}
+	}
 }
 
 func TestValidUploadPath(t *testing.T) {
 	if !validUploadPath("/uploads") {
 		t.Fatal("expected /uploads to pass")
 	}
-	for _, bad := range []string{"", "/", "uploads", "/uploads/", "/uploads/../etc", "/foo/../../etc", "//uploads"} {
+	for _, bad := range []string{"", "/", "uploads", "/uploads/", "/uploads/../etc", "/foo/../../etc", "//uploads", "/uploads?x=1", "/uploads#frag", `/uploads\etc`, "/%2e%2e/etc", "/uploads\x00", "/my uploads"} {
 		if validUploadPath(bad) {
 			t.Fatalf("expected %q to fail", bad)
 		}
@@ -257,6 +277,72 @@ func TestViewUploadEnforcesMaxSize(t *testing.T) {
 	}
 	if _, err := service.ViewUpload(context.Background(), "login", render.Session, render.Revision, "model_file", "tiny.gguf", "", -1, strings.NewReader("123456789")); !errors.Is(err, ErrViewRejected) {
 		t.Fatalf("stream size: %v", err)
+	}
+
+	okServer := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		_, _ = io.Copy(io.Discard, request.Body)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Body:       io.NopCloser(strings.NewReader(`{"upload_id":"u1"}`)),
+			Header:     make(http.Header),
+		}, nil
+	})}
+	okService, okRender := startUploadService(t, uploadDocker{stubDocker: stubDocker{cpu: 8, memory: 16 << 30}, client: okServer, base: "http://manager:8090", token: "manager-secret"})
+	if _, err := okService.ViewUpload(context.Background(), "login", okRender.Session, okRender.Revision, "model_file", "tiny.gguf", "", -1, strings.NewReader("123456789")); !errors.Is(err, ErrViewRejected) {
+		t.Fatalf("oversize stream with 200 response: %v", err)
+	}
+}
+
+func TestViewUploadEarlyResponseDoesNotDeadlock(t *testing.T) {
+	early := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusUnauthorized,
+			Status:     "401 Unauthorized",
+			Body:       io.NopCloser(strings.NewReader("")),
+			Header:     make(http.Header),
+		}, nil
+	})}
+	service, render := startUploadService(t, uploadDocker{stubDocker: stubDocker{cpu: 8, memory: 16 << 30}, client: early, base: "http://manager:8090", token: "manager-secret"})
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.ViewUpload(context.Background(), "login", render.Session, render.Revision, "model_file", "tiny.gguf", "", -1, strings.NewReader("GGUF"))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "401 Unauthorized") {
+			t.Fatalf("early response err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ViewUpload deadlocked on early container response")
+	}
+}
+
+func TestViewUploadRejectsMissingBindWithoutLeakingAuthorization(t *testing.T) {
+	source := strings.Replace(uploadPlugin, `bind = "model_file",`, ``, 1)
+	source = strings.Replace(source, `authorization = { env = "UPLOAD_TOKEN" },`, `authorization = "super-secret-token",`, 1)
+	source = strings.Replace(source, `id = "test/upload"`, `id = "test/upload-leak"`, 1)
+	database := testutil.SetupTestSQLite(t)
+	service, err := New(database, nil)
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+	t.Cleanup(service.Close)
+	service.SetDocker(stubDocker{cpu: 8, memory: 16 << 30})
+	record, err := service.InstallSQLite(context.Background(), []byte(source), PluginOrigin{Manual: true})
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	render, err := service.OpenView(context.Background(), ViewOpen{
+		Login: "login", Slot: SlotPluginPage, PluginID: record.ID, Page: "store", View: "store",
+	})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	encoded, _ := json.Marshal(render.Tree)
+	if !render.Crashed || strings.Contains(string(encoded), "super-secret-token") {
+		t.Fatalf("upload without bind leaked or succeeded: crashed=%v tree=%s", render.Crashed, encoded)
 	}
 }
 
