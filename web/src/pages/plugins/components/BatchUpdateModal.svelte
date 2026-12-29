@@ -119,6 +119,7 @@
           docker={item.permissions.docker}
           libraries={item.permissions.libraries}
           diff={item.diff}
+          grouped={false}
         />
       </ListRow>
     {/each}

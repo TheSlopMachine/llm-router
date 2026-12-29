@@ -1,12 +1,11 @@
 <script lang="ts">
   import { api } from '$lib/api'
   import { createListResource } from '$lib/list-resource.svelte'
-  import { Banner, Button, ContentUnavailable, FilePicker, FloatingView, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, ToolbarSpacer, modal, toast } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, FilePicker, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, ToolbarSpacer, modal, toast } from '@fuckyouryan/fui'
   import PluginsTable from './components/PluginsTable.svelte'
-  import PluginDetails from './components/PluginDetails.svelte'
   import ManageRepositoriesModal from './components/ManageRepositoriesModal.svelte'
   import { createPluginState } from './components/plugin-state.svelte'
-  import { buildPluginRows, matchesRow, type PluginRow } from '$lib/plugin-search'
+  import { buildPluginRows, matchesRow } from '$lib/plugin-search'
   import { getErrorMessage } from '$lib/errors'
   import type { Plugin, PluginRepo, PluginRepoEntry, PluginUpdate } from '$lib/types'
   import { t } from '$lib/i18n.svelte'
@@ -57,7 +56,6 @@
 
   let query = $state('')
   let refreshing = $state(false)
-  let details = $state<{ row: PluginRow; anchor: HTMLElement } | null>(null)
 
   // only the first load draws placeholders; a reload keeps the rows on screen
   let loading = $derived(resource.loading && resource.data.plugins.length === 0 && resource.data.repos.length === 0)
@@ -234,19 +232,7 @@
       {/each}
     {/if}
 
-    <PluginsTable rows={visibleRows} {loading} dockerConfigured={resource.data.dockerConfigured} {pluginState} ondetails={(row, anchor) => { details = { row, anchor } }} {empty} />
+    <PluginsTable rows={visibleRows} {loading} dockerConfigured={resource.data.dockerConfigured} {pluginState} ondetails={(row) => pluginState.openDetails(row)} {empty} />
   </Section>
-
-  <FloatingView
-    open={Boolean(details)}
-    anchor={details?.anchor}
-    width="md"
-    onclose={() => { details = null }}
-    label={t('plugins.details')}
-  >
-    {#snippet children()}
-      {#if details}<PluginDetails row={details.row} />{/if}
-    {/snippet}
-  </FloatingView>
 {/if}
 </Swap>

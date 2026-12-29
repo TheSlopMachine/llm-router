@@ -2,6 +2,8 @@
 
 ## Done (2026-12-29, v4.0.0)
 
+- **Unified plugin details and permissions modal.** The plugin install, update, upload, and version review modal now shows the plugin icon, description, and compact metadata above grouped permission rows with small domain chips (subdomains grouped under their primary domain with exact hosts in tooltips), short Docker limit chips, and library versions without source hashes or file paths. The info button on plugin rows now opens the same modal with a `Close` button instead of a floating popover.
+
 - **Inline plugin versions.** Plugin rows now show the version as a plain gray label between the title and info icon instead of a right-side chip, with optical bleed alignment on the info button (`fui v6.4`).
 
 - **Plugin Docker chip and setup prompt.** Plugin rows now show a yellow `Needs Docker` chip only when Docker is not configured. Installing a Docker plugin without Docker configured opens a prompt explaining that the plugin requires Docker, with `Cancel` and `Setup` buttons that open the `Set Up Docker` wizard.

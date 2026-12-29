@@ -7,7 +7,7 @@ import BatchUpdateModal, { type BatchPermissionChangeItem, type BatchUnchangedIt
 import { errorCode, getErrorMessage } from '$lib/errors'
 import { t, tx } from '$lib/i18n.svelte'
 import { diffPermissions, permissionsChanged } from '$lib/plugin-permissions'
-import { describeUpdate, isVersionDowngrade, type PluginRow } from '$lib/plugin-search'
+import { describeCompatibility, describeUpdate, isVersionDowngrade, type PluginRow } from '$lib/plugin-search'
 import type { Plugin, PluginPreview, PluginUpdate, PluginVersion } from '$lib/types'
 
 /**
@@ -163,6 +163,43 @@ export function createPluginState(options: {
     }
   }
 
+  function rowSource(row: PluginRow): string {
+    if (row.repo) return row.repo.title || row.repo.id
+    return row.plugin?.origin.manual ? t('plugins.installed_manually') : ''
+  }
+
+  function rowModalProps(row: PluginRow) {
+    return {
+      description: row.description,
+      author: row.author,
+      license: row.license,
+      source: rowSource(row),
+      sourceUrl: row.repo?.url,
+      iconUrl: row.iconUrl,
+      subsystems: row.subsystems,
+    }
+  }
+
+  function openDetails(row: PluginRow): void {
+    const error = row.incompatible && row.incompatibleDetail
+      ? describeCompatibility(row.incompatibleDetail)
+      : row.file?.error || undefined
+    modal.open({
+      title: row.name,
+      subtitle: row.version ? `v${row.version}` : undefined,
+      size: 'md',
+      severity: 'low',
+      content: PluginPermissionsModal,
+      props: {
+        ...rowModalProps(row),
+        permissions: row.permissions,
+        error,
+        pages: row.plugin ? row.plugin.pages : [],
+        pluginId: row.plugin?.id,
+      },
+    })
+  }
+
   function showInstallPermissions(row: PluginRow): void {
     const permissions = row.permissions
     if (!row.file || !permissions || row.incompatible) return
@@ -173,6 +210,7 @@ export function createPluginState(options: {
       severity: 'medium',
       content: PluginPermissionsModal,
       props: {
+        ...rowModalProps(row),
         permissions,
         diff: null,
         confirmLabel: t('plugins.install'),
@@ -213,6 +251,7 @@ export function createPluginState(options: {
       severity: 'medium',
       content: PluginPermissionsModal,
       props: {
+        ...rowModalProps(row),
         permissions: nextPermissions,
         diff: diffPermissions(plugin.permissions, nextPermissions),
         confirmLabel: t('common.actions.update'),
@@ -417,6 +456,7 @@ export function createPluginState(options: {
   }
 
   function reviewOrInstallVersion(
+    row: PluginRow,
     repoId: string,
     path: string,
     version: PluginVersion,
@@ -434,6 +474,7 @@ export function createPluginState(options: {
         severity: 'medium',
         content: PluginPermissionsModal,
         props: {
+          ...rowModalProps(row),
           permissions,
           diff: plugin ? diffPermissions(plugin.permissions, permissions) : null,
           warning: downgrade ? t('plugins.downgrade.warning') : undefined,
@@ -447,6 +488,7 @@ export function createPluginState(options: {
   }
 
   return {
+    openDetails,
     reviewOrApply,
     reviewOrInstallVersion,
     updateAll,

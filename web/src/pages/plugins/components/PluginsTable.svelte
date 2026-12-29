@@ -24,7 +24,7 @@
     /** null when Docker connection state could not be loaded */
     dockerConfigured: boolean | null
     pluginState: ReturnType<typeof createPluginState>
-    ondetails: (row: PluginRow, anchor: HTMLElement) => void
+    ondetails: (row: PluginRow) => void
     empty: Snippet<[]>
   } = $props()
 
@@ -144,7 +144,7 @@
       <Text size="sm" foregroundStyle="secondary">{plugin.update ? describeUpdate(plugin.update) : `v${plugin.version}`}</Text>
     {/if}
     <Button buttonStyle="text" size="sm" bleed icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
-      onclick={(e) => ondetails(plugin, e.currentTarget as HTMLElement)} />
+      onclick={() => ondetails(plugin)} />
     {#if inlineChips}{@render chips(plugin)}{/if}
   {/snippet}
   {#snippet trailing()}
@@ -206,7 +206,7 @@
           const loc = repoLocation(currentRow)
           if (!loc) return
           close()
-          pluginState.reviewOrInstallVersion(loc.repoId, loc.path, ver, currentRow.plugin)
+          pluginState.reviewOrInstallVersion(currentRow, loc.repoId, loc.path, ver, currentRow.plugin)
         }}
       >
         {#snippet row(ver)}
