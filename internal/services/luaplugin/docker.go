@@ -28,11 +28,13 @@ type DockerHost interface {
 	RunCommand(ctx context.Context, policy dockerhost.Policy, text string, command []string, options dockerhost.CommandOptions) (dockerhost.CommandResult, error)
 	Wait(ctx context.Context, policy dockerhost.Policy, text string, port int, timeout time.Duration) (any, error)
 	OpenHTTP(policy dockerhost.Policy, text string, port int, timeout time.Duration) (dockerhost.ContainerHTTP, error)
+	ContainerEnvironment(ctx context.Context, policy dockerhost.Policy, text string) (map[string]string, error)
 	Connection(ctx context.Context) (dockerhost.ConnectionSettings, error)
 	Refresh(policy dockerhost.Policy, pullTags bool)
 	StopPlugin(ctx context.Context, pluginID string) error
 	RemovePlugin(ctx context.Context, pluginID string) error
 	HostCapacity(ctx context.Context) (cpu float64, memoryBytes int64, err error)
+	GPUCapable(ctx context.Context) (bool, error)
 	ApplyResources(ctx context.Context, policy dockerhost.Policy) error
 }
 
@@ -142,10 +144,11 @@ func (inv *invocation) readContainerSpec(L *lua.LState, value lua.LValue, caller
 		Image: options.String("image", ""), Build: options.String("build", ""),
 		Command: options.StringList("command"), Entrypoint: options.StringList("entrypoint"),
 		Environment: options.StringMap("environment"), WorkingDirectory: options.String("working_directory", ""),
-		User: options.String("user", ""), Volumes: options.StringMap("volumes"), Files: options.StringMap("files"),
+		User: options.String("user", ""), Files: options.StringMap("files"),
 		ReadOnly: options.Bool("read_only", false), ProxyProvider: options.String("proxy_provider", ""),
 		CPULimit: options.Number("cpu", 0, 0, 64), GPUs: options.Integer("gpus", 0, 0, 16),
 	}
+	spec.Volumes, spec.ReadOnlyVolumes = readVolumeMounts(L, options.Get("volumes"), caller+": volumes")
 	if docker := inv.record.Manifest().Docker; docker != nil && docker.Limits.Configurable {
 		if options.Has("memory") || options.Has("cpu") {
 			L.RaiseError("%s: memory and cpu come from the plugin allocation", caller)
@@ -262,6 +265,25 @@ func (inv *invocation) dockerValue() lua.LValue {
 			rows.Append(statusValue(L, status))
 		}
 		L.Push(rows)
+		return 1
+	}))
+	table.RawSetString("allocation", L.NewFunction(func(L *lua.LState) int {
+		service, policy := inv.dockerPolicy(L)
+		gpu, err := service.GPUCapable(inv.ctx)
+		if err != nil {
+			inv.dockerFailure(L, "ctx.docker:allocation", err)
+		}
+		containers := L.NewTable()
+		for key, allocated := range policy.Allocated {
+			row := L.NewTable()
+			row.RawSetString("cpu", lua.LNumber(allocated.CPU))
+			row.RawSetString("memory_bytes", lua.LNumber(allocated.MemoryBytes))
+			containers.RawSetString(key, row)
+		}
+		result := L.NewTable()
+		result.RawSetString("gpu", lua.LBool(gpu))
+		result.RawSetString("containers", containers)
+		L.Push(result)
 		return 1
 	}))
 	table.RawSetString("park_exit", L.NewFunction(func(L *lua.LState) int {
@@ -641,4 +663,48 @@ func (s *Service) waitsForDocker(ctx context.Context, manifest *Manifest) (bool,
 		return false, fmt.Errorf("read docker connection: %w", err)
 	}
 	return connection.Endpoint == "", nil
+}
+
+// readVolumeMounts reads name to path, or name to { path, read_only }.
+func readVolumeMounts(L *lua.LState, value lua.LValue, caller string) (map[string]string, map[string]bool) {
+	if value == lua.LNil {
+		return nil, nil
+	}
+	table, ok := value.(*lua.LTable)
+	if !ok {
+		L.RaiseError("%s must be a table", caller)
+		return nil, nil
+	}
+	volumes := map[string]string{}
+	readOnly := map[string]bool{}
+	table.ForEach(func(key, item lua.LValue) {
+		name, ok := key.(lua.LString)
+		if !ok {
+			L.RaiseError("%s: keys must be strings", caller)
+			return
+		}
+		switch typed := item.(type) {
+		case lua.LString:
+			volumes[string(name)] = string(typed)
+		case *lua.LTable:
+			options := luavalue.CheckOptions(L, typed, caller+"."+string(name), "path", "read_only")
+			pathValue := options.String("path", "")
+			if pathValue == "" {
+				options.Fail("path", "is required")
+			}
+			volumes[string(name)] = pathValue
+			if options.Bool("read_only", false) {
+				readOnly[string(name)] = true
+			}
+		default:
+			L.RaiseError("%s: value of %q must be a path or { path, read_only }", caller, string(name))
+		}
+	})
+	if len(volumes) == 0 {
+		return nil, nil
+	}
+	if len(readOnly) == 0 {
+		return volumes, nil
+	}
+	return volumes, readOnly
 }

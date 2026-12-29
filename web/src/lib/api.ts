@@ -201,6 +201,39 @@ export const api = {
 
     streamUrl: (session: string): string =>
       `/api/llm-router/dashboard/views/${encodeURIComponent(session)}/stream`,
+
+    upload: (
+      session: string,
+      bind: string,
+      revision: number,
+      file: File,
+      onProgress?: (ratio: number) => void,
+    ): { promise: Promise<ViewRender>; abort: () => void } => {
+      const request = new XMLHttpRequest()
+      const promise = new Promise<ViewRender>((resolve, reject) => {
+        const body = new FormData()
+        body.append('file', file)
+        request.open('POST', `/api/llm-router/dashboard/views/${encodeURIComponent(session)}/uploads?bind=${encodeURIComponent(bind)}&revision=${encodeURIComponent(String(revision))}`)
+        request.upload.onprogress = (event) => {
+          if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total)
+        }
+        request.onload = () => {
+          if (request.status >= 200 && request.status < 300) {
+            try {
+              resolve(JSON.parse(request.responseText) as ViewRender)
+            } catch (parseError) {
+              reject(parseError)
+            }
+            return
+          }
+          void requestError(new Response(request.responseText, { status: request.status })).then(reject)
+        }
+        request.onerror = () => reject(new Error('upload failed'))
+        request.onabort = () => reject(new DOMException('The upload was cancelled.', 'AbortError'))
+        request.send(body)
+      })
+      return { promise, abort: () => request.abort() }
+    },
   },
 
   // Installed plugins

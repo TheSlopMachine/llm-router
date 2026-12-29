@@ -31,6 +31,8 @@ const (
 	maxLoaderWindow    = pluginspec.ViewLoaderRows
 	maxBoundText       = 4096
 	maxBoundFile       = 1 << 20
+	maxUploadBytes     = pluginspec.ViewUploadBytes
+	uploadTimeout      = 24 * time.Hour
 	streamGracePeriod  = 30 * time.Second
 	sessionIdleTimeout = 10 * time.Minute
 	viewJanitorTick    = 10 * time.Second
@@ -129,6 +131,19 @@ type viewBinding struct {
 	maxLength int
 	maxSize   int64
 	secret    bool
+	upload    *uploadBinding
+}
+
+// uploadBinding is the container target of one ui.upload widget.
+type uploadBinding struct {
+	container        string
+	port             int
+	path             string
+	complete         string
+	multiple         bool
+	accept           []string
+	authorization    string
+	authorizationEnv string
 }
 
 // viewSession is one open view.
@@ -161,6 +176,7 @@ type viewSession struct {
 	listeners   map[int]chan ViewMessage
 	nextID      int
 	lastActive  time.Time
+	uploads     int
 	streamGone  time.Time
 	unsubscribe []func()
 	closed      bool
@@ -216,6 +232,19 @@ func (s *Service) ViewActionName(login, sessionID, handle string) (string, error
 		return "", ErrViewStale
 	}
 	return action.name, nil
+}
+
+// expired reports whether the janitor should close the session. An upload
+// in flight keeps the session alive.
+func (session *viewSession) expired(now time.Time) bool {
+	session.mutex.Lock()
+	defer session.mutex.Unlock()
+	if session.uploads > 0 {
+		return false
+	}
+	gone := len(session.listeners) == 0 && !session.streamGone.IsZero() && now.Sub(session.streamGone) > streamGracePeriod
+	idle := now.Sub(session.lastActive) > sessionIdleTimeout
+	return gone || idle
 }
 
 // lookup finds the action of a handle: the current and the previous
@@ -279,11 +308,7 @@ func (s *Service) startViewJanitor() {
 				s.views.mutex.Lock()
 				var expired []*viewSession
 				for _, session := range s.views.sessions {
-					session.mutex.Lock()
-					gone := len(session.listeners) == 0 && !session.streamGone.IsZero() && now.Sub(session.streamGone) > streamGracePeriod
-					idle := now.Sub(session.lastActive) > sessionIdleTimeout
-					session.mutex.Unlock()
-					if gone || idle {
+					if session.expired(now) {
 						expired = append(expired, session)
 					}
 				}
@@ -770,7 +795,7 @@ func (inv *invocation) viewObject(session *viewSession) *lua.LTable {
 		return 0
 	})
 	method("go", func(L *lua.LState) int {
-		target := inv.sb.viewReference(L, L.Get(2), "view:go")
+		target := inv.sb.viewTarget(L, L.Get(2), "view:go")
 		if inv.sb.declared.views[target] == nil {
 			L.ArgError(2, "no view "+target)
 		}
@@ -1144,7 +1169,7 @@ type treeRenderer struct {
 	timers        int
 }
 
-var actionProps = map[string]bool{"on_click": true, "on_change": true, "on_select": true, "on_tick": true, "on_fire": true, "on_event": true}
+var actionProps = map[string]bool{"on_click": true, "on_change": true, "on_select": true, "on_tick": true, "on_fire": true, "on_event": true, "on_complete": true}
 
 var knownWidgets = func() map[string]bool {
 	known := map[string]bool{}
@@ -1441,6 +1466,14 @@ func (renderer *treeRenderer) node(value lua.LValue, depth int) (map[string]any,
 				}
 			}
 		}
+		if kind == "upload" {
+			upload, err := readUploadBinding(node, renderer)
+			if err != nil {
+				return nil, err
+			}
+			binding.upload = upload
+			binding.maxSize = uploadMaxSize(node)
+		}
 		renderer.bindings[bind] = binding
 		if !binding.secret {
 			if current := getPath(renderer.state, bind); current != lua.LNil {
@@ -1574,6 +1607,8 @@ func coerceValue(binding viewBinding, value any) (any, error) {
 			return nil, errors.New("is larger than max_size")
 		}
 		return object, nil
+	case "upload":
+		return nil, errors.New("uploads travel on the upload route, not in view events")
 	case "date":
 		switch value.(type) {
 		case string, float64:
@@ -1604,7 +1639,16 @@ func (inv *invocation) loadRows(view *lua.LTable, loader string, query ViewQuery
 	if definition == nil || definition.data[loader] == nil {
 		return nil, fmt.Errorf("the view declares no data loader %q", loader)
 	}
-	queryValue := map[string]any{"offset": float64(query.Offset), "limit": float64(query.Limit), "sort": query.Sort, "direction": query.Direction, "search": query.Search}
+	queryValue := map[string]any{"offset": float64(query.Offset), "limit": float64(query.Limit)}
+	if query.Sort != "" {
+		queryValue["sort"] = query.Sort
+	}
+	if query.Direction != "" {
+		queryValue["direction"] = query.Direction
+	}
+	if query.Search != "" {
+		queryValue["search"] = query.Search
+	}
 	results, err := inv.callFunction(definition.data[loader], 1, view, inv.ctxValue(), inv.push(queryValue))
 	if err != nil {
 		return nil, err

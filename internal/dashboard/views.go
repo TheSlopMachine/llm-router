@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
@@ -15,6 +18,9 @@ import (
 
 // viewHeartbeat keeps proxies from closing an idle view stream.
 const viewHeartbeat = 25 * time.Second
+
+// uploadOverhead leaves room for multipart framing around one file.
+const uploadOverhead = 1 << 20
 
 // privateViewLogin is the login of views opened through the admin listener,
 // which has no session cookie.
@@ -178,6 +184,87 @@ func (h *Handler) apiViewData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.json(w, http.StatusOK, rows)
+}
+
+// apiViewUpload streams one ui.upload file into the plugin container.
+// @Summary      Upload a plugin view file
+// @Description  Streams one file of a ui.upload widget into the plugin container and returns the new render.
+// @Tags         Views
+// @Accept       multipart/form-data
+// @Produce      json
+// @Param        session path string true "View session"
+// @Param        bind query string true "Bound upload path"
+// @Param        revision query int true "Render revision"
+// @Param        file formData file true "File"
+// @Success      200 {object} luaplugin.ViewRender
+// @Failure      400 {object} models.ErrorResponse
+// @Failure      401 {object} models.ErrorResponse
+// @Failure      404 {object} models.ErrorResponse
+// @Failure      409 {object} models.ErrorResponse
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/views/{session}/uploads [post]
+func (h *Handler) apiViewUpload(w http.ResponseWriter, r *http.Request) {
+	login, ok := viewLogin(r)
+	if !ok {
+		h.jsonErrCode(w, http.StatusUnauthorized, errorCodeUnauthenticated, "unauthenticated")
+		return
+	}
+	bind := r.URL.Query().Get("bind")
+	if bind == "" {
+		h.jsonErr(w, http.StatusBadRequest, "bind is required")
+		return
+	}
+	revision, err := strconv.Atoi(r.URL.Query().Get("revision"))
+	if err != nil || revision < 1 {
+		h.jsonErr(w, http.StatusBadRequest, "revision is required")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, luaplugin.MaxViewUploadBytes()+uploadOverhead)
+	reader, err := r.MultipartReader()
+	if err != nil {
+		h.jsonErr(w, http.StatusBadRequest, "invalid upload body")
+		return
+	}
+	var render *luaplugin.ViewRender
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			h.jsonErr(w, http.StatusBadRequest, "invalid upload body")
+			return
+		}
+		if part.FormName() != "file" {
+			_ = part.Close()
+			continue
+		}
+		render, err = h.luaService.ViewUpload(r.Context(), login, r.PathValue("session"), revision, bind, uploadPartName(part.Header.Get("Content-Disposition")), part.Header.Get("Content-Type"), r.ContentLength, part)
+		_ = part.Close()
+		if err != nil {
+			h.viewErr(w, err)
+			return
+		}
+		break
+	}
+	if render == nil {
+		h.jsonErr(w, http.StatusBadRequest, "file is required")
+		return
+	}
+	h.json(w, http.StatusOK, render)
+}
+
+// uploadPartName reads the raw multipart filename. Part.FileName applies
+// filepath.Base, which would hide a path the contract rejects.
+func uploadPartName(disposition string) string {
+	_, params, err := mime.ParseMediaType(disposition)
+	if err != nil {
+		return ""
+	}
+	if name := params["filename"]; name != "" {
+		return name
+	}
+	return params["filename*"]
 }
 
 // apiViewClose ends a view session.

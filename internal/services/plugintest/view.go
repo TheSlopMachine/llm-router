@@ -298,6 +298,22 @@ func (driver *viewDriver) value(L *lua.LState) *lua.LTable {
 		object.check(err)
 		return object.push(rows.Rows)
 	}))
+	table.RawSetString("upload", L.NewFunction(func(L *lua.LState) int {
+		bind := L.CheckString(2)
+		options := luavalue.CheckOptions(L, L.OptTable(3, L.NewTable()), "view:upload", "name", "type", "data")
+		name := options.String("name", "upload.bin")
+		contentType := options.String("type", "application/octet-stream")
+		data := options.String("data", "")
+		env := object.env
+		render, err := env.runtime.ViewUpload(env.ctx, viewLogin, driver.session, driver.revision, bind, name, contentType, int64(len(data)), strings.NewReader(data))
+		if err != nil {
+			raise(L, err)
+		}
+		if err := driver.apply(render); err != nil {
+			raise(L, err)
+		}
+		return 0
+	}))
 	metatable := L.NewTable()
 	metatable.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
 		switch L.CheckString(2) {

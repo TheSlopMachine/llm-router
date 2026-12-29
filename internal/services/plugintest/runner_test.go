@@ -384,3 +384,68 @@ func TestRunUsesFakeDocker(t *testing.T) {
 		}
 	}
 }
+
+const uploadPlugin = `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest {
+  id = "acme/upload", name = "Upload", version = "1.0.0", api = "3.0",
+  hosts = { "api.acme.example" },
+  docker = {
+    images = { box = "ghcr.io/acme/box@sha256:0000000000000000000000000000000000000000000000000000000000000000" },
+    limits = { memory = "256MiB", cpu = 1, containers = 1 },
+  },
+}
+local store = ui.view("store", {
+  init = function() return {} end,
+  render = function(view)
+    return ui.vstack {
+      ui.button { "Start", on_click = "start" },
+      ui.upload {
+        bind = "model_file", max_size = "1MiB",
+        target = { container = "manager", port = 8090, path = "/uploads", authorization = { env = "UPLOAD_TOKEN" } },
+        on_complete = "done",
+      },
+      ui.text(view.state.done or ""),
+    }
+  end,
+  actions = {
+    start = function(view, ctx)
+      ctx.docker:container("manager", {
+        image = "box", ports = { 8090 },
+        environment = { UPLOAD_TOKEN = "manager-secret" },
+      }):up { port = 8090, timeout = "5s" }
+    end,
+    done = function(view, ctx, args) view.state.done = args.upload_id or args.name end,
+  },
+})
+plugin.provider("upload", {
+  pages = { { id = "store", title = "Store", view = store } },
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+
+const uploadTests = `
+local test = require("test")
+test.case("view upload streams to the container with the manager token", function(t)
+  t.http:on("POST", "http://manager:8090/uploads"):reply(200, { json = { upload_id = "u1" } })
+  local view = t:open_view("upload", "store")
+  view:click("Start")
+  view:upload("model_file", { name = "tiny.gguf", data = "GGUF" })
+  t:equal(view:text():find("u1") ~= nil, true)
+  t:equal(t.http.calls[1].headers.authorization, "Bearer manager-secret")
+  t.http:expect_done()
+end)
+`
+
+func TestRunUploadsViewFile(t *testing.T) {
+	report, err := Run(context.Background(), Options{Source: []byte(uploadPlugin), Tests: []byte(uploadTests)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range report.Cases {
+		if result.Failure != "" {
+			t.Errorf("%s failed: %s", result.Name, result.Failure)
+		}
+	}
+}

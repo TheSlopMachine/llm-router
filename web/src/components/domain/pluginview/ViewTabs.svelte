@@ -11,30 +11,57 @@
   const tabs = $derived((node.children ?? []).filter(isNode).filter((child) => child.type === 'tab'))
 
   // Without bind the selection is local to the browser.
-  let localTitle = $state('')
+  let localValue = $state('')
 
-  const selected = $derived.by(() => {
-    const bound = node.bind ? host.value(node.bind) : localTitle
-    const title = typeof bound === 'string' ? bound : ''
-    return tabs.find((tab) => tab.title === title) ?? tabs[0]
+  function tabKey(tab: ViewNode): string {
+    return typeof tab.key === 'string' ? tab.key : ''
+  }
+
+  function tabTitle(tab: ViewNode): string {
+    return tab.title ?? ''
+  }
+
+  function boundValue(): string {
+    const bound = node.bind ? host.value(node.bind) : localValue
+    return typeof bound === 'string' ? bound : ''
+  }
+
+  // Prefer keys when any tab has one, unless the current bind is a title that
+  // no key matches. Existing plugins keep binding titles.
+  const useKeys = $derived.by(() => {
+    if (!tabs.some((tab) => tabKey(tab) !== '')) return false
+    const bound = boundValue()
+    if (bound !== '' && tabs.some((tab) => tabTitle(tab) === bound) && !tabs.some((tab) => tabKey(tab) === bound)) {
+      return false
+    }
+    return true
   })
 
-  function select(title: string): void {
+  function optionValue(tab: ViewNode): string {
+    return useKeys && tabKey(tab) !== '' ? tabKey(tab) : tabTitle(tab)
+  }
+
+  const selected = $derived.by(() => {
+    const bound = boundValue()
+    return tabs.find((tab) => tabKey(tab) === bound || tabTitle(tab) === bound) ?? tabs[0]
+  })
+
+  function select(value: string): void {
     if (node.bind) {
-      host.edit(node, title)
+      host.edit(node, value)
       return
     }
-    localTitle = title
+    localValue = value
   }
 </script>
 
 <VStack spacing="default">
   <Picker
     pickerStyle="segmented"
-    value={selected?.title ?? ''}
+    value={selected ? optionValue(selected) : ''}
     options={tabs.map((tab) => ({
-      value: tab.title ?? '',
-      label: tab.title ?? '',
+      value: optionValue(tab),
+      label: tabTitle(tab),
       badge: tab.badge,
     }))}
     disabled={node.disabled === true}

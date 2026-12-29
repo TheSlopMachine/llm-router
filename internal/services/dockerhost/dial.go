@@ -213,3 +213,24 @@ func (service *Service) OpenHTTP(policy Policy, text string, port int, timeout t
 	}
 	return ContainerHTTP{Client: client, BaseURL: baseURL}, nil
 }
+
+// ContainerEnvironment returns the environment of one running container.
+func (service *Service) ContainerEnvironment(ctx context.Context, policy Policy, text string) (map[string]string, error) {
+	current, err := service.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, details, err := service.runningContainer(ctx, current, policy, text)
+	if err != nil {
+		return nil, err
+	}
+	environment := map[string]string{}
+	for _, entry := range details.Config.Env {
+		name, value, found := strings.Cut(entry, "=")
+		if !found || name == "" {
+			continue
+		}
+		environment[name] = value
+	}
+	return environment, nil
+}

@@ -208,9 +208,10 @@ type LogConfig struct {
 
 // Mount is one volume mount.
 type Mount struct {
-	Type   string `json:"Type"`
-	Source string `json:"Source"`
-	Target string `json:"Target"`
+	Type     string `json:"Type"`
+	Source   string `json:"Source"`
+	Target   string `json:"Target"`
+	ReadOnly bool   `json:"ReadOnly,omitempty"`
 }
 
 // DeviceRequest requests devices such as GPUs.
@@ -360,6 +361,7 @@ type ContainerDetails struct {
 	State  ContainerState `json:"State"`
 	Config struct {
 		Image  string            `json:"Image"`
+		Env    []string          `json:"Env"`
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
 	NetworkSettings struct {

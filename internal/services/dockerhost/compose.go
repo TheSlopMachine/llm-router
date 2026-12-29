@@ -257,7 +257,7 @@ func (parser composeParser) service(node *yaml.Node, field string) (ContainerSpe
 		case "depends_on":
 			spec.DependsOn, err = parser.dependsOn(value, keyField)
 		case "volumes":
-			spec.Volumes, err = volumesValue(value, keyField)
+			spec.Volumes, spec.ReadOnlyVolumes, err = volumesValue(value, keyField)
 		case "deploy":
 			err = parser.deploy(value, keyField, &spec)
 		case "shm_size":
@@ -426,22 +426,30 @@ func exposeValue(node *yaml.Node, field string) ([]int, error) {
 	return ports, nil
 }
 
-func volumesValue(node *yaml.Node, field string) (map[string]string, error) {
+func volumesValue(node *yaml.Node, field string) (map[string]string, map[string]bool, error) {
 	if node.Kind != yaml.SequenceNode {
-		return nil, specError("%s: must be a list", field)
+		return nil, nil, specError("%s: must be a list", field)
 	}
 	volumes := map[string]string{}
+	readOnly := map[string]bool{}
 	for index, child := range node.Content {
 		entryField := fmt.Sprintf("%s[%d]", field, index)
 		var source, target string
+		mountedReadOnly := false
 		switch child.Kind {
 		case yaml.ScalarNode:
 			parts := strings.Split(child.Value, ":")
 			if len(parts) < 2 || len(parts) > 3 {
-				return nil, specError("%s: must be NAME:/path", entryField)
+				return nil, nil, specError("%s: must be NAME:/path", entryField)
 			}
-			if len(parts) == 3 && parts[2] != "rw" {
-				return nil, specError("%s: mount options are not supported", entryField)
+			if len(parts) == 3 {
+				switch parts[2] {
+				case "rw":
+				case "ro":
+					mountedReadOnly = true
+				default:
+					return nil, nil, specError("%s: mount options must be rw or ro", entryField)
+				}
 			}
 			source, target = parts[0], parts[1]
 		case yaml.MappingNode:
@@ -455,22 +463,34 @@ func volumesValue(node *yaml.Node, field string) (map[string]string, error) {
 					source = value
 				case "target":
 					target = value
+				case "read_only":
+					flag, err := booleanValue(child.Content[position+1], entryField+".read_only")
+					if err != nil {
+						return nil, nil, err
+					}
+					mountedReadOnly = flag
 				default:
-					return nil, specError("%s.%s: not supported", entryField, key)
+					return nil, nil, specError("%s.%s: not supported", entryField, key)
 				}
 			}
 			if kind != "volume" {
-				return nil, specError("%s: only type volume is supported (bind mounts are not)", entryField)
+				return nil, nil, specError("%s: only type volume is supported (bind mounts are not)", entryField)
 			}
 		default:
-			return nil, specError("%s: must be a string or a mapping", entryField)
+			return nil, nil, specError("%s: must be a string or a mapping", entryField)
 		}
 		if !ValidKey(source) {
-			return nil, specError("%s: %q is not a named volume (bind mounts are not supported)", entryField, source)
+			return nil, nil, specError("%s: %q is not a named volume (bind mounts are not supported)", entryField, source)
 		}
 		volumes[source] = target
+		if mountedReadOnly {
+			readOnly[source] = true
+		}
 	}
-	return volumes, nil
+	if len(readOnly) == 0 {
+		return volumes, nil, nil
+	}
+	return volumes, readOnly, nil
 }
 
 func (parser composeParser) build(node *yaml.Node, field string) (string, error) {

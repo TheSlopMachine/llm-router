@@ -44,6 +44,9 @@ func (stubDocker) Wait(context.Context, dockerhost.Policy, string, int, time.Dur
 func (stubDocker) OpenHTTP(dockerhost.Policy, string, int, time.Duration) (dockerhost.ContainerHTTP, error) {
 	return dockerhost.ContainerHTTP{}, nil
 }
+func (stubDocker) ContainerEnvironment(context.Context, dockerhost.Policy, string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
 func (stubDocker) Connection(context.Context) (dockerhost.ConnectionSettings, error) {
 	return dockerhost.ConnectionSettings{Endpoint: "fake://docker"}, nil
 }
@@ -53,6 +56,7 @@ func (stubDocker) RemovePlugin(context.Context, string) error { return nil }
 func (stub stubDocker) HostCapacity(context.Context) (float64, int64, error) {
 	return stub.cpu, stub.memory, nil
 }
+func (stubDocker) GPUCapable(context.Context) (bool, error)                { return false, nil }
 func (stubDocker) ApplyResources(context.Context, dockerhost.Policy) error { return nil }
 
 func installBudgetPlugin(t *testing.T, source string) (*Service, *PluginRecord) {

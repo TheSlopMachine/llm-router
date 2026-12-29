@@ -114,6 +114,18 @@ func (sb *sandbox) viewReference(L *lua.LState, value lua.LValue, label string) 
 	return ""
 }
 
+// viewTarget reads a view handle or a declared view id.
+func (sb *sandbox) viewTarget(L *lua.LState, value lua.LValue, label string) string {
+	if text, ok := value.(lua.LString); ok {
+		id := string(text)
+		if id == "" || sb.declared.views[id] == nil {
+			L.RaiseError("%s: no view %s", label, id)
+		}
+		return id
+	}
+	return sb.viewReference(L, value, label)
+}
+
 func (sb *sandbox) viewValue(L *lua.LState, id string) lua.LValue {
 	userdata := L.NewUserData()
 	userdata.Value = &viewReference{id: id}

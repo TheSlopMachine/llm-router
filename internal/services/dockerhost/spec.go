@@ -56,6 +56,7 @@ type ContainerSpec struct {
 	User             string            `json:"user,omitempty"`
 	Ports            []int             `json:"ports,omitempty"`
 	Volumes          map[string]string `json:"volumes,omitempty"`
+	ReadOnlyVolumes  map[string]bool   `json:"read_only_volumes,omitempty"`
 	Files            map[string]string `json:"files,omitempty"`
 	Health           *HealthSpec       `json:"health,omitempty"`
 	Restart          string            `json:"restart,omitempty"`
@@ -159,6 +160,11 @@ func validateContainer(spec *ContainerSpec, policy Policy, field, allocationKey 
 		}
 		if !path.IsAbs(target) || path.Clean(target) == "/" {
 			return specError("%s: volume %q target must be an absolute path below /", field, name)
+		}
+	}
+	for name := range spec.ReadOnlyVolumes {
+		if _, ok := spec.Volumes[name]; !ok {
+			return specError("%s: read-only volume %q is not mounted", field, name)
 		}
 	}
 	total := 0

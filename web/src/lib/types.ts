@@ -652,7 +652,11 @@ export interface ViewNode {
   search?: boolean
   empty?: string
   searchable?: boolean
-  accept?: string
+  accept?: string | string[]
+  multiple?: boolean
+  target?: { container: string; port: number; path: string }
+  on_complete?: string
+  max_size?: string | number
 }
 
 export interface ViewColumn {

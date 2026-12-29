@@ -13,6 +13,12 @@ export interface ViewHost {
   rows(query: ViewQuery): Promise<ViewRows>
   /** Counts the reload effects of a loaded table, so the table loads again when it changes. */
   reloads(key: string): number
+  readonly uploadBusy: boolean
+  readonly uploadName: string
+  readonly uploadRatio: number
+  /** Streams a ui.upload batch. The bytes never enter view state. */
+  startUpload(node: ViewNode, files: File[]): Promise<void>
+  cancelUpload(): void
 }
 
 export const [getViewHost, setViewHost] = createContext<ViewHost>()

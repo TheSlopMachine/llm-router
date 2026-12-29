@@ -102,6 +102,10 @@ var Shapes = []Shape{
 		{Name: "observed_at", Type: "number"},
 		{Name: "exhausted", Type: "boolean"},
 	}},
+	{Name: "DockerAllocationStatus", Doc: "The live CPU and memory split of an opt-in plugin.", Fields: []Field{
+		{Name: "gpu", Type: "boolean", Doc: "True when the Docker host has an NVIDIA runtime."},
+		{Name: "containers", Type: "table<string, { cpu: number, memory_bytes: integer }>", Doc: "Allocation key to the CPU cores and memory bytes of that container."},
+	}},
 	{Name: "ContainerStatus", Doc: "The state of a container, or of a compose project with its services.", Fields: []Field{
 		{Name: "key", Type: "string"},
 		{Name: "service", Type: "string?"},
@@ -161,6 +165,7 @@ var Shapes = []Shape{
 		{Name: "text", Type: "fun(self: TestView): string"},
 		{Name: "tree", Type: "fun(self: TestView): table[]"},
 		{Name: "rows", Type: "fun(self: TestView, key: string): table[]"},
+		{Name: "upload", Type: "fun(self: TestView, bind: string, file?: { name?: string, type?: string, data?: string })"},
 		{Name: "saved_credential", Type: "table?"},
 		{Name: "toasts", Type: "string[]"},
 		{Name: "effects", Type: "table[]"},

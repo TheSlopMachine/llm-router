@@ -108,12 +108,15 @@
     }
   }
 
+  // Reload when the loader identity or query changes. A new node object from
+  // the parent interval render is not a new query.
+  const loadToken = $derived.by(() => {
+    if (!node.loader || !node.key) return ''
+    return `${node.key}\n${sortKey ?? ''}\n${sortDir ?? ''}\n${search}\n${host.reloads(node.key)}`
+  })
+
   $effect(() => {
-    if (!node.loader) return
-    void sortKey
-    void sortDir
-    void search
-    void host.reloads(node.key ?? '')
+    if (!loadToken) return
     untrack(() => void load(0))
   })
 

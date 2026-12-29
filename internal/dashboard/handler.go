@@ -260,6 +260,7 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/llm-router/dashboard/views/{session}/stream", h.requireAuth(h.apiViewStream))
 	mux.HandleFunc("POST /api/llm-router/dashboard/views/{session}/events", h.requireAuth(h.apiViewEvent))
 	mux.HandleFunc("POST /api/llm-router/dashboard/views/{session}/data", h.requireAuth(h.apiViewData))
+	mux.HandleFunc("POST /api/llm-router/dashboard/views/{session}/uploads", h.requireAuth(h.apiViewUpload))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/views/{session}", h.requireAuth(h.apiViewClose))
 
 	// Plugin endpoints

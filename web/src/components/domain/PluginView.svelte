@@ -5,8 +5,10 @@
   import { Banner, HStack, ModalChrome, ProgressView, VStack, toast, type ModalButton } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
+  import { t, tx } from '$lib/i18n.svelte'
   import type { ViewEffect, ViewNode, ViewOpenRequest, ViewQuery, ViewRender, ViewRows } from '$lib/types'
   import { isNode, setViewHost, splitFooter } from './pluginview/host'
+  import { acceptList, acceptsFile, isAbortError, parseSize, stripUploadSecrets, treeHasUpload } from './pluginview/upload'
   import ViewNodes from './pluginview/ViewNodes.svelte'
 
   let {
@@ -33,6 +35,18 @@
   let busy = $state(false)
   let busyHandle = $state('')
   let reloadCounts = $state<Record<string, number>>({})
+  let uploadBusy = $state(false)
+  let uploadName = $state('')
+  let uploadRatio = $state(0)
+  // Action and crash banners stay until the next user action. Interval renders
+  // arrive every couple of seconds and would otherwise wipe them.
+  let holdError = false
+  let uploadBind = ''
+  let uploadCancelled = false
+  let abortUpload: (() => void) | null = null
+  // A per-file on_complete can drop the upload widget from the next tree. Keep
+  // the last tree that still has it until the batch ends.
+  let deferredRender: ViewRender | null = null
 
   // Edits not sent yet. They travel with the next event, then the render returns them.
   let dirty: Record<string, unknown> = {}
@@ -78,7 +92,7 @@
           onClose?.()
           break
         default:
-          error = `unknown view effect ${effect.kind}`
+          showError(`unknown view effect ${effect.kind}`)
       }
     }
   }
@@ -95,18 +109,48 @@
     values = { ...next, ...sending, ...dirty }
   }
 
+  function showError(message: string): void {
+    error = message
+    holdError = true
+  }
+
+  function clearHeldError(): void {
+    error = ''
+    holdError = false
+  }
+
+  function takeRenderError(render: ViewRender): void {
+    const next = render.error ?? ''
+    if (next) {
+      showError(next)
+      return
+    }
+    if (!holdError) error = ''
+  }
+
+  function applyTree(next: ViewNode[]): void {
+    stripUploadSecrets(next)
+    tree = next
+    syncValues()
+  }
+
   function applyRender(render: ViewRender): void {
     session = render.session
     if (render.crashed) {
       // A crash keeps the last tree.
-      error = render.error ?? ''
+      takeRenderError(render)
       return
     }
     if (render.revision > revision) {
       revision = render.revision
-      error = render.error ?? ''
-      tree = render.tree
-      syncValues()
+      takeRenderError(render)
+      stripUploadSecrets(render.tree)
+      if (uploadBusy && uploadBind && !treeHasUpload(render.tree, uploadBind)) {
+        deferredRender = render
+      } else {
+        deferredRender = null
+        applyTree(render.tree)
+      }
     }
     if (render.effects.length > 0 && !effectRevisions.has(render.revision)) {
       effectRevisions.add(render.revision)
@@ -118,6 +162,7 @@
     if (destroyed || !session) return
     // Every event carries all unsent values, so one queued values-only event is enough.
     if (handle === '' && queue.some((queued) => queued.handle === '')) return
+    clearHeldError()
     queue.push({ handle, event })
     if (!busy) void drain()
   }
@@ -146,7 +191,7 @@
           if (destroyed) return
           dirty = { ...sending, ...dirty }
           sending = {}
-          error = getErrorMessage(e)
+          showError(getErrorMessage(e))
         }
       }
     } finally {
@@ -190,7 +235,74 @@
     send: enqueue,
     rows: (query: ViewQuery): Promise<ViewRows> => api.views.data(session, query),
     reloads: (key: string) => reloadCounts[key] ?? 0,
+    get uploadBusy() {
+      return uploadBusy
+    },
+    get uploadName() {
+      return uploadName
+    },
+    get uploadRatio() {
+      return uploadRatio
+    },
+    startUpload,
+    cancelUpload,
   })
+
+  function cancelUpload(): void {
+    uploadCancelled = true
+    abortUpload?.()
+  }
+
+  async function startUpload(node: ViewNode, files: File[]): Promise<void> {
+    const bind = node.bind
+    if (!bind || files.length === 0 || uploadBusy || !session) return
+    clearHeldError()
+    const accept = acceptList(node.accept)
+    const maximum = parseSize(node.max_size)
+    for (const file of files) {
+      if (accept && !acceptsFile(accept, file)) {
+        showError(t('plugins.view.upload.not_allowed.error'))
+        return
+      }
+      if (maximum !== null && file.size > maximum) {
+        showError(tx('plugins.view.upload.too_large.error', { size: String(node.max_size) }))
+        return
+      }
+    }
+    uploadBusy = true
+    uploadBind = bind
+    uploadCancelled = false
+    try {
+      // on_complete runs once per file on the server. Keep this loop on the
+      // session host so a tree change after file 1 cannot drop the rest.
+      for (const file of files) {
+        if (uploadCancelled || destroyed) break
+        uploadName = file.name
+        uploadRatio = 0
+        const job = api.views.upload(session, bind, revision, file, (ratio) => {
+          uploadRatio = ratio
+        })
+        abortUpload = job.abort
+        const render = await job.promise
+        abortUpload = null
+        if (destroyed) return
+        applyRender(render)
+      }
+    } catch (e) {
+      if (!destroyed && !uploadCancelled && !isAbortError(e)) showError(getErrorMessage(e))
+    } finally {
+      abortUpload = null
+      uploadBusy = false
+      uploadBind = ''
+      uploadName = ''
+      uploadRatio = 0
+      if (deferredRender) {
+        const next = deferredRender
+        deferredRender = null
+        applyTree(next.tree)
+      }
+    }
+  }
 
   // The trailing buttons of the tree go to the modal footer, or to a right-aligned row at the
   // end of a panel (docs/PLUGIN-API.md "Widget catalog").
@@ -213,7 +325,7 @@
     try {
       return JSON.parse((message as MessageEvent<string>).data) as T
     } catch (e) {
-      error = getErrorMessage(e)
+      showError(getErrorMessage(e))
       return null
     }
   }
@@ -243,7 +355,7 @@
       applyRender(render)
       openStream(render.session)
     } catch (e) {
-      if (!destroyed) error = getErrorMessage(e)
+      if (!destroyed) showError(getErrorMessage(e))
     } finally {
       if (!destroyed) loading = false
     }
@@ -251,6 +363,7 @@
 
   onDestroy(() => {
     destroyed = true
+    cancelUpload()
     for (const pending of debounces.values()) clearTimeout(pending)
     debounces.clear()
     stream?.close()

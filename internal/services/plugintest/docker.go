@@ -16,8 +16,9 @@ import (
 // fakeContainer keeps the simulated state and declared ports of one
 // container or compose service.
 type fakeContainer struct {
-	status dockerhost.Status
-	ports  map[int]bool
+	status      dockerhost.Status
+	ports       map[int]bool
+	environment map[string]string
 }
 
 // fakeDocker implements luaplugin.DockerHost in memory for plugin tests.
@@ -78,6 +79,10 @@ func (fake *fakeDocker) ensureLocked(pluginID, key, service string, spec dockerh
 		entry.status.Image = "build:" + spec.Build
 	}
 	entry.ports = portSet(spec.Ports)
+	entry.environment = map[string]string{}
+	for name, value := range spec.Environment {
+		entry.environment[name] = value
+	}
 	return entry.status
 }
 
@@ -331,6 +336,23 @@ func (fake *fakeDocker) OpenHTTP(policy dockerhost.Policy, text string, port int
 	}, nil
 }
 
+func (fake *fakeDocker) ContainerEnvironment(_ context.Context, policy dockerhost.Policy, text string) (map[string]string, error) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	entry, ok := fake.containers[fakeTargetKey(policy.PluginID, text)]
+	if !ok {
+		return nil, &dockerhost.Fault{Reason: dockerhost.ReasonNotFound, Message: "container " + text + " does not exist"}
+	}
+	if entry.status.State != "running" {
+		return nil, &dockerhost.Fault{Reason: dockerhost.ReasonNotRunning, Message: "container " + text + " is not running"}
+	}
+	environment := map[string]string{}
+	for name, value := range entry.environment {
+		environment[name] = value
+	}
+	return environment, nil
+}
+
 func (fake *fakeDocker) Connection(_ context.Context) (dockerhost.ConnectionSettings, error) {
 	return dockerhost.ConnectionSettings{Endpoint: "fake://docker"}, nil
 }
@@ -353,6 +375,10 @@ func (fake *fakeDocker) StopPlugin(_ context.Context, pluginID string) error {
 
 func (fake *fakeDocker) HostCapacity(context.Context) (float64, int64, error) {
 	return 8, 16 << 30, nil
+}
+
+func (fake *fakeDocker) GPUCapable(context.Context) (bool, error) {
+	return false, nil
 }
 
 func (fake *fakeDocker) ApplyResources(context.Context, dockerhost.Policy) error {

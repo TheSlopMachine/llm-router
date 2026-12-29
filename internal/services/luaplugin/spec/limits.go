@@ -57,6 +57,7 @@ const (
 	ViewTimers           = 8
 	ViewSessionsPerLogin = 32
 	ViewLoaderRows       = 200
+	ViewUploadBytes      = int64(128) << 30
 
 	LocaleEntries    = 2000
 	LocaleKeyBytes   = 128
@@ -124,6 +125,7 @@ func LimitRows() []LimitRow {
 			"state " + literal(ViewStateBytes), fmt.Sprintf("%d nodes per render", ViewNodes),
 			fmt.Sprintf("depth %d", ViewDepth), fmt.Sprintf("%d timers", ViewTimers),
 			fmt.Sprintf("%d sessions per login", ViewSessionsPerLogin), fmt.Sprintf("%d rows per loaded window", ViewLoaderRows),
+			"upload 128 GiB",
 		}},
 		{"Locales", []string{
 			fmt.Sprintf("%d entries", LocaleEntries), fmt.Sprintf("key %d bytes", LocaleKeyBytes),

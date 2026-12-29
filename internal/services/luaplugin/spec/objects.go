@@ -167,6 +167,7 @@ var Objects = []Object{
 		{Name: "compose", Type: "fun(self: DockerService, key: string, project: ComposeProject): Container", Doc: "A compose project handle with the same methods. `project:service(name)` returns one service handle. Services the project drops are removed, and their volumes stay. Service specs also take `depends_on` (names, or name to `\"started\"` or `\"healthy\"`)."},
 		{Name: "list", Type: "fun(self: DockerService): ContainerStatus[]", Doc: "Status of every container of the plugin."},
 		{Name: "park_exit", Type: "fun(self: DockerService, cooldown?: Duration): boolean", Doc: "Moves the provider's containers to another proxy exit and parks the current one. Returns false when they went direct."},
+		{Name: "allocation", Type: "fun(self: DockerService): DockerAllocationStatus", Doc: "The current CPU and memory split, plus whether the Docker host has an NVIDIA runtime."},
 	}},
 	{Name: "container", Class: "Container", Members: []Member{
 		{Name: "ensure", Type: "fun(self: Container): ContainerStatus", Doc: "Makes the container match the spec. The same spec is a no-op. A change recreates it and keeps volumes. A missing image starts preparing in the background. Returns the status."},
@@ -187,7 +188,7 @@ var Objects = []Object{
 		{Name: "locale", Type: "string", Doc: "Locale and translation."},
 		{Name: "t", Type: "fun(self: ViewObject, key: string, variables?: table<string, any>): string", Doc: "Locale and translation."},
 		{Name: "reset", Type: "fun(self: ViewObject, patch?: table)", Doc: "Runs `init` again and merges `patch`."},
-		{Name: "go", Type: "fun(self: ViewObject, view_id: any, props?: table)", Doc: "Replaces this view with another view of the plugin in the same host. Multi-step flows can be one view per step."},
+		{Name: "go", Type: "fun(self: ViewObject, view: any, props?: table)", Doc: "Replaces this view with another view of the plugin in the same host. Multi-step flows can be one view per step."},
 		{Name: "commit", Type: "fun(self: ViewObject)", Doc: "Renders and pushes now, in the middle of an action. Shows progress during long steps."},
 		{Name: "reload", Type: "fun(self: ViewObject, table_key: string)", Doc: "Loads the rows of a loaded table again after the action."},
 		{Name: "toast", Type: "fun(self: ViewObject, text: any, tint?: string)", Doc: "Shows a toast."},

@@ -250,7 +250,7 @@ var (
 		{Name: "working_directory", Type: "string", Doc: "Directory the command runs in."},
 		{Name: "user", Type: "string", Doc: "User the command runs as."},
 		{Name: "ports", Type: "integer[]", Doc: "TCP ports reachable through `http` and `wait`, at most 16. Nothing is published on the host."},
-		{Name: "volumes", Type: "table<string, string>", Doc: "Name to path. Router-owned named volumes only."},
+		{Name: "volumes", Type: "table<string, string|{ path: string, read_only?: boolean }>", Doc: "Name to path, or name to `{ path, read_only }`. Router-owned named volumes only."},
 		{Name: "files", Type: "table<string, string>", Doc: "Path to text, written before the first start, 1 MiB in total."},
 		{Name: "health", Type: "ContainerHealth", Doc: "`{ command, interval, timeout, start_period, retries }`. `command` runs without a shell."},
 		{Name: "restart", Type: "\"no\"|\"on_failure\"", Doc: "`\"no\"` (default) or `\"on_failure\"` (up to 5 restarts)."},

@@ -186,7 +186,7 @@ func (current *session) buildConfig(policy Policy, place placement, spec Contain
 	}
 	mounts := make([]dockerengine.Mount, 0, len(spec.Volumes))
 	for _, volume := range sortedKeys(spec.Volumes) {
-		mounts = append(mounts, dockerengine.Mount{Type: "volume", Source: current.volumeName(policy.PluginID, place.volumeKey, volume), Target: spec.Volumes[volume]})
+		mounts = append(mounts, dockerengine.Mount{Type: "volume", Source: current.volumeName(policy.PluginID, place.volumeKey, volume), Target: spec.Volumes[volume], ReadOnly: spec.ReadOnlyVolumes[volume]})
 	}
 	restart := dockerengine.RestartPolicy{Name: "no"}
 	if spec.Restart == RestartOnFailure {

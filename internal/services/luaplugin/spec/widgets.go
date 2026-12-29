@@ -226,6 +226,13 @@ var Widgets = []Widget{
 		{Name: "accept", Type: "string|string[]"},
 		{Name: "max_size", Type: "integer|string"},
 	}},
+	{Name: "upload", Kind: InputWidget, Props: []Field{
+		{Name: "accept", Type: "string|string[]"},
+		{Name: "max_size", Type: "integer|string"},
+		{Name: "multiple", Type: "boolean"},
+		{Name: "target", Type: "{ container: string, port: integer, path: string, authorization?: string|{ env: string } }"},
+		{Name: "on_complete", Type: "any"},
+	}},
 	{Name: "search", Kind: InputWidget, Props: []Field{
 		{Name: "placeholder", Type: "Text"},
 	}},

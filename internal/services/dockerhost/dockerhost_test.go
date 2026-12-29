@@ -164,6 +164,22 @@ volumes:
 	if !reflect.DeepEqual(cache.Command, []string{"nginx", "-g", "daemon off;"}) || cache.Health == nil || cache.Health.IntervalSeconds != 5 || cache.Volumes["data"] != "/var/cache/nginx" {
 		t.Errorf("cache = %+v", cache)
 	}
+	readOnlyProject, err := ParseCompose(`
+services:
+  server:
+    image: nginx:1.27-alpine
+    volumes:
+      - data:/models:ro
+volumes:
+  data: {}
+`, nil, policy)
+	if err != nil {
+		t.Fatalf("read-only compose: %v", err)
+	}
+	server := readOnlyProject.Services["server"]
+	if server.Volumes["data"] != "/models" || !server.ReadOnlyVolumes["data"] {
+		t.Fatalf("read-only volumes = %+v %+v", server.Volumes, server.ReadOnlyVolumes)
+	}
 	if !reflect.DeepEqual(cache.Health.Command, []string{"/bin/sh", "-c", "wget -q -O- http://127.0.0.1/"}) {
 		t.Errorf("health command = %q", cache.Health.Command)
 	}

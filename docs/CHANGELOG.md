@@ -1,6 +1,14 @@
 # Changelog
 
-## Done (2026-12-28, v4.0.0)
+## Done (2026-12-29, v4.0.0)
+
+- **Plugin view uploads.** Plugins can declare `ui.upload` to stream a large file from the dashboard into one of their containers. The bytes never enter Lua or view state. The upload route checks the view session, revision and bind. File names with path separators are rejected. A plugin can send a container token on the upload without putting that token in the view tree.
+
+- **Read-only plugin volumes.** A container can mount a named volume read-only with `{ path, read_only = true }` or compose `:ro`.
+
+- **View navigation and table search.** `view:go` accepts a view id string as well as the value `ui.view` returns. Table loaders omit an empty `search`, so `query.search or view.state.query` works.
+
+- **Plugin allocation status.** Plugins can read the current GPU flag and each container's CPU and memory with `ctx.docker:allocation()`.
 
 - **Provider Docker limits.** Opt-in plugins show CPU and memory sliders on the provider Docker tab. The operator can raise the plugin budget up to the Docker host capacity. The plugin allocation table splits that budget across its containers. Saving new limits updates existing containers in place.
 

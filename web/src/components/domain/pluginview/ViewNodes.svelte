@@ -38,8 +38,10 @@
     type Spacing,
     type VAlign,
   } from '@fuckyouryan/fui'
+  import { t, tx } from '$lib/i18n.svelte'
   import type { ViewNode } from '$lib/types'
   import { getViewHost, isNode, optionsOf, tintOf } from './host'
+  import { acceptList } from './upload'
   import ViewNodes from './ViewNodes.svelte'
   import ViewMenu from './ViewMenu.svelte'
   import ViewQr from './ViewQr.svelte'
@@ -122,6 +124,46 @@
     host.edit(node, { name: file.name, type: file.type, data: btoa(binary) })
   }
 
+  let numberDrafts = $state<Record<string, string>>({})
+  let numberErrors = $state<Record<string, string>>({})
+
+  function numberFieldValue(node: ViewNode): string {
+    const bind = node.bind
+    if (bind && numberDrafts[bind] !== undefined) return numberDrafts[bind]
+    return String(numberOf(node))
+  }
+
+  function changeNumber(node: ViewNode, value: string): void {
+    const bind = node.bind
+    const parsed = Number(value)
+    const trimmed = value.trim()
+    const invalid = trimmed === '' || !Number.isFinite(parsed)
+    const minimum = typeof node.min === 'number' ? node.min : undefined
+    const maximum = typeof node.max === 'number' ? node.max : undefined
+    const outOfRange = !invalid && ((minimum !== undefined && parsed < minimum) || (maximum !== undefined && parsed > maximum))
+    if (invalid || outOfRange) {
+      if (!bind) return
+      numberDrafts = { ...numberDrafts, [bind]: value }
+      if (node.label) numberErrors = { ...numberErrors, [bind]: t('plugins.view.number.invalid.error') }
+      return
+    }
+    if (bind) {
+      const nextDrafts = { ...numberDrafts }
+      delete nextDrafts[bind]
+      numberDrafts = nextDrafts
+      const nextErrors = { ...numberErrors }
+      delete nextErrors[bind]
+      numberErrors = nextErrors
+    }
+    host.edit(node, parsed)
+  }
+
+  function uploadHint(node: ViewNode): string {
+    const accept = acceptList(node.accept)
+    if (node.hint && accept) return `${node.hint} ${accept}`
+    return node.hint ?? accept
+  }
+
   function dateOf(at: unknown): Date {
     return new Date(typeof at === 'number' ? at * 1000 : 0)
   }
@@ -137,7 +179,12 @@
 
 {#snippet control(node: ViewNode, body: import('svelte').Snippet)}
   {#if node.label}
-    <Field label={node.label} hint={node.hint} required={node.required === true}>{@render body()}</Field>
+    <Field
+      label={node.label}
+      hint={node.type === 'upload' ? uploadHint(node) : node.hint}
+      error={node.bind ? (numberErrors[node.bind] ?? '') : ''}
+      required={node.required === true}
+    >{@render body()}</Field>
   {:else}
     {@render body()}
   {/if}
@@ -284,12 +331,9 @@
         <HStack spacing="tight" valign="center">
           <TextField
             type="number"
-            value={String(numberOf(node))}
+            value={numberFieldValue(node)}
             disabled={disabledOf(node)}
-            onchange={(value) => {
-              const parsed = Number(value)
-              if (value.trim() !== '' && Number.isFinite(parsed)) host.edit(node, parsed)
-            }}
+            onchange={(value) => changeNumber(node, value)}
           />
           {#if node.unit}
             <Text foregroundStyle="secondary" text={node.unit} />
@@ -352,9 +396,37 @@
       {@render control(node, field)}
     {:else if node.type === 'file'}
       {#snippet field()}
-        <FilePicker accept={node.accept} disabled={disabledOf(node)} onpick={(files) => void pickFile(node, files)} />
+        <FilePicker accept={Array.isArray(node.accept) ? node.accept.join(',') : (node.accept ?? '')} disabled={disabledOf(node)} onpick={(files) => void pickFile(node, files)} />
       {/snippet}
       {@render control(node, field)}
+    {:else if node.type === 'upload'}
+      {#snippet field()}
+        <VStack spacing="tight">
+          <FilePicker
+            accept={acceptList(node.accept)}
+            multiple={node.multiple === true}
+            label={node.multiple === true ? t('fui.choose_files') : t('fui.choose_file')}
+            buttonText={node.multiple === true ? t('fui.choose_files') : t('fui.choose_file')}
+            disabled={disabledOf(node) || host.uploadBusy}
+            onpick={(files) => void host.startUpload(node, files)}
+          />
+          {#if host.uploadBusy}
+            <ProgressView
+              value={host.uploadRatio}
+              label={tx('plugins.view.upload.progress', { name: host.uploadName, percent: Math.round(host.uploadRatio * 100) })}
+            />
+            <Button buttonStyle="text" text={t('common.actions.cancel')} onclick={() => host.cancelUpload()} />
+          {/if}
+        </VStack>
+      {/snippet}
+      {#if node.label}
+        {@render control(node, field)}
+      {:else}
+        {@render field()}
+        {#if acceptList(node.accept)}
+          <Text variant="caption" text={acceptList(node.accept)} />
+        {/if}
+      {/if}
     {:else if node.type === 'switch'}
       <Toggle label={node.label ?? ''} checked={flagOf(node)} disabled={disabledOf(node)} onchange={(value) => host.edit(node, value)} />
     {:else if node.type === 'checkbox'}

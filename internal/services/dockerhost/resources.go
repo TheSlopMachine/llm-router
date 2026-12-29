@@ -33,6 +33,15 @@ func (service *Service) HostCapacity(ctx context.Context) (float64, int64, error
 	return float64(current.info.CPUCount), current.info.MemoryTotal, nil
 }
 
+// GPUCapable reports whether the live daemon has an NVIDIA runtime.
+func (service *Service) GPUCapable(ctx context.Context) (bool, error) {
+	current, err := service.session(ctx)
+	if err != nil {
+		return false, err
+	}
+	return current.info.GPUCapable(), nil
+}
+
 // ApplyResources writes the allocated memory and CPU of every existing
 // workload container. Missing containers stay missing. An update failure
 // keeps the previous limits and does not recreate the container.

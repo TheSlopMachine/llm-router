@@ -1732,7 +1732,7 @@ local device_login = ui.view("device_login", {
 | `view.props` | Slot input: `provider`, `credential` (reauth), `settings`, `page`. |
 | `view.locale`, `view:t(key, variables)` | Locale and translation. |
 | `view:reset(patch)` | Runs `init` again and merges `patch`. |
-| `view:go(view_id, props)` | Replaces this view with another view of the plugin in the same host. Multi-step flows can be one view per step. |
+| `view:go(view, props)` | Replaces this view with another view of the plugin in the same host. `view` is the value `ui.view` returns, or that view's id string. Multi-step flows can be one view per step. |
 | `view:commit()` | Renders and pushes now, in the middle of an action. Shows progress during long steps. |
 | `view:reload(table_key)` | Loads the rows of a loaded table again after the action. |
 | `view:toast(text, tint)` | Shows a toast. |
@@ -1832,7 +1832,7 @@ ui.table {
 }
 
 data = {
-  accounts = function(view, ctx, query)    -- { offset, limit, sort, direction, search }
+  accounts = function(view, ctx, query)    -- { offset, limit, sort?, direction?, search? }
     local page = list_accounts(ctx, query)
     return {
       total = page.total,
@@ -1856,6 +1856,7 @@ data = {
 - **Cells.** Cells are strings, numbers or nodes.
 - **Row selection.** `on_select` gets `args.key`.
 - **Lists.** `ui.list` takes the same `rows` and loader as `ui.table`. A list row is a node, or `{ title, subtitle, icon, trailing }` where `trailing` is a cell.
+- **Query fields.** `offset` and `limit` are always present. Empty `sort`, `direction` and `search` are omitted, so a loader can write `query.search or view.state.query`.
 
 ### Widget catalog
 
@@ -1904,7 +1905,33 @@ Inputs (all take `bind`, `label`, `hint`, `required`, `on_change`, `disabled`):
 | `slider` | `min`, `max`, `step` |
 | `date` | `min`, `max` |
 | `file` | `accept`, `max_size` (at most `"1MiB"`). The bound value is `{ name, type, data }`. |
+| `upload` | `accept`, `max_size` (required, at most `"128GiB"`), `multiple`, `target` (`{ container, port, path, authorization }`), `on_complete`. The browser streams the file to that container path. The complete action receives `{ name, type, size, upload_id }`. Lua never receives the bytes. |
 | `search` | `placeholder`. Debounced. `on_change` gets `event.query`. |
+
+`ui.upload` streams one file into a running plugin container. The bytes never enter Lua or view state.
+
+```lua
+ui.upload {
+  bind = "model_file",
+  accept = ".gguf",
+  max_size = "128GiB",
+  target = {
+    container = "manager",
+    port = 8090,
+    path = "/uploads",
+    authorization = { env = "MANAGER_TOKEN" },
+  },
+  on_complete = "upload_finished",
+}
+```
+
+- **Session, revision and bind.** The dashboard posts the file to the upload route of the open view. The route needs the session, the current revision and the bind path of a `ui.upload` widget from that render. A stale revision is rejected.
+- **One at a time.** A session runs one upload at a time. Cancel closes the stream.
+- **Basename.** The file name must be a basename. Path separators, `..` and absolute paths are rejected. The router does not rewrite a path to its basename.
+- **Target path.** `target.path` must be a clean absolute path. `..` and unclean paths are rejected.
+- **Size.** The router enforces `max_size`. A present `Content-Length` is checked first. The stream still stops at `max_size`.
+- **Authorization.** `target.authorization` is a string, or `{ env = "NAME" }` to read `NAME` from the target container. The router sends it as `Authorization`. A value with no scheme becomes `Bearer <value>`. The field never appears in the tree the browser receives.
+- **Idle sessions.** An upload in flight keeps the view session open.
 
 Actions:
 
@@ -1983,6 +2010,7 @@ The plugin author never sees this. It is listed for completeness.
 | `GET .../views/{session}/stream` | Server-sent events: `render` (first the current one, then every new one) and `closed`. |
 | `POST .../views/{session}/events` | `{ revision, handle, values }`. Answers with the new render. |
 | `POST .../views/{session}/data` | `{ key, offset, limit, sort, direction, search }` to `{ total, rows }`. |
+| `POST .../views/{session}/uploads?bind=&revision=` | Multipart `file`. Streams one `ui.upload` file to the widget target and answers with the new render. |
 | `DELETE .../views/{session}` | Closes the session and runs `close`. |
 
 - **Lifetime.** A session ends 30 seconds after its stream drops, or after 10 idle minutes.
@@ -2048,7 +2076,7 @@ local bridge = ctx.docker:container("bridge", {
   command = { "serve", "--port", "8080" },
   environment = { MODE = "subscription" },
   ports = { 8080 },
-  volumes = { accounts = "/data" },
+  volumes = { accounts = "/data", models = { path = "/models", read_only = true } },
   health = { command = { "/bin/health" }, interval = "10s", timeout = "3s", retries = 3 },
   restart = "on_failure",
 })
@@ -2068,7 +2096,7 @@ belong to the plugin.
 | `environment` | String to string, at most 256. `LLMR_*` and proxy variables are reserved. |
 | `working_directory`, `user` | Absolute path, `user` or `user:group`. |
 | `ports` | TCP ports reachable through `http` and `wait`, at most 16. Nothing is published on the host. |
-| `volumes` | Name to path. Router-owned named volumes only. |
+| `volumes` | Name to path, or name to `{ path, read_only }`. Router-owned named volumes only. A string path is read-write. |
 | `files` | Path to text, written before the first start, 1 MiB in total. |
 | `health` | `{ command, interval, timeout, start_period, retries }`. `command` runs without a shell. |
 | `restart` | `"no"` (default) or `"on_failure"` (up to 5 restarts). |
@@ -2088,6 +2116,7 @@ belong to the plugin.
 | `container:http(port, options)` | An HTTP client for that port. URLs are paths. Same request and response API as `ctx.http`. |
 | `ctx.docker:compose(key, { services = { name = spec } } or { yaml, variables })` | A compose project handle with the same methods. `project:service(name)` returns one service handle. Services the project drops are removed, and their volumes stay. Service specs also take `depends_on` (names, or name to `"started"` or `"healthy"`). |
 | `ctx.docker:list()` | Status of every container of the plugin. |
+| `ctx.docker:allocation()` | `{ gpu, containers }`. `gpu` is true when the Docker host has an NVIDIA runtime. `containers` maps each allocation key to `{ cpu, memory_bytes }`. |
 | `ctx.docker:park_exit(cooldown)` | Moves the provider's containers to another proxy exit and parks the current one. Returns false when they went direct. |
 
 ### Compose YAML
@@ -2109,7 +2138,7 @@ The `yaml` form reads a compose subset of at most 256 KiB:
 | `expose` | `ports` (TCP) |
 | `healthcheck` (`test` as `[CMD, ...]`, `[CMD-SHELL, text]` or text; `interval`, `timeout`, `start_period`, `retries`, `disable`) | `health` |
 | `depends_on` (list, or map with `condition: service_started | service_healthy`) | `depends_on` |
-| `volumes` (`name:/path` or `{ type: volume, source, target }`, names listed at the top level) | `volumes` |
+| `volumes` (`name:/path`, `name:/path:ro`, or `{ type: volume, source, target, read_only }`, names listed at the top level) | `volumes` |
 | `deploy.resources.limits.memory`, `.cpus` | `memory`, `cpu` |
 | `deploy.resources.reservations.devices` (`driver: nvidia`, `count`, `capabilities: [gpu]`) | `gpus` |
 | `shm_size` | `shm` |
@@ -2689,7 +2718,7 @@ allocation minima, or raising the default Docker budget also widens.
 | Meters | 32 per provider. History: every reading for 2 hours, hourly for 62 days, daily for 2 years, the same tiers as request metrics. |
 | Migrations | 30 seconds per object, 10 minutes per step and provider |
 | Jobs | 8 per provider, `every` from `"1m"` to `"1d"` |
-| Views | state `"256KiB"`, 2000 nodes per render, depth 16, 8 timers, 32 sessions per login, 200 rows per loaded window |
+| Views | state `"256KiB"`, 2000 nodes per render, depth 16, 8 timers, 32 sessions per login, 200 rows per loaded window, upload 128 GiB |
 | Locales | 2000 entries per locale, key 128 bytes, value 1000 bytes |
 | Logs | 32 fields, 2048 bytes per value |
 | Crypto | random up to 4096 bytes, scrypt `n` up to 2^20, pbkdf2 iterations up to 10^7 |
@@ -2748,7 +2777,7 @@ the other.
 | `ctx.events` | `publish` | [Events and status](#events-and-status) |
 | `ctx.jobs` | `trigger` | [Jobs](#jobs) |
 | `ctx.log` | `debug`, `info`, `warn`, `error` | [Logging](#logging) |
-| `ctx.docker` | `container`, `compose`, `list`, `park_exit` | [Docker](#docker) |
+| `ctx.docker` | `container`, `compose`, `list`, `allocation`, `park_exit` | [Docker](#docker) |
 | container, compose project | `ensure`, `up`, `start`, `stop`, `remove`, `status`, `wait`, `exec`, `logs`, `http`, `service` (projects) | [Containers](#containers) |
 | `view` | `state`, `props`, `locale`, `t`, `reset`, `go`, `commit`, `reload`, `toast`, `open`, `close`, `save_credential`, `save_settings` | [The view object](#the-view-object) |
 | regex pattern | `test`, `match`, `find`, `find_all`, `replace`, `split` | [`regex`](#regex) |
