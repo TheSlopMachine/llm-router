@@ -14,12 +14,19 @@
 
   /** How often the page asks for the result. */
   const pollInterval = 2000
+  /**
+   * How long a running server may report pending=false with no new result before
+   * the page stops waiting. Covers the brief gap between server start and the
+   * updater writing result.json without hanging until deadline if the updater
+   * died or the server was restarted manually.
+   */
+  const missingResultGrace = 10_000
 
   let result = $state<UpdateResult | null>(null)
   let manager = $state('')
   /** A failed request to a running router. Polling goes on. */
   let error = $state('')
-  /** The update ran past its lifetime without a result. */
+  /** The update ended without reporting a result. */
   let expired = $state(false)
 
   const stage = $derived(result ? result.outcome : expired ? 'expired' : 'running')
@@ -27,6 +34,7 @@
   onMount(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
+    let missingResultSince: number | null = null
     const deadline = Date.parse(started.deadline)
     async function poll(): Promise<void> {
       try {
@@ -34,11 +42,17 @@
         manager = status.manager
         result = resultSince(status, started.requested)
         error = ''
+        if (!result) {
+          if (status.pending) missingResultSince = null
+          else if (missingResultSince === null) missingResultSince = Date.now()
+        }
       } catch (e) {
-        if (!routerDown(e)) error = getErrorMessage(e)
+        if (routerDown(e)) missingResultSince = null
+        else error = getErrorMessage(e)
       }
       if (result || stopped) return
-      if (Date.now() >= deadline) {
+      const now = Date.now()
+      if (now >= deadline || (missingResultSince !== null && now - missingResultSince >= missingResultGrace)) {
         expired = true
         return
       }

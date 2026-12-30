@@ -1,5 +1,11 @@
 # Changelog
 
+## Done (2026-12-30, v4.0.2)
+
+- **Keep the update agent alive during self-updates (`lifecycle` `v1.2.0`).** Package updates now mark an active update with a live PID while stopping the main service, so stopping the service for an update no longer kills the update agent mid-upgrade while manual stops still stop both services.
+
+- **Stop spinning on `/update` after a missing result.** When the router is back online and reports no pending update and no new result for 10 seconds, the `/update` page now shows the missing-result error and dashboard button instead of waiting 30 minutes.
+
 ## Done (2026-12-30, v4.0.1)
 
 - **No GitHub REST API calls for self-update (`lifecycle` `v1.1.0`).** Update checks now resolve the latest version from GitHub's `/releases/latest` redirect instead of calling `api.github.com`, avoiding unauthenticated hourly API rate limits.
