@@ -2,8 +2,11 @@ package luaplugin
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
@@ -324,6 +327,121 @@ plugin.provider("mods", { chat = function(ctx, request, reply) reply:finish("sto
 	}
 	if findNode(render.Tree, "modalities", "key", "m") == nil {
 		t.Fatalf("modalities node missing: %+v", render.Tree)
+	}
+}
+
+func TestViewBroadcastUnlocksActionAndKeepsSingleSubscription(t *testing.T) {
+	source := `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "test/view-events", name = "View Events", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+local watcher = ui.view("watcher", {
+  init = function() return { count = 0, watch = true } end,
+  render = function(view)
+    return ui.vstack {
+      ui.text { "count " .. view.state.count },
+      ui.when(view.state.watch, ui.subscribe { topic = "ping", on_event = "ping" }),
+      ui.button { "Stop", on_click = "stop" },
+    }
+  end,
+  actions = {
+    ping = function(view) view.state.count = view.state.count + 1 end,
+    stop = function(view) view.state.watch = false end,
+  },
+})
+plugin.page("watch", { title = "Watch", view = watcher })
+plugin.provider("viewevents", { chat = function(ctx, request, reply) reply:finish("stop") end })
+`
+	service, record := installViewPlugin(t, source)
+	render, err := service.OpenView(context.Background(), ViewOpen{
+		Login: "login", Slot: SlotPluginPage, PluginID: record.ID, Page: "watch", View: "watcher",
+	})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	session, err := service.views.get("login", render.Session)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	messages, leave, err := service.ViewStream("login", render.Session)
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	defer leave()
+
+	waitForText := func(want string) *ViewRender {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case message := <-messages:
+				encoded, err := json.Marshal(message.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(encoded), want) {
+					if !session.action.TryLock() {
+						t.Fatalf("session.action still locked when %q arrived on ViewStream", want)
+					}
+					session.action.Unlock()
+					rendered, _ := message.Data.(*ViewRender)
+					return rendered
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for %q", want)
+			}
+		}
+	}
+
+	waitForText("count 0")
+	for step := 1; step <= 10; step++ {
+		service.topics.publish(topicEvent{PluginID: record.ID, Topic: "ping", Payload: []byte("{}")})
+		render = waitForText(fmt.Sprintf("count %d", step))
+		service.topics.mutex.Lock()
+		subscribers := len(service.topics.subscribers)
+		service.topics.mutex.Unlock()
+		if subscribers != 1 {
+			t.Fatalf("step %d: got %d hub subscribers, want 1", step, subscribers)
+		}
+	}
+
+	stop := findClick(render.Tree, "Stop")
+	if _, err := service.ViewEvent(context.Background(), "login", render.Session, render.Revision, stop, nil, nil, ""); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	service.topics.mutex.Lock()
+	subscribers := len(service.topics.subscribers)
+	service.topics.mutex.Unlock()
+	if subscribers != 0 {
+		t.Fatalf("after removing subscribe node: got %d hub subscribers, want 0", subscribers)
+	}
+}
+
+func TestViewBroadcastRenderDropsStaleSequenceAndKeepsCrash(t *testing.T) {
+	session := &viewSession{id: "view_test", listeners: map[int]chan ViewMessage{}}
+	listener := make(chan ViewMessage, 4)
+	session.listeners[1] = listener
+
+	session.mutex.Lock()
+	first := session.nextRenderSequence()
+	second := session.nextRenderSequence()
+	crash := session.nextRenderSequence()
+	session.mutex.Unlock()
+
+	session.broadcastRender(&ViewRender{Session: session.id, Revision: 2}, second)
+	session.broadcastRender(&ViewRender{Session: session.id, Revision: 1}, first)
+	session.broadcastRender(&ViewRender{Session: session.id, Revision: 2, Crashed: true}, crash)
+
+	if len(listener) != 2 {
+		t.Fatalf("got %d messages, want 2 (latest render and crash)", len(listener))
+	}
+	gotFirst := (<-listener).Data.(*ViewRender)
+	gotSecond := (<-listener).Data.(*ViewRender)
+	if gotFirst.Revision != 2 || gotFirst.Crashed {
+		t.Fatalf("first message: %+v", gotFirst)
+	}
+	if gotSecond.Revision != 2 || !gotSecond.Crashed {
+		t.Fatalf("second message: %+v", gotSecond)
 	}
 }
 

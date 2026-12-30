@@ -2,6 +2,8 @@
 
 ## Done (2026-12-29, v4.0.0)
 
+- **Plugin view event delivery.** Released the view action lock before broadcasting renders, prevented older renders from overwriting newer ones, and kept one event subscription across re-renders so topic events are not dropped.
+
 - **Embedding modality and one-sided card warning.** Added `embedding` to the model card `input_modalities`/`output_modalities` contract and the `openai` kit, updated the `gemini` kit to emit `output_modalities` for chat and embedding cards, and logged a warning when a plugin card declares only one modality side.
 
 - **Removed provider status from plugin API.** Removed `ctx:status`, provider status chips in the providers list, provider status banners on provider detail pages, and the `provider_instances.status_json` column (migration 34). Per-credential `credential:status` stays unchanged.

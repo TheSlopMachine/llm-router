@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
@@ -212,11 +213,12 @@ func (s *Service) ViewUpload(ctx context.Context, login, sessionID string, revis
 	if !session.action.TryLock() {
 		return nil, ErrViewBusy
 	}
-	defer session.action.Unlock()
+	unlock := sync.OnceFunc(session.action.Unlock)
+	defer unlock()
 	// Check revision and binding after acquiring the action lock so a
 	// concurrent event cannot swap the view or binding in between.
 	session.mutex.Lock()
-	if session.closed {
+	if session.closed || session.closing {
 		session.mutex.Unlock()
 		return nil, ErrViewSessionMissing
 	}
@@ -254,7 +256,7 @@ func (s *Service) ViewUpload(ctx context.Context, login, sessionID string, revis
 	if err != nil {
 		return nil, err
 	}
-	return s.viewCall(ctx, session, instance, func(inv *invocation, view *lua.LTable) error {
+	return s.viewCall(ctx, session, instance, unlock, func(inv *invocation, view *lua.LTable) error {
 		state, _ := view.RawGetString("state").(*lua.LTable)
 		setPath(inv.sb.L, state, bind, result)
 		if binding.upload.complete == "" {

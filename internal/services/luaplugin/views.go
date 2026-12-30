@@ -167,27 +167,30 @@ type viewSession struct {
 	// action serializes the actions of the session.
 	action sync.Mutex
 
-	mutex    sync.Mutex
-	state    []byte
-	revision int
-	tree     []any
-	handles  map[string]viewAction
-	previous map[string]viewAction
-	bindings map[string]viewBinding
-	loaders  map[string]string
+	mutex             sync.Mutex
+	state             []byte
+	revision          int
+	renderSequence    uint64
+	broadcastSequence uint64
+	tree              []any
+	handles           map[string]viewAction
+	previous          map[string]viewAction
+	bindings          map[string]viewBinding
+	loaders           map[string]string
 	// rowHandles are the actions of loaded rows per table key, one map per
 	// loaded window. They stay valid while the table is rendered.
-	rowHandles  map[string][]map[string]viewAction
-	listeners   map[int]chan ViewMessage
-	nextID      int
-	lastActive  time.Time
-	uploads     int
-	streamGone  time.Time
-	unsubscribe []func()
-	closed      bool
-	schedule    ViewSchedule
-	wake        *time.Timer
-	ticking     bool
+	rowHandles    map[string][]map[string]viewAction
+	listeners     map[int]chan ViewMessage
+	nextID        int
+	lastActive    time.Time
+	uploads       int
+	streamGone    time.Time
+	subscriptions []viewSubscription
+	unsubscribe   func()
+	closed        bool
+	schedule      ViewSchedule
+	wake          *time.Timer
+	ticking       bool
 	// effects and pending collect the work of the running action.
 	effects []ViewEffect
 	reloads []string
@@ -369,10 +372,11 @@ func (session *viewSession) shutdown() {
 		session.wake.Stop()
 		session.wake = nil
 	}
-	for _, cancel := range session.unsubscribe {
-		cancel()
+	if session.unsubscribe != nil {
+		session.unsubscribe()
+		session.unsubscribe = nil
 	}
-	session.unsubscribe = nil
+	session.subscriptions = nil
 	for id, listener := range session.listeners {
 		select {
 		case listener <- ViewMessage{Event: "closed", Data: map[string]any{}}:
@@ -383,9 +387,22 @@ func (session *viewSession) shutdown() {
 	}
 }
 
-func (session *viewSession) broadcast(message ViewMessage) {
+// nextRenderSequence assigns a monotonic sequence so broadcasts sent after
+// releasing session.action cannot deliver an older render over a newer one.
+// The caller holds session.mutex.
+func (session *viewSession) nextRenderSequence() uint64 {
+	session.renderSequence++
+	return session.renderSequence
+}
+
+func (session *viewSession) broadcastRender(render *ViewRender, sequence uint64) {
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
+	if sequence <= session.broadcastSequence {
+		return
+	}
+	session.broadcastSequence = sequence
+	message := ViewMessage{Event: "render", Data: render}
 	for _, listener := range session.listeners {
 		select {
 		case listener <- message:
@@ -525,8 +542,9 @@ func (s *Service) OpenView(ctx context.Context, open ViewOpen) (*ViewRender, err
 		return nil, err
 	}
 	session.action.Lock()
-	defer session.action.Unlock()
-	render, err := s.viewCall(ctx, session, instance, func(inv *invocation, view *lua.LTable) error {
+	unlock := sync.OnceFunc(session.action.Unlock)
+	defer unlock()
+	render, err := s.viewCall(ctx, session, instance, unlock, func(inv *invocation, view *lua.LTable) error {
 		return inv.initView(view, session.viewID, nil)
 	})
 	if err != nil {
@@ -565,11 +583,18 @@ func (s *Service) ViewEvent(ctx context.Context, login, sessionID string, revisi
 	} else if !session.action.TryLock() {
 		return nil, ErrViewBusy
 	}
-	defer session.action.Unlock()
+	unlock := sync.OnceFunc(session.action.Unlock)
+	defer unlock()
+	session.mutex.Lock()
+	if session.closed || session.closing {
+		session.mutex.Unlock()
+		return nil, ErrViewSessionMissing
+	}
 	if label != "" {
 		session.hostLabel = label
 	}
-	return s.viewCall(ctx, session, instance, func(inv *invocation, view *lua.LTable) error {
+	session.mutex.Unlock()
+	return s.viewCall(ctx, session, instance, unlock, func(inv *invocation, view *lua.LTable) error {
 		state, _ := view.RawGetString("state").(*lua.LTable)
 		for path, value := range coerced {
 			setPath(inv.sb.L, state, path, value)
@@ -667,7 +692,7 @@ func (s *Service) ViewStream(login, sessionID string) (<-chan ViewMessage, func(
 	defer s.armViewTimer(session)
 	session.mutex.Lock()
 	defer session.mutex.Unlock()
-	if session.closed {
+	if session.closed || session.closing {
 		return nil, nil, ErrViewSessionMissing
 	}
 	listener := make(chan ViewMessage, subscriberBuffer)
@@ -732,12 +757,14 @@ func raisedMessage(err error) (string, error) {
 
 // viewCall runs body with runView, then saves the state and renders. A
 // raising action keeps the last state and render and reports the error.
-// The caller holds the action lock of the session.
-func (s *Service) viewCall(ctx context.Context, session *viewSession, instance *models.ProviderInstance, body func(inv *invocation, view *lua.LTable) error) (*ViewRender, error) {
+// The caller holds session.action and passes unlock so broadcasts happen
+// only after session.action is released.
+func (s *Service) viewCall(ctx context.Context, session *viewSession, instance *models.ProviderInstance, unlock func(), body func(inv *invocation, view *lua.LTable) error) (*ViewRender, error) {
 	session.mutex.Lock()
 	session.effects, session.reloads, session.closing = nil, nil, false
 	session.mutex.Unlock()
 	var render *ViewRender
+	var sequence uint64
 	actionError := ""
 	callError := s.runView(ctx, session, instance, func(inv *invocation, view *lua.LTable) error {
 		if err := body(inv, view); err != nil {
@@ -749,11 +776,11 @@ func (s *Service) viewCall(ctx context.Context, session *viewSession, instance *
 		} else if err := inv.saveViewState(view, session); err != nil {
 			return err
 		}
-		rendered, err := inv.renderView(session)
+		rendered, renderedSequence, err := inv.renderView(session)
 		if err != nil {
 			return err
 		}
-		render = rendered
+		render, sequence = rendered, renderedSequence
 		return nil
 	})
 	if callError != nil {
@@ -766,8 +793,10 @@ func (s *Service) viewCall(ctx context.Context, session *viewSession, instance *
 				tree = []any{}
 			}
 			render = &ViewRender{Session: session.id, Revision: session.revision, Tree: tree, Crashed: true, Error: internal.Cause, Effects: []ViewEffect{}}
+			sequence = session.nextRenderSequence()
 			session.mutex.Unlock()
-			session.broadcast(ViewMessage{Event: "render", Data: render})
+			unlock()
+			session.broadcastRender(render, sequence)
 			return render, nil
 		}
 		return nil, callError
@@ -777,14 +806,18 @@ func (s *Service) viewCall(ctx context.Context, session *viewSession, instance *
 	for _, table := range session.reloads {
 		render.Effects = append(render.Effects, ViewEffect{Kind: "reload", Table: table})
 	}
-	if session.closing {
+	closing := session.closing
+	if closing {
 		render.Effects = append(render.Effects, ViewEffect{Kind: "close"})
 	}
 	session.mutex.Unlock()
 	render.Error = actionError
-	session.broadcast(ViewMessage{Event: "render", Data: render})
-	if session.closing {
+	if closing {
 		s.views.remove(session.id)
+	}
+	unlock()
+	session.broadcastRender(render, sequence)
+	if closing {
 		session.shutdown()
 	}
 	return render, nil
@@ -872,11 +905,11 @@ func (inv *invocation) viewObject(session *viewSession) *lua.LTable {
 		if err := inv.saveViewState(view, session); err != nil {
 			L.RaiseError("view:commit: %s", err.Error())
 		}
-		render, err := inv.renderView(session)
+		render, sequence, err := inv.renderView(session)
 		if err != nil {
 			panic(err)
 		}
-		session.broadcast(ViewMessage{Event: "render", Data: render})
+		session.broadcastRender(render, sequence)
 		return 0
 	})
 	method("reload", func(L *lua.LState) int {
@@ -1103,16 +1136,16 @@ func (inv *invocation) saveViewState(view *lua.LTable, session *viewSession) err
 }
 
 // renderView calls render and turns the tree into its wire form.
-func (inv *invocation) renderView(session *viewSession) (*ViewRender, error) {
+func (inv *invocation) renderView(session *viewSession) (*ViewRender, uint64, error) {
 	definition := inv.sb.declared.views[session.viewID]
 	if definition == nil {
-		return nil, fmt.Errorf("the plugin declares no view %q", session.viewID)
+		return nil, 0, fmt.Errorf("the plugin declares no view %q", session.viewID)
 	}
 	L := inv.sb.L
 	view := inv.viewObject(session)
 	results, err := inv.callFunction(definition.render, 1, view)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	state, _ := view.RawGetString("state").(*lua.LTable)
 	renderer := &treeRenderer{inv: inv, L: L, locale: session.locale, slot: session.slot, state: state, handles: map[string]viewAction{}, bindings: map[string]viewBinding{}, loaders: map[string]string{}}
@@ -1122,15 +1155,15 @@ func (inv *invocation) renderView(session *viewSession) (*ViewRender, error) {
 	for i := 1; i <= children.Len(); i++ {
 		node, err := renderer.node(children.RawGetInt(i), 1)
 		if err != nil {
-			return nil, &crashError{cause: "render: " + err.Error()}
+			return nil, 0, &crashError{cause: "render: " + err.Error()}
 		}
 		tree = append(tree, node)
 	}
 	if renderer.timers > maxViewTimers {
-		return nil, &crashError{cause: fmt.Sprintf("render: a view has at most %d timers and subscriptions", maxViewTimers)}
+		return nil, 0, &crashError{cause: fmt.Sprintf("render: a view has at most %d timers and subscriptions", maxViewTimers)}
 	}
 	if err := renderer.checkTree(tree); err != nil {
-		return nil, &crashError{cause: "render: " + err.Error()}
+		return nil, 0, &crashError{cause: "render: " + err.Error()}
 	}
 	session.mutex.Lock()
 	session.revision++
@@ -1145,17 +1178,24 @@ func (inv *invocation) renderView(session *viewSession) (*ViewRender, error) {
 		}
 	}
 	session.schedule.Sync(tree, time.Now())
-	for _, cancel := range session.unsubscribe {
-		cancel()
+	// Keep one hub subscription across renders so topic events cannot fall
+	// through a cancel-and-resubscribe gap. hub.mutex is a leaf lock.
+	if !session.closed && !session.closing {
+		session.subscriptions = renderer.subscriptions
+		if len(renderer.subscriptions) > 0 && session.unsubscribe == nil {
+			session.unsubscribe = inv.service.topics.subscribe(session.pluginID, session.providerID, func(event topicEvent) {
+				inv.service.deliverViewEvent(session, event)
+			})
+		} else if len(renderer.subscriptions) == 0 && session.unsubscribe != nil {
+			session.unsubscribe()
+			session.unsubscribe = nil
+		}
 	}
-	session.unsubscribe = nil
 	revision := session.revision
+	sequence := session.nextRenderSequence()
 	session.mutex.Unlock()
-	for _, subscription := range renderer.subscriptions {
-		inv.service.subscribeView(session, subscription.topic, subscription.handle)
-	}
 	inv.service.armViewTimer(session)
-	return &ViewRender{Session: session.id, Revision: revision, Tree: tree, Effects: []ViewEffect{}}, nil
+	return &ViewRender{Session: session.id, Revision: revision, Tree: tree, Effects: []ViewEffect{}}, sequence, nil
 }
 
 type viewSubscription struct {
@@ -1163,31 +1203,40 @@ type viewSubscription struct {
 	handle string
 }
 
-// subscribeView runs the subscription action when its topic fires. A
-// delivery while an action runs is skipped.
-func (s *Service) subscribeView(session *viewSession, topic, handle string) {
-	cancel := s.topics.subscribe(session.pluginID, session.providerID, func(event topicEvent) {
-		if event.Topic != topic {
-			return
-		}
-		var payload any
-		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return
-		}
-		s.background.Add(1)
-		go func() {
-			defer s.background.Done()
-			ctx, done := context.WithTimeout(s.backgroundContext(), viewTimeout)
-			defer done()
-			_, err := s.ViewEvent(ctx, session.login, session.id, 0, handle, nil, map[string]any{"payload": payload}, "")
-			if err != nil && !errors.Is(err, ErrViewBusy) && !errors.Is(err, ErrViewStale) && !errors.Is(err, ErrViewSessionMissing) {
-				s.getLogger().Warn("View subscription action fails", "plugin", session.pluginID, "event", topic, "error", err.Error())
-			}
-		}()
-	})
+// deliverViewEvent runs matching subscription actions when a topic fires. A
+// delivery while another action runs is skipped.
+func (s *Service) deliverViewEvent(session *viewSession, event topicEvent) {
 	session.mutex.Lock()
-	session.unsubscribe = append(session.unsubscribe, cancel)
+	if session.closed || session.closing {
+		session.mutex.Unlock()
+		return
+	}
+	var handles []string
+	for _, subscription := range session.subscriptions {
+		if subscription.topic == event.Topic {
+			handles = append(handles, subscription.handle)
+		}
+	}
 	session.mutex.Unlock()
+	if len(handles) == 0 {
+		return
+	}
+	var payload any
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return
+	}
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+		for _, handle := range handles {
+			ctx, done := context.WithTimeout(s.backgroundContext(), viewTimeout)
+			_, err := s.ViewEvent(ctx, session.login, session.id, 0, handle, nil, map[string]any{"payload": payload}, "")
+			done()
+			if err != nil && !errors.Is(err, ErrViewBusy) && !errors.Is(err, ErrViewStale) && !errors.Is(err, ErrViewSessionMissing) {
+				s.getLogger().Warn("View subscription action fails", "plugin", session.pluginID, "event", event.Topic, "error", err.Error())
+			}
+		}
+	}()
 }
 
 // renderText turns a string or message into display text.
