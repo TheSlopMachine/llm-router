@@ -30,18 +30,14 @@ type providerView struct {
 	DisabledAt     *time.Time     `json:"disabled_at,omitempty"`
 	// NetworkNodes counts the network peers that offer this provider id.
 	NetworkNodes int `json:"network_nodes"`
-	// Status is the status line the plugin set for the provider.
-	Status *statusView `json:"status,omitempty"`
 	// Migrating is set while data migrations run or after one failed.
 	Migrating        bool   `json:"migrating,omitempty"`
 	MigrationFailure string `json:"migration_failure,omitempty"`
 }
 
-// providerView renders a provider with its plugin status and the count of
-// peers that offer it.
+// providerView renders a provider with the count of peers that offer it.
 func (h *Handler) providerView(r *http.Request, instance *models.ProviderInstance) providerView {
 	view := toProviderView(instance, h.gormProviderService)
-	view.Status = h.pluginStatus(instance.TypeKey, instance.StatusJSON, requestLocale(r))
 	if h.networkService != nil {
 		view.NetworkNodes = h.networkService.NodesOffering(instance.ID)
 	}
@@ -391,7 +387,7 @@ func newSurfaceMeter(plugin *luaplugin.Descriptor, meter luaplugin.MeterDescript
 	}
 }
 
-// statusView is the status line a plugin set for a provider or a credential.
+// statusView is the status line a plugin set for a credential.
 type statusView struct {
 	Text   string `json:"text"`
 	Tint   string `json:"tint"`
@@ -399,7 +395,7 @@ type statusView struct {
 }
 
 // pluginStatus translates a stored status line for display. It returns nil
-// without a status and for providers without an enabled plugin.
+// without a status and for credentials without an enabled plugin.
 func (h *Handler) pluginStatus(typeKey, statusJSON, locale string) *statusView {
 	if statusJSON == "" || h.luaService == nil {
 		return nil
@@ -428,16 +424,15 @@ type providerSurface struct {
 	ProxyView          string                `json:"proxy_view"`
 	Pages              []surfacePage         `json:"pages"`
 	Meters             []surfaceMeter        `json:"meters"`
-	Status             *statusView           `json:"status"`
 	Migrating          bool                  `json:"migrating"`
 	MigrationFailure   string                `json:"migration_failure"`
 	PendingDeleteHooks int64                 `json:"pending_delete_hooks"`
 }
 
-// apiProviderSurface returns the view slots, meters and status of a provider.
+// apiProviderSurface returns the view slots and meters of a provider.
 // Providers without a plugin return an empty surface.
 // @Summary      Get provider surface
-// @Description  Returns the views, meters and status of a provider instance.
+// @Description  Returns the views and meters of a provider instance.
 // @Tags         Providers
 // @Produce      json
 // @Param        id path string true "Provider ID"
@@ -473,7 +468,6 @@ func (h *Handler) apiProviderSurface(w http.ResponseWriter, r *http.Request) {
 	}
 	locale := requestLocale(r)
 	translate := func(text luaplugin.Text) string { return pluginRecord.Descriptor.Translate(text, locale) }
-	surface.Status = h.pluginStatus(instance.TypeKey, instance.StatusJSON, locale)
 	if descriptor.Credentials != nil {
 		for _, method := range descriptor.Credentials.Methods {
 			surface.CredentialMethods = append(surface.CredentialMethods, surfaceMethod{

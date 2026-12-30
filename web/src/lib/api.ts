@@ -3,7 +3,7 @@ import { locale } from './i18n/index'
 import { eventsQueryParams } from './events'
 import type { BackendTokenRules } from './token-rules'
 import type { Credential, CredentialScope } from './types'
-import type { PluginStatus, EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Budget, BudgetInput, ProviderMeter, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, OrphanCredential, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, DockerLogResult, DockerLogsQuery, DockerPluginLimits, DockerPluginLimitsUpdate, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
+import type { EventEntry, EventsQuery, Provider, Token, ProviderStats, TokenUsageInfo, MetricsFilters, MetricsLastActivity, MetricsMeters, MetricsPeriod, MetricsSpend, MetricsUsage, PeriodRangeQuery, Budget, BudgetInput, ProviderMeter, RouterConfiguration, AvailableModel, ProviderSurface, ViewOpenRequest, ViewRender, ViewQuery, ViewRows, Plugin, PluginPreview, PluginRepo, PluginRepoEntry, StoreFile, PluginUpdate, ProviderModel, ModelImport, ProviderVMGroup, TestResult, Proxy, ProxyStatus, ProxySourceInfo, ProxyPool, SectionStats, OrphanCredential, BackupExportOptions, BackupImportOptions, BackupPreview, BackupImportResult, DockerConnection, DockerConnectionUpdate, DockerConnectionTest, DockerRegistry, DockerTestResult, WSLDistribution, WSLDockerStatus, LocalDocker, LocalDockerSocket, ProviderDocker, DockerLogResult, DockerLogsQuery, DockerPluginLimits, DockerPluginLimitsUpdate, PerformanceSnapshot, DatasetStatus, UpdateStarted, UpdateStatus, Network, NetworkInviteCreated, NetworkInvitePreview, NetworkReachability, NetworkShare, NetworkShareInput } from './types'
 
 const apiCall = _apiCall
 
@@ -27,7 +27,6 @@ function toProvider(raw: Record<string, unknown>): Provider {
     icon_url: (r.icon_url as string) ?? '',
     is_ui_readonly: (r.is_ui_readonly as boolean) ?? false,
     is_ui_hidden: (r.is_ui_hidden as boolean) ?? false,
-    status: (r.status as PluginStatus | undefined) ?? null,
     migrating: (r.migrating as boolean) ?? false,
     migration_failure: (r.migration_failure as string) ?? '',
     disabled: (r.disabled as boolean) ?? false,

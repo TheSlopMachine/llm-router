@@ -13,7 +13,7 @@ type HealthTrigger interface {
 	SuspectFailed(pluginID, typeKey, credentialID string)
 }
 
-// Status is a short state line shown for a provider or a credential.
+// Status is a short state line shown for a credential.
 type Status struct {
 	Text   Text   `json:"text"`
 	Tint   string `json:"tint"`
@@ -41,7 +41,6 @@ type ProviderDirectory interface {
 	Get(ctx context.Context, providerID string) (*models.ProviderInstance, error)
 	ListByType(ctx context.Context, typeKey string) ([]*models.ProviderInstance, error)
 	SaveSettings(ctx context.Context, providerID string, settings map[string]any) error
-	SetStatus(ctx context.Context, providerID string, status *Status) error
 	SetMigrating(ctx context.Context, providerID string, migrating bool, failure string) error
 	SetMigratedVersion(ctx context.Context, providerID, version string) error
 }
@@ -51,7 +50,7 @@ type ProviderDirectory interface {
 var RouterSwitches = map[string]bool{
 	"proxy": true, "disable_failed_credentials": true, "models_auto_sync": true,
 	"disable_failed_models": true, "test_imported_models": true, "sort_models": true,
-	"allow_overage": true, "settings": true, "migrated_version": true, "status": true,
+	"allow_overage": true, "settings": true, "migrated_version": true,
 }
 
 // ProviderSettings returns the plugin settings of a provider config.

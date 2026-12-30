@@ -142,10 +142,6 @@ func (directory *memoryProviderDirectory) SaveSettings(context.Context, string, 
 	return nil
 }
 
-func (directory *memoryProviderDirectory) SetStatus(context.Context, string, *Status) error {
-	return nil
-}
-
 func (directory *memoryProviderDirectory) SetMigrating(context.Context, string, bool, string) error {
 	return nil
 }

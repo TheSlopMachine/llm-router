@@ -2,8 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"strings"
 
 	"gorm.io/gorm"
@@ -13,7 +11,6 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/models"
-	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/util"
 )
 
@@ -63,22 +60,6 @@ func (directory *Directory) SaveSettings(ctx context.Context, providerID string,
 	}
 	directory.service.notifyChanged(Change{ProviderID: providerID, DiscoveryChanged: discoveryChanged})
 	return nil
-}
-
-// SetStatus stores the plugin status line of a provider. A nil status
-// clears it.
-func (directory *Directory) SetStatus(ctx context.Context, providerID string, status *luaplugin.Status) error {
-	encoded := ""
-	if status != nil {
-		raw, err := json.Marshal(status)
-		if err != nil {
-			return fmt.Errorf("encode provider status: %w", err)
-		}
-		encoded = string(raw)
-	}
-	return directory.service.updateRow(ctx, providerID, func(row *record.ProviderInstance) {
-		row.StatusJSON = encoded
-	})
 }
 
 // SetMigrating marks a provider whose data migrations run or failed.

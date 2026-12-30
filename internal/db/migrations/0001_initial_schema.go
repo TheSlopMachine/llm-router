@@ -47,6 +47,7 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 31, Name: "deduplicate_virtual_members", Up: upDeduplicateVirtualMembers},
 	{Version: 32, Name: "plugin_docker_budgets", Up: upPluginDockerBudgets},
 	{Version: 33, Name: "log_level", Up: upLogLevel},
+	{Version: 34, Name: "drop_provider_status", Up: upDropProviderStatus},
 }
 
 type instanceSettingSnapshot struct {

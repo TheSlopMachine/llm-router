@@ -25,7 +25,6 @@ var Objects = []Object{
 		{Name: "jobs", Type: "JobService", Doc: "Starts declared jobs."},
 		{Name: "log", Type: "Logger", Doc: "Writes log lines."},
 		{Name: "usage", Type: "UsageService", Doc: "The usage service."},
-		{Name: "status", Type: "fun(self: Context, status: Status?)", Doc: "Sets the provider status line. nil clears it."},
 	}},
 	{Name: "reply", Class: "Reply", Members: []Member{
 		{Name: "text", Type: "fun(self: Reply, text: string)", Doc: "Appends assistant content."},

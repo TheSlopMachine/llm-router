@@ -87,7 +87,6 @@ export interface Provider {
   disabled_at?: string | null
   /** network nodes that offer this provider id */
   network_nodes: number
-  status: PluginStatus | null
   /** set while data migrations run or after one failed */
   migrating: boolean
   migration_failure: string
@@ -577,7 +576,7 @@ export interface SurfaceMeter {
   overage: { amount: number; currency: string } | null
 }
 
-/** The status line a plugin set for a provider or a credential. */
+/** The status line a plugin set for a credential. */
 export interface PluginStatus {
   text: string
   tint: string
@@ -594,7 +593,6 @@ export interface ProviderSurface {
   proxy_view: string
   pages: SurfacePage[]
   meters: SurfaceMeter[]
-  status: PluginStatus | null
   migrating: boolean
   migration_failure: string
   pending_delete_hooks: number

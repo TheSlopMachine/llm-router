@@ -347,9 +347,6 @@
   {:else if surface?.migrating}
     <Banner tint="info" text={t('providers.detail.migrating_text')} />
   {/if}
-  {#if surface?.status}
-    <Banner tint={surface.status.tint} text={[surface.status.text, surface.status.detail].filter(Boolean).join(' · ')} />
-  {/if}
   {#if surface && surface.pending_delete_hooks > 0}
     <Banner tint="warning" text={tx('providers.detail.pending_delete_hooks', { count: String(surface.pending_delete_hooks) })} />
   {/if}

@@ -52,7 +52,7 @@ func (inv *invocation) hasService(service string) bool {
 	switch service {
 	case "attempt":
 		return inv.kind != kindLifecycle && inv.kind != kindProxyFetch
-	case "credentials", "events", "status", "usage":
+	case "credentials", "events", "usage":
 		return inv.kind != kindProxyFetch && inv.providerKey != ""
 	case "jobs":
 		return inv.kind != kindTest && inv.kind != kindProxyFetch && inv.providerKey != ""
@@ -165,8 +165,6 @@ func (inv *invocation) ctxMember(name string) lua.LValue {
 		return inv.jobsValue()
 	case "usage":
 		return inv.usageValue()
-	case "status":
-		return inv.method(inv.luaProviderStatus)
 	}
 	return lua.LNil
 }

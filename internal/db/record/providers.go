@@ -28,8 +28,6 @@ type ProviderInstance struct {
 	IsUIHidden               bool           `gorm:"not null"`
 	IconURL                  string         `gorm:"not null"`
 	Settings                 map[string]any `gorm:"serializer:json"`
-	// StatusJSON is the plugin status line of the provider, or "".
-	StatusJSON string `gorm:"not null;default:''"`
 	// MigratedVersion is the plugin version the provider data migrated to.
 	MigratedVersion  string    `gorm:"not null;default:''"`
 	Migrating        bool      `gorm:"not null;default:false"`

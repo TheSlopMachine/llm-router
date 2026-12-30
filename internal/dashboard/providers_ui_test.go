@@ -610,16 +610,13 @@ plugin.provider("noauto", {
 	}
 }
 
-func TestListsCarryPluginStatusAndMigration(t *testing.T) {
+func TestListsCarryCredentialStatusAndMigration(t *testing.T) {
 	h, providerService, database := newProvidersUIHandler(t)
 	h.luaService = seedUIRows(t, providerService, database)
 	h.gormCredentialService = credential.NewGorm(database, providerService)
 	ctx := context.Background()
 
 	directory := providerService.Directory()
-	if err := directory.SetStatus(ctx, "zen", &luaplugin.Status{Text: luaplugin.Text{Plain: "Degraded"}, Tint: "warning", Detail: "slow region"}); err != nil {
-		t.Fatalf("set status: %v", err)
-	}
 	if err := directory.SetMigrating(ctx, "zen", true, "migration to 2.0.0 failed: boom"); err != nil {
 		t.Fatalf("set migrating: %v", err)
 	}
@@ -627,9 +624,8 @@ func TestListsCarryPluginStatusAndMigration(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	h.apiProvidersList(recorder, httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/providers", nil))
 	entry := decodeProvidersList(t, recorder)[0]
-	status, _ := entry["status"].(map[string]any)
-	if status["text"] != "Degraded" || status["tint"] != "warning" || status["detail"] != "slow region" {
-		t.Fatalf("provider status: %v", entry["status"])
+	if _, exists := entry["status"]; exists {
+		t.Fatalf("provider status must be omitted: %v", entry["status"])
 	}
 	if entry["migrating"] != true || entry["migration_failure"] != "migration to 2.0.0 failed: boom" {
 		t.Fatalf("provider migration: %v", entry)
@@ -649,7 +645,7 @@ func TestListsCarryPluginStatusAndMigration(t *testing.T) {
 	if len(credentials) != 1 || credentials[0]["provider_name"] == "" {
 		t.Fatalf("credentials: %v", credentials)
 	}
-	status, _ = credentials[0]["status"].(map[string]any)
+	status, _ := credentials[0]["status"].(map[string]any)
 	if status["text"] != "Trial" || status["tint"] != "info" {
 		t.Fatalf("credential status: %v", credentials[0]["status"])
 	}

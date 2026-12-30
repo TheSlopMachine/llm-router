@@ -1723,8 +1723,6 @@ type ProviderInstance struct {
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// DisabledAt marks when the provider was disabled. Nil when enabled.
 	DisabledAt *time.Time `json:"disabled_at,omitempty"`
-	// StatusJSON is the plugin status line, decoded by the plugin service.
-	StatusJSON string `json:"-"`
 	// MigratedVersion is the plugin version the provider data migrated to.
 	MigratedVersion string `json:"-"`
 	// Migrating holds requests while data migrations run or after one

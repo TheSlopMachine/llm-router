@@ -234,22 +234,15 @@ func (s *Service) startProviders(ctx context.Context, pluginRecord *PluginRecord
 	}
 }
 
-// stopProviders runs stop for every enabled provider of a plugin and
-// clears their status lines.
+// stopProviders runs stop for every enabled provider of a plugin.
 func (s *Service) stopProviders(ctx context.Context, pluginRecord *PluginRecord, reason string) {
 	instances, err := s.enabledInstances(ctx, pluginRecord)
 	if err != nil {
 		s.getLogger().Warn("Plugin providers not listed", "plugin", pluginRecord.ID, "error", err.Error())
 		return
 	}
-	_, _, providers, _ := s.wiring()
 	for _, instance := range instances {
 		s.runProviderHook(ctx, pluginRecord, instance, HookStop, reason)
-		if providers != nil {
-			if err := providers.SetStatus(ctx, instance.ID, nil); err != nil {
-				s.getLogger().Warn("Provider status not cleared", "provider_id", instance.ID, "error", err.Error())
-			}
-		}
 	}
 }
 
@@ -332,12 +325,6 @@ func (s *Service) NotifyProviderDisabled(instance *models.ProviderInstance) {
 		ctx, cancel := context.WithTimeout(s.backgroundContext(), lifecycleTimeout)
 		defer cancel()
 		s.runProviderHook(ctx, pluginRecord, &snapshot, HookStop, ReasonDisable)
-		_, _, providers, _ := s.wiring()
-		if providers != nil {
-			if err := providers.SetStatus(ctx, snapshot.ID, nil); err != nil {
-				s.getLogger().Warn("Provider status not cleared", "provider_id", snapshot.ID, "error", err.Error())
-			}
-		}
 		idle, err := s.pluginIdle(ctx, pluginRecord)
 		if err != nil {
 			s.getLogger().Warn("Plugin Docker cleanup fails", "plugin", pluginRecord.ID, "error", err.Error())

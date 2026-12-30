@@ -20,8 +20,9 @@ import (
 
 // allowlisted files own the finite raw-SQL exceptions.
 var allowlistedFiles = map[string]bool{
-	"internal/db/maintenance.go": true,
-	"internal/db/config.go":      true,
+	"internal/db/maintenance.go":                          true,
+	"internal/db/config.go":                               true,
+	"internal/db/migrations/0052_drop_provider_status.go": true,
 }
 
 // unconditional bans fire on any call of the method.

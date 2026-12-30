@@ -2,7 +2,7 @@
 
 ## Done (2026-12-29, v4.0.0)
 
-- **Cleaner providers list.** Removed plugin status chips from provider rows. Plugin status still shows as a banner on the provider detail page.
+- **Removed provider status from plugin API.** Removed `ctx:status`, provider status chips in the providers list, provider status banners on provider detail pages, and the `provider_instances.status_json` column (migration 34). Per-credential `credential:status` stays unchanged.
 
 - **Docker container logs page.** Replaced the container logs modal with a full page (`#/providers/<provider>/docker/logs/<target>`) backed by structured timestamped lines in chronological order, a 4 MiB tail cap, best-effort level detection and filtering (`All levels`, `Warn+`, `Error`), since window presets (`15m`, `1h`, `6h`, `24h`, `All time`), tail line count, live polling, search with match-case and regex toggles, timestamp and wrap toggles, line detail modal with JSON formatting and surrounding-lines view, multi-select copy, `.log` download, and container start/stop/restart actions.
 

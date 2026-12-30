@@ -606,9 +606,6 @@ func TestDirectoryKeepsPluginStateApartFromConfig(t *testing.T) {
 	if err := directory.SaveSettings(ctx, created.ID, map[string]any{"region": "eu"}); err != nil {
 		t.Fatalf("save settings: %v", err)
 	}
-	if err := directory.SetStatus(ctx, created.ID, &luaplugin.Status{Text: luaplugin.Text{Plain: "ok"}, Tint: "success"}); err != nil {
-		t.Fatalf("set status: %v", err)
-	}
 	if err := directory.SetMigrating(ctx, created.ID, true, "step failed"); err != nil {
 		t.Fatalf("set migrating: %v", err)
 	}
@@ -622,14 +619,8 @@ func TestDirectoryKeepsPluginStateApartFromConfig(t *testing.T) {
 	if luaplugin.ProviderSettings(row.Config)["region"] != "eu" || row.Config["base_url"] != "https://example.com/v1" {
 		t.Fatalf("config = %+v", row.Config)
 	}
-	if !row.Migrating || row.MigrationFailure != "step failed" || row.MigratedVersion != "1.2.0" || row.StatusJSON == "" {
+	if !row.Migrating || row.MigrationFailure != "step failed" || row.MigratedVersion != "1.2.0" {
 		t.Fatalf("plugin state = %+v", row)
-	}
-	if err := directory.SetStatus(ctx, created.ID, nil); err != nil {
-		t.Fatalf("clear status: %v", err)
-	}
-	if row, err = service.Get(ctx, created.ID); err != nil || row.StatusJSON != "" {
-		t.Fatalf("status must clear: %+v %v", row, err)
 	}
 }
 

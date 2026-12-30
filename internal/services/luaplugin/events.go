@@ -7,7 +7,6 @@ import (
 
 	lua "github.com/TheSlopMachine/gopher-lua"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
-	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
 )
@@ -170,20 +169,4 @@ func (sb *sandbox) readStatus(L *lua.LState, value lua.LValue, caller string) *S
 		options.Fail("detail", "is longer than 200 bytes")
 	}
 	return status
-}
-
-// luaProviderStatus serves ctx:status.
-func (inv *invocation) luaProviderStatus(L *lua.LState) int {
-	status := inv.sb.readStatus(L, L.Get(2), "ctx:status")
-	_, _, providers, _ := inv.service.wiring()
-	if providers == nil || inv.instance == nil {
-		L.RaiseError("ctx:status: the provider directory is not available")
-	}
-	if err := providers.SetStatus(inv.ctx, inv.instance.ID, status); err != nil {
-		if inv.ctx.Err() != nil {
-			luaerror.Raise(L, luaerror.Cancelled())
-		}
-		L.RaiseError("ctx:status: %s", err.Error())
-	}
-	return 0
 }

@@ -96,7 +96,7 @@ func TestProviderSurfaceTranslatesLabels(t *testing.T) {
 		if len(surface.Pages) != 1 || surface.Pages[0].Title != "Расход" || surface.Pages[0].View != "usage_page" {
 			t.Fatalf("pages wrong: %+v", surface.Pages)
 		}
-		if surface.Meters == nil || surface.Status != nil || surface.PendingDeleteHooks != 0 {
+		if surface.Meters == nil || surface.PendingDeleteHooks != 0 {
 			t.Fatalf("surface state wrong: %+v", surface)
 		}
 	}

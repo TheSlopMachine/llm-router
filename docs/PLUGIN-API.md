@@ -32,7 +32,7 @@ maps every old name to its replacement.
 20. [Storage, cache and locks](#storage-cache-and-locks)
 21. [Jobs and lifecycle](#jobs-and-lifecycle)
 22. [Data migrations](#data-migrations)
-23. [Events and status](#events-and-status)
+23. [Events](#events)
 24. [UI](#ui)
 25. [Docker](#docker)
 26. [Logging](#logging)
@@ -222,7 +222,6 @@ absent, not a function that raises.
 | `ctx.jobs` | trigger | no | trigger | trigger | trigger | no |
 | `ctx.log` | yes | yes | yes | yes | yes | yes |
 | `ctx.usage` | yes | yes | yes | read | yes | no |
-| `ctx:status` | yes | yes | yes | yes | yes | no |
 
 ### Memory
 
@@ -445,7 +444,7 @@ view action, data loader and proxy fetch.
 | `ctx:cancelled()` | True once the caller went away. |
 | `ctx:deadline()` | Seconds left in this call. |
 | `ctx:t(key, variables)` | Translated text. See [Localization](#localization). |
-| `ctx.http`, `ctx:attempt`, `ctx.credentials`, `ctx.proxies`, `ctx.storage`, `ctx.cache`, `ctx:lock`, `ctx.docker`, `ctx.events`, `ctx.jobs`, `ctx.log`, `ctx.usage`, `ctx:status` | Services. See their sections. |
+| `ctx.http`, `ctx:attempt`, `ctx.credentials`, `ctx.proxies`, `ctx.storage`, `ctx.cache`, `ctx:lock`, `ctx.docker`, `ctx.events`, `ctx.jobs`, `ctx.log`, `ctx.usage` | Services. See their sections. |
 
 The router's own provider switches ("Disable failed credentials", "Disable
 failed models", "Sync models", "Test imported models", the proxy pool choice)
@@ -1639,24 +1638,7 @@ How migrations run:
 and not above the plugin's own `version`. `t:migrate(from_version)` in
 [tests](#testing-plugins) runs steps against fixtures.
 
-## Events and status
-
-### Provider status
-
-```lua
-ctx:status { text = t"bridge.status.preparing", tint = "info", detail = "image download 40%" }
-ctx:status(nil)
-```
-
-`ctx:status` sets one status line for the provider. It shows as a banner on
-the provider page. Use it for provider-wide states such
-as an image download, an upstream outage or a sign-in the operator must
-renew. `tint` is `"neutral"`, `"info"`, `"success"`, `"warning"` or
-`"danger"`. `ctx:status(nil)` clears it. The router clears it when the
-provider stops. Per-credential states belong in `credential:status`, and
-limits belong in [meters](#meters).
-
-### Events
+## Events
 
 ```lua
 ctx.events:publish("credentials", { id = credential.id })
@@ -2797,7 +2779,7 @@ the other.
 
 | Object | Members | Section |
 |---|---|---|
-| `ctx` | `kind`, `plugin`, `provider`, `route`, `session`, `event`, `locale`, `cancelled`, `deadline`, `t`, `http`, `attempt`, `credentials`, `proxies`, `storage`, `cache`, `lock`, `docker`, `events`, `jobs`, `log`, `usage`, `status` | [Context](#context) |
+| `ctx` | `kind`, `plugin`, `provider`, `route`, `session`, `event`, `locale`, `cancelled`, `deadline`, `t`, `http`, `attempt`, `credentials`, `proxies`, `storage`, `cache`, `lock`, `docker`, `events`, `jobs`, `log`, `usage` | [Context](#context) |
 | `reply` | `text`, `reasoning`, `tool_call`, `tool_arguments`, `refusal`, `annotation`, `image`, `audio`, `logprobs`, `usage`, `consume`, `finish`, `chunk`, `response`, `event`, `result`, `choice`, `started` | [The reply writer](#the-reply-writer) |
 | `try` | `credential`, `http`, `number`, `exit`, `probe`, `observe`, `ok`, `next_proxy`, `next_credential`, `cool`, `refresh`, `reject`, `upstream_fault`, `fail`, `retry` | [Attempts](#attempts) |
 | `ctx.usage` | `observe`, `meter`, `convert` | [The usage service](#the-usage-service) |
@@ -2810,7 +2792,7 @@ the other.
 | `ctx.proxies` | `pool`, `pick`, `snapshot` | [Proxies](#proxies) |
 | store (`ctx.storage(namespace)`) | `get`, `set`, `delete`, `update`, `increment`, `list`, `clear` | [Storage](#storage) |
 | `ctx.cache` | `remember`, `forget` | [Cache](#cache) |
-| `ctx.events` | `publish` | [Events and status](#events-and-status) |
+| `ctx.events` | `publish` | [Events](#events) |
 | `ctx.jobs` | `trigger` | [Jobs](#jobs) |
 | `ctx.log` | `debug`, `info`, `warn`, `error` | [Logging](#logging) |
 | `ctx.docker` | `container`, `compose`, `list`, `allocation`, `park_exit` | [Docker](#docker) |
@@ -2901,7 +2883,6 @@ the other.
 | Hand-written data upgrades in `initialize` | `plugin.migrations` |
 | One-request-per-account locks in storage | `credentials.concurrency` |
 | Copied helper code between plugins | [Shared libraries](#shared-libraries) |
-| Provider-wide states in logs only | `ctx:status` |
 | `llm_router.proxies.require/query` with `pool`, `want` | `ctx.proxies:pick/snapshot` on the provider's pool, `ctx.proxies.pool` |
 | `proxy_schema` | `proxy = { ... }` |
 | `proxy = { default_countries, allow_direct_fallback, allow_auto_pool }` | `proxy = { countries, direct_fallback, auto_pool }` |
