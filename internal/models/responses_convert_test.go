@@ -225,6 +225,33 @@ func TestResponseStreamEventsSequence(t *testing.T) {
 	if created.Status != "in_progress" || len(created.Output) != 0 {
 		t.Fatalf("created snapshot: %+v", created)
 	}
+	addedMessageJSON, err := json.Marshal(events[1].Data)
+	if err != nil {
+		t.Fatalf("marshal message output_item.added: %v", err)
+	}
+	var addedMessage map[string]any
+	if err := json.Unmarshal(addedMessageJSON, &addedMessage); err != nil {
+		t.Fatalf("decode message output_item.added: %v", err)
+	}
+	messageItem, ok := addedMessage["item"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing item in output_item.added: %s", addedMessageJSON)
+	}
+	contentField, hasContent := messageItem["content"].([]any)
+	if !hasContent || len(contentField) != 0 {
+		t.Fatalf("message output_item.added must include content: []: %s", addedMessageJSON)
+	}
+	addedCallJSON, err := json.Marshal(events[7].Data)
+	if err != nil {
+		t.Fatalf("marshal function_call output_item.added: %v", err)
+	}
+	var addedCall map[string]any
+	if err := json.Unmarshal(addedCallJSON, &addedCall); err != nil {
+		t.Fatalf("decode function_call output_item.added: %v", err)
+	}
+	if _, hasCallContent := addedCall["item"].(map[string]any)["content"]; hasCallContent {
+		t.Fatalf("function_call output_item.added must omit content: %s", addedCallJSON)
+	}
 	argumentsDelta := events[8]
 	if argumentsDelta.Data["delta"] != `{"cmd":"pwd"}` {
 		t.Fatalf("arguments delta: %+v", argumentsDelta.Data)

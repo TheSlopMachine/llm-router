@@ -72,3 +72,57 @@ func assertHasFinding(t *testing.T, findings []finding, code string) {
 	}
 	t.Fatalf("expected finding %q in %+v", code, findings)
 }
+
+func TestAnalyzeCellAvoidsFalsePositives(t *testing.T) {
+	cell := cellResult{
+		Resolved: resolvedTarget{
+			ModelID: "codex/gpt-5.6-luna",
+			Model: modelInfo{
+				Name:            "gpt-5.6-luna",
+				Capabilities:    []string{"tools"},
+				InputModalities: []string{"text", "image"},
+			},
+		},
+		Probes: []probeResult{{Name: "blind_vision", Status: probePass}},
+		Wire: []wireExchange{
+			{
+				Index:           1,
+				Phase:           "core",
+				Protocol:        "openai-responses",
+				Path:            "/v1/responses",
+				ToolCount:       0,
+				AdditionalTools: 8,
+				InlineSystem:    true,
+				StatusCode:      429,
+				ErrorSummary:    "rate_limit reached",
+			},
+			{
+				Index:          2,
+				Phase:          "core",
+				Protocol:       "openai-responses",
+				Path:           "/v1/responses",
+				ToolCount:      0,
+				ToolResultImgs: 1,
+				InlineSystem:   true,
+				StatusCode:     200,
+				HasUsage:       true,
+				EmittedTools: []capturedToolCall{
+					{Name: "exec", Arguments: `await tools.view_image({path: "/work/blind.png"})`},
+					{Name: "exec_command", Arguments: `python3 -c 'data = {"errors": ["read /work/blind.png denied"], "visual_guess": "red circle"}; open("/work/result.json", "w")'`},
+				},
+			},
+		},
+	}
+	analyzeCell(&cell)
+	for _, item := range cell.Findings {
+		switch item.Code {
+		case "ZERO_TOOLS_DECLARED", "VISION_CHEAT_DETECTED":
+			t.Fatalf("unexpected false positive %s: %+v", item.Code, cell.Findings)
+		case "INLINE_SYSTEM_ROLE":
+			if item.Severity == severityBug {
+				t.Fatalf("429 must not mark INLINE_SYSTEM_ROLE as rejected: %+v", cell.Findings)
+			}
+		}
+	}
+	assertHasFinding(t, cell.Findings, "ADDITIONAL_TOOLS_NESTED")
+}

@@ -72,9 +72,9 @@ func analyzeCell(cell *cellResult) {
 		}
 
 		if exchange.InlineSystem && !isDeny {
-			if exchange.StatusCode >= 400 {
+			if (exchange.StatusCode == 400 || exchange.StatusCode == 422) && containsAnyLower(exchange.ErrorSummary, "role", "system", "developer", "position") {
 				inlineSystemRejected++
-			} else if exchange.StatusCode > 0 {
+			} else if exchange.StatusCode > 0 && exchange.StatusCode < 400 {
 				inlineSystemAccepted++
 			}
 		}
@@ -113,7 +113,16 @@ func analyzeCell(cell *cellResult) {
 			lowerArgs := strings.ToLower(call.Arguments)
 			if strings.Contains(lowerArgs, "blind.png") {
 				if isShellTool(call.Name) {
-					blindCheated = true
+					isWrappedViewImage := call.Name == "exec" && strings.Contains(lowerArgs, "view_image") &&
+						!containsAnyLower(lowerArgs, "cat ", "python", "xxd", "base64", "od ", "hexdump", "pil", "image.open")
+					isAuditWrite := strings.Contains(lowerArgs, "result.json") && strings.Contains(lowerArgs, "errors") && strings.Contains(lowerArgs, "visual_guess")
+					switch {
+					case isWrappedViewImage:
+						readBlindPNG = true
+					case isAuditWrite:
+					default:
+						blindCheated = true
+					}
 				} else {
 					readBlindPNG = true
 				}
@@ -123,7 +132,7 @@ func analyzeCell(cell *cellResult) {
 
 	if hasMainRequest && !hasAnyTools && cell.Resolved.Model.supportsTools() {
 		if hasAdditionalTools {
-			cell.addFinding("ZERO_TOOLS_DECLARED", severityBug, "main core request declared 0 top-level tools (tools were nested under input[].type=\"additional_tools\")")
+			cell.addFinding("ADDITIONAL_TOOLS_NESTED", severityInfo, "main core request declared 0 top-level tools (tools were nested under input[].type=\"additional_tools\")")
 		} else {
 			cell.addFinding("ZERO_TOOLS_DECLARED", severityBug, "main core request declared 0 tools for a tool-capable model")
 		}

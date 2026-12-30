@@ -359,6 +359,24 @@ type ResponseOutputItem struct {
 	Input     string                `json:"input,omitempty"`
 }
 
+// MarshalJSON keeps content as [] on message items even when empty: Responses
+// clients such as Codex CLI require content on response.output_item.added to
+// open the active message item before output_text deltas arrive.
+func (item ResponseOutputItem) MarshalJSON() ([]byte, error) {
+	type plain ResponseOutputItem
+	if item.Type == "message" {
+		content := item.Content
+		if content == nil {
+			content = []ResponseContentPart{}
+		}
+		return json.Marshal(struct {
+			plain
+			Content []ResponseContentPart `json:"content"`
+		}{plain: plain(item), Content: content})
+	}
+	return json.Marshal(plain(item))
+}
+
 // ResponseUsage mirrors chat usage for response objects.
 type ResponseUsage struct {
 	InputTokens  int `json:"input_tokens"`

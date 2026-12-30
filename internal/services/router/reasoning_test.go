@@ -123,3 +123,35 @@ func TestAdaptReasoning_StripsForNonReasoningModel(t *testing.T) {
 		t.Fatalf("expected reasoning cleared, got effort=%v reasoning=%+v", adapted.ReasoningEffort, adapted.Reasoning)
 	}
 }
+
+func TestAdaptRequest_ClampsMaxOutputTokensWithoutMutation(t *testing.T) {
+	original := &models.ChatCompletionRequest{
+		Model:               "groq/qwen/qwen3.8-27b",
+		MaxTokens:           intPtr(65536),
+		MaxCompletionTokens: intPtr(40000),
+		ReasoningEffort:     stringPtr("medium"),
+	}
+	info := models.ModelInfo{
+		Name:      "qwen/qwen3.8-27b",
+		MaxTokens: 16384,
+		Reasoning: &models.ModelReasoning{SupportsMaxTokens: true},
+	}
+	adapted := adaptRequest(original, info)
+	if adapted.MaxTokens == nil || *adapted.MaxTokens != 16384 {
+		t.Fatalf("max_tokens = %v, want 16384", adapted.MaxTokens)
+	}
+	if adapted.MaxCompletionTokens == nil || *adapted.MaxCompletionTokens != 16384 {
+		t.Fatalf("max_completion_tokens = %v, want 16384", adapted.MaxCompletionTokens)
+	}
+	if adapted.Reasoning == nil || adapted.Reasoning.MaxTokens == nil || *adapted.Reasoning.MaxTokens != 8192 {
+		t.Fatalf("reasoning.max_tokens = %+v, want 8192 (50%% of clamped 16384)", adapted.Reasoning)
+	}
+	if *original.MaxTokens != 65536 || *original.MaxCompletionTokens != 40000 {
+		t.Fatalf("original request mutated: max_tokens=%d max_completion_tokens=%d", *original.MaxTokens, *original.MaxCompletionTokens)
+	}
+
+	unbounded := adaptRequest(original, models.ModelInfo{Name: "unknown"})
+	if *unbounded.MaxTokens != 65536 || *unbounded.MaxCompletionTokens != 40000 {
+		t.Fatalf("missing card limit must leave limits untouched: max_tokens=%d max_completion_tokens=%d", *unbounded.MaxTokens, *unbounded.MaxCompletionTokens)
+	}
+}

@@ -2,6 +2,10 @@
 
 ## Done (2026-12-29, v4.0.0)
 
+- **Model output token limit clamping.** Clamped `max_tokens` and `max_completion_tokens` to the resolved model card's `max_output_tokens` before routing (and before mapping reasoning effort to a thinking budget), without mutating the caller's request for virtual-model fallback.
+
+- **Responses SSE message framing.** Always serialized `"content": []` on `response.output_item.added` for `message` items so Responses clients such as Codex CLI initialize the active message item before `response.output_text.delta` arrives.
+
 - **Plugin view event delivery.** Released the view action lock before broadcasting renders, prevented older renders from overwriting newer ones, and kept one event subscription across re-renders so topic events are not dropped.
 
 - **Embedding modality and one-sided card warning.** Added `embedding` to the model card `input_modalities`/`output_modalities` contract and the `openai` kit, updated the `gemini` kit to emit `output_modalities` for chat and embedding cards, and logged a warning when a plugin card declares only one modality side.

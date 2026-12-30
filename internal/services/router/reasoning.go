@@ -35,18 +35,49 @@ var effortRatios = map[string]float64{
 	"max":     0.95,
 }
 
-// adaptReasoningForModel adjusts reasoning_effort and reasoning.max_tokens to
-// match the resolved model card. Returns a shallow copy when anything changes
-// so virtual-model fallback keeps the caller's original request intact.
-func (s *Service) adaptReasoningForModel(ctx context.Context, providerID, modelName string, request *models.ChatCompletionRequest) *models.ChatCompletionRequest {
-	if request == nil || (request.ReasoningEffort == nil && request.Reasoning == nil) {
-		return request
+// adaptRequestForModel clamps output token limits and adjusts reasoning
+// controls to match the resolved model card. Returns a shallow copy when
+// anything changes so virtual-model fallback keeps the caller's original
+// request intact.
+func (s *Service) adaptRequestForModel(ctx context.Context, providerID, modelName string, request *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	if request == nil {
+		return nil
 	}
 	info, found := s.peekModelInfo(ctx, providerID, modelName)
 	if !found {
 		return request
 	}
-	return adaptReasoning(request, info)
+	return adaptRequest(request, info)
+}
+
+func adaptRequest(request *models.ChatCompletionRequest, info models.ModelInfo) *models.ChatCompletionRequest {
+	adapted := clampMaxOutputTokens(request, info)
+	if adapted.ReasoningEffort == nil && adapted.Reasoning == nil {
+		return adapted
+	}
+	return adaptReasoning(adapted, info)
+}
+
+func clampMaxOutputTokens(request *models.ChatCompletionRequest, info models.ModelInfo) *models.ChatCompletionRequest {
+	if request == nil || info.MaxTokens <= 0 {
+		return request
+	}
+	limit := int(info.MaxTokens)
+	overMax := request.MaxTokens != nil && *request.MaxTokens > limit
+	overCompletion := request.MaxCompletionTokens != nil && *request.MaxCompletionTokens > limit
+	if !overMax && !overCompletion {
+		return request
+	}
+	copied := *request
+	if overMax {
+		capped := limit
+		copied.MaxTokens = &capped
+	}
+	if overCompletion {
+		capped := limit
+		copied.MaxCompletionTokens = &capped
+	}
+	return &copied
 }
 
 func adaptReasoning(request *models.ChatCompletionRequest, info models.ModelInfo) *models.ChatCompletionRequest {
