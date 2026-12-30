@@ -1,6 +1,7 @@
 package luaplugin
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -107,7 +108,7 @@ func enumList(options *luavalue.Options, field string, allowed []string) []strin
 }
 
 func wholeNumber(options *luavalue.Options, field string) int64 {
-	return int64(options.Integer(field, 0, 0, 1<<53))
+	return options.Int64(field, 0, 0, 1<<53)
 }
 
 func optionalPrice(options *luavalue.Options, field string) *float64 {
@@ -139,14 +140,14 @@ func readPricing(L *lua.LState, value lua.LValue, label string) *Pricing {
 		for i := 1; i <= tiers.Len(); i++ {
 			tier := luavalue.CheckOptions(L, tiers.RawGetInt(i), fmt.Sprintf("%s: pricing.tiers[%d]", label, i), spec.PriceTier.Names()...)
 			pricing.Tiers = append(pricing.Tiers, PriceTier{
-				Above:       int64(tier.Integer("above", 0, 1, 1<<40)),
+				Above:       tier.Int64("above", 0, 1, 1<<40),
 				Input:       optionalPrice(tier, "input"),
 				Output:      optionalPrice(tier, "output"),
 				CachedInput: optionalPrice(tier, "cached_input"),
 				CacheWrite:  optionalPrice(tier, "cache_write"),
 			})
 		}
-		slices.SortFunc(pricing.Tiers, func(a, b PriceTier) int { return int(a.Above - b.Above) })
+		slices.SortFunc(pricing.Tiers, func(a, b PriceTier) int { return cmp.Compare(a.Above, b.Above) })
 	}
 	return pricing
 }

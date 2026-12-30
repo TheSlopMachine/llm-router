@@ -38,7 +38,7 @@ Every release in every repository follows this order. Never skip or reorder a st
 2. Wait for every CI run on that pushed commit to complete: `gh run list --commit <sha>`, then `gh run watch <id> --exit-status` for each run.
 3. Release (`make publish`, or `git tag -a` plus `git push origin vX.Y.Z`) only when all of those runs succeeded. If any run fails, stop, report it, fix it, and start again at step 1.
 
-In `llm-router` one `ci` run per commit ends in the `ci passed` job, and `make publish` refuses a commit without a successful `ci` run. The tag's `release` run repeats validate, mutation and harness and publishes only when all of them and the build pass.
+In `llm-router` one `ci` run per commit ends in the `ci passed` job, and `make publish` refuses a commit without a successful `ci` run. The tag's `release` run repeats validate and harness and publishes only when all of them and the build pass.
 
 ## Failed release
 

@@ -248,11 +248,16 @@ func (o *Options) Number(field string, fallback, min, max float64) float64 {
 
 // Integer reads a whole number field within min and max.
 func (o *Options) Integer(field string, fallback, min, max int) int {
+	return int(o.Int64(field, int64(fallback), int64(min), int64(max)))
+}
+
+// Int64 reads a whole number field within min and max without truncating on 32-bit builds.
+func (o *Options) Int64(field string, fallback, min, max int64) int64 {
 	number := o.Number(field, float64(fallback), float64(min), float64(max))
 	if number != math.Trunc(number) {
 		o.Fail(field, "must be a whole number, got %v", number)
 	}
-	return int(number)
+	return int64(number)
 }
 
 // Duration reads a duration field within min and max.

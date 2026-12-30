@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -541,7 +542,7 @@ func (w *replyWriter) setUsage(usage *models.ChatCompletionUsage) {
 // parseUsageTable reads a usage table (from reply:usage or test_model).
 func parseUsageTable(L *lua.LState, value lua.LValue, caller string) (*models.ChatCompletionUsage, *ReportedCost) {
 	options := luavalue.CheckOptions(L, value, caller, "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "reasoning_tokens", "audio_input_tokens", "audio_output_tokens", "cost")
-	count := func(field string) int { return options.Integer(field, 0, 0, 1<<50) }
+	count := func(field string) int { return int(options.Int64(field, 0, 0, min(int64(1<<50), int64(math.MaxInt)))) }
 	usage := &models.ChatCompletionUsage{PromptTokens: count("input_tokens"), CompletionTokens: count("output_tokens")}
 	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	if cached, written, audio := count("cached_tokens"), count("cache_write_tokens"), count("audio_input_tokens"); cached+written+audio > 0 {

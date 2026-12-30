@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -1923,7 +1924,7 @@ func (inv *invocation) loadRows(view *lua.LTable, loader string, query ViewQuery
 	options := luavalue.CheckOptions(inv.sb.L, results[0], "data loader "+loader, "total", "rows")
 	rows := options.TableField("rows")
 	renderer := &treeRenderer{inv: inv, L: inv.sb.L, locale: inv.view.locale, handles: map[string]viewAction{}, bindings: map[string]viewBinding{}, loaders: map[string]string{}}
-	result := &ViewRows{Total: options.Integer("total", 0, 0, 1<<40), Rows: []any{}}
+	result := &ViewRows{Total: int(options.Int64("total", 0, 0, min(int64(1<<40), int64(math.MaxInt)))), Rows: []any{}}
 	if rows != nil {
 		if rows.Len() > maxLoaderWindow {
 			return nil, &crashError{cause: fmt.Sprintf("data loader %s returns more than %d rows", loader, maxLoaderWindow)}

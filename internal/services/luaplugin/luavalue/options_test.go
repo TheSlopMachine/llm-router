@@ -1,6 +1,10 @@
 package luavalue
 
-import "testing"
+import (
+	"testing"
+
+	lua "github.com/TheSlopMachine/gopher-lua"
+)
 
 func TestParseSizeRejectsOverflowAndNegative(t *testing.T) {
 	valid := map[string]int64{
@@ -18,5 +22,17 @@ func TestParseSizeRejectsOverflowAndNegative(t *testing.T) {
 		if _, err := ParseSize(bad); err == nil {
 			t.Fatalf("ParseSize(%q) succeeded, want error", bad)
 		}
+	}
+}
+
+func TestInt64AcceptsBoundsAboveInt32(t *testing.T) {
+	state := lua.NewState()
+	defer state.Close()
+
+	table := state.NewTable()
+	table.RawSetString("value", lua.LNumber(1<<40))
+	options := CheckOptions(state, table, "test", "value")
+	if got := options.Int64("value", 0, 0, 1<<53); got != 1<<40 {
+		t.Fatalf("Int64() = %d, want %d", got, int64(1<<40))
 	}
 }
