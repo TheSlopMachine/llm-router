@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -325,6 +326,56 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	repoIDMap := make(map[string]string, len(planner.content.repositories))
+	legacyIndexToGit := map[string]bool{}
+	for _, repository := range planner.content.repositories {
+		if repository == nil || repository.ID == "" {
+			continue
+		}
+		targetID := pluginrepo.CanonicalID(repository)
+		targetKind := repository.Kind
+		if strings.HasPrefix(targetID, "git/") {
+			targetKind = pluginrepo.RepoKindGit
+		}
+		if existingIndex := slices.IndexFunc(repositories, func(current *pluginrepo.RepoRecord) bool {
+			return sameRepoIdentity(current, repository)
+		}); existingIndex >= 0 {
+			targetID = repositories[existingIndex].ID
+			targetKind = repositories[existingIndex].Kind
+		}
+		repoIDMap[repository.ID] = targetID
+		if repository.Kind == pluginrepo.RepoKindIndex && targetKind == pluginrepo.RepoKindGit {
+			legacyIndexToGit[repository.ID] = true
+		}
+	}
+	remapOrigin := func(origin luaplugin.PluginOrigin) luaplugin.PluginOrigin {
+		if origin.Manual || origin.RepoID == "" {
+			return origin
+		}
+		if mapped, ok := repoIDMap[origin.RepoID]; ok && mapped != "" {
+			origin.RepoID = mapped
+		}
+		return origin
+	}
+	isIncompatibleStoreEntry := func(entry pluginEntry, originalRepoID string) bool {
+		if entry.PluginAPI != "" {
+			return luaplugin.CheckAPI(entry.PluginAPI) != nil
+		}
+		if normalized := luaplugin.NormalizeLegacyID(entry.ID); normalized != "" && normalized != entry.ID {
+			return true
+		}
+		return legacyIndexToGit[originalRepoID] && entry.Origin.Commit == ""
+	}
+	matchStored := func(entry pluginEntry) int {
+		if index := slices.IndexFunc(stored, func(current *luaplugin.PluginRecord) bool { return current.ID == entry.ID }); index >= 0 {
+			return index
+		}
+		normalized := luaplugin.NormalizeLegacyID(entry.ID)
+		if normalized == "" || normalized == entry.ID {
+			return -1
+		}
+		return slices.IndexFunc(stored, func(current *luaplugin.PluginRecord) bool { return current.ID == normalized })
+	}
 	// needed reports a plugin the import installs: every plugin of a chosen
 	// section, else one serving the type of a backup provider.
 	needed := func(plugin backupPlugin) bool {
@@ -336,7 +387,12 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 	// of the backup plugin: a type has one plugin.
 	takenBy := func(plugin backupPlugin) string {
 		for _, current := range stored {
-			staying := !removes || slices.ContainsFunc(planner.content.plugins, func(entry backupPlugin) bool { return entry.entry.ID == current.ID })
+			staying := !removes || slices.ContainsFunc(planner.content.plugins, func(entry backupPlugin) bool {
+				if entry.entry.ID == current.ID {
+					return true
+				}
+				return luaplugin.NormalizeLegacyID(entry.entry.ID) == current.ID
+			})
 			if current.ID != plugin.entry.ID && staying && slices.ContainsFunc(plugin.entry.TypeKeys, func(typeKey string) bool { return slices.Contains(current.TypeKeys(), typeKey) }) {
 				return current.ID
 			}
@@ -350,56 +406,71 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		if !needed(plugin) {
 			continue
 		}
+		originalRepoID := plugin.entry.Origin.RepoID
+		plugin.entry.Origin = remapOrigin(plugin.entry.Origin)
+		index := matchStored(plugin.entry)
+		if index >= 0 {
+			current := stored[index]
+			handled = append(handled, current.ID)
+			if plugin.source != nil && !pluginSourceCompatible(plugin.source) {
+				planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
+				planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
+				continue
+			}
+			// A partial section keeps an installed plugin as it is. A store
+			// plugin updates from the store page, never from a backup.
+			if partial || plugin.source == nil {
+				planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
+				action := actionUnchanged
+				if !partial {
+					action = changeAction(true, current.Disabled == plugin.entry.Disabled)
+				}
+				installs = append(installs, newStep(SectionPlugins, KindPlugins, action, current.ID, planner.installPlugin(plugin, current.ID, false)))
+				continue
+			}
+			sameSource := bytes.Equal(current.Source, plugin.source)
+			if !sameSource && !removes {
+				if order, err := luaplugin.CompareVersions(plugin.entry.Version, current.Version); err == nil && order < 0 {
+					planner.warn(SectionPlugins, WarningOlderPlugin, plugin.entry.ID, current.Version)
+					planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
+					installs = append(installs, newStep(SectionPlugins, KindPlugins, actionUnchanged, current.ID, nil))
+					continue
+				}
+			}
+			planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
+			if !sameSource {
+				// Installing a source that drops a type deletes its providers.
+				for _, typeKey := range current.TypeKeys() {
+					if !slices.Contains(plugin.entry.TypeKeys, typeKey) {
+						planner.removedTypes = append(planner.removedTypes, typeKey)
+					}
+				}
+			}
+			action := changeAction(true, sameSource && current.Disabled == plugin.entry.Disabled)
+			installs = append(installs, newStep(SectionPlugins, KindPlugins, action, current.ID, planner.installPlugin(plugin, current.ID, !sameSource)))
+			continue
+		}
 		if plugin.source != nil && !pluginSourceCompatible(plugin.source) {
 			planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
 			continue
 		}
-		index := slices.IndexFunc(stored, func(current *luaplugin.PluginRecord) bool { return current.ID == plugin.entry.ID })
-		if index < 0 {
-			if owner := takenBy(plugin); owner != "" {
-				planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, owner)
-				continue
-			}
-			planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
-			if plugin.source == nil {
-				storeRepositories = append(storeRepositories, plugin.entry.Origin.RepoID)
-			}
-			installs = append(installs, newStep(SectionPlugins, KindPlugins, actionCreate, plugin.entry.ID, planner.installPlugin(plugin, true)))
+		if plugin.source == nil && isIncompatibleStoreEntry(plugin.entry, originalRepoID) {
+			// Pre-4.0 store plugins target Plugin API 1.x/2.x and carry older
+			// permissions digests, so they cannot auto-install onto API 3.0.
+			// Skip them so credentials are preserved as orphans until the
+			// operator installs the 3.0 versions from the store.
+			planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
 			continue
 		}
-		current := stored[index]
-		handled = append(handled, current.ID)
-		// A partial section keeps an installed plugin as it is. A store
-		// plugin updates from the store page, never from a backup.
-		if partial || plugin.source == nil {
-			planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
-			action := actionUnchanged
-			if !partial {
-				action = changeAction(true, current.Disabled == plugin.entry.Disabled)
-			}
-			installs = append(installs, newStep(SectionPlugins, KindPlugins, action, plugin.entry.ID, planner.installPlugin(plugin, false)))
+		if owner := takenBy(plugin); owner != "" {
+			planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, owner)
 			continue
-		}
-		sameSource := bytes.Equal(current.Source, plugin.source)
-		if !sameSource && !removes {
-			if order, err := luaplugin.CompareVersions(plugin.entry.Version, current.Version); err == nil && order < 0 {
-				planner.warn(SectionPlugins, WarningOlderPlugin, plugin.entry.ID, current.Version)
-				planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
-				installs = append(installs, newStep(SectionPlugins, KindPlugins, actionUnchanged, plugin.entry.ID, nil))
-				continue
-			}
 		}
 		planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
-		if !sameSource {
-			// Installing a source that drops a type deletes its providers.
-			for _, typeKey := range current.TypeKeys() {
-				if !slices.Contains(plugin.entry.TypeKeys, typeKey) {
-					planner.removedTypes = append(planner.removedTypes, typeKey)
-				}
-			}
+		if plugin.source == nil {
+			storeRepositories = append(storeRepositories, originalRepoID, plugin.entry.Origin.RepoID)
 		}
-		action := changeAction(true, sameSource && current.Disabled == plugin.entry.Disabled)
-		installs = append(installs, newStep(SectionPlugins, KindPlugins, action, plugin.entry.ID, planner.installPlugin(plugin, !sameSource)))
+		installs = append(installs, newStep(SectionPlugins, KindPlugins, actionCreate, plugin.entry.ID, planner.installPlugin(plugin, plugin.entry.ID, true)))
 	}
 	for _, current := range stored {
 		switch {
@@ -415,7 +486,7 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		}
 	}
 	for _, repository := range planner.content.repositories {
-		if partial && !slices.Contains(storeRepositories, repository.ID) {
+		if partial && !slices.Contains(storeRepositories, repository.ID) && !slices.Contains(storeRepositories, repoIDMap[repository.ID]) {
 			continue
 		}
 		exists := slices.ContainsFunc(repositories, func(current *pluginrepo.RepoRecord) bool {
@@ -451,8 +522,8 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 }
 
 // installPlugin installs the plugin when install is set, then sets the
-// backup's disabled state.
-func (planner *importPlanner) installPlugin(plugin backupPlugin, install bool) func(ctx context.Context) error {
+// backup's disabled state on targetID.
+func (planner *importPlanner) installPlugin(plugin backupPlugin, targetID string, install bool) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		if install {
 			source, err := planner.pluginSource(ctx, plugin)
@@ -466,8 +537,9 @@ func (planner *importPlanner) installPlugin(plugin backupPlugin, install bool) f
 			if installed.Disabled == plugin.entry.Disabled {
 				return nil
 			}
+			targetID = installed.ID
 		}
-		_, err := planner.dependencies().Plugins.SetDisabled(ctx, plugin.entry.ID, plugin.entry.Disabled)
+		_, err := planner.dependencies().Plugins.SetDisabled(ctx, targetID, plugin.entry.Disabled)
 		return err
 	}
 }

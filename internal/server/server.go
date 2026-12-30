@@ -233,6 +233,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	genericAdapter.SetDirectIPv6(configService.DirectIPv6)
 	proxyService.SetDirectIPv6(configService.DirectIPv6)
 	luaService.SetDirectIPv6(configService.DirectIPv6)
+	repositoryService.SetDirectIPv6(configService.DirectIPv6)
 
 	responsesService := responses.NewGormService(sqliteDatabase.Cache)
 	responsesService.SetLogger(logger)

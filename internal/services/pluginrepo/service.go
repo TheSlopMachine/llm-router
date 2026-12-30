@@ -24,6 +24,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
+	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
 	"github.com/TheSlopMachine/llm-router/internal/repository"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
@@ -34,6 +35,10 @@ import (
 const (
 	RepoKindGit   = "git"
 	RepoKindIndex = "index"
+
+	indexRequestTimeout = 30 * time.Second
+	gitHeaderTimeout    = 30 * time.Second
+	gitSyncTimeout      = 90 * time.Second
 )
 
 // ErrBuiltinRepoProtected is returned when removing a built-in repository.
@@ -112,8 +117,32 @@ type IndexDoc struct {
 // indexProvider fetches plugin files from an index.json listing bare file
 // names. File URLs resolve against the index directory.
 type indexProvider struct {
+	mu     sync.RWMutex
 	client *http.Client
 	logger *slog.Logger
+}
+
+func (p *indexProvider) httpClient() *http.Client {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.client
+}
+
+func (p *indexProvider) setClient(client *http.Client) {
+	p.mu.Lock()
+	p.client = client
+	p.mu.Unlock()
+}
+
+type syncFlight struct {
+	done chan struct{}
+	err  error
+}
+
+type cachedRepoLibraries struct {
+	headCommit string
+	syncedAt   time.Time
+	libraries  []luaplugin.Library
 }
 
 // Service owns repository records in plugin_repositories and cached repository
@@ -125,16 +154,27 @@ type Service struct {
 	describer DescribeFunc
 	logger    *slog.Logger
 
-	syncMu    sync.Mutex
-	syncLocks map[string]*sync.Mutex
+	clientMu         sync.RWMutex
+	customHTTPClient *http.Client
+	gitClient        *http.Client
+	directIPv6       netguard.IPv6Setting
+
+	syncMu      sync.Mutex
+	syncFlights map[string]*syncFlight
+	syncTimeout time.Duration
+
+	libMu    sync.RWMutex
+	libCache map[string]cachedRepoLibraries
 }
 
 // New constructs a pluginrepo Service on the SQLite handles.
 func New(sqliteDatabase *db.Database) *Service {
-	client := httpclient.New(30 * time.Second)
 	service := &Service{
-		index:     &indexProvider{client: client},
-		syncLocks: map[string]*sync.Mutex{},
+		index:       &indexProvider{client: httpclient.NewWithIPv6(indexRequestTimeout, nil)},
+		gitClient:   httpclient.NewStreamingWithIPv6(gitHeaderTimeout, nil),
+		syncFlights: map[string]*syncFlight{},
+		syncTimeout: gitSyncTimeout,
+		libCache:    map[string]cachedRepoLibraries{},
 	}
 	if sqliteDatabase != nil {
 		if sqliteDatabase.Handle != nil {
@@ -164,24 +204,66 @@ func (s *Service) SetDescriber(describer DescribeFunc) {
 	s.describer = describer
 }
 
-// SetHTTPClient overrides the HTTP client used for index repositories.
-// Passing nil is ignored so the default netguard-backed client remains active.
-func (s *Service) SetHTTPClient(client *http.Client) {
-	if s == nil || s.index == nil || client == nil {
+// SetDirectIPv6 wires the network family setting for repository fetches.
+func (s *Service) SetDirectIPv6(setting netguard.IPv6Setting) {
+	if s == nil {
 		return
 	}
-	s.index.client = client
+	s.clientMu.Lock()
+	s.directIPv6 = setting
+	if s.customHTTPClient == nil {
+		if s.index != nil {
+			s.index.setClient(httpclient.NewWithIPv6(indexRequestTimeout, setting))
+		}
+		s.gitClient = httpclient.NewStreamingWithIPv6(gitHeaderTimeout, setting)
+	}
+	s.clientMu.Unlock()
 }
 
-func (s *Service) repoLock(id string) *sync.Mutex {
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
-	lock, ok := s.syncLocks[id]
-	if !ok {
-		lock = &sync.Mutex{}
-		s.syncLocks[id] = lock
+// SetHTTPClient overrides the HTTP client used for both index and Git repositories.
+// Passing nil is ignored so the default netguard-backed clients remain active.
+func (s *Service) SetHTTPClient(client *http.Client) {
+	if s == nil || client == nil {
+		return
 	}
-	return lock
+	s.clientMu.Lock()
+	s.customHTTPClient = client
+	if s.index != nil {
+		s.index.setClient(client)
+	}
+	s.gitClient = client
+	s.clientMu.Unlock()
+}
+
+func (s *Service) httpClientForGit() *http.Client {
+	s.clientMu.RLock()
+	defer s.clientMu.RUnlock()
+	if s.gitClient != nil {
+		return s.gitClient
+	}
+	return defaultGitHTTPClient
+}
+
+func (s *Service) effectiveSyncTimeout() time.Duration {
+	s.syncMu.Lock()
+	timeout := s.syncTimeout
+	s.syncMu.Unlock()
+	if timeout <= 0 {
+		return gitSyncTimeout
+	}
+	return timeout
+}
+
+func (s *Service) invalidateLibraries(id string) {
+	s.libMu.Lock()
+	delete(s.libCache, id)
+	s.libMu.Unlock()
+}
+
+func (s *Service) invalidateAllLibraries() {
+	s.libMu.Lock()
+	clear(s.libCache)
+	s.libMu.Unlock()
 }
 
 func (s *Service) requireCache() (*gorm.DB, error) {
@@ -375,10 +457,9 @@ func (s *Service) EnsureBuiltinRepos() error {
 	return nil
 }
 
-// Restore stores a backup repository without fetching from the network.
-func (s *Service) Restore(repo *RepoRecord) error {
+func normalizeRestoredRepo(repo *RepoRecord) (RepoRecord, error) {
 	if repo == nil {
-		return fmt.Errorf("repository is required")
+		return RepoRecord{}, fmt.Errorf("repository is required")
 	}
 	restored := *repo
 	restored.Builtin = false
@@ -393,7 +474,7 @@ func (s *Service) Restore(repo *RepoRecord) error {
 	if restored.Kind == RepoKindGit {
 		source := strings.TrimSpace(restored.SourceURL)
 		if source == "" {
-			return fmt.Errorf("git repository source url is required")
+			return RepoRecord{}, fmt.Errorf("git repository source url is required")
 		}
 		restored.SourceURL = source
 		restored.IndexURL = ""
@@ -401,7 +482,7 @@ func (s *Service) Restore(repo *RepoRecord) error {
 	} else {
 		indexURL := strings.TrimSpace(restored.IndexURL)
 		if indexURL == "" {
-			return fmt.Errorf("repository index url is required")
+			return RepoRecord{}, fmt.Errorf("repository index url is required")
 		}
 		restored.IndexURL = indexURL
 		restored.ID = repositoryIDForIndex(indexURL)
@@ -414,6 +495,28 @@ func (s *Service) Restore(repo *RepoRecord) error {
 				break
 			}
 		}
+	}
+	return restored, nil
+}
+
+// CanonicalID returns the stored repository ID that Restore resolves repo to.
+// When repo lacks enough fields to normalize, its existing ID is returned.
+func CanonicalID(repo *RepoRecord) string {
+	if repo == nil {
+		return ""
+	}
+	normalized, err := normalizeRestoredRepo(repo)
+	if err != nil {
+		return repo.ID
+	}
+	return normalized.ID
+}
+
+// Restore stores a backup repository without fetching from the network.
+func (s *Service) Restore(repo *RepoRecord) error {
+	restored, err := normalizeRestoredRepo(repo)
+	if err != nil {
+		return err
 	}
 
 	existing, err := s.getRecord(restored.ID)
@@ -447,9 +550,7 @@ func (s *Service) Remove(id string) error {
 		return err
 	}
 	s.purgeRepoCache(context.Background(), id)
-	s.syncMu.Lock()
-	delete(s.syncLocks, id)
-	s.syncMu.Unlock()
+	s.invalidateLibraries(id)
 	if s.logger != nil {
 		s.logger.Info("Repository deleted", "repo_id", id)
 	}
@@ -457,25 +558,13 @@ func (s *Service) Remove(id string) error {
 }
 
 // Sync fetches the latest repository state from its remote into cache.db.
+// Concurrent callers for the same repository share one in-flight sync.
 func (s *Service) Sync(ctx context.Context, id string) error {
 	rec, err := s.getRecord(id)
 	if err != nil {
 		return err
 	}
-	lock := s.repoLock(id)
-	lock.Lock()
-	defer lock.Unlock()
-
-	if rec.Kind == RepoKindGit {
-		err = s.syncGitRepoRecord(ctx, rec)
-	} else {
-		err = s.syncIndexRepoRecord(ctx, rec)
-	}
-	if err != nil {
-		s.recordSyncError(ctx, id, err)
-		return err
-	}
-	return s.putRecord(rec)
+	return s.runSyncFlight(ctx, rec, true)
 }
 
 // SyncAll syncs every configured repository into cache.db and returns per-repo errors.
@@ -501,31 +590,105 @@ func (s *Service) SyncAll(ctx context.Context) map[string]error {
 	return results
 }
 
-func (s *Service) ensureSynced(ctx context.Context, rec *RepoRecord) error {
+func (s *Service) syncStateStatus(ctx context.Context, id string) (synced bool, needsReindex bool) {
 	cache, err := s.requireCache()
 	if err != nil {
-		return err
+		return false, false
 	}
 	state, err := query.First[record.PluginRepoSyncState](
 		ctx, cache,
-		clause.Eq{Column: "repo_id", Value: rec.ID},
+		clause.Eq{Column: "repo_id", Value: id},
 	)
-	if err == nil && state.SyncedAt != nil {
-		if state.IndexedRouterAPI == luaplugin.PluginAPIVersion.String() {
-			return nil
+	if err != nil || state.SyncedAt == nil {
+		return false, false
+	}
+	if state.IndexedRouterAPI == luaplugin.PluginAPIVersion.String() {
+		return true, false
+	}
+	return false, true
+}
+
+func (s *Service) ensureSynced(ctx context.Context, rec *RepoRecord) error {
+	if _, err := s.requireCache(); err != nil {
+		return err
+	}
+	if synced, _ := s.syncStateStatus(ctx, rec.ID); synced {
+		return nil
+	}
+	return s.runSyncFlight(ctx, rec, false)
+}
+
+func (s *Service) runSyncFlight(ctx context.Context, rec *RepoRecord, force bool) error {
+	s.syncMu.Lock()
+	if flight, active := s.syncFlights[rec.ID]; active {
+		s.syncMu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.err
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		if reindexErr := s.reindexCachedRepo(ctx, rec); reindexErr == nil {
+	}
+	var needsReindex bool
+	if !force {
+		var synced bool
+		synced, needsReindex = s.syncStateStatus(ctx, rec.ID)
+		if synced {
+			s.syncMu.Unlock()
 			return nil
 		}
 	}
-	return s.Sync(ctx, rec.ID)
+	flight := &syncFlight{done: make(chan struct{})}
+	s.syncFlights[rec.ID] = flight
+	timeout := s.syncTimeout
+	if timeout <= 0 {
+		timeout = gitSyncTimeout
+	}
+	s.syncMu.Unlock()
+
+	copied := *rec
+	go func() {
+		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		var err error
+		if !force && needsReindex {
+			err = s.reindexCachedRepo(syncCtx, &copied)
+			if err != nil {
+				err = s.syncAndPersist(syncCtx, &copied)
+			}
+		} else {
+			err = s.syncAndPersist(syncCtx, &copied)
+		}
+		flight.err = err
+		s.syncMu.Lock()
+		delete(s.syncFlights, copied.ID)
+		s.syncMu.Unlock()
+		close(flight.done)
+	}()
+
+	select {
+	case <-flight.done:
+		return flight.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Service) syncAndPersist(ctx context.Context, rec *RepoRecord) error {
+	var err error
+	if rec.Kind == RepoKindGit {
+		err = s.syncGitRepoRecord(ctx, rec)
+	} else {
+		err = s.syncIndexRepoRecord(ctx, rec)
+	}
+	if err != nil {
+		s.recordSyncError(ctx, rec.ID, err)
+		return err
+	}
+	return s.putRecord(rec)
 }
 
 func (s *Service) reindexCachedRepo(ctx context.Context, rec *RepoRecord) error {
-	lock := s.repoLock(rec.ID)
-	lock.Lock()
-	defer lock.Unlock()
-
 	cache, err := s.requireCache()
 	if err != nil {
 		return err
@@ -541,23 +704,37 @@ func (s *Service) reindexCachedRepo(ctx context.Context, rec *RepoRecord) error 
 	if state.IndexedRouterAPI == routerAPI {
 		return nil
 	}
+	var versions []record.PluginRepoVersion
 	if rec.Kind == RepoKindGit {
-		if err := reindexCachedGitRepository(ctx, cache, rec, s.describer, s.logger); err != nil {
+		versions, err = reindexCachedGitRepository(ctx, cache, rec, s.describer, s.logger)
+		if err != nil {
 			return err
 		}
 	} else {
-		if err := s.reindexCachedIndexRepo(ctx, cache, rec, state); err != nil {
+		versions, err = s.collectCachedIndexVersions(ctx, cache, rec, state)
+		if err != nil {
 			return err
 		}
 	}
 	state.IndexedRouterAPI = routerAPI
-	return query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true})
+	if err := cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if len(versions) > 0 {
+			if err := query.CreateInBatches(ctx, transaction, &versions, 200, clause.OnConflict{UpdateAll: true}); err != nil {
+				return err
+			}
+		}
+		return query.Create(ctx, transaction, &state, clause.OnConflict{UpdateAll: true})
+	}); err != nil {
+		return err
+	}
+	s.invalidateLibraries(rec.ID)
+	return nil
 }
 
-func (s *Service) reindexCachedIndexRepo(ctx context.Context, cache *gorm.DB, rec *RepoRecord, state record.PluginRepoSyncState) error {
+func (s *Service) collectCachedIndexVersions(ctx context.Context, cache *gorm.DB, rec *RepoRecord, state record.PluginRepoSyncState) ([]record.PluginRepoVersion, error) {
 	var idx repositoryIndex
 	if err := json.Unmarshal(state.IndexJSON, &idx); err != nil {
-		return err
+		return nil, err
 	}
 	libraries := []luaplugin.Library{}
 	for _, path := range libraryPaths(idx.Libraries) {
@@ -567,10 +744,11 @@ func (s *Service) reindexCachedIndexRepo(ctx context.Context, cache *gorm.DB, re
 			clause.Eq{Column: "path", Value: path},
 		)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		libraries = append(libraries, luaplugin.Library{Source: blob.Source, Origin: idx.Title + ": " + path})
 	}
+	versions := []record.PluginRepoVersion{}
 	for _, file := range buildRepoFilesFromIndex(&idx, rec) {
 		blob, err := query.First[record.PluginRepoBlob](
 			ctx, cache,
@@ -580,12 +758,9 @@ func (s *Service) reindexCachedIndexRepo(ctx context.Context, cache *gorm.DB, re
 		if err != nil {
 			continue
 		}
-		verRow := buildIndexVersionRow(ctx, rec.ID, file.Path, blob.Source, blob.FetchedAt, libraries, s.describer, s.logger)
-		if err := query.Create(ctx, cache, &verRow, clause.OnConflict{UpdateAll: true}); err != nil {
-			return err
-		}
+		versions = append(versions, buildIndexVersionRow(ctx, rec.ID, file.Path, blob.Source, blob.FetchedAt, libraries, s.describer, s.logger))
 	}
-	return nil
+	return versions, nil
 }
 
 func (s *Service) syncGitRepoRecord(ctx context.Context, rec *RepoRecord) error {
@@ -598,7 +773,7 @@ func (s *Service) syncGitRepoRecord(ctx context.Context, rec *RepoRecord) error 
 	if prev, err := query.First[record.PluginRepoSyncState](ctx, cache, clause.Eq{Column: "repo_id", Value: rec.ID}); err == nil && prev.IndexedRouterAPI == routerAPI {
 		previousHead = prev.HeadCommit
 	}
-	res, err := syncGitRepository(ctx, cache, rec, previousHead, s.describer, s.logger)
+	res, err := syncGitRepository(ctx, cache, rec, previousHead, s.httpClientForGit(), s.describer, s.logger)
 	if err != nil {
 		return err
 	}
@@ -614,9 +789,22 @@ func (s *Service) syncGitRepoRecord(ctx context.Context, rec *RepoRecord) error 
 		Readme:           res.Readme,
 		License:          res.License,
 	}
-	if err := query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true}); err != nil {
+	if err := cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if res.Storer != nil {
+			if err := res.Storer.Flush(ctx, transaction); err != nil {
+				return err
+			}
+		}
+		if len(res.Versions) > 0 {
+			if err := query.CreateInBatches(ctx, transaction, &res.Versions, 200, clause.OnConflict{UpdateAll: true}); err != nil {
+				return err
+			}
+		}
+		return query.Create(ctx, transaction, &state, clause.OnConflict{UpdateAll: true})
+	}); err != nil {
 		return err
 	}
+	s.invalidateLibraries(rec.ID)
 	rec.Title = res.Index.Title
 	rec.Description = res.Index.Description
 	rec.SyncedAt = &now
@@ -639,15 +827,14 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 	}
 	now := time.Now().UTC()
 	libraries := []luaplugin.Library{}
+	blobs := []record.PluginRepoBlob{}
+	versions := []record.PluginRepoVersion{}
 	for _, path := range libraryPaths(idx.Libraries) {
 		source, err := s.index.FetchFile(ctx, ref, path)
 		if err != nil {
 			return fmt.Errorf("library %s: %w", path, err)
 		}
-		blobRow := record.PluginRepoBlob{RepoID: rec.ID, Path: path, Source: source, FetchedAt: now}
-		if err := query.Create(ctx, cache, &blobRow, clause.OnConflict{UpdateAll: true}); err != nil {
-			return err
-		}
+		blobs = append(blobs, record.PluginRepoBlob{RepoID: rec.ID, Path: path, Source: source, FetchedAt: now})
 		libraries = append(libraries, luaplugin.Library{Source: source, Origin: idx.Title + ": " + path})
 	}
 	for _, file := range files {
@@ -655,19 +842,13 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 		if err != nil {
 			continue
 		}
-		blobRow := record.PluginRepoBlob{
+		blobs = append(blobs, record.PluginRepoBlob{
 			RepoID:    rec.ID,
 			Path:      file.Path,
 			Source:    source,
 			FetchedAt: now,
-		}
-		if err := query.Create(ctx, cache, &blobRow, clause.OnConflict{UpdateAll: true}); err != nil {
-			return err
-		}
-		verRow := buildIndexVersionRow(ctx, rec.ID, file.Path, source, now, libraries, s.describer, s.logger)
-		if err := query.Create(ctx, cache, &verRow, clause.OnConflict{UpdateAll: true}); err != nil {
-			return err
-		}
+		})
+		versions = append(versions, buildIndexVersionRow(ctx, rec.ID, file.Path, source, now, libraries, s.describer, s.logger))
 	}
 	readme, _, _ := s.index.ReadMe(ctx, ref)
 	license, _, _ := s.index.License(ctx, ref)
@@ -680,9 +861,22 @@ func (s *Service) syncIndexRepoRecord(ctx context.Context, rec *RepoRecord) erro
 		Readme:           readme,
 		License:          license,
 	}
-	if err := query.Create(ctx, cache, &state, clause.OnConflict{UpdateAll: true}); err != nil {
+	if err := cache.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if len(blobs) > 0 {
+			if err := query.CreateInBatches(ctx, transaction, &blobs, 200, clause.OnConflict{UpdateAll: true}); err != nil {
+				return err
+			}
+		}
+		if len(versions) > 0 {
+			if err := query.CreateInBatches(ctx, transaction, &versions, 200, clause.OnConflict{UpdateAll: true}); err != nil {
+				return err
+			}
+		}
+		return query.Create(ctx, transaction, &state, clause.OnConflict{UpdateAll: true})
+	}); err != nil {
 		return err
 	}
+	s.invalidateLibraries(rec.ID)
 	rec.Title = idx.Title
 	rec.Description = idx.Description
 	rec.SyncedAt = &now
@@ -756,6 +950,7 @@ func (s *Service) purgeRepoCache(ctx context.Context, repoID string) {
 // ClearCache removes every cached repository index, Git object, version,
 // and blob from cache.db. Repository records themselves stay intact.
 func (s *Service) ClearCache(ctx context.Context) error {
+	s.invalidateAllLibraries()
 	if s.cache == nil {
 		return nil
 	}
@@ -845,6 +1040,14 @@ func (s *Service) Libraries(ctx context.Context, id string) ([]luaplugin.Library
 	if err != nil {
 		return nil, db.Translate(err)
 	}
+	if state.SyncedAt != nil {
+		s.libMu.RLock()
+		cached, hit := s.libCache[id]
+		s.libMu.RUnlock()
+		if hit && cached.headCommit == state.HeadCommit && cached.syncedAt.Equal(*state.SyncedAt) {
+			return append([]luaplugin.Library{}, cached.libraries...), nil
+		}
+	}
 	var index repositoryIndex
 	if err := json.Unmarshal(state.IndexJSON, &index); err != nil {
 		return nil, fmt.Errorf("decode cached index: %w", err)
@@ -856,6 +1059,15 @@ func (s *Service) Libraries(ctx context.Context, id string) ([]luaplugin.Library
 			return nil, fmt.Errorf("library %s: %w", path, err)
 		}
 		libraries = append(libraries, luaplugin.Library{Source: source, Origin: rec.Title + ": " + path})
+	}
+	if state.SyncedAt != nil {
+		s.libMu.Lock()
+		s.libCache[id] = cachedRepoLibraries{
+			headCommit: state.HeadCommit,
+			syncedAt:   *state.SyncedAt,
+			libraries:  append([]luaplugin.Library{}, libraries...),
+		}
+		s.libMu.Unlock()
 	}
 	return libraries, nil
 }
@@ -1275,7 +1487,7 @@ func (p *indexProvider) download(ctx context.Context, url string, limit int64) (
 	if err != nil {
 		return nil, err
 	}
-	response, err := p.client.Do(request)
+	response, err := p.httpClient().Do(request)
 	if err != nil {
 		return nil, err
 	}

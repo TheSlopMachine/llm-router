@@ -752,3 +752,117 @@ func TestImportPreFourBackupSkipsIncompatiblePluginsAndKeepsOrphans(t *testing.T
 		}
 	}
 }
+
+func TestImportPreFourStorePluginsSkipOrMatchNormalizedInstalled(t *testing.T) {
+	ctx := context.Background()
+	legacyRepoID := "index/https-raw-githubusercontent-com-theslopmachine-llm-router-store--80dc9c77"
+	content := &backupContent{
+		routerVersion: "1.2",
+		sections:      []Section{SectionPlugins, SectionProviders},
+		secrets:       SecretsPlain,
+		repositories: []*pluginrepo.RepoRecord{{
+			ID:        legacyRepoID,
+			Kind:      pluginrepo.RepoKindIndex,
+			SourceURL: "https://github.com/TheSlopMachine/llm-router-store",
+			IndexURL:  "https://raw.githubusercontent.com/TheSlopMachine/llm-router-store/main/llm-router-plugins/index.json",
+		}},
+		plugins: []backupPlugin{{
+			entry: pluginEntry{
+				ID:                "TheSlopMachine/Cerebras",
+				Version:           "1.0.2",
+				TypeKeys:          []string{"cerebras"},
+				Origin:            luaplugin.PluginOrigin{RepoID: legacyRepoID, Path: "llm-router-plugins/cerebras.lua"},
+				PermissionsDigest: "legacy-digest",
+			},
+		}},
+		providers: []backupProvider{{
+			instance: &models.ProviderInstance{ID: "cerebras", Name: "Cerebras", TypeKey: "cerebras"},
+			credentials: []*models.Credential{{
+				ID:         "cerebras-key-1",
+				ProviderID: "cerebras",
+				Label:      "Main Key",
+				Data:       map[string]any{"api_key": "sk-cerebras-secret"},
+			}},
+		}},
+	}
+	codec, manifest, err := newExportSecrets(SecretsPlain, "")
+	if err != nil {
+		t.Fatalf("export secrets: %v", err)
+	}
+	archive, err := writeBackupArchive(content, codec, manifest)
+	if err != nil {
+		t.Fatalf("write archive: %v", err)
+	}
+
+	// Case 1: Fresh 4.0 router with no plugins installed skips the pre-4.0 store plugin
+	// without failing and preserves its credentials as orphans.
+	fresh := newDataStack(t)
+	if err := fresh.repositories.EnsureBuiltinRepos(); err != nil {
+		t.Fatalf("seed builtin repos: %v", err)
+	}
+	preview, err := fresh.service.Preview(ctx, archive, "", ImportOptions{Mode: ImportMerge})
+	if err != nil {
+		t.Fatalf("preview fresh: %v", err)
+	}
+	codes := map[WarningCode]bool{}
+	for _, warning := range preview.Warnings {
+		codes[warning.Code] = true
+	}
+	if !codes[WarningIncompatiblePlugin] || !codes[WarningMissingPlugin] {
+		t.Fatalf("fresh warnings = %+v, want incompatible_plugin and missing_plugin", preview.Warnings)
+	}
+	result, err := fresh.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge})
+	if err != nil {
+		t.Fatalf("import fresh: %v", err)
+	}
+	if result.Failure != nil {
+		t.Fatalf("import fresh failed: %+v", result.Failure)
+	}
+	orphans, err := fresh.credentials.ListOrphans(ctx)
+	if err != nil || len(orphans) != 1 || orphans[0].ID != "cerebras-key-1" {
+		t.Fatalf("fresh orphans = %+v, err=%v", orphans, err)
+	}
+
+	// Case 2: 4.0 router with the lowercase API 3.0 plugin already installed matches it
+	// (even in restore mode) and restores the provider and credential cleanly.
+	installed := newDataStack(t)
+	if err := installed.repositories.EnsureBuiltinRepos(); err != nil {
+		t.Fatalf("seed builtin repos: %v", err)
+	}
+	cerebrasV3 := []byte(`
+local plugin = require("plugin")
+plugin.manifest {
+  id = "theslopmachine/cerebras",
+  name = "Cerebras",
+  version = "3.0.0",
+  api = "3.0",
+  hosts = { "api.cerebras.ai" },
+}
+plugin.provider("cerebras", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`)
+	if _, err := installed.plugins.Install(ctx, luaplugin.InstallRequest{
+		Source: cerebrasV3,
+		Origin: luaplugin.PluginOrigin{Manual: true},
+	}); err != nil {
+		t.Fatalf("install v3 cerebras: %v", err)
+	}
+	restoreResult, err := installed.service.Import(ctx, archive, "", ImportOptions{Mode: ImportRestore})
+	if err != nil {
+		t.Fatalf("import restore with installed v3: %v", err)
+	}
+	if restoreResult.Failure != nil {
+		t.Fatalf("import restore failed: %+v", restoreResult.Failure)
+	}
+	if _, err := installed.plugins.GetSQLite(ctx, "theslopmachine/cerebras"); err != nil {
+		t.Fatalf("installed v3 plugin was removed on restore: %v", err)
+	}
+	if _, err := installed.providers.Get(ctx, "cerebras"); err != nil {
+		t.Fatalf("cerebras provider missing after restore: %v", err)
+	}
+	creds, err := installed.credentials.ListAll(ctx)
+	if err != nil || len(creds) != 1 || creds[0].ID != "cerebras-key-1" {
+		t.Fatalf("restored credentials = %+v, err=%v", creds, err)
+	}
+}

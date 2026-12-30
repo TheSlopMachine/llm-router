@@ -10,6 +10,41 @@ import (
 // PluginAPIVersion is the plugin API contract served by this router.
 var PluginAPIVersion = SemVer{Major: 3, Minor: 0, Patch: 0}
 
+func normalizeLegacyIDPart(value string) string {
+	var builder strings.Builder
+	dash := false
+	for _, character := range strings.ToLower(strings.TrimSpace(value)) {
+		if (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') {
+			builder.WriteRune(character)
+			dash = false
+			continue
+		}
+		if !dash {
+			builder.WriteRune('-')
+			dash = true
+		}
+	}
+	part := strings.Trim(builder.String(), "-")
+	if len(part) > 64 {
+		part = strings.TrimRight(part[:64], "-")
+	}
+	return part
+}
+
+// NormalizeLegacyID converts a pre-API-3 plugin id into its lowercase API 3 form.
+// An empty string means id has no owner/name pair to normalize.
+func NormalizeLegacyID(id string) string {
+	owner, name, found := strings.Cut(id, "/")
+	if !found {
+		return ""
+	}
+	owner, name = normalizeLegacyIDPart(owner), normalizeLegacyIDPart(name)
+	if owner == "" || name == "" {
+		return ""
+	}
+	return owner + "/" + name
+}
+
 // SemVer is a MAJOR.MINOR.PATCH version.
 type SemVer struct {
 	Major int

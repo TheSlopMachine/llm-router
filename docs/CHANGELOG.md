@@ -1,5 +1,15 @@
 # Changelog
 
+## Done (2026-12-30, v4.0.1)
+
+- **No GitHub REST API calls for self-update (`lifecycle` `v1.1.0`).** Update checks now resolve the latest version from GitHub's `/releases/latest` redirect instead of calling `api.github.com`, avoiding unauthenticated hourly API rate limits.
+
+- **Faster, resilient plugin store sync.** Concurrent store reads now share one in-flight sync per repository instead of queuing duplicate clones and fetches, Git repository fetches obey `netguard`, `Use IPv6`, and bounded timeouts, and Git cache updates flush atomically in one SQLite transaction.
+
+- **Non-blocking Plugins page.** Installed plugins and page controls now render immediately while store catalogs and updates load in the background, and store fetch failures surface in a banner instead of leaving an endless spinner.
+
+- **Pre-4.0 backup import with store plugins.** Importing backups from router versions before 4.0 now remaps legacy store repository ids, matches already-installed lowercase API 3.0 plugins, and skips uninstalled pre-4.0 store plugins with a warning while preserving their credentials as orphans.
+
 ## Done (2026-12-30, v4.0.0)
 
 - **Model output token limit clamping.** Clamped `max_tokens` and `max_completion_tokens` to the resolved model card's `max_output_tokens` before routing (and before mapping reasoning effort to a thinking budget), without mutating the caller's request for virtual-model fallback.

@@ -7,8 +7,8 @@ github.com/ProtonMail/go-crypto v1.1.6 h1:ZcV+Ropw6Qn0AX9brlQLAUXfqLBc7Bl+f/DmNx
 github.com/ProtonMail/go-crypto v1.1.6/go.mod h1:rA3QumHc/FZ8pAHreoekgiAbzpNsfQAosU5td4SnOrE=
 github.com/TheSlopMachine/gopher-lua v1.2.0 h1:XVq7Q9YdzHEVKiK7It1waVI/AOuZrJpT2XJKMAf4xpI=
 github.com/TheSlopMachine/gopher-lua v1.2.0/go.mod h1:SpEPnqs3+ySE0haNK8t+yXph0Llkyun94V1mbPNjuhk=
-github.com/TheSlopMachine/lifecycle v1.0.2 h1:bAj82Iw6R8tL4iulHxEq3ok+Pjro7iphuYI1W3eJi+w=
-github.com/TheSlopMachine/lifecycle v1.0.2/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
+github.com/TheSlopMachine/lifecycle v1.1.0 h1:nB3zoUsa8klHPhKvgQ1+QJeY2w45p2oI5sLtgwELQ5Q=
+github.com/TheSlopMachine/lifecycle v1.1.0/go.mod h1:3+pbz29sc7Ll3Y1eHLHUIBBN/NmG+OVbIo1yihqzWnM=
 github.com/TheSlopMachine/proxypool/v2 v2.2.0 h1:55B9VYSZmllUk0APQJ1wrQMLtDkY3c2z2YmRjn+1yYk=
 github.com/TheSlopMachine/proxypool/v2 v2.2.0/go.mod h1:iHfrluXAM0LtpD+66gDsfRJ1sBC5qB3Vd5GZ8yIueks=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=

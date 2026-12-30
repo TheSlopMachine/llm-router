@@ -136,6 +136,7 @@ type archiveData struct {
 type pluginEntry struct {
 	ID                string                 `json:"id"`
 	Version           string                 `json:"version"`
+	PluginAPI         string                 `json:"plugin_api_version,omitempty"`
 	TypeKeys          []string               `json:"type_keys"`
 	Origin            luaplugin.PluginOrigin `json:"origin"`
 	Disabled          bool                   `json:"disabled"`

@@ -266,6 +266,26 @@ func DialContext(dialer *net.Dialer, resolver Resolver) func(ctx context.Context
 	}
 }
 
+// DialContextWithIPv6 returns a dial function that resolves the target through
+// ResolvePublic under setting and dials the pinned address.
+func DialContextWithIPv6(dialer *net.Dialer, resolver Resolver, setting IPv6Setting) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, _ string, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		dialNetwork, ipv4Only, err := setting.Network(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ip, err := ResolvePublic(ctx, resolver, host, ipv4Only)
+		if err != nil {
+			return nil, err
+		}
+		return dialer.DialContext(ctx, dialNetwork, net.JoinHostPort(ip.String(), port))
+	}
+}
+
 // CheckURL validates scheme and host of one URL without DNS. Dial-time
 // resolution still applies through the guarded transport.
 func CheckURL(target *url.URL) error {

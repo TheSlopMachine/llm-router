@@ -22,14 +22,21 @@ import (
 
 // sqliteGitStorer implements go-git's storage.Storer directly on cache.db
 // tables scoped by repoID. No working tree or external git directory is used.
+// In buffered mode, writes stay in memory until Flush commits them inside one
+// SQLite transaction so an interrupted sync leaves no partial Git state.
 type sqliteGitStorer struct {
 	cache  *gorm.DB
 	repoID string
 
-	mu  sync.Mutex
-	cfg *config.Config
-	idx *index.Index
-	ctx context.Context
+	mu                sync.Mutex
+	cfg               *config.Config
+	idx               *index.Index
+	ctx               context.Context
+	buffered          bool
+	stagedObjects     map[plumbing.Hash]record.PluginRepoGitObject
+	stagedRefs        map[string]*record.PluginRepoGitRef
+	stagedShallowsSet bool
+	stagedShallows    []plumbing.Hash
 }
 
 func newSQLiteGitStorer(ctx context.Context, cache *gorm.DB, repoID string) *sqliteGitStorer {
@@ -43,6 +50,77 @@ func newSQLiteGitStorer(ctx context.Context, cache *gorm.DB, repoID string) *sql
 		idx:    &index.Index{Version: 2},
 		ctx:    ctx,
 	}
+}
+
+func newBufferedSQLiteGitStorer(ctx context.Context, cache *gorm.DB, repoID string) *sqliteGitStorer {
+	storer := newSQLiteGitStorer(ctx, cache, repoID)
+	storer.buffered = true
+	storer.stagedObjects = map[plumbing.Hash]record.PluginRepoGitObject{}
+	storer.stagedRefs = map[string]*record.PluginRepoGitRef{}
+	return storer
+}
+
+// Flush writes buffered Git objects, refs and shallows inside transaction.
+func (s *sqliteGitStorer) Flush(ctx context.Context, transaction *gorm.DB) error {
+	s.mu.Lock()
+	if !s.buffered {
+		s.mu.Unlock()
+		return nil
+	}
+	objects := make([]record.PluginRepoGitObject, 0, len(s.stagedObjects))
+	for _, row := range s.stagedObjects {
+		objects = append(objects, row)
+	}
+	upsertedRefs := make([]record.PluginRepoGitRef, 0, len(s.stagedRefs))
+	deletedRefs := []string{}
+	for name, row := range s.stagedRefs {
+		if row == nil {
+			deletedRefs = append(deletedRefs, name)
+		} else {
+			upsertedRefs = append(upsertedRefs, *row)
+		}
+	}
+	shallowsSet := s.stagedShallowsSet
+	shallows := append([]plumbing.Hash{}, s.stagedShallows...)
+	s.mu.Unlock()
+
+	if len(objects) > 0 {
+		if err := query.CreateInBatches(ctx, transaction, &objects, 200, clause.OnConflict{DoNothing: true}); err != nil {
+			return err
+		}
+	}
+	for _, name := range deletedRefs {
+		if _, err := query.Delete[record.PluginRepoGitRef](
+			ctx, transaction,
+			clause.Eq{Column: "repo_id", Value: s.repoID},
+			clause.Eq{Column: "name", Value: name},
+		); err != nil {
+			return err
+		}
+	}
+	if len(upsertedRefs) > 0 {
+		if err := query.CreateInBatches(ctx, transaction, &upsertedRefs, 200, clause.OnConflict{UpdateAll: true}); err != nil {
+			return err
+		}
+	}
+	if shallowsSet {
+		if _, err := query.Delete[record.PluginRepoGitShallow](
+			ctx, transaction,
+			clause.Eq{Column: "repo_id", Value: s.repoID},
+		); err != nil {
+			return err
+		}
+		if len(shallows) > 0 {
+			rows := make([]record.PluginRepoGitShallow, 0, len(shallows))
+			for _, hash := range shallows {
+				rows = append(rows, record.PluginRepoGitShallow{RepoID: s.repoID, Hash: hash.String()})
+			}
+			if err := query.CreateInBatches(ctx, transaction, &rows, 200); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *sqliteGitStorer) NewEncodedObject() plumbing.EncodedObject {
@@ -85,6 +163,14 @@ func (s *sqliteGitStorer) SetEncodedObject(obj plumbing.EncodedObject) (plumbing
 		Size:       obj.Size(),
 		Data:       compressed.Bytes(),
 	}
+	if s.buffered {
+		s.mu.Lock()
+		if _, exists := s.stagedObjects[hash]; !exists {
+			s.stagedObjects[hash] = row
+		}
+		s.mu.Unlock()
+		return hash, nil
+	}
 	if err := query.Create(s.ctx, s.cache, &row, clause.OnConflict{DoNothing: true}); err != nil {
 		return plumbing.ZeroHash, err
 	}
@@ -92,6 +178,18 @@ func (s *sqliteGitStorer) SetEncodedObject(obj plumbing.EncodedObject) (plumbing
 }
 
 func (s *sqliteGitStorer) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
+	if s.buffered {
+		s.mu.Lock()
+		row, exists := s.stagedObjects[h]
+		s.mu.Unlock()
+		if exists {
+			objType := plumbing.ObjectType(row.ObjectType)
+			if t != plumbing.AnyObject && objType != t {
+				return nil, plumbing.ErrObjectNotFound
+			}
+			return decodeStoredGitObject(objType, row.Size, row.Data)
+		}
+	}
 	row, err := query.First[record.PluginRepoGitObject](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},
@@ -145,17 +243,48 @@ func (s *sqliteGitStorer) IterEncodedObjects(t plumbing.ObjectType) (storer.Enco
 		return nil, err
 	}
 	objects := make([]plumbing.EncodedObject, 0, len(rows))
+	seen := map[string]bool{}
 	for _, row := range rows {
 		obj, err := decodeStoredGitObject(plumbing.ObjectType(row.ObjectType), row.Size, row.Data)
 		if err != nil {
 			return nil, err
 		}
+		seen[row.Hash] = true
 		objects = append(objects, obj)
+	}
+	if s.buffered {
+		s.mu.Lock()
+		staged := make([]record.PluginRepoGitObject, 0, len(s.stagedObjects))
+		for _, row := range s.stagedObjects {
+			if seen[row.Hash] {
+				continue
+			}
+			if t != plumbing.AnyObject && plumbing.ObjectType(row.ObjectType) != t {
+				continue
+			}
+			staged = append(staged, row)
+		}
+		s.mu.Unlock()
+		for _, row := range staged {
+			obj, err := decodeStoredGitObject(plumbing.ObjectType(row.ObjectType), row.Size, row.Data)
+			if err != nil {
+				return nil, err
+			}
+			objects = append(objects, obj)
+		}
 	}
 	return storer.NewEncodedObjectSliceIter(objects), nil
 }
 
 func (s *sqliteGitStorer) HasEncodedObject(h plumbing.Hash) error {
+	if s.buffered {
+		s.mu.Lock()
+		_, exists := s.stagedObjects[h]
+		s.mu.Unlock()
+		if exists {
+			return nil
+		}
+	}
 	count, err := query.Count[record.PluginRepoGitObject](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},
@@ -171,6 +300,14 @@ func (s *sqliteGitStorer) HasEncodedObject(h plumbing.Hash) error {
 }
 
 func (s *sqliteGitStorer) EncodedObjectSize(h plumbing.Hash) (int64, error) {
+	if s.buffered {
+		s.mu.Lock()
+		row, exists := s.stagedObjects[h]
+		s.mu.Unlock()
+		if exists {
+			return row.Size, nil
+		}
+	}
 	row, err := query.First[record.PluginRepoGitObject](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},
@@ -200,6 +337,13 @@ func (s *sqliteGitStorer) SetReference(ref *plumbing.Reference) error {
 		row.Kind = "hash"
 		row.Target = ref.Hash().String()
 	}
+	if s.buffered {
+		s.mu.Lock()
+		copied := row
+		s.stagedRefs[row.Name] = &copied
+		s.mu.Unlock()
+		return nil
+	}
 	return query.Create(s.ctx, s.cache, &row, clause.OnConflict{UpdateAll: true})
 }
 
@@ -220,6 +364,17 @@ func (s *sqliteGitStorer) CheckAndSetReference(newRef, oldRef *plumbing.Referenc
 }
 
 func (s *sqliteGitStorer) Reference(name plumbing.ReferenceName) (*plumbing.Reference, error) {
+	if s.buffered {
+		s.mu.Lock()
+		staged, exists := s.stagedRefs[name.String()]
+		s.mu.Unlock()
+		if exists {
+			if staged == nil {
+				return nil, plumbing.ErrReferenceNotFound
+			}
+			return rowToReference(*staged), nil
+		}
+	}
 	row, err := query.First[record.PluginRepoGitRef](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},
@@ -250,14 +405,35 @@ func (s *sqliteGitStorer) IterReferences() (storer.ReferenceIter, error) {
 	if err != nil {
 		return nil, err
 	}
-	refs := make([]*plumbing.Reference, 0, len(rows))
+	merged := make(map[string]record.PluginRepoGitRef, len(rows))
 	for _, row := range rows {
+		merged[row.Name] = row
+	}
+	if s.buffered {
+		s.mu.Lock()
+		for name, staged := range s.stagedRefs {
+			if staged == nil {
+				delete(merged, name)
+			} else {
+				merged[name] = *staged
+			}
+		}
+		s.mu.Unlock()
+	}
+	refs := make([]*plumbing.Reference, 0, len(merged))
+	for _, row := range merged {
 		refs = append(refs, rowToReference(row))
 	}
 	return storer.NewReferenceSliceIter(refs), nil
 }
 
 func (s *sqliteGitStorer) RemoveReference(name plumbing.ReferenceName) error {
+	if s.buffered {
+		s.mu.Lock()
+		s.stagedRefs[name.String()] = nil
+		s.mu.Unlock()
+		return nil
+	}
 	_, err := query.Delete[record.PluginRepoGitRef](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},
@@ -267,6 +443,18 @@ func (s *sqliteGitStorer) RemoveReference(name plumbing.ReferenceName) error {
 }
 
 func (s *sqliteGitStorer) CountLooseRefs() (int, error) {
+	if s.buffered {
+		iter, err := s.IterReferences()
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		err = iter.ForEach(func(*plumbing.Reference) error {
+			count++
+			return nil
+		})
+		return count, err
+	}
 	count, err := query.Count[record.PluginRepoGitRef](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},
@@ -279,6 +467,13 @@ func (s *sqliteGitStorer) PackRefs() error {
 }
 
 func (s *sqliteGitStorer) SetShallow(hashes []plumbing.Hash) error {
+	if s.buffered {
+		s.mu.Lock()
+		s.stagedShallowsSet = true
+		s.stagedShallows = append([]plumbing.Hash{}, hashes...)
+		s.mu.Unlock()
+		return nil
+	}
 	if _, err := query.Delete[record.PluginRepoGitShallow](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},
@@ -296,6 +491,15 @@ func (s *sqliteGitStorer) SetShallow(hashes []plumbing.Hash) error {
 }
 
 func (s *sqliteGitStorer) Shallow() ([]plumbing.Hash, error) {
+	if s.buffered {
+		s.mu.Lock()
+		if s.stagedShallowsSet {
+			copied := append([]plumbing.Hash{}, s.stagedShallows...)
+			s.mu.Unlock()
+			return copied, nil
+		}
+		s.mu.Unlock()
+	}
 	rows, err := query.Find[record.PluginRepoGitShallow](
 		s.ctx, s.cache,
 		clause.Eq{Column: "repo_id", Value: s.repoID},

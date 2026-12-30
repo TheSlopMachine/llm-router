@@ -92,7 +92,9 @@ func TestCachedLibrariesOfAGitRepository(t *testing.T) {
 	database := testutil.SetupTestSQLite(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, err := New(database).AddRepo(ctx, server.URL+"/repo.git"); err != nil {
+	service := New(database)
+	service.SetHTTPClient(server.Client())
+	if _, err := service.AddRepo(ctx, server.URL+"/repo.git"); err != nil {
 		t.Fatalf("add: %v", err)
 	}
 	server.Close()

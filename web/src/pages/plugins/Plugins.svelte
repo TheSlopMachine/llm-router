@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { api } from '$lib/api'
-  import { createListResource } from '$lib/list-resource.svelte'
   import { Banner, Button, ContentUnavailable, FilePicker, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, ToolbarSpacer, modal, toast } from '@fuckyouryan/fui'
   import PluginsTable from './components/PluginsTable.svelte'
   import ManageRepositoriesModal from './components/ManageRepositoriesModal.svelte'
@@ -16,88 +16,101 @@
     tab,
     ontabchange
   }: {
-    /** unset: Updates while a compatible update is available, Catalog while nothing is installed, else Installed */
+    /** unset: Catalog while nothing is installed, else Installed */
     tab?: PluginsTab
     ontabchange: (next: PluginsTab) => void
   } = $props()
 
-  interface PluginsData {
-    plugins: Plugin[]
-    repos: PluginRepoEntry[]
-    updates: PluginUpdate[]
-    dockerConfigured: boolean | null
-  }
+  let plugins = $state<Plugin[]>([])
+  let repos = $state<PluginRepoEntry[]>([])
+  let updates = $state<PluginUpdate[]>([])
+  let dockerConfigured = $state<boolean | null>(null)
+  let pluginsLoading = $state(true)
+  let storeLoading = $state(true)
+  let pluginsError = $state('')
+  let storeError = $state('')
 
-  // Picked once from the first load, so updating the last plugin keeps the open tab.
+  // Picked once from the local plugins load so store sync never shifts the active tab.
   let defaultTab = $state<PluginsTab | null>(null)
 
-  const resource = createListResource<PluginsData>(
-    async () => {
-      const [plugins, search, updateList, dockerConnection] = await Promise.all([
+  async function loadLocal(): Promise<void> {
+    pluginsError = ''
+    try {
+      const [installedPlugins, dockerConnection] = await Promise.all([
         api.plugins.list(),
-        api.store.search().catch(() => ({ repos: [] })),
-        api.store.updates().catch(() => ({ updates: [] })),
         api.docker.connection().catch(() => null),
       ])
-      const data = {
-        plugins: plugins ?? [],
-        repos: search.repos ?? [],
-        updates: updateList.updates ?? [],
-        dockerConfigured: dockerConnection ? Boolean(dockerConnection.endpoint) : null,
-      }
-      const compatibleUpdateExists = data.updates.some(
-        (u) => u.update_available && (u.compatibility?.compatible ?? true) && u.new_permissions !== null,
-      )
-      defaultTab ??= compatibleUpdateExists ? 'updates' : data.plugins.length === 0 ? 'catalog' : 'installed'
-      return data
-    },
-    { plugins: [], repos: [], updates: [], dockerConfigured: null }
-  )
+      plugins = installedPlugins ?? []
+      dockerConfigured = dockerConnection ? Boolean(dockerConnection.endpoint) : null
+      defaultTab ??= plugins.length === 0 ? 'catalog' : 'installed'
+    } catch (e) {
+      pluginsError = getErrorMessage(e)
+    } finally {
+      pluginsLoading = false
+    }
+  }
+
+  async function loadStore(): Promise<void> {
+    storeLoading = true
+    storeError = ''
+    try {
+      const [search, updateList] = await Promise.all([
+        api.store.search(),
+        api.store.updates().catch(() => ({ updates: [] as PluginUpdate[] })),
+      ])
+      repos = search.repos ?? []
+      updates = updateList.updates ?? []
+    } catch (e) {
+      storeError = getErrorMessage(e)
+    } finally {
+      storeLoading = false
+    }
+  }
+
+  onMount(() => {
+    void loadLocal()
+    void loadStore()
+  })
 
   let query = $state('')
   let refreshing = $state(false)
 
-  // only the first load draws placeholders; a reload keeps the rows on screen
-  let loading = $derived(resource.loading && resource.data.plugins.length === 0 && resource.data.repos.length === 0)
-  let rows = $derived(buildPluginRows(resource.data.plugins, resource.data.repos, resource.data.updates))
+  let rows = $derived(buildPluginRows(plugins, repos, updates))
   let view = $derived(tab ?? defaultTab ?? 'installed')
   let visibleRows = $derived(rows[view].filter((row) => matchesRow(row, query)))
-  let failedRepos = $derived(resource.data.repos.filter((entry) => entry.error))
+  let tableLoading = $derived(view !== 'installed' && storeLoading && visibleRows.length === 0)
+  let failedRepos = $derived(repos.filter((entry) => entry.error))
 
   function applySaved(plugin: Plugin): void {
-    const i = resource.data.plugins.findIndex((p) => p.id === plugin.id)
-    resource.data = {
-      ...resource.data,
-      plugins: i >= 0
-        ? resource.data.plugins.map((p) => (p.id === plugin.id ? plugin : p))
-        : [...resource.data.plugins, plugin],
-      updates: resource.data.updates.filter((u) => u.plugin_id !== plugin.id)
-    }
+    const i = plugins.findIndex((p) => p.id === plugin.id)
+    plugins = i >= 0
+      ? plugins.map((p) => (p.id === plugin.id ? plugin : p))
+      : [...plugins, plugin]
+    updates = updates.filter((u) => u.plugin_id !== plugin.id)
   }
 
   function applyRemoved(id: string): void {
-    resource.data = {
-      ...resource.data,
-      plugins: resource.data.plugins.filter((p) => p.id !== id),
-      updates: resource.data.updates.filter((u) => u.plugin_id !== id)
-    }
+    plugins = plugins.filter((p) => p.id !== id)
+    updates = updates.filter((u) => u.plugin_id !== id)
   }
 
   async function refreshUpdates(): Promise<void> {
     const updateList = await api.store.updates().catch(() => ({ updates: [] as PluginUpdate[] }))
-    resource.data = { ...resource.data, updates: updateList.updates ?? [] }
+    updates = updateList.updates ?? []
   }
 
   async function refreshRepos(): Promise<void> {
-    if (refreshing) return
+    if (refreshing || storeLoading) return
     refreshing = true
+    storeError = ''
     try {
       await api.store.refresh()
       const [search, updateList] = await Promise.all([
         api.store.search(),
         api.store.updates().catch(() => ({ updates: [] as PluginUpdate[] }))
       ])
-      resource.data = { ...resource.data, repos: search.repos ?? [], updates: updateList.updates ?? [] }
+      repos = search.repos ?? []
+      updates = updateList.updates ?? []
     } catch (e) {
       toast.error(getErrorMessage(e))
     } finally {
@@ -106,14 +119,14 @@
   }
 
   function applyRepoAdded(repo: PluginRepo): void {
-    if (resource.data.repos.some((e) => e.repo.id === repo.id)) return
-    resource.data = { ...resource.data, repos: [...resource.data.repos, { repo, files: [], error: '' }] }
+    if (repos.some((e) => e.repo.id === repo.id)) return
+    repos = [...repos, { repo, files: [], error: '' }]
     // Load the new repository's index immediately; per-repo errors surface in entries.
     void refreshRepos()
   }
 
   function applyRepoRemoved(id: string): void {
-    resource.data = { ...resource.data, repos: resource.data.repos.filter((e) => e.repo.id !== id) }
+    repos = repos.filter((e) => e.repo.id !== id)
   }
 
   function openManageRepositories(): void {
@@ -122,7 +135,7 @@
       content: ManageRepositoriesModal,
       size: 'md',
       props: {
-        repos: () => resource.data.repos,
+        repos: () => repos,
         onAdded: applyRepoAdded,
         onRemoved: applyRepoRemoved,
         onSynced: () => void refreshRepos(),
@@ -135,10 +148,10 @@
     onPluginRemoved: applyRemoved,
     onUpdatesRefresh: refreshUpdates,
     onDockerConfigured: (configured) => {
-      resource.data = { ...resource.data, dockerConfigured: configured }
+      dockerConfigured = configured
     },
-    findPlugin: (id) => resource.data.plugins.find((plugin) => plugin.id === id) ?? null,
-    findUpdate: (id) => resource.data.updates.find((update) => update.plugin_id === id) ?? null
+    findPlugin: (id) => plugins.find((plugin) => plugin.id === id) ?? null,
+    findUpdate: (id) => updates.find((update) => update.plugin_id === id) ?? null
   })
 </script>
 
@@ -148,7 +161,7 @@
   {#if query.trim() && rows[view].length > 0}
     <ContentUnavailable title={t('plugins.catalog.no_match')} icon="search" />
   {:else if view === 'catalog'}
-    {#if resource.data.repos.length === 0}
+    {#if repos.length === 0}
       {#snippet manageAction()}
         <Button buttonStyle="prominent" icon={{ name: 'source' }} onclick={openManageRepositories}>{t('plugins.repo.manage')}</Button>
       {/snippet}
@@ -166,11 +179,11 @@
   {/if}
 {/snippet}
 
-<Swap key={loading}>
-{#if loading}
+<Swap key={pluginsLoading}>
+{#if pluginsLoading}
   <ProgressView />
-{:else if resource.error && resource.data.plugins.length === 0 && resource.data.repos.length === 0}
-  <Banner tint="danger" text={resource.error} />
+{:else if pluginsError && plugins.length === 0 && repos.length === 0}
+  <Banner tint="danger" text={pluginsError} />
 {:else}
   <Section grow>
     <Toolbar overflow="menu" moreLabel={t('providers.detail.more_actions')}>
@@ -197,8 +210,8 @@
           <Button
             buttonStyle="neutral"
             icon={{ name: 'sync' }}
-            text={refreshing ? t('plugins.repo.refreshing') : t('plugins.repo.refresh')}
-            disabled={refreshing}
+            text={refreshing || storeLoading ? t('plugins.repo.refreshing') : t('plugins.repo.refresh')}
+            disabled={refreshing || storeLoading}
             onclick={() => void refreshRepos()}
             ariaLabel={t('plugins.repo.refresh')}
           />
@@ -226,13 +239,17 @@
       {/if}
     </Toolbar>
 
+    {#if view !== 'installed' && storeError}
+      <Banner tint="danger" text={storeError} />
+    {/if}
+
     {#if view === 'catalog'}
       {#each failedRepos as entry (entry.repo.id)}
         <Banner tint="danger" text={`${entry.repo.title || entry.repo.id}: ${entry.error}`} />
       {/each}
     {/if}
 
-    <PluginsTable rows={visibleRows} {loading} dockerConfigured={resource.data.dockerConfigured} {pluginState} ondetails={(row) => pluginState.openDetails(row)} {empty} />
+    <PluginsTable rows={visibleRows} loading={tableLoading} {dockerConfigured} {pluginState} ondetails={(row) => pluginState.openDetails(row)} {empty} />
   </Section>
 {/if}
 </Swap>

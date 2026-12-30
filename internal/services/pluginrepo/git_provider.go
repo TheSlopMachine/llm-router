@@ -7,16 +7,22 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"github.com/TheSlopMachine/llm-router/internal/netguard/httpclient"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -27,6 +33,71 @@ const (
 	maxGitBlobBytes  = 1 << 20
 )
 
+type gitHTTPClientKey struct{}
+
+var (
+	gitHTTPTransportOnce sync.Once
+	defaultGitHTTPClient = httpclient.NewStreamingWithIPv6(gitHeaderTimeout, nil)
+)
+
+type gitContextRoundTripper struct{}
+
+func gitHTTPClientFromContext(ctx context.Context) *http.Client {
+	if ctx != nil {
+		if client, ok := ctx.Value(gitHTTPClientKey{}).(*http.Client); ok && client != nil {
+			return client
+		}
+	}
+	return defaultGitHTTPClient
+}
+
+func (gitContextRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	client := gitHTTPClientFromContext(request.Context())
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	return transport.RoundTrip(request)
+}
+
+func gitContextCheckRedirect(request *http.Request, via []*http.Request) error {
+	client := gitHTTPClientFromContext(request.Context())
+	if client.CheckRedirect != nil {
+		return client.CheckRedirect(request, via)
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
+func installGitHTTPTransport() {
+	gitHTTPTransportOnce.Do(func() {
+		transport := githttp.NewClient(&http.Client{
+			Transport:     gitContextRoundTripper{},
+			CheckRedirect: gitContextCheckRedirect,
+		})
+		gitclient.InstallProtocol("http", transport)
+		gitclient.InstallProtocol("https", transport)
+	})
+}
+
+func withGitHTTPClient(ctx context.Context, client *http.Client) context.Context {
+	installGitHTTPTransport()
+	if client == nil {
+		client = defaultGitHTTPClient
+	}
+	return context.WithValue(ctx, gitHTTPClientKey{}, client)
+}
+
+func isNetworkTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 type gitSyncResult struct {
 	HeadCommit    string
 	DefaultBranch string
@@ -35,6 +106,8 @@ type gitSyncResult struct {
 	IndexDir      string
 	Readme        string
 	License       string
+	Storer        *sqliteGitStorer
+	Versions      []record.PluginRepoVersion
 }
 
 // DescribeFunc resolves plugin subsystems and icon without installing.
@@ -70,21 +143,23 @@ func syncGitRepository(
 	cache *gorm.DB,
 	repoRecord *RepoRecord,
 	previousHead string,
+	httpClient *http.Client,
 	describer DescribeFunc,
 	logger *slog.Logger,
 ) (*gitSyncResult, error) {
-	storer := newSQLiteGitStorer(ctx, cache, repoRecord.ID)
+	gitCtx := withGitHTTPClient(ctx, httpClient)
+	storer := newBufferedSQLiteGitStorer(gitCtx, cache, repoRecord.ID)
 	repo, err := git.Open(storer, nil)
 	if err != nil {
 		if !errors.Is(err, git.ErrRepositoryNotExists) {
 			return nil, fmt.Errorf("open cached git repository: %w", err)
 		}
-		repo, err = cloneGitRepository(ctx, storer, repoRecord.SourceURL)
+		repo, err = cloneGitRepository(gitCtx, storer, repoRecord.SourceURL)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		if err := fetchGitRepository(ctx, storer, repo, repoRecord.SourceURL); err != nil {
+		if err := fetchGitRepository(gitCtx, storer, repo, repoRecord.SourceURL); err != nil {
 			return nil, err
 		}
 	}
@@ -114,7 +189,8 @@ func syncGitRepository(
 	license := readGitDocCandidates(headTree, indexDir, []string{"LICENSE.md", "LICENSE", "LICENSE.txt"})
 
 	paths := resolveGitPluginPaths(indexDoc, indexDir)
-	if err := indexGitVersions(ctx, cache, repo, repoRecord.ID, headHash, previousHead, paths, describer, logger); err != nil {
+	versions, err := collectGitVersions(gitCtx, cache, repo, repoRecord.ID, headHash, previousHead, paths, describer, logger)
+	if err != nil {
 		return nil, fmt.Errorf("index git plugin versions: %w", err)
 	}
 
@@ -126,6 +202,8 @@ func syncGitRepository(
 		IndexDir:      indexDir,
 		Readme:        readme,
 		License:       license,
+		Storer:        storer,
+		Versions:      versions,
 	}, nil
 }
 
@@ -145,8 +223,8 @@ func cloneGitRepository(ctx context.Context, storer *sqliteGitStorer, sourceURL 
 			return repo, nil
 		}
 		lastErr = err
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if ctx.Err() != nil || isNetworkTimeout(err) {
+			return nil, fmt.Errorf("git clone %q: %w", sourceURL, err)
 		}
 	}
 	return nil, fmt.Errorf("git clone %q: %w", sourceURL, lastErr)
@@ -267,7 +345,7 @@ func resolveGitPluginPaths(index *repositoryIndex, indexDir string) []string {
 	return paths
 }
 
-func indexGitVersions(
+func collectGitVersions(
 	ctx context.Context,
 	cache *gorm.DB,
 	repo *git.Repository,
@@ -277,9 +355,9 @@ func indexGitVersions(
 	paths []string,
 	describer DescribeFunc,
 	logger *slog.Logger,
-) error {
+) ([]record.PluginRepoVersion, error) {
 	if len(paths) == 0 {
-		return nil
+		return nil, nil
 	}
 	// If any plugin path has never been indexed, walk full history so newly
 	// added index entries get their commit history too.
@@ -298,7 +376,7 @@ func indexGitVersions(
 		}
 	}
 	if stopAt == headHash.String() {
-		return nil
+		return nil, nil
 	}
 
 	iter, err := repo.Log(&git.LogOptions{
@@ -306,20 +384,21 @@ func indexGitVersions(
 		Order: git.LogOrderCommitterTime,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer iter.Close()
 
+	versions := []record.PluginRepoVersion{}
 	for {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		commit, err := iter.Next()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return err
+			return nil, err
 		}
 		commitSHA := commit.Hash.String()
 		if stopAt != "" && commitSHA == stopAt {
@@ -352,12 +431,10 @@ func indexGitVersions(
 				libraries = treeLibraries(tree, repoID)
 			}
 			versionRow := buildPluginVersionRow(ctx, repo, repoID, path, commit, entry.Hash, libraries, describer, logger)
-			if err := query.Create(ctx, cache, &versionRow, clause.OnConflict{UpdateAll: true}); err != nil {
-				return err
-			}
+			versions = append(versions, versionRow)
 		}
 	}
-	return nil
+	return versions, nil
 }
 
 func buildPluginVersionRow(
@@ -500,29 +577,29 @@ func reindexCachedGitRepository(
 	repoRecord *RepoRecord,
 	describer DescribeFunc,
 	logger *slog.Logger,
-) error {
+) ([]record.PluginRepoVersion, error) {
 	storer := newSQLiteGitStorer(ctx, cache, repoRecord.ID)
 	repo, err := git.Open(storer, nil)
 	if err != nil {
-		return fmt.Errorf("open cached git repository: %w", err)
+		return nil, fmt.Errorf("open cached git repository: %w", err)
 	}
 	headRef, err := repo.Head()
 	if err != nil {
-		return fmt.Errorf("resolve git head: %w", err)
+		return nil, fmt.Errorf("resolve git head: %w", err)
 	}
 	headHash := headRef.Hash()
 	headCommit, err := repo.CommitObject(headHash)
 	if err != nil {
-		return fmt.Errorf("read head commit %s: %w", headHash.String(), err)
+		return nil, fmt.Errorf("read head commit %s: %w", headHash.String(), err)
 	}
 	headTree, err := headCommit.Tree()
 	if err != nil {
-		return fmt.Errorf("read head tree %s: %w", headHash.String(), err)
+		return nil, fmt.Errorf("read head tree %s: %w", headHash.String(), err)
 	}
 	indexDir, _, indexDoc, err := readGitIndex(headTree)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	paths := resolveGitPluginPaths(indexDoc, indexDir)
-	return indexGitVersions(ctx, cache, repo, repoRecord.ID, headHash, "", paths, describer, logger)
+	return collectGitVersions(ctx, cache, repo, repoRecord.ID, headHash, "", paths, describer, logger)
 }

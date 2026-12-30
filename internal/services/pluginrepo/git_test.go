@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -155,6 +157,7 @@ func TestGitRepoAddSyncCacheAndRollback(t *testing.T) {
 
 	db := testutil.SetupTestSQLite(t)
 	svc := New(db)
+	svc.SetHTTPClient(httpSrv.Client())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -250,6 +253,7 @@ return {}
 
 	database := testutil.SetupTestSQLite(t)
 	svc := New(database)
+	svc.SetHTTPClient(httpSrv.Client())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -323,6 +327,7 @@ func TestGitRepoListCachedVersionsSkipsDuplicateVersions(t *testing.T) {
 
 	database := testutil.SetupTestSQLite(t)
 	service := New(database)
+	service.SetHTTPClient(httpSrv.Client())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -346,5 +351,141 @@ func TestGitRepoListCachedVersionsSkipsDuplicateVersions(t *testing.T) {
 	}
 	if versions[1].Version != "1.0.0" || versions[1].CommitHash != v1Commit {
 		t.Fatalf("expected v1.0.0 commit %s second, got %+v", v1Commit, versions[1])
+	}
+}
+
+func TestEnsureSyncedSingleflightsConcurrentCallers(t *testing.T) {
+	repoDir := t.TempDir()
+	repo, err := git.PlainInit(repoDir, false)
+	if err != nil {
+		t.Fatalf("init git repo: %v", err)
+	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		t.Fatalf("worktree: %v", err)
+	}
+	baseTime := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/index.json", `{"title":"Git Store","plugins":["demo.lua"]}`, "add index", baseTime)
+	commitTestFile(t, worktree, repoDir, "llm-router-plugins/demo.lua", pluginSourceForVersion("1.0.0"), "release 1.0.0", baseTime.Add(time.Minute))
+
+	inner := newGitHTTPServer(t, repoDir)
+	defer inner.Close()
+
+	var infoRefsCalls atomic.Int32
+	countingServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/info/refs") {
+			infoRefsCalls.Add(1)
+			// Keep the first sync in flight long enough for every goroutine to join it.
+			time.Sleep(150 * time.Millisecond)
+		}
+		inner.Config.Handler.ServeHTTP(writer, request)
+	}))
+	defer countingServer.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	service := New(database)
+	service.SetHTTPClient(countingServer.Client())
+
+	repoURL := countingServer.URL + "/repo.git"
+	repoRecord := &RepoRecord{
+		ID:        repositoryIDForGit(repoURL),
+		Kind:      RepoKindGit,
+		SourceURL: repoURL,
+		AddedAt:   time.Now(),
+	}
+	if err := service.putRecord(repoRecord); err != nil {
+		t.Fatalf("putRecord: %v", err)
+	}
+
+	const callers = 12
+	var waitGroup sync.WaitGroup
+	errs := make(chan error, callers)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for index := range callers {
+		waitGroup.Add(1)
+		go func(i int) {
+			defer waitGroup.Done()
+			if i == 0 {
+				_, err := service.GetIndex(ctx, repoRecord.ID)
+				errs <- err
+				return
+			}
+			_, _, err := service.ListCachedVersions(ctx, repoRecord.ID, "llm-router-plugins/demo.lua")
+			errs <- err
+		}(index)
+	}
+	waitGroup.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent read failed: %v", err)
+		}
+	}
+	if got := infoRefsCalls.Load(); got != 1 {
+		t.Fatalf("info/refs called %d times across %d concurrent callers, want 1", got, callers)
+	}
+}
+
+func TestSyncTimeoutAndAtomicRollbackOnFailure(t *testing.T) {
+	var hits atomic.Int32
+	stalled := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		hits.Add(1)
+		<-request.Context().Done()
+	}))
+	defer stalled.Close()
+
+	database := testutil.SetupTestSQLite(t)
+	service := New(database)
+	service.SetHTTPClient(stalled.Client())
+	service.syncTimeout = 250 * time.Millisecond
+
+	repoURL := stalled.URL + "/repo"
+	repoRecord := &RepoRecord{
+		ID:        repositoryIDForGit(repoURL),
+		Kind:      RepoKindGit,
+		SourceURL: repoURL,
+		AddedAt:   time.Now(),
+	}
+	if err := service.putRecord(repoRecord); err != nil {
+		t.Fatalf("putRecord: %v", err)
+	}
+
+	const callers = 6
+	var waitGroup sync.WaitGroup
+	errs := make(chan error, callers)
+	start := time.Now()
+	for range callers {
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			_, err := service.GetIndex(context.Background(), repoRecord.ID)
+			errs <- err
+		}()
+	}
+	waitGroup.Wait()
+	close(errs)
+	for err := range errs {
+		if err == nil {
+			t.Fatal("expected timeout error from stalled git server")
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled sync took %v, expected bounded timeout", elapsed)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("stalled server hit %d times, want 1 (no .git retry and no stampede)", got)
+	}
+
+	objectCount, err := query.Count[record.PluginRepoGitObject](context.Background(), database.Cache, clause.Eq{Column: "repo_id", Value: repoRecord.ID})
+	if err != nil {
+		t.Fatalf("count git objects: %v", err)
+	}
+	refCount, err := query.Count[record.PluginRepoGitRef](context.Background(), database.Cache, clause.Eq{Column: "repo_id", Value: repoRecord.ID})
+	if err != nil {
+		t.Fatalf("count git refs: %v", err)
+	}
+	if objectCount != 0 || refCount != 0 {
+		t.Fatalf("failed sync left partial git state: objects=%d refs=%d", objectCount, refCount)
 	}
 }

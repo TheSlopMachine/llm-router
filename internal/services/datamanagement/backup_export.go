@@ -217,11 +217,12 @@ func (s *GormService) collectPlugins(ctx context.Context, content *backupContent
 // permissions it was approved with.
 func backupPluginFromRecord(plugin *luaplugin.PluginRecord, repositoryStored bool) (backupPlugin, error) {
 	entry := pluginEntry{
-		ID:       plugin.ID,
-		Version:  plugin.Version,
-		TypeKeys: plugin.TypeKeys(),
-		Origin:   plugin.Origin,
-		Disabled: plugin.Disabled,
+		ID:        plugin.ID,
+		Version:   plugin.Version,
+		PluginAPI: plugin.PluginAPI,
+		TypeKeys:  plugin.TypeKeys(),
+		Origin:    plugin.Origin,
+		Disabled:  plugin.Disabled,
 	}
 	if !entry.fromStore() || !repositoryStored {
 		return backupPlugin{entry: entry, source: plugin.Source}, nil
