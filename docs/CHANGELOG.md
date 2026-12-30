@@ -1,6 +1,6 @@
 # Changelog
 
-## Done (2026-12-29, v4.0.0)
+## Done (2026-12-30, v4.0.0)
 
 - **Model output token limit clamping.** Clamped `max_tokens` and `max_completion_tokens` to the resolved model card's `max_output_tokens` before routing (and before mapping reasoning effort to a thinking budget), without mutating the caller's request for virtual-model fallback.
 
@@ -81,7 +81,7 @@
 - **Forward-compatible plugin catalog and updates.** The catalog, Install button, and Update all now pick the newest version in each Git repository that matches this router's plugin API and resolves its shared libraries, skipping newer commits built for future router APIs instead of showing parse errors. Outdated installed plugins show a red Outdated badge and update through the standard Updates tab and Update all flow when a compatible version exists. Multiple commits that keep the same plugin version collapse to the latest commit in version history, and a newer commit of the installed version shows as an available update. The Install split button is now a plain button, and the Versions popover uses a scrollable list with working rollback confirmation.
 - **Reserved provider names.** A plugin that calls its provider `custom`, `virtual` or `network` is refused, because the router uses these names itself.
 - **Plugin views.** Sign-in, plugin settings, proxy fields and extra provider sections are drawn by the plugin. A view can show forms, tables, lists, tabs, menus, meters, QR codes and live progress. Plugins can also add their own pages, opened from the plugin details on the Plugins page.
-- **Provider status.** A provider and its keys show the status their plugin reports. Plugin pages are tabs on the provider page. A failed plugin migration shows its error and a retry button. Keys that support it have a "Sign in again" button that keeps the key and its history.
+- **Credential status and provider tabs.** Keys show the status their plugin reports. Plugin pages are tabs on the provider page. A failed plugin migration shows its error and a retry button. Keys that support it have a "Sign in again" button that keeps the key and its history.
 - **Usage meters.** Plugins report quotas such as requests per day or token budgets. A key whose quota is spent is skipped until the reset, for one model or for all of them. Group meters can bind to named model groups, individual meter readings can be cleared, and `try:cool` can target a single model or group.
 - **Quotas in router networks.** Routers of a network tell each other how much quota is left for each shared model, without naming keys. Requests go to routers with quota left first, and routers whose quota is spent are skipped until the reset.
 - **Plugin commands.** `llm-router plugin install`, `plugin list` and `plugin remove` manage the plugins of a running router. `plugin dev` reinstalls a plugin file on every save and prints its logs. `plugin check`, `plugin test`, `plugin stubs` and `plugin index` need no running router: they check a plugin, run its test file against mocked upstreams, write type stubs for the Lua language server, and write a repository's `index.json`.
