@@ -168,6 +168,13 @@ func (s *Service) GetModelInfos(ctx context.Context, providerID, typeKey string,
 	}
 	infos := make([]models.ModelInfo, 0, len(cards))
 	for _, card := range cards {
+		if (len(card.InputModalities) > 0) != (len(card.OutputModalities) > 0) {
+			reason := "missing_output_modalities"
+			if len(card.InputModalities) == 0 {
+				reason = "missing_input_modalities"
+			}
+			s.getLogger().Warn("Model card declares only one modality side", "plugin", pluginRecord.ID, "provider_id", providerID, "model", card.Name, "reason", reason)
+		}
 		info := card.ModelInfo()
 		if provider.ModelsPerCredential {
 			info.CredentialCount = len(catalog.credentials[card.Name])

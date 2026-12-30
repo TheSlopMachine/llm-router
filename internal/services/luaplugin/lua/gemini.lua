@@ -258,10 +258,14 @@ function gemini.cards(listing)
         }
         if serves[1] == "chat" then
           card.input_modalities = { "text", "image", "audio", "file", "video" }
+          card.output_modalities = { "text" }
           card.parameters = { "tools", "tool_choice", "response_format", "max_tokens", "temperature", "top_p", "stop", "seed" }
           if entry.thinking then
             card.reasoning = { efforts = { "high", "medium", "low" }, budget_tokens = true }
           end
+        elseif serves[1] == "embeddings" then
+          card.input_modalities = { "text" }
+          card.output_modalities = { "embedding" }
         end
         cards[#cards + 1] = card
       end

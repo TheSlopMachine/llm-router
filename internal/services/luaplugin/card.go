@@ -15,7 +15,7 @@ import (
 var Families = []string{"chat", "embeddings", "images", "speech", "transcriptions", "translations", "moderations", "videos"}
 
 // Modalities are the input and output modalities of a card.
-var Modalities = []string{"text", "image", "audio", "file", "video"}
+var Modalities = []string{"text", "image", "audio", "file", "video", "embedding"}
 
 // CardLimits are the published rate limits of a model.
 type CardLimits struct {

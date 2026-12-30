@@ -150,7 +150,7 @@ local function guess_serves(name)
   return { "chat" }
 end
 
-local MODALITIES = { text = true, image = true, audio = true, file = true, video = true }
+local MODALITIES = { text = true, image = true, audio = true, file = true, video = true, embedding = true }
 
 local function modalities(list)
   if type(list) ~= "table" then return nil end

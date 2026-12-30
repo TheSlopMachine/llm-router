@@ -680,7 +680,7 @@ accounts on different plans), set `models_per_credential = true`. Then:
 | `serves` | Endpoint families: `"chat"`, `"embeddings"`, `"images"`, `"speech"`, `"transcriptions"`, `"translations"`, `"moderations"`, `"videos"`. Default `{ "chat" }`. The router rejects other families with `endpoint_not_supported`. |
 | `context_window`, `max_output_tokens` | Whole numbers. |
 | `limits` | `{ rpm, tpm, rpd }`, whole numbers. |
-| `input_modalities`, `output_modalities` | `"text"`, `"image"`, `"audio"`, `"file"`, `"video"`. |
+| `input_modalities`, `output_modalities` | `"text"`, `"image"`, `"audio"`, `"file"`, `"video"`, `"embedding"`. |
 | `parameters` | Request parameters the model takes. The dashboard derives its feature chips from them (`tools`, `response_format`, `structured_outputs`) and from `reasoning`. |
 | `reasoning` | `{ efforts = {...} (highest first), default_effort, enabled_by_default, mandatory, budget_tokens = boolean }`. |
 | `stream` | `false` when the model cannot stream. Default `true`. |
