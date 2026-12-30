@@ -69,9 +69,6 @@
     {:else if provider.migrating}
       <Chip text={t('providers.detail.migrating')} tint="info" />
     {/if}
-    {#if provider.status}
-      <Chip text={provider.status.text} tint={provider.status.tint} />
-    {/if}
   {/snippet}
   <ListRow
     title={provider.name}

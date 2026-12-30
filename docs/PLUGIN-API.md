@@ -1648,8 +1648,8 @@ ctx:status { text = t"bridge.status.preparing", tint = "info", detail = "image d
 ctx:status(nil)
 ```
 
-`ctx:status` sets one status line for the provider. It shows on the
-provider page and in the provider list. Use it for provider-wide states such
+`ctx:status` sets one status line for the provider. It shows as a banner on
+the provider page. Use it for provider-wide states such
 as an image download, an upstream outage or a sign-in the operator must
 renew. `tint` is `"neutral"`, `"info"`, `"success"`, `"warning"` or
 `"danger"`. `ctx:status(nil)` clears it. The router clears it when the
