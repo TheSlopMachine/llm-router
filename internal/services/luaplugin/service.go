@@ -73,7 +73,7 @@ func (record *PluginRecord) TypeKeys() []string {
 // ProxySourceKeys lists the proxy source keys of the plugin.
 func (record *PluginRecord) ProxySourceKeys() []string {
 	if record.Descriptor == nil {
-		return nil
+		return []string{}
 	}
 	return append([]string{}, record.Descriptor.ProxySourceKeys...)
 }
@@ -88,7 +88,7 @@ func (record *PluginRecord) Provider(key string) *ProviderDescriptor {
 
 // Subsystems lists what the plugin serves: "providers" and "proxies".
 func (record *PluginRecord) Subsystems() []string {
-	var subsystems []string
+	subsystems := []string{}
 	if len(record.TypeKeys()) > 0 {
 		subsystems = append(subsystems, "providers")
 	}

@@ -233,3 +233,13 @@ plugin.provider("reupload", {
 		t.Fatalf("expected migration count to stay 1 on same-version reupload, got %#v (err=%v)", count, err)
 	}
 }
+
+func TestLegacyProxyPluginReturnsEmptySlices(t *testing.T) {
+	legacy := &PluginRecord{ID: "tester/legacy-proxy", PluginAPI: "1.4"}
+	if got := legacy.ProxySourceKeys(); got == nil || len(got) != 0 {
+		t.Fatalf("ProxySourceKeys() = %#v, want non-nil empty slice", got)
+	}
+	if got := legacy.Subsystems(); got == nil || len(got) != 0 {
+		t.Fatalf("Subsystems() = %#v, want non-nil empty slice", got)
+	}
+}

@@ -9,7 +9,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
@@ -134,5 +137,55 @@ func TestPluginUpdateTogglesDisabled(t *testing.T) {
 	}
 	if got := serve(http.MethodPut, encoded, []byte(`{}`)); got.Code != http.StatusBadRequest {
 		t.Fatalf("empty PUT must fail, got %d (%s)", got.Code, got.Body.String())
+	}
+}
+
+func TestPluginsListLegacyProxyPluginSerializesEmptySubsystems(t *testing.T) {
+	database := testutil.SetupTestSQLite(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	legacyRow := record.Plugin{
+		ID:               "theslopmachine/legacy-proxy",
+		DisplayName:      "Legacy Proxy",
+		Author:           "TheSlopMachine",
+		Version:          "1.0.0",
+		PluginAPIVersion: "1.4",
+		Description:      "Legacy proxy list",
+		OriginPath:       "llm-router-plugins/legacy-proxy.lua",
+		Declarations:     map[string]any{"handlers": map[string]any{}, "proxy_source_keys": nil},
+		Source:           []byte("-- legacy proxy plugin"),
+		InstalledAt:      now,
+		UpdatedAt:        now,
+	}
+	if err := query.Create(ctx, database.Handle, &legacyRow); err != nil {
+		t.Fatalf("seed legacy proxy plugin: %v", err)
+	}
+	luaService, err := luaplugin.New(database, nil)
+	if err != nil {
+		t.Fatalf("lua service: %v", err)
+	}
+	handler := &Handler{luaService: luaService}
+	mux := http.NewServeMux()
+	handler.Register(mux)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/llm-router/dashboard/plugins", nil)
+	request = request.WithContext(requestsource.ContextWithSource(request.Context(), requestsource.RequestSourcePrivate))
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET plugins: %d (%s)", recorder.Code, recorder.Body.String())
+	}
+	var payload []map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode plugins: %v", err)
+	}
+	if len(payload) != 1 {
+		t.Fatalf("plugins count = %d, want 1", len(payload))
+	}
+	if _, ok := payload[0]["subsystems"].([]any); !ok {
+		t.Fatalf("subsystems = %#v, want JSON array []", payload[0]["subsystems"])
+	}
+	if _, ok := payload[0]["type_keys"].([]any); !ok {
+		t.Fatalf("type_keys = %#v, want JSON array []", payload[0]["type_keys"])
 	}
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-30, v4.0.3)
+
+- **Plugins page load with migrated legacy proxy plugins.** `GET /api/llm-router/dashboard/plugins` now returns `"subsystems": []` instead of `null` for incompatible pre-4.0 proxy plugins, preventing an uncaught render error that left the Plugins page stuck on the spinner.
+
 ## Done (2026-12-30, v4.0.2)
 
 - **Keep the update agent alive during self-updates (`lifecycle` `v1.2.0`).** Package updates now mark an active update with a live PID while stopping the main service, so stopping the service for an update no longer kills the update agent mid-upgrade while manual stops still stop both services.
