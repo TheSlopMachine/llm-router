@@ -256,7 +256,7 @@ func (s *Service) ViewUpload(ctx context.Context, login, sessionID string, revis
 	if err != nil {
 		return nil, err
 	}
-	return s.viewCall(ctx, session, instance, unlock, func(inv *invocation, view *lua.LTable) error {
+	return s.viewCall(ctx, session, instance, session.actionTimeout(binding.upload.complete), unlock, func(inv *invocation, view *lua.LTable) error {
 		state, _ := view.RawGetString("state").(*lua.LTable)
 		setPath(inv.sb.L, state, bind, result)
 		if binding.upload.complete == "" {

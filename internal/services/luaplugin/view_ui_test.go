@@ -462,3 +462,95 @@ func findNode(nodes []any, kind, field, value string) map[string]any {
 	}
 	return nil
 }
+
+func TestViewActionPerActionTimeouts(t *testing.T) {
+	source := `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "test/view-timeout", name = "View Timeout", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+local page = ui.view("main", {
+  init = function() return { ran = false } end,
+  render = function(view)
+    return ui.vstack {
+      ui.text { view.state.ran and "done" or "idle" },
+      ui.button { "Quick", on_click = "quick" },
+      ui.button { "Slow", on_click = "slow" },
+      ui.button { "Short", on_click = "short" },
+    }
+  end,
+  actions = {
+    quick = function(view) view.state.ran = true end,
+    slow = {
+      timeout = "2m",
+      run = function(view) view.state.ran = true end,
+    },
+    short = {
+      timeout = "1s",
+      run = function()
+        while true do end
+      end,
+    },
+  },
+})
+plugin.page("main", { title = "Main", view = page })
+plugin.provider("viewtimeout", { chat = function(ctx, request, reply) reply:finish("stop") end })
+`
+	service, record := installViewPlugin(t, source)
+	render, err := service.OpenView(context.Background(), ViewOpen{
+		Login: "login", Slot: SlotPluginPage, PluginID: record.ID, Page: "main", View: "main",
+	})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	session, err := service.views.get("login", render.Session)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if got := session.actionTimeout("quick"); got != viewTimeout {
+		t.Fatalf("quick timeout = %s, want %s", got, viewTimeout)
+	}
+	if got := session.actionTimeout("slow"); got != 2*time.Minute {
+		t.Fatalf("slow timeout = %s, want 2m", got)
+	}
+	if got := session.actionTimeout("short"); got != time.Second {
+		t.Fatalf("short timeout = %s, want 1s", got)
+	}
+
+	slowHandle := findClick(render.Tree, "Slow")
+	updated, err := service.ViewEvent(context.Background(), "login", render.Session, render.Revision, slowHandle, nil, nil, "")
+	if err != nil {
+		t.Fatalf("slow event: %v", err)
+	}
+	if !strings.Contains(fmt.Sprint(updated.Tree), "done") {
+		t.Fatalf("slow action did not update state: %+v", updated.Tree)
+	}
+
+	shortHandle := findClick(updated.Tree, "Short")
+	started := time.Now()
+	_, err = service.ViewEvent(context.Background(), "login", updated.Session, updated.Revision, shortHandle, nil, nil, "")
+	elapsed := time.Since(started)
+	if err == nil {
+		t.Fatal("expected short action to time out")
+	}
+	if elapsed > 4*time.Second {
+		t.Fatalf("short action ran for %s, want ~1s timeout", elapsed)
+	}
+
+	for name, badAction := range map[string]string{
+		"missing run":       `{ timeout = "2m" }`,
+		"timeout too small": `{ timeout = "500ms", run = function() end }`,
+		"timeout too large": `{ timeout = "20m", run = function() end }`,
+		"bad timeout":       `{ timeout = "later", run = function() end }`,
+		"wrong type":        `"nope"`,
+	} {
+		bad := `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "test/bad-timeout", name = "Bad", version = "1.0.0", api = "3.0" }
+ui.view("main", { render = function() return ui.text { "ok" } end, actions = { go = ` + badAction + ` } })
+`
+		if _, err := service.Install(context.Background(), InstallRequest{Source: []byte(bad)}); err == nil {
+			t.Errorf("%s: expected install error", name)
+		}
+	}
+}

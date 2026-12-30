@@ -11,12 +11,14 @@ const (
 	PluginSourceBytes = 1 << 20
 	BundleSourceBytes = 4 << 20
 
-	RequestTimeout    = 15 * time.Minute
-	TestTimeout       = 2 * time.Minute
-	LifecycleTimeout  = 30 * time.Second
-	ViewTimeout       = 30 * time.Second
-	ProxyFetchTimeout = 2 * time.Minute
-	TopLevelTimeout   = 5 * time.Second
+	RequestTimeout           = 15 * time.Minute
+	TestTimeout              = 2 * time.Minute
+	LifecycleTimeout         = 30 * time.Second
+	ViewTimeout              = 30 * time.Second
+	ViewActionTimeoutMinimum = time.Second
+	ViewActionTimeoutMaximum = 15 * time.Minute
+	ProxyFetchTimeout        = 2 * time.Minute
+	TopLevelTimeout          = 5 * time.Second
 
 	StackValues = 262144
 	CallFrames  = 1000
@@ -92,7 +94,7 @@ func LimitRows() []LimitRow {
 		{"Plugin file", []string{size(PluginSourceBytes), "with its libraries: " + size(BundleSourceBytes)}},
 		{"Call timeout", []string{
 			"requests: " + duration(RequestTimeout), "tests: " + duration(TestTimeout),
-			"lifecycle: " + duration(LifecycleTimeout), "view actions and loaders: " + duration(ViewTimeout),
+			"lifecycle: " + duration(LifecycleTimeout), "view actions: " + duration(ViewTimeout) + " default (" + duration(ViewActionTimeoutMinimum) + " to " + duration(ViewActionTimeoutMaximum) + ")", "view loaders: " + duration(ViewTimeout),
 			"proxy fetch: " + duration(ProxyFetchTimeout), "top-level run of a new state: " + duration(TopLevelTimeout),
 		}},
 		{"Lua runtime", []string{fmt.Sprintf("%d call frames", CallFrames), fmt.Sprintf("%d values", StackValues)}},

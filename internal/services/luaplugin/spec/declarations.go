@@ -175,7 +175,7 @@ var (
 	View = Declaration{Name: "View", Parent: "", Fields: []Field{
 		{Name: "init", Type: "fun(ctx: Context, props: table): table", Doc: "Returns the first state. `props` come from the slot."},
 		{Name: "render", Type: "fun(view: ViewObject): table", Doc: "Returns one node or an array of nodes. It must depend only on `view.state`, `view.props` and `view.locale`. It has no `ctx` and no services."},
-		{Name: "actions", Type: "table<string, function>", Doc: "Name to `function(view, ctx, args, event)`."},
+		{Name: "actions", Type: "table<string, function|table>", Doc: "Name to `function(view, ctx, args, event)` or `{ timeout, run }`."},
 		{Name: "data", Type: "table<string, function>", Doc: "Name to `function(view, ctx, query)`."},
 		{Name: "close", Type: "fun(view: ViewObject, ctx: Context)", Doc: "Optional. Runs when the session ends."},
 		{Name: "secrets", Type: "string[]", Doc: "State fields that hold secrets."},

@@ -176,6 +176,7 @@ type viewSession struct {
 	tree              []any
 	handles           map[string]viewAction
 	previous          map[string]viewAction
+	actionTimeouts    map[string]time.Duration
 	bindings          map[string]viewBinding
 	loaders           map[string]string
 	// rowHandles are the actions of loaded rows per table key, one map per
@@ -545,7 +546,7 @@ func (s *Service) OpenView(ctx context.Context, open ViewOpen) (*ViewRender, err
 	session.action.Lock()
 	unlock := sync.OnceFunc(session.action.Unlock)
 	defer unlock()
-	render, err := s.viewCall(ctx, session, instance, unlock, func(inv *invocation, view *lua.LTable) error {
+	render, err := s.viewCall(ctx, session, instance, viewTimeout, unlock, func(inv *invocation, view *lua.LTable) error {
 		return inv.initView(view, session.viewID, nil)
 	})
 	if err != nil {
@@ -595,7 +596,7 @@ func (s *Service) ViewEvent(ctx context.Context, login, sessionID string, revisi
 		session.hostLabel = label
 	}
 	session.mutex.Unlock()
-	return s.viewCall(ctx, session, instance, unlock, func(inv *invocation, view *lua.LTable) error {
+	return s.viewCall(ctx, session, instance, session.actionTimeout(action.name), unlock, func(inv *invocation, view *lua.LTable) error {
 		state, _ := view.RawGetString("state").(*lua.LTable)
 		for path, value := range coerced {
 			setPath(inv.sb.L, state, path, value)
@@ -637,7 +638,7 @@ func (s *Service) ViewData(ctx context.Context, login, sessionID string, query V
 	defer session.action.Unlock()
 	var rows *ViewRows
 	message := ""
-	err = s.runView(ctx, session, instance, func(inv *invocation, view *lua.LTable) error {
+	err = s.runView(ctx, session, instance, viewTimeout, func(inv *invocation, view *lua.LTable) error {
 		loaded, err := inv.loadRows(view, loader, query)
 		if err != nil {
 			message, err = raisedMessage(err)
@@ -672,7 +673,7 @@ func (s *Service) closeSession(ctx context.Context, session *viewSession) {
 	if err == nil {
 		session.action.Lock()
 		defer session.action.Unlock()
-		_ = s.runView(ctx, session, instance, func(inv *invocation, view *lua.LTable) error {
+		_ = s.runView(ctx, session, instance, viewTimeout, func(inv *invocation, view *lua.LTable) error {
 			definition := inv.sb.declared.views[session.viewID]
 			if definition == nil || definition.close == nil {
 				return nil
@@ -729,14 +730,44 @@ func (s *Service) sessionInstance(ctx context.Context, session *viewSession) (*m
 	return providers.Get(ctx, session.providerID)
 }
 
+func (session *viewSession) actionTimeout(name string) time.Duration {
+	if name == "" {
+		return viewTimeout
+	}
+	session.mutex.Lock()
+	timeout := session.actionTimeouts[name]
+	session.mutex.Unlock()
+	if timeout <= 0 {
+		return viewTimeout
+	}
+	return timeout
+}
+
+func (session *viewSession) storeActionTimeouts(definition *viewDefinition) {
+	if definition == nil {
+		return
+	}
+	copied := make(map[string]time.Duration, len(definition.actionTimeouts))
+	for name, timeout := range definition.actionTimeouts {
+		copied[name] = timeout
+	}
+	session.mutex.Lock()
+	session.actionTimeouts = copied
+	session.mutex.Unlock()
+}
+
 // runView runs body on a state of the session's plugin with the view
 // object. The caller holds the action lock of the session.
-func (s *Service) runView(ctx context.Context, session *viewSession, instance *models.ProviderInstance, body func(inv *invocation, view *lua.LTable) error) error {
+func (s *Service) runView(ctx context.Context, session *viewSession, instance *models.ProviderInstance, timeout time.Duration, body func(inv *invocation, view *lua.LTable) error) error {
 	pluginRecord, err := s.GetSQLite(ctx, session.pluginID)
 	if err != nil {
 		return err
 	}
-	return s.run(callSpec{ctx: ctx, record: pluginRecord, providerKey: session.providerKey, instance: instance, kind: kindView, timeout: viewTimeout, locale: session.locale, view: session}, func(inv *invocation) error {
+	if timeout <= 0 {
+		timeout = viewTimeout
+	}
+	return s.run(callSpec{ctx: ctx, record: pluginRecord, providerKey: session.providerKey, instance: instance, kind: kindView, timeout: timeout, locale: session.locale, view: session}, func(inv *invocation) error {
+		session.storeActionTimeouts(inv.sb.declared.views[session.viewID])
 		return body(inv, inv.viewObject(session))
 	})
 }
@@ -760,14 +791,14 @@ func raisedMessage(err error) (string, error) {
 // raising action keeps the last state and render and reports the error.
 // The caller holds session.action and passes unlock so broadcasts happen
 // only after session.action is released.
-func (s *Service) viewCall(ctx context.Context, session *viewSession, instance *models.ProviderInstance, unlock func(), body func(inv *invocation, view *lua.LTable) error) (*ViewRender, error) {
+func (s *Service) viewCall(ctx context.Context, session *viewSession, instance *models.ProviderInstance, timeout time.Duration, unlock func(), body func(inv *invocation, view *lua.LTable) error) (*ViewRender, error) {
 	session.mutex.Lock()
 	session.effects, session.reloads, session.closing = nil, nil, false
 	session.mutex.Unlock()
 	var render *ViewRender
 	var sequence uint64
 	actionError := ""
-	callError := s.runView(ctx, session, instance, func(inv *invocation, view *lua.LTable) error {
+	callError := s.runView(ctx, session, instance, timeout, func(inv *invocation, view *lua.LTable) error {
 		if err := body(inv, view); err != nil {
 			message, err := raisedMessage(err)
 			if err != nil {
@@ -1230,7 +1261,10 @@ func (s *Service) deliverViewEvent(session *viewSession, event topicEvent) {
 	go func() {
 		defer s.background.Done()
 		for _, handle := range handles {
-			ctx, done := context.WithTimeout(s.backgroundContext(), viewTimeout)
+			session.mutex.Lock()
+			action, _ := session.lookup(handle)
+			session.mutex.Unlock()
+			ctx, done := context.WithTimeout(s.backgroundContext(), session.actionTimeout(action.name))
 			_, err := s.ViewEvent(ctx, session.login, session.id, 0, handle, nil, map[string]any{"payload": payload}, "")
 			done()
 			if err != nil && !errors.Is(err, ErrViewBusy) && !errors.Is(err, ErrViewStale) && !errors.Is(err, ErrViewSessionMissing) {

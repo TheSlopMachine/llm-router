@@ -183,9 +183,10 @@ func (s *Service) runDueViewTimers(session *viewSession) {
 			break
 		}
 		handle := session.schedule.Fire(id)
+		action, _ := session.lookup(handle)
 		session.mutex.Unlock()
 
-		ctx, cancel := context.WithTimeout(background, viewTimeout)
+		ctx, cancel := context.WithTimeout(background, session.actionTimeout(action.name))
 		_, err := s.ViewEvent(ctx, session.login, session.id, 0, handle, nil, nil, "")
 		cancel()
 		if err != nil && !errors.Is(err, ErrViewBusy) && !errors.Is(err, ErrViewStale) && !errors.Is(err, ErrViewSessionMissing) {

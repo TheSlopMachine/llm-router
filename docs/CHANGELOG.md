@@ -1,5 +1,9 @@
 # Changelog
 
+## Done (2026-12-31, v4.0.4)
+
+- **Per-action timeouts on `ui.view` actions.** View `actions` entries now accept `{ timeout = "3m", run = function(view, ctx, args, event) ... end }` (bounds `"1s"` to `"15m"`, default `"30s"`) alongside plain functions, so slow browser or Docker sign-in actions no longer hit the hardcoded 30s limit.
+
 ## Done (2026-12-30, v4.0.3)
 
 - **Plugins page load with migrated legacy proxy plugins.** `GET /api/llm-router/dashboard/plugins` now returns `"subsystems": []` instead of `null` for incompatible pre-4.0 proxy plugins, preventing an uncaught render error that left the Plugins page stuck on the spinner.

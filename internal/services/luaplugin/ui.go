@@ -2,6 +2,7 @@ package luaplugin
 
 import (
 	_ "embed"
+	"time"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
@@ -31,12 +32,13 @@ type viewReference struct {
 
 // viewDefinition is one ui.view declaration in one state.
 type viewDefinition struct {
-	id      string
-	init    *lua.LFunction
-	render  *lua.LFunction
-	actions map[string]*lua.LFunction
-	data    map[string]*lua.LFunction
-	close   *lua.LFunction
+	id             string
+	init           *lua.LFunction
+	render         *lua.LFunction
+	actions        map[string]*lua.LFunction
+	actionTimeouts map[string]time.Duration
+	data           map[string]*lua.LFunction
+	close          *lua.LFunction
 	// secrets lists bound secret paths known from the declaration.
 	secrets []string
 }
@@ -304,13 +306,14 @@ func (sb *sandbox) openUI() lua.LValue {
 		}
 		options := luavalue.CheckOptions(L, L.Get(2), "ui.view("+id+")", spec.View.Names()...)
 		definition := &viewDefinition{
-			id:      id,
-			init:    options.Function("init"),
-			render:  options.Function("render"),
-			close:   options.Function("close"),
-			actions: map[string]*lua.LFunction{},
-			data:    map[string]*lua.LFunction{},
-			secrets: options.StringList("secrets"),
+			id:             id,
+			init:           options.Function("init"),
+			render:         options.Function("render"),
+			close:          options.Function("close"),
+			actions:        map[string]*lua.LFunction{},
+			actionTimeouts: map[string]time.Duration{},
+			data:           map[string]*lua.LFunction{},
+			secrets:        options.StringList("secrets"),
 		}
 		if definition.render == nil {
 			options.Fail("render", "is required")
@@ -326,11 +329,27 @@ func (sb *sandbox) openUI() lua.LValue {
 			}
 			table.ForEach(func(key, value lua.LValue) {
 				name, ok := key.(lua.LString)
-				function, isFunction := value.(*lua.LFunction)
-				if !ok || !isFunction {
+				if !ok {
 					options.Fail(field, "maps names to functions")
 				}
+				if function, isFunction := value.(*lua.LFunction); isFunction {
+					target[string(name)] = function
+					return
+				}
+				if field != "actions" {
+					options.Fail(field, "maps names to functions")
+				}
+				actionTable, isTable := value.(*lua.LTable)
+				if !isTable {
+					options.Fail(field, "maps names to functions or { timeout, run } tables")
+				}
+				actionOptions := luavalue.CheckOptions(L, actionTable, "ui.view("+id+").actions."+string(name), "run", "timeout")
+				function := actionOptions.Function("run")
+				if function == nil {
+					actionOptions.Fail("run", "is required")
+				}
 				target[string(name)] = function
+				definition.actionTimeouts[string(name)] = actionOptions.Duration("timeout", viewTimeout, spec.ViewActionTimeoutMinimum, spec.ViewActionTimeoutMaximum)
 			})
 		}
 		sb.declared.views[id] = definition

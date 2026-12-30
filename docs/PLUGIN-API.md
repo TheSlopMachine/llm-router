@@ -1706,7 +1706,7 @@ local device_login = ui.view("device_login", {
 | `id` (first argument) | Unique per plugin, `^[a-z0-9_]{1,64}$`. |
 | `init(ctx, props)` | Returns the first state. `props` come from the slot. |
 | `render(view)` | Returns one node or an array of nodes. It must depend only on `view.state`, `view.props` and `view.locale`. It has no `ctx` and no services. |
-| `actions` | Name to `function(view, ctx, args, event)`. |
+| `actions` | Name to `function(view, ctx, args, event)` or `{ timeout, run }` (`timeout` `"1s"` to `"15m"`, default `"30s"`). |
 | `data` | Name to `function(view, ctx, query)`. See [Tables and data](#tables-and-data). |
 | `close(view, ctx)` | Optional. Runs when the session ends. |
 | `secrets` | Optional. Array of bound state paths that hold secrets. |
@@ -2723,7 +2723,7 @@ allocation minima, or raising the default Docker budget also widens.
 | Limit | Value |
 |---|---|
 | Plugin file | 1 MiB. A plugin with its libraries: 4 MiB. |
-| Call timeout | requests: `"15m"`, tests: `"2m"`, jobs: their `timeout`, lifecycle: `"30s"`, view actions and loaders: `"30s"`, proxy fetch: `"2m"`, dry-run and the top-level run of a new state: `"5s"` |
+| Call timeout | requests: `"15m"`, tests: `"2m"`, jobs: their `timeout`, lifecycle: `"30s"`, view actions: `"30s"` default (`"1s"` to `"15m"`), view loaders: `"30s"`, proxy fetch: `"2m"`, dry-run and the top-level run of a new state: `"5s"` |
 | State pool | `LUA_POOL_BUCKET_SIZE` idle states per provider, default 16. Running calls are not capped. |
 | Memory | 128 MiB live heap per state (`LUA_STATE_MEMORY_LIMIT`), 16 MiB kept between calls (`LUA_STATE_RETAINED_LIMIT`), 256 MiB of idle states per plugin (`LUA_PLUGIN_IDLE_MEMORY_LIMIT`) |
 | Idle states | closed after 5 minutes unused (`LUA_STATE_IDLE_TIMEOUT`), the most recently used one per enabled provider kept |
