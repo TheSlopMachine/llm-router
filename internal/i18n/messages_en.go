@@ -81,8 +81,8 @@ index keep their order.`,
 	"plugin.install.short":    "Install plugin files or every plugin of a directory",
 	"plugin.install.long": `Install plugin files. A directory installs every .lua file in it except
 tests. A plugin with the same id is replaced in place and keeps its storage,
-providers and credentials. A file whose id and version are installed
-already is skipped.
+providers and credentials. A file is skipped only when its id, source and
+locked libraries match what is installed.
 
 Each install shows the hosts, Docker images and libraries to approve and
 asks for confirmation. --yes approves without asking. A version older than

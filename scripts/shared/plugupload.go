@@ -2,6 +2,8 @@ package shared
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,14 +21,24 @@ import (
 // uploadClient bounds one plugin upload attempt, sequential calls only.
 var uploadClient = &http.Client{Timeout: 120 * time.Second}
 
+// LibraryLockView is one locked library: an install with the same plugin
+// source and the same locks changes nothing.
+type LibraryLockView struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+
 // PluginRow is one installed plugin record: ID, version, claimed type keys.
 type PluginRow struct {
-	ID          string   `json:"id"`
-	Author      string   `json:"author"`
-	DisplayName string   `json:"display_name"`
-	Version     string   `json:"version"`
-	PluginAPI   string   `json:"plugin_api_version"`
-	TypeKeys    []string `json:"type_keys"`
+	ID           string            `json:"id"`
+	Author       string            `json:"author"`
+	DisplayName  string            `json:"display_name"`
+	Version      string            `json:"version"`
+	PluginAPI    string            `json:"plugin_api_version"`
+	TypeKeys     []string          `json:"type_keys"`
+	SourceDigest string            `json:"source_digest"`
+	Libraries    []LibraryLockView `json:"libraries"`
 }
 
 // AdminBaseURL builds the admin listener URL. The admin listener binds
@@ -79,11 +91,12 @@ func WaitReadyTimeout(web string, timeout time.Duration) error {
 // PluginPreview is what the router reads from a plugin source without
 // installing it. The manifest is Lua, so only the router parses it.
 type PluginPreview struct {
-	ID          string   `json:"id"`
-	DisplayName string   `json:"display_name"`
-	Version     string   `json:"version"`
-	PluginAPI   string   `json:"plugin_api_version"`
-	TypeKeys    []string `json:"type_keys"`
+	ID          string            `json:"id"`
+	DisplayName string            `json:"display_name"`
+	Version     string            `json:"version"`
+	PluginAPI   string            `json:"plugin_api_version"`
+	TypeKeys    []string          `json:"type_keys"`
+	Libraries   []LibraryLockView `json:"libraries"`
 	Permissions struct {
 		Digest string `json:"digest"`
 	} `json:"permissions"`
@@ -203,11 +216,32 @@ func DeletePlugin(web, id string) error {
 	return nil
 }
 
-// InstallPlugin installs one plugin source, skipping the install when the
-// same plugin id is installed at the same version and API. It returns the
-// preview and whether an install ran. An install replaces the plugin of the
-// same id in place, keeping its storage. Another plugin that holds one of
-// the source's type keys is deleted first.
+func sourceDigest(source []byte) string {
+	sum := sha256.Sum256(source)
+	return hex.EncodeToString(sum[:])
+}
+
+func sameLibraries(installed, previewed []LibraryLockView) bool {
+	if len(installed) != len(previewed) {
+		return false
+	}
+	locked := map[[2]string]bool{}
+	for _, lock := range installed {
+		locked[[2]string{lock.ID, lock.SHA256}] = true
+	}
+	for _, lock := range previewed {
+		if !locked[[2]string{lock.ID, lock.SHA256}] {
+			return false
+		}
+	}
+	return true
+}
+
+// InstallPlugin installs one plugin source, skipping the install only when the
+// same plugin id is already installed with the same source digest and locked
+// libraries. It returns the preview and whether an install ran. An install
+// replaces the plugin of the same id in place, keeping its storage. Another
+// plugin that holds one of the source's type keys is deleted first.
 func InstallPlugin(web string, upload PluginUpload) (PluginPreview, bool, error) {
 	preview, err := PreviewPlugin(web, upload)
 	if err != nil {
@@ -217,9 +251,10 @@ func InstallPlugin(web string, upload PluginUpload) (PluginPreview, bool, error)
 	if err != nil {
 		return preview, false, err
 	}
+	digest := sourceDigest(upload.Source)
 	for _, plugin := range rows {
 		if plugin.ID == preview.ID {
-			if plugin.Version == preview.Version && plugin.PluginAPI == preview.PluginAPI {
+			if plugin.SourceDigest == digest && sameLibraries(plugin.Libraries, preview.Libraries) {
 				return preview, false, nil
 			}
 			continue

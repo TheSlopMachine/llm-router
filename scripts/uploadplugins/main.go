@@ -9,7 +9,8 @@ import (
 
 // Installs every plugin in the store dir into the running dev stack with
 // `llm-router plugin install --yes`, run from the dev binary that make start
-// builds and with the settings of the last start. Installed versions skip.
+// builds and with the settings of the last start. Unchanged source and
+// locked libraries skip.
 func main() {
 	root, err := shared.RootDir()
 	if err != nil {

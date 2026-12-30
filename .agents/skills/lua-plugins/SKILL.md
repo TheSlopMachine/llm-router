@@ -23,8 +23,8 @@ description: Lua provider plugin contract, sandbox constraints, and sibling stor
 
 Store `.lua` plugins live in the sibling store repository (`UPLOAD_STORE_DIR`), not in `llm-router`. For every plugin content edit:
 
-1. Preflight the manifest in one pass: bump `plugin.manifest { version }` (major on contract breaks, because `make upload-plugins` skips installed versions), keep `id` unchanged so the update replaces the plugin in place, and keep `api` compatible (major matches `luaplugin.PluginAPIVersion.Major`, minor does not exceed `luaplugin.PluginAPIVersion.Minor`).
-2. Upload and run scoped e2e together: `make upload-plugins` (it runs `llm-router plugin install` from the dev binary and stops at the first file the router refuses), then `make e2e E2E_MODE=live E2E_PLUGINS=<name>`. Confirm the plugin printed as installed, not as already current.
+1. Preflight the manifest in one pass: keep `version` unchanged during debugging and unreleased edits (`make upload-plugins`, `llm-router plugin dev`, and `make e2e` skip only when the source digest and locked library SHA-256s match). Bump `version` only when shipping a release (major on contract breaks) or adding a new `plugin.migrations` step, which must sit above the last migrated version and at or below `plugin.manifest { version }`. Keep `id` unchanged so the upload replaces the plugin in place, and keep `api` compatible (major matches `luaplugin.PluginAPIVersion.Major`, minor does not exceed `luaplugin.PluginAPIVersion.Minor`).
+2. Upload and run scoped e2e together: `make upload-plugins` (it runs `llm-router plugin install` from the dev binary and stops at the first file the router refuses), then `make e2e E2E_MODE=live E2E_PLUGINS=<name>`. After a source or library change, confirm the plugin printed as installed, not as already current. For tight single-plugin edit-reload loops, `llm-router plugin dev <file>` reinstalls on save without version bumps and streams logs.
 3. Reproduce the fixed path with a direct `/v1` call.
 4. A plugin that names a new bridge image or a newer `api` ships after those releases (`release-workflow`, dependency release order).
 

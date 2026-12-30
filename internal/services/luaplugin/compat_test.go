@@ -9,6 +9,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/testutil"
 )
 
@@ -117,5 +118,122 @@ plugin.provider("legacy", {
 	}
 	if _, err := service.Install(ctx, InstallRequest{Source: older, Force: true}); err != nil {
 		t.Fatalf("forced downgrade failed: %v", err)
+	}
+}
+
+type memoryProviderDirectory struct {
+	instance *models.ProviderInstance
+}
+
+func (directory *memoryProviderDirectory) Get(_ context.Context, _ string) (*models.ProviderInstance, error) {
+	copied := *directory.instance
+	return &copied, nil
+}
+
+func (directory *memoryProviderDirectory) ListByType(_ context.Context, typeKey string) ([]*models.ProviderInstance, error) {
+	if directory.instance.TypeKey != typeKey {
+		return nil, nil
+	}
+	copied := *directory.instance
+	return []*models.ProviderInstance{&copied}, nil
+}
+
+func (directory *memoryProviderDirectory) SaveSettings(context.Context, string, map[string]any) error {
+	return nil
+}
+
+func (directory *memoryProviderDirectory) SetStatus(context.Context, string, *Status) error {
+	return nil
+}
+
+func (directory *memoryProviderDirectory) SetMigrating(context.Context, string, bool, string) error {
+	return nil
+}
+
+func (directory *memoryProviderDirectory) SetMigratedVersion(_ context.Context, _ string, version string) error {
+	directory.instance.MigratedVersion = version
+	return nil
+}
+
+func TestInstallAllowsSameVersionReuploadWithoutForce(t *testing.T) {
+	database := testutil.SetupTestSQLite(t)
+	service, err := New(database, nil)
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+	directory := &memoryProviderDirectory{
+		instance: &models.ProviderInstance{ID: "prov-reupload", TypeKey: "reupload"},
+	}
+	service.SetProviderDirectory(directory)
+	ctx := context.Background()
+
+	buildSource := func(version, marker string) []byte {
+		return []byte(`local plugin = require("plugin")
+plugin.manifest {
+  id = "tester/reupload",
+  name = "Reupload",
+  version = "` + version + `",
+  api = "3.0",
+  hosts = { "example.com" },
+}
+plugin.migrations {
+  {
+    version = "1.0.0",
+    storage = function(ctx)
+      local store = ctx.storage("state")
+      local count = store:get("count") or 0
+      store:set("count", count + 1)
+    end,
+  },
+}
+plugin.provider("reupload", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+-- ` + marker + "\n")
+	}
+
+	// Install 0.9.0 without migrations first, then update to 1.0.0 so the 1.0.0 step runs once.
+	initial := []byte(`local plugin = require("plugin")
+plugin.manifest {
+  id = "tester/reupload",
+  name = "Reupload",
+  version = "0.9.0",
+  api = "3.0",
+  hosts = { "example.com" },
+}
+plugin.provider("reupload", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`)
+	first, err := service.Install(ctx, InstallRequest{Source: initial})
+	if err != nil {
+		t.Fatalf("install 0.9.0: %v", err)
+	}
+	updated, err := service.Install(ctx, InstallRequest{Source: buildSource("1.0.0", "first")})
+	if err != nil {
+		t.Fatalf("update to 1.0.0: %v", err)
+	}
+	count, err := service.GetStorageSQLite(ctx, "tester/reupload", "state", "count")
+	if err != nil || count != float64(1) {
+		t.Fatalf("expected migration count 1 after 0.9.0 -> 1.0.0, got %#v (err=%v)", count, err)
+	}
+
+	secondSource := buildSource("1.0.0", "second")
+	reuploaded, err := service.Install(ctx, InstallRequest{Source: secondSource})
+	if err != nil {
+		t.Fatalf("same-version reupload without Force failed: %v", err)
+	}
+	if !reuploaded.InstalledAt.Equal(first.InstalledAt) {
+		t.Fatalf("InstalledAt changed on reupload: got %v, want %v", reuploaded.InstalledAt, first.InstalledAt)
+	}
+	if string(reuploaded.Source) != string(secondSource) {
+		t.Fatalf("stored source was not replaced on same-version reupload")
+	}
+	if reuploaded.Version != updated.Version {
+		t.Fatalf("version mismatch: got %q, want %q", reuploaded.Version, updated.Version)
+	}
+	count, err = service.GetStorageSQLite(ctx, "tester/reupload", "state", "count")
+	if err != nil || count != float64(1) {
+		t.Fatalf("expected migration count to stay 1 on same-version reupload, got %#v (err=%v)", count, err)
 	}
 }

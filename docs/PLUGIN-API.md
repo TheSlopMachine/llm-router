@@ -171,8 +171,12 @@ these commands fail with a message that says how to start it.
 
 The dashboard does the same: Plugins, upload a file or a directory archive.
 
-Bump `version` on every content change. The dashboard offers an update only
-for a greater version.
+Reuploading the same `version` with changed source or locked libraries replaces
+the installed plugin in place across file upload, `llm-router plugin install`,
+and `llm-router plugin dev`. Bump `version` when releasing a new version or
+adding a new `plugin.migrations` step. For git store repositories, the
+dashboard also offers updates for a newer commit of the same version or newer
+locked shared libraries.
 
 ## Conventions
 
