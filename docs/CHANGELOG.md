@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Aligned plugin list default icons.** Passed empty `iconUrl` strings directly to `ListRow`'s `image` slot in the Plugins table so fallback subsystem icons use the same 32px box as custom plugin icons and align row text in one column.
+
 - **Plugins and credentials toolbar polish.** Removed the spacer after the Plugins search field (with FUI `v6.5.2` stretching `Toolbar` rows that contain a filling `ToolbarItem`), restored contextual tab selection on `#/plugins` (`Updates` when compatible updates exist, else `Catalog`) resolved before mounting the picker so no slide animation plays, shortened the Catalog `Manage` and `Refresh` button labels, and right-aligned `Test all` and `Add credential` on the provider Credentials tab.
 
 - **Resilient legacy backup import.** Importing backups now normalizes Gen 1 and Gen 2 plugin IDs, matches official store repositories across trailing slashes, `.git` suffixes, host casing, and raw index URLs, resolves missing or pre-4.0 store plugins to their latest compatible API 3.0 version, skips missing, replaced, or unreachable store plugins with a `store_plugin_unavailable` warning while preserving orphan credentials (no dangling provider rows), and surfaces import warnings on the completion step.

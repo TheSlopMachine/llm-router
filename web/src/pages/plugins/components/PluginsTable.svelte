@@ -207,7 +207,7 @@
   <ListRow
     title={plugin.name}
     subtitle={plugin.description || '-'}
-    image={plugin.iconUrl || undefined}
+    image={plugin.iconUrl}
     icon={subsystemIcon(plugin.subsystems)}
     {accessories}
     {trailing}
