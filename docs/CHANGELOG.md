@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Provider navigation preference.** Added a `Navigation preference` switcher (`Tabs | Scroll`, defaulting to `Scroll`) in Settings -> Appearance after `Background brightness` that switches the provider detail page between the tabbed layout and a single scrolling page with section headers and extra spacing between categories. Moved provider `Settings` after any plugin pages in both modes, hid the category picker in `Scroll` mode, and capped stacked Credentials and Models tables at `60vh` while disabling `grow` in stacked plugin views.
+
 - **Simplified model batch test button and removed retest cooldown.** Removed the 15-minute cooldown check that blocked `ModelRetestButton` and skipped recently passing models during batch checks, along with `models.test.recently_checked_hint`. Shortened the button labels to `Test all` and `Test unchecked`, updated the Russian `credentials.testing` label, and dropped "custom" from `models.actions.add_custom`.
 
 - **Selective data clearing.** Restored selective category clearing in Settings -> Data between `Backup` and `Cache` for `tokens`, `credentials` (including orphans), manual `virtual_models`, `providers`, `plugins` (keeping provider credentials as orphans), `proxy` pools, `budgets`, `metrics`, and `events` via `GET /api/llm-router/dashboard/data/clear` and `POST /api/llm-router/dashboard/data/{category}/clear`. Fixed clipped left edge of `DeleteButton` in the `Orphans` table by sizing its column to `var(--fui-ctl-md)`.

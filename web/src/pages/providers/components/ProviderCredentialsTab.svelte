@@ -32,6 +32,7 @@
     onReloadMeters,
     onCredentialAdded,
     onSaveOverage,
+    stacked = false,
   }: {
     provider: Provider
     credentials: Credential[]
@@ -45,6 +46,8 @@
     onReloadMeters: () => Promise<void>
     onCredentialAdded: () => void
     onSaveOverage: (allowed: boolean) => Promise<void>
+    /** Stacks with other categories on a scrolling page instead of filling the viewport. */
+    stacked?: boolean
   } = $props()
 
   let error = $state('')
@@ -86,10 +89,11 @@
 
   const isShared = (state: MeterScopeState): boolean => !state.credential_id
   const showLimits = $derived(Boolean(metersError) || hasSharedMeters || overageMeters.length > 0)
-  // Desktop shares the viewport between the table and Automation/Limits; mobile lets the table
-  // keep a comfortable height and scrolls the page to the sections below.
+  // Desktop shares the viewport between the table and Automation/Limits; mobile and stacked
+  // scroll mode cap the table height so the page scrolls to the sections below.
+  const boundedLayout = $derived(viewport.mobile || stacked)
   const tableBounds = $derived(
-    viewport.mobile
+    boundedLayout
       ? { lazy: true as const, maxHeight: '60vh' }
       : { lazy: true as const, grow: true as const },
   )
@@ -318,7 +322,7 @@
   <Toggle checked={!cred.disabled} ariaLabel={t('common.labels.enabled')} onchange={(v) => toggleCredential(cred, v)} />
 {/snippet}
 
-<VStack grow={!viewport.mobile} spacing="section" minHeight={viewport.mobile ? undefined : 'var(--app-section-min-h)'}>
+<VStack grow={!boundedLayout} spacing="section" minHeight={boundedLayout ? undefined : 'var(--app-section-min-h)'}>
   {#if error}
     <Banner tint="danger" text={error} />
   {/if}

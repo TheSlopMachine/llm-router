@@ -10,10 +10,10 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import {
     Banner, Button, ContentUnavailable, HStack, Header, Picker, ProgressView,
-    Section, Swap, TabPanel, VStack, modal, toast, type HeaderAction,
+    Section, Swap, TabPanel, Text, VStack, modal, toast, type HeaderAction,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { errorCode, getErrorMessage } from '$lib/errors'
@@ -23,6 +23,7 @@
     Credential, MeterScopeState, Provider, ProviderMeter, ProviderModel,
     ProviderSurface, ProxyPool,
   } from '$lib/types'
+  import { navigationMode } from '$lib/navigation.svelte'
   import { settingsPageHref } from '$lib/plugin-pages'
   import { viewport } from '$lib/viewport.svelte'
   import PluginView from '../../components/domain/PluginView.svelte'
@@ -82,6 +83,7 @@
   const hasSharedLimitsBlock = $derived(Boolean(metersError) || hasSharedMeters || overageMeters.length > 0)
 
   const canSignInAgain = $derived(surface?.credential_methods.some((method) => method.reauth) === true)
+  const isScroll = $derived(navigationMode.value === 'scroll')
 
   const tabOptions = $derived.by(() => {
     const items: { value: ProviderTab; label: string }[] = []
@@ -90,12 +92,20 @@
     items.push({ value: 'virtual', label: t('virtual.models_plural') })
     if (docker.usesDocker) items.push({ value: 'docker', label: t('providers.docker.title') })
     if (proxiesEnabled) items.push({ value: 'proxy', label: t('proxy.title_singular') })
-    if (surface?.settings_view) items.push({ value: 'settings', label: t('settings.title') })
     for (const page of surface?.pages ?? []) {
       items.push({ value: `page:${page.id}`, label: page.title })
     }
+    if (surface?.settings_view) items.push({ value: 'settings', label: t('settings.title') })
     return items
   })
+
+  function sectionId(id: ProviderTab): string {
+    return `provider-section-${id.replace(':', '-')}`
+  }
+
+  function headingId(id: ProviderTab): string {
+    return `provider-heading-${id.replace(':', '-')}`
+  }
 
   const defaultTab = $derived<ProviderTab>(tabOptions[0]?.value ?? 'models')
   const activeTab = $derived<ProviderTab>(
@@ -219,6 +229,10 @@
       error = getErrorMessage(e)
     } finally {
       loading = false
+    }
+    if (provider && isScroll && tab && tabOptions.some((option) => option.value === tab)) {
+      await tick()
+      document.getElementById(sectionId(tab))?.scrollIntoView()
     }
   }
 
@@ -371,34 +385,24 @@
     <Banner tint="warning" text={tx('providers.detail.pending_delete_hooks', { count: String(surface.pending_delete_hooks) })} />
   {/if}
 
-  <Picker
-    pickerStyle="segmented"
-    value={activeTab}
-    options={tabOptions}
-    onchange={(next) => selectTab(next as ProviderTab)}
-    ariaLabel={p.name}
-  />
-
-  {#if credentialsEnabled}
-    <TabPanel active={activeTab === 'credentials'}>
-      <ProviderCredentialsTab
-        bind:provider={() => p, (next) => { provider = next }}
-        bind:credentials
-        {credentialsLoading}
-        {canSignInAgain}
-        {meters}
-        {metersError}
-        {hasSharedMeters}
-        {overageMeters}
-        onReloadCredentials={reloadCredentials}
-        onReloadMeters={loadMeters}
-        onCredentialAdded={() => modelsTab?.retryDiscovery()}
-        onSaveOverage={saveOverage}
-      />
-    </TabPanel>
-  {/if}
-
-  <TabPanel active={activeTab === 'models'}>
+{#snippet categoryContent(id: ProviderTab, p: Provider)}
+  {#if id === 'credentials'}
+    <ProviderCredentialsTab
+      bind:provider={() => p, (next) => { provider = next }}
+      bind:credentials
+      {credentialsLoading}
+      {canSignInAgain}
+      {meters}
+      {metersError}
+      {hasSharedMeters}
+      {overageMeters}
+      stacked={isScroll}
+      onReloadCredentials={reloadCredentials}
+      onReloadMeters={loadMeters}
+      onCredentialAdded={() => modelsTab?.retryDiscovery()}
+      onSaveOverage={saveOverage}
+    />
+  {:else if id === 'models'}
     <ProviderModelsTab
       bind:this={modelsTab}
       bind:provider={() => p, (next) => { provider = next }}
@@ -409,74 +413,94 @@
       {meters}
       {metersError}
       {overageMeters}
+      stacked={isScroll}
       onSaveOverage={saveOverage}
       onModelsChanged={() => void virtualTab?.reload()}
     />
-  </TabPanel>
-
-  <TabPanel active={activeTab === 'virtual'}>
+  {:else if id === 'virtual'}
     <ProviderVirtualModelsTab
       bind:this={virtualTab}
       providerId={p.id}
       initial={initialVirtual}
       initialError={initialVirtualError}
     />
-  </TabPanel>
-
-  {#if docker.usesDocker}
-    <TabPanel active={activeTab === 'docker'}>
-      <ProviderDockerTab {docker} />
-    </TabPanel>
+  {:else if id === 'docker'}
+    <ProviderDockerTab {docker} />
+  {:else if id === 'proxy'}
+    <ProviderProxyTab
+      bind:provider={() => p, (next) => { provider = next }}
+      {surface}
+      {poolOptions}
+      {poolsLoaded}
+      {allowAutoPool}
+      active={isScroll || activeTab === 'proxy'}
+    />
+  {:else if id === 'settings'}
+    {#if surface?.settings_view && (isScroll || activeTab === 'settings')}
+      {@const grows = settingsGrow && !viewport.mobile && !isScroll}
+      <Section grow={grows} minHeight={grows ? 'var(--app-section-min-h)' : undefined}>
+        <PluginView
+          request={{ slot: 'settings', provider_id: p.id, view: surface.settings_view }}
+          stacked={isScroll}
+          onGrowChange={(next) => { settingsGrow = next }}
+          onNavigate={(page, params) => {
+            if (!surface) return
+            const declared = surface.settings_pages.find((item) => item.id === page)
+            if (!declared || declared.params.some((name) => !params[name])) {
+              toast.error(t('plugins.page.unknown'))
+              return
+            }
+            window.location.hash = settingsPageHref(p.id, page, declared.params, params)
+          }}
+        />
+      </Section>
+    {/if}
+  {:else if id.startsWith('page:')}
+    {@const pageId = id.slice(5)}
+    {@const page = surface?.pages.find((item) => item.id === pageId)}
+    {#if page && (isScroll || activeTab === id)}
+      {@const grows = pageGrow[page.id] === true && !viewport.mobile && !isScroll}
+      <Section grow={grows} minHeight={grows ? 'var(--app-section-min-h)' : undefined}>
+        <PluginView
+          request={{ slot: 'page', provider_id: p.id, page: page.id, view: page.view }}
+          stacked={isScroll}
+          onGrowChange={(next) => { pageGrow[page.id] = next }}
+        />
+      </Section>
+    {/if}
   {/if}
+{/snippet}
 
-  {#if proxiesEnabled}
-    <TabPanel active={activeTab === 'proxy'}>
-      <ProviderProxyTab
-        bind:provider={() => p, (next) => { provider = next }}
-        {surface}
-        {poolOptions}
-        {poolsLoaded}
-        {allowAutoPool}
-        active={activeTab === 'proxy'}
-      />
-    </TabPanel>
-  {/if}
+{#if isScroll}
+  {#each tabOptions as option (option.value)}
+    <section class="category" id={sectionId(option.value)} aria-labelledby={headingId(option.value)}>
+      <VStack spacing="group">
+        <Text id={headingId(option.value)} size="xl" weight="medium" tag="h2" text={option.label} />
+        {@render categoryContent(option.value, p)}
+      </VStack>
+    </section>
+  {/each}
+{:else}
+  <Picker
+    pickerStyle="segmented"
+    value={activeTab}
+    options={tabOptions}
+    onchange={(next) => selectTab(next as ProviderTab)}
+    ariaLabel={p.name}
+  />
 
-  {#if surface?.settings_view}
-    <TabPanel active={activeTab === 'settings'}>
-      {#if activeTab === 'settings'}
-        {@const grows = settingsGrow && !viewport.mobile}
-        <Section grow={grows} minHeight={grows ? 'var(--app-section-min-h)' : undefined}>
-          <PluginView
-            request={{ slot: 'settings', provider_id: p.id, view: surface.settings_view }}
-            onGrowChange={(next) => { settingsGrow = next }}
-            onNavigate={(page, params) => {
-              if (!surface) return
-              const declared = surface.settings_pages.find((item) => item.id === page)
-              if (!declared || declared.params.some((name) => !params[name])) {
-                toast.error(t('plugins.page.unknown'))
-                return
-              }
-              window.location.hash = settingsPageHref(p.id, page, declared.params, params)
-            }}
-          />
-        </Section>
-      {/if}
-    </TabPanel>
-  {/if}
-
-  {#each surface?.pages ?? [] as page (page.id)}
-    <TabPanel active={activeTab === `page:${page.id}`}>
-      {#if activeTab === `page:${page.id}`}
-        {@const grows = pageGrow[page.id] === true && !viewport.mobile}
-        <Section grow={grows} minHeight={grows ? 'var(--app-section-min-h)' : undefined}>
-          <PluginView
-            request={{ slot: 'page', provider_id: p.id, page: page.id, view: page.view }}
-            onGrowChange={(next) => { pageGrow[page.id] = next }}
-          />
-        </Section>
-      {/if}
+  {#each tabOptions as option (option.value)}
+    <TabPanel active={activeTab === option.value}>
+      {@render categoryContent(option.value, p)}
     </TabPanel>
   {/each}
 {/if}
+{/if}
 </Swap>
+
+<style>
+  /* Keeps the double section gap between top-level categories in Scroll mode without a divider line. */
+  .category + .category {
+    margin-top: var(--fui-spacing-section);
+  }
+</style>

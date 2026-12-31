@@ -38,6 +38,7 @@
     overageMeters = [],
     onSaveOverage,
     onModelsChanged,
+    stacked = false,
   }: {
     provider: Provider
     /** set while the provider's containers prepare: a failed discovery shows it instead of the error */
@@ -51,7 +52,11 @@
     overageMeters?: SurfaceMeter[]
     onSaveOverage?: (allowed: boolean) => Promise<void>
     onModelsChanged?: () => void
+    /** Stacks with other categories on a scrolling page instead of filling the viewport. */
+    stacked?: boolean
   } = $props()
+
+  const boundedLayout = $derived(viewport.mobile || stacked)
 
   const providerId = $derived(provider.id)
   const networkBacked = $derived(provider.type_key === 'network')
@@ -344,7 +349,7 @@
   {/if}
   <Banner tint="danger" text={modelsError} />
 {:else}
-  <VStack grow={!viewport.mobile} spacing="section" minHeight={viewport.mobile ? undefined : 'var(--app-section-min-h)'}>
+  <VStack grow={!boundedLayout} spacing="section" minHeight={boundedLayout ? undefined : 'var(--app-section-min-h)'}>
     {#if showSharedLimits}
       <Section title={t('meters.title')}>
         {#if metersError}
@@ -414,7 +419,7 @@
         sortable
         showPrices
         lazy
-        maxHeight={viewport.mobile ? '60vh' : undefined}
+        maxHeight={boundedLayout ? '60vh' : undefined}
         loading={modelsLoading && models.length === 0}
         statusValue={(model) => checks.statusOrder(providerId, model.id)}
       >

@@ -7,9 +7,12 @@
   import { accent, accentOf, accents } from '$lib/accent.svelte'
   import { shape, type Shape } from '$lib/shape.svelte'
   import { surfaceLevel, surfaceLevels, type SurfaceLevel } from '$lib/surface.svelte'
+  import { navigationMode, navigationModes, type NavigationMode } from '$lib/navigation.svelte'
 
   const levelLabels = { [-1]: 'settings.surface.darker', 0: 'settings.surface.normal', 1: 'settings.surface.lighter' } as const
   const levelOptions = $derived(surfaceLevels.map((level) => ({ value: String(level), label: t(levelLabels[level]) })))
+  const navigationLabels = { tabs: 'settings.navigation.tabs', scroll: 'settings.navigation.scroll' } as const
+  const navigationOptions = $derived(navigationModes.map((mode) => ({ value: mode, label: t(navigationLabels[mode]) })))
 
   const languageOptions = $derived([
     { value: 'auto', label: t('common.auto') },
@@ -54,6 +57,10 @@
 
     <Field label={t('settings.surface.label')}>
       <Picker pickerStyle="segmented" value={String(surfaceLevel.value)} options={levelOptions} onchange={(value) => (surfaceLevel.value = Number(value) as SurfaceLevel)} />
+    </Field>
+
+    <Field label={t('settings.navigation.label')}>
+      <Picker pickerStyle="segmented" value={navigationMode.value} options={navigationOptions} onchange={(value) => (navigationMode.value = value as NavigationMode)} />
     </Field>
   </Form>
 </Card>

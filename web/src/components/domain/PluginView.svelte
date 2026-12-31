@@ -23,6 +23,7 @@
     onNavigate,
     onGrowChange,
     parentHref = '',
+    stacked = false,
   }: {
     request: ViewOpenRequest
     /** Credential label the host collects next to the view. */
@@ -39,6 +40,8 @@
     onGrowChange?: (grow: boolean) => void
     /** Page hosts go here when the view closes. */
     parentHref?: string
+    /** Stacks with other sections on a scrolling page instead of filling the viewport. */
+    stacked?: boolean
   } = $props()
 
   let session = ''
@@ -493,7 +496,7 @@
   // The trailing buttons of the tree go to the modal footer, or to a right-aligned row at the
   // end of a panel (docs/PLUGIN-API.md "Widget catalog").
   const layout = $derived(splitFooter(headed.body))
-  const shouldGrow = $derived(!modalButtons && !viewport.mobile && treeHasGrow(layout.body))
+  const shouldGrow = $derived(!modalButtons && !stacked && !viewport.mobile && treeHasGrow(layout.body))
 
   $effect(() => {
     onGrowChange?.(shouldGrow)
