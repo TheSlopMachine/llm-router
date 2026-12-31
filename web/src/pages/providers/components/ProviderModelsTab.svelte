@@ -32,25 +32,25 @@
     waitingText = '',
     initialModels,
     initialModelsError = '',
-    initialVirtualEnabled = false,
     showSharedLimits = false,
     meters = [],
     metersError = '',
     overageMeters = [],
     onSaveOverage,
+    onModelsChanged,
   }: {
     provider: Provider
     /** set while the provider's containers prepare: a failed discovery shows it instead of the error */
     waitingText?: string
     initialModels?: ProviderModel[] | null
     initialModelsError?: string
-    initialVirtualEnabled?: boolean
     /** shown here only for keyless providers that have no Credentials tab */
     showSharedLimits?: boolean
     meters?: ProviderMeter[]
     metersError?: string
     overageMeters?: SurfaceMeter[]
     onSaveOverage?: (allowed: boolean) => Promise<void>
+    onModelsChanged?: () => void
   } = $props()
 
   const providerId = $derived(provider.id)
@@ -90,21 +90,6 @@
   let testImportedModels = $derived(provider.config?.test_imported_models === true)
   let sortModels = $derived(provider.config?.sort_models === true)
   let allowOverage = $derived(provider.config?.allow_overage === true)
-  let virtualEnabled = $derived(initialVirtualEnabled)
-  let switchingVirtual = $state(false)
-
-  async function saveVirtualModels(next: boolean): Promise<void> {
-    switchingVirtual = true
-    error = ''
-    try {
-      await api.providers.setVirtualModelsEnabled(providerId, next)
-      virtualEnabled = next
-    } catch (e) {
-      error = getErrorMessage(e)
-    } finally {
-      switchingVirtual = false
-    }
-  }
 
   async function saveAutomation(): Promise<void> {
     error = ''
@@ -192,6 +177,7 @@
     } finally {
       modelsLoading = false
     }
+    onModelsChanged?.()
   }
 
   async function importModels(): Promise<void> {
@@ -201,6 +187,7 @@
     try {
       const result = await api.models.import(providerId)
       models = result.models
+      onModelsChanged?.()
       checks.rememberAll(providerId, result.checks)
       const tested = Object.values(result.checks)
       reportCheck(tested.length, tested.filter((check) => !check.ok).length, result.disabled.length)
@@ -474,7 +461,6 @@
           <Toggle checked={testImportedModels} label={t('providers.detail.test_imported')} onchange={(next) => { testImportedModels = next; void saveAutomation() }} />
         {/if}
         <Toggle checked={sortModels} label={t('models.sort.auto.label')} onchange={(next) => void saveSortModels(next)} />
-        <Toggle checked={virtualEnabled} disabled={switchingVirtual} label={t('providers.virtual.enable')} onchange={(next) => void saveVirtualModels(next)} />
       </Grid>
       <RankingNotice active={sortModels} />
     </Section>

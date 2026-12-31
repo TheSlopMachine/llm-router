@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Provider Virtual models tab.** Moved the provider virtual models switch out of the Models tab's Automation section into a dedicated `Virtual models` tab right after `Models` (`#/providers/{id}/virtual`), restoring the per-endpoint virtual models table (including `/v1/videos`) shown below the switch when enabled.
+
 - **Removed `Needs Docker` chip in Plugins list.** Removed the `Needs Docker` warning chip from the Plugins table and its `dockerConfigured` page state, keeping the Docker setup prompt when installing or enabling a Docker plugin without a configured host.
 
 - **Plugin version rollback and floating menu actions.** Snapshotted popover menu state before closing in `PluginsTable` (version selection and plugin page links) and `ProviderCredentialsTab` (credential card menu) so Svelte 5 `{@const}` getters are not read after clearing state to `null`, and (with FUI `v6.5.4`) gated `bindDismiss` on open state in `FloatingView` and `MenuPicker` so opening a second popover inside a click handler no longer self-dismisses on the same click.

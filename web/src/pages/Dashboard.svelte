@@ -146,7 +146,7 @@
     window.location.hash = '#/proxy/' + next
   }
 
-  const PROVIDER_TABS = new Set(['credentials', 'models', 'docker', 'proxy', 'settings'])
+  const PROVIDER_TABS = new Set(['credentials', 'models', 'virtual', 'docker', 'proxy', 'settings'])
 
   let providerTab = $derived.by<ProviderTab | undefined>(() => {
     if (panel !== 'providers') return undefined

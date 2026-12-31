@@ -2,6 +2,7 @@
   export type ProviderTab =
     | 'credentials'
     | 'models'
+    | 'virtual'
     | 'docker'
     | 'proxy'
     | 'settings'
@@ -32,6 +33,7 @@
   import ProviderDockerTab from './components/ProviderDockerTab.svelte'
   import ProviderModelsTab from './components/ProviderModelsTab.svelte'
   import ProviderProxyTab from './components/ProviderProxyTab.svelte'
+  import ProviderVirtualModelsTab, { type InitialVirtualModels } from './components/ProviderVirtualModelsTab.svelte'
 
   let { providerId, tab, ontabchange }: {
     providerId: string
@@ -58,9 +60,11 @@
 
   let initialModels = $state.raw<ProviderModel[] | undefined>(undefined)
   let initialModelsError = $state('')
-  let initialVirtualEnabled = $state(false)
+  let initialVirtual = $state.raw<InitialVirtualModels | null>(null)
+  let initialVirtualError = $state('')
 
   let modelsTab = $state<ProviderModelsTab>()
+  let virtualTab = $state<ProviderVirtualModelsTab>()
   let settingsGrow = $state(false)
   let pageGrow = $state<Record<string, boolean>>({})
 
@@ -83,6 +87,7 @@
     const items: { value: ProviderTab; label: string }[] = []
     if (credentialsEnabled) items.push({ value: 'credentials', label: t('credentials.title_plural') })
     items.push({ value: 'models', label: t('models.list.title') })
+    items.push({ value: 'virtual', label: t('virtual.models_plural') })
     if (docker.usesDocker) items.push({ value: 'docker', label: t('providers.docker.title') })
     if (proxiesEnabled) items.push({ value: 'proxy', label: t('proxy.title_singular') })
     if (surface?.settings_view) items.push({ value: 'settings', label: t('settings.title') })
@@ -184,7 +189,16 @@
         loadPools(),
         api.docker.provider(currentId),
         api.models.forProvider(currentId),
-        api.providers.virtualModelsEnabled(currentId),
+        (async (): Promise<InitialVirtualModels> => {
+          const [isEnabled, loaded] = await Promise.all([
+            api.providers.virtualModelsEnabled(currentId),
+            api.providers.virtualModels(currentId),
+          ])
+          const groups = isEnabled && loaded.some((group) => !group.virtual)
+            ? await api.providers.syncVirtualModels(currentId)
+            : loaded
+          return { enabled: isEnabled, groups }
+        })(),
       ])
       if (dockerResult.status === 'fulfilled') docker.apply(dockerResult.value)
       if (modelsResult.status === 'fulfilled') {
@@ -194,7 +208,13 @@
         initialModels = []
         initialModelsError = `${t('models.discovery_failed')}: ${getErrorMessage(modelsResult.reason)}`
       }
-      if (virtualResult.status === 'fulfilled') initialVirtualEnabled = virtualResult.value
+      if (virtualResult.status === 'fulfilled') {
+        initialVirtual = virtualResult.value
+        initialVirtualError = ''
+      } else {
+        initialVirtual = null
+        initialVirtualError = getErrorMessage(virtualResult.reason)
+      }
     } catch (e) {
       error = getErrorMessage(e)
     } finally {
@@ -385,12 +405,21 @@
       waitingText={docker.waitText}
       {initialModels}
       {initialModelsError}
-      {initialVirtualEnabled}
       showSharedLimits={!credentialsEnabled && hasSharedLimitsBlock}
       {meters}
       {metersError}
       {overageMeters}
       onSaveOverage={saveOverage}
+      onModelsChanged={() => void virtualTab?.reload()}
+    />
+  </TabPanel>
+
+  <TabPanel active={activeTab === 'virtual'}>
+    <ProviderVirtualModelsTab
+      bind:this={virtualTab}
+      providerId={p.id}
+      initial={initialVirtual}
+      initialError={initialVirtualError}
     />
   </TabPanel>
 
