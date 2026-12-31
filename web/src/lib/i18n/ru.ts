@@ -432,7 +432,6 @@ export const ru: TranslationRecord = {
   'plugins.network.unrestricted_desc': 'Неограниченная сеть: доступ к любым публичным внешним хостам. Localhost, локальная сеть и приватные адреса остаются заблокированными.',
   'plugins.network.none': 'Нет сетевых хостов.',
   'plugins.docker.label': 'Docker',
-  'plugins.docker.needed': 'Нужен Docker',
   'plugins.docker.required.title': 'Требуется Docker',
   'plugins.docker.required.heading': '{name} требует Docker для работы.',
   'plugins.docker.required.hint': 'Настройте хост Docker, чтобы установить плагин.',

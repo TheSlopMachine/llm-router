@@ -15,7 +15,6 @@ export function createPluginState(options: {
   onPluginSaved: (plugin: Plugin) => void
   onPluginRemoved: (id: string) => void
   onUpdatesRefresh: () => Promise<void>
-  onDockerConfigured: (configured: boolean) => void
   findPlugin: (id: string) => Plugin | null
   findUpdate: (id: string) => PluginUpdate | null
 }) {
@@ -38,9 +37,7 @@ export function createPluginState(options: {
   }
 
   async function ensureDockerConfigured(): Promise<boolean> {
-    const configured = Boolean((await api.docker.connection()).endpoint)
-    options.onDockerConfigured(configured)
-    return configured
+    return Boolean((await api.docker.connection()).endpoint)
   }
 
   /** applies the switch; false when the plugin keeps its state */
@@ -70,12 +67,7 @@ export function createPluginState(options: {
       content: DockerWizard,
       size: 'md',
       severity: 'medium',
-      props: {
-        onComplete: () => {
-          options.onDockerConfigured(true)
-          onComplete()
-        },
-      },
+      props: { onComplete },
     })
   }
 

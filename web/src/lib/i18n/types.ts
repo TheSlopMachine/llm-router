@@ -431,7 +431,6 @@ export type TranslationKey =
   | 'plugins.network.unrestricted_desc'
   | 'plugins.network.none'
   | 'plugins.docker.label'
-  | 'plugins.docker.needed'
   | 'plugins.docker.required.title'
   | 'plugins.docker.required.heading'
   | 'plugins.docker.required.hint'

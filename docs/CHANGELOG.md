@@ -2,6 +2,10 @@
 
 ## Unreleased (v4.1.0)
 
+- **Removed `Needs Docker` chip in Plugins list.** Removed the `Needs Docker` warning chip from the Plugins table and its `dockerConfigured` page state, keeping the Docker setup prompt when installing or enabling a Docker plugin without a configured host.
+
+- **Plugin version rollback and floating menu actions.** Snapshotted popover menu state before closing in `PluginsTable` (version selection and plugin page links) and `ProviderCredentialsTab` (credential card menu) so Svelte 5 `{@const}` getters are not read after clearing state to `null`, and (with FUI `v6.5.4`) gated `bindDismiss` on open state in `FloatingView` and `MenuPicker` so opening a second popover inside a click handler no longer self-dismisses on the same click.
+
 - **Responsive table sizing and overflow.** Added `minWidth` bounds and dynamic `full` -> `merged` column folding in `ModelsTable` so headers and `ModalitiesFlow` chips never wrap mid-word or overlap neighboring columns, added `lineLimit={1}` to context values, added `minWidth` floors across the remaining dashboard tables, and (with FUI `v6.5.3` `Table` updates) kept headers single-line, clipped cell overflow, and enabled synchronized horizontal scrolling outside card mode.
 
 - **Credentials visibility filter and search.** Added the `All` / `Enabled` / `Disabled` segmented filter with counts and search field to the provider Credentials tab inside a `Toolbar`, matching the Models tab layout.

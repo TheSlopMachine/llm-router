@@ -432,7 +432,6 @@ export const en: TranslationRecord = {
   'plugins.network.unrestricted_desc': 'Unrestricted network: can reach any public external host. Localhost, LAN, and private networks stay blocked.',
   'plugins.network.none': 'No network hosts.',
   'plugins.docker.label': 'Docker',
-  'plugins.docker.needed': 'Needs Docker',
   'plugins.docker.required.title': 'Docker Required',
   'plugins.docker.required.heading': '{name} requires Docker to run.',
   'plugins.docker.required.hint': 'Set up a Docker host to install it.',

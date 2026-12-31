@@ -15,15 +15,12 @@
   let {
     rows,
     loading,
-    dockerConfigured,
     pluginState,
     empty,
   }: {
     rows: PluginRow[]
     /** the first load is running: placeholder rows stand in for the plugins */
     loading: boolean
-    /** null when Docker connection state could not be loaded */
-    dockerConfigured: boolean | null
     pluginState: ReturnType<typeof createPluginState>
     empty: Snippet<[]>
   } = $props()
@@ -147,13 +144,8 @@
 </script>
 
 {#snippet chips(row: PluginRow)}
-  {#if row.incompatible || (row.permissions?.docker && dockerConfigured === false)}
-    <HStack spacing="tight" valign="center">
-      {#if row.incompatible}
-        <Chip text={compatibilityLabel(row.incompatibleDetail)} tint="danger" size="sm" />
-      {/if}
-      {#if row.permissions?.docker && dockerConfigured === false}<Chip text={t('plugins.docker.needed')} tint="warning" size="sm" />{/if}
-    </HStack>
+  {#if row.incompatible}
+    <Chip text={compatibilityLabel(row.incompatibleDetail)} tint="danger" size="sm" />
   {/if}
 {/snippet}
 
@@ -241,9 +233,7 @@
 >
   {#snippet children({ close })}
     {#if versionsMenu}
-      {@const currentRow = versionsMenu.row}
-      {@const currentAnchor = versionsMenu.anchor}
-      {@const versions = versionList(currentRow)}
+      {@const versions = versionList(versionsMenu.row)}
       <List
         items={versions}
         itemKey={(ver) => ver.commit}
@@ -252,15 +242,16 @@
         maxHeight="40vh"
         elev={false}
         dividers={false}
-        loading={isLoadingVersions(currentRow)}
+        loading={isLoadingVersions(versionsMenu.row)}
         skeletonRows={3}
         ariaLabel={t('plugins.versions')}
         onselect={(ver) => {
-          if (ver.installed) return
-          const loc = repoLocation(currentRow)
+          if (ver.installed || !versionsMenu) return
+          const { row, anchor } = versionsMenu
+          const loc = repoLocation(row)
           if (!loc) return
           close()
-          selectVersion(currentRow, loc, ver, currentAnchor)
+          selectVersion(row, loc, ver, anchor)
         }}
       >
         {#snippet row(ver)}
@@ -370,8 +361,9 @@
                   bleed
                   text={page.title}
                   onclick={() => {
+                    const href = pluginPageHref(pluginId, page.id)
                     close()
-                    window.location.hash = pluginPageHref(pluginId, page.id)
+                    window.location.hash = href
                   }}
                 />
               {/each}

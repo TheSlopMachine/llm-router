@@ -456,33 +456,48 @@
   onclose={() => { cardMenu = null }}
 >
   {#if cardMenu}
-    {@const activeMenu = cardMenu}
-    {@const ti = testIcon(credentialTestResults[activeMenu.cred.id], t('credentials.test'))}
+    {@const ti = testIcon(credentialTestResults[cardMenu.cred.id], t('credentials.test'))}
     <Menu>
       <Button
         text={t('credentials.test')}
         icon={{ name: ti.icon }}
-        disabled={credentialTestResults[activeMenu.cred.id] === 'loading'}
-        onclick={() => { cardMenu = null; void testCredential(activeMenu.cred) }}
+        disabled={credentialTestResults[cardMenu.cred.id] === 'loading'}
+        onclick={() => {
+          const menu = cardMenu
+          cardMenu = null
+          if (menu) void testCredential(menu.cred)
+        }}
       />
       {#if canSignInAgain}
         <Button
           text={t('credentials.sign_in_again')}
           icon={{ name: 'login' }}
-          onclick={() => { cardMenu = null; openSignInAgain(activeMenu.cred) }}
+          onclick={() => {
+            const menu = cardMenu
+            cardMenu = null
+            if (menu) openSignInAgain(menu.cred)
+          }}
         />
       {/if}
       <Button
         text={t('credentials.edit')}
         icon={{ name: 'edit' }}
-        onclick={() => { cardMenu = null; openEditCredential(activeMenu.cred) }}
+        onclick={() => {
+          const menu = cardMenu
+          cardMenu = null
+          if (menu) openEditCredential(menu.cred)
+        }}
       />
       <Divider />
       <Button
         text={t('common.actions.delete')}
         icon={{ name: 'delete' }}
         role="destructive"
-        onclick={() => { cardMenu = null; void deleteCredential(activeMenu.cred, activeMenu.anchor) }}
+        onclick={() => {
+          const menu = cardMenu
+          cardMenu = null
+          if (menu) void deleteCredential(menu.cred, menu.anchor)
+        }}
       />
     </Menu>
   {/if}

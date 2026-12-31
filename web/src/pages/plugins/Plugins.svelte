@@ -24,7 +24,6 @@
   let plugins = $state<Plugin[]>([])
   let repos = $state<PluginRepoEntry[]>([])
   let updates = $state<PluginUpdate[]>([])
-  let dockerConfigured = $state<boolean | null>(null)
   let pluginsLoading = $state(true)
   let storeLoading = $state(true)
   let pluginsError = $state('')
@@ -36,12 +35,8 @@
   async function loadLocal(): Promise<void> {
     pluginsError = ''
     try {
-      const [installedPlugins, dockerConnection] = await Promise.all([
-        api.plugins.list(),
-        api.docker.connection().catch(() => null),
-      ])
+      const installedPlugins = await api.plugins.list()
       plugins = installedPlugins ?? []
-      dockerConfigured = dockerConnection ? Boolean(dockerConnection.endpoint) : null
     } catch (e) {
       pluginsError = getErrorMessage(e)
     } finally {
@@ -153,9 +148,6 @@
     onPluginSaved: applySaved,
     onPluginRemoved: applyRemoved,
     onUpdatesRefresh: refreshUpdates,
-    onDockerConfigured: (configured) => {
-      dockerConfigured = configured
-    },
     findPlugin: (id) => plugins.find((plugin) => plugin.id === id) ?? null,
     findUpdate: (id) => updates.find((update) => update.plugin_id === id) ?? null
   })
@@ -254,7 +246,7 @@
       {/each}
     {/if}
 
-    <PluginsTable rows={visibleRows} loading={tableLoading} {dockerConfigured} {pluginState} {empty} />
+    <PluginsTable rows={visibleRows} loading={tableLoading} {pluginState} {empty} />
   </Section>
 {/if}
 </Swap>
