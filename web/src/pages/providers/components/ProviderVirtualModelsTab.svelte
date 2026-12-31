@@ -37,7 +37,6 @@
   const columns: TableColumn[] = [
     { key: 'vm', title: t('virtual.model'), width: '1.4fr', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
     { key: 'endpoint', title: t('providers.models.endpoint'), width: '1.2fr', minWidth: 'var(--fui-table-col-xl)', priority: 2 },
-    { key: 'count', title: t('models.list.title'), width: 'var(--fui-table-col-md)', minWidth: 'var(--fui-table-col-md)', align: 'right', priority: 3 },
     { key: 'toggle', contentWidth: 'var(--fui-switch-sm-w)', align: 'right', priority: 1 },
   ]
 
@@ -143,8 +142,6 @@
         {:else if column.key === 'endpoint'}
           {@const endpoint = endpointOf(group)}
           <Text size="sm" foregroundStyle="secondary" title={t(endpoint.hint)}>{endpoint.path}</Text>
-        {:else if column.key === 'count'}
-          <Text size="sm" foregroundStyle="secondary">{group.models.length}</Text>
         {:else}
           {@render virtualToggle(group)}
         {/if}
@@ -162,7 +159,7 @@
           </VStack>
           {@render virtualToggle(group)}
         </HStack>
-        <Text variant="caption">{endpointOf(group).path} · {group.models.length} {t('models.list.title')}</Text>
+        <Text variant="caption">{endpointOf(group).path}</Text>
       {/snippet}
       {#snippet empty()}
         <ContentUnavailable title={t('providers.models.no_endpoint_groups')} />
