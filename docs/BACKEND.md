@@ -274,8 +274,10 @@ the kiro keys peers share, pooled under that id. No id names a network.
   verdict without touching the credential.
 - Provider config composes in `composeProviderConfig`
   (`internal/services/provider/gorm_convert.go`). It owns the defaults:
-  the model automation switches (`provider.ModelAutomationKeys`) read on
-  until a value is stored. Readers never apply their own default.
+  the model automation switches (`provider.ModelAutomationDefaults`) read
+  their default until a value is stored (`test_imported_models` defaults
+  to `false`; the other switches default to `true`). Readers never apply
+  their own default.
 - Request handlers run `(ctx, request, reply)`. `chat` answers streaming and
   non-streaming calls through the same `reply`.
 - `test_credential(ctx, credential)` returns `status`, `message` and

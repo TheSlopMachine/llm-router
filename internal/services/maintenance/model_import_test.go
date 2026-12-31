@@ -129,19 +129,27 @@ func TestImportModelsKeepsFailuresWhenDisableIsOff(t *testing.T) {
 }
 
 func TestImportModelsRecordsWithoutProbingWhenTestIsOff(t *testing.T) {
-	config := allAutomation()
-	config["test_imported_models"] = false
-	service, catalog, prober := importStack(t, config, []modelinfo.ModelView{modelView("broken", models.ProbeChat)})
+	for _, tc := range []struct {
+		name   string
+		config map[string]any
+	}{
+		{name: "explicit false", config: map[string]any{"models_auto_sync": true, "test_imported_models": false, "disable_failed_models": true}},
+		{name: "absent", config: map[string]any{"models_auto_sync": true, "disable_failed_models": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, catalog, prober := importStack(t, tc.config, []modelinfo.ModelView{modelView("broken", models.ProbeChat)})
 
-	result, err := service.ImportModels(context.Background(), "groq")
-	if err != nil {
-		t.Fatalf("import: %v", err)
-	}
-	if probed := prober.probedModels(); len(probed) != 0 || len(result.Checks) != 0 {
-		t.Fatalf("probed = %v, want none with the switch off", probed)
-	}
-	if imported, _ := catalog.ImportedModels(context.Background(), "groq"); !imported["broken"] {
-		t.Fatal("model not recorded as imported")
+			result, err := service.ImportModels(context.Background(), "groq")
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if probed := prober.probedModels(); len(probed) != 0 || len(result.Checks) != 0 {
+				t.Fatalf("probed = %v, want none with the switch off", probed)
+			}
+			if imported, _ := catalog.ImportedModels(context.Background(), "groq"); !imported["broken"] {
+				t.Fatal("model not recorded as imported")
+			}
+		})
 	}
 }
 

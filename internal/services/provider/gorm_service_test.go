@@ -116,19 +116,22 @@ func TestComposeShape(t *testing.T) {
 
 func TestComposeModelAutomationDefaults(t *testing.T) {
 	absent := composeProviderConfig(nil, nil, nil, "", 0, false, map[string]any{})
-	for _, key := range ModelAutomationKeys {
-		if absent[key] != true {
-			t.Errorf("%s must read true while absent, got %+v", key, absent[key])
+	if absent[TestImportedModelsKey] != false {
+		t.Errorf("%s must read false while absent, got %+v", TestImportedModelsKey, absent[TestImportedModelsKey])
+	}
+	for key, want := range ModelAutomationDefaults {
+		if absent[key] != want {
+			t.Errorf("%s must read %v while absent, got %+v", key, want, absent[key])
 		}
 	}
-	switchedOff := map[string]any{}
-	for _, key := range ModelAutomationKeys {
-		switchedOff[key] = false
+	toggled := map[string]any{}
+	for key, want := range ModelAutomationDefaults {
+		toggled[key] = !want
 	}
-	stored := composeProviderConfig(nil, nil, nil, "", 0, false, switchedOff)
-	for _, key := range ModelAutomationKeys {
-		if stored[key] != false {
-			t.Errorf("%s must keep a stored false, got %+v", key, stored[key])
+	stored := composeProviderConfig(nil, nil, nil, "", 0, false, toggled)
+	for key, want := range ModelAutomationDefaults {
+		if stored[key] != !want {
+			t.Errorf("%s must keep a stored %v, got %+v", key, !want, stored[key])
 		}
 	}
 }
@@ -820,7 +823,11 @@ func TestOnChangedDiscoveryFlag(t *testing.T) {
 	baseConfig := map[string]any{"base_url": "https://api.example.com/v1"}
 	assertUpdate("automation off", UpdateOptions{
 		Name:   "Custom",
-		Config: map[string]any{"base_url": "https://api.example.com/v1", ModelsAutoSyncKey: false, SortModelsKey: false, "disable_failed_models": false, "test_imported_models": false},
+		Config: map[string]any{"base_url": "https://api.example.com/v1", ModelsAutoSyncKey: false, SortModelsKey: false, "disable_failed_models": false, TestImportedModelsKey: false},
+	}, false)
+	assertUpdate("test_imported_models", UpdateOptions{
+		Name:   "Custom",
+		Config: map[string]any{"base_url": "https://api.example.com/v1", ModelsAutoSyncKey: false, SortModelsKey: false, "disable_failed_models": false, TestImportedModelsKey: true},
 	}, false)
 	assertUpdate("disable_failed_credentials", UpdateOptions{
 		Name:   "Custom",

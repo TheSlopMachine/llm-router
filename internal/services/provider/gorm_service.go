@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 
@@ -115,7 +114,7 @@ func discoverySettings(settings map[string]any) map[string]any {
 	}
 	filtered := make(map[string]any, len(settings))
 	for key, value := range settings {
-		if slices.Contains(ModelAutomationKeys, key) {
+		if _, ok := ModelAutomationDefaults[key]; ok {
 			continue
 		}
 		filtered[key] = value

@@ -26,10 +26,18 @@ const ModelsAutoSyncKey = "models_auto_sync"
 // ranking.
 const SortModelsKey = "sort_models"
 
-// ModelAutomationKeys lists the settings switches that read on until
-// an operator stores a value. Compose fills them, so every reader sees the
-// default without knowing it.
-var ModelAutomationKeys = []string{ModelsAutoSyncKey, "disable_failed_models", "test_imported_models", SortModelsKey}
+// TestImportedModelsKey is the switch that probes newly imported models.
+const TestImportedModelsKey = "test_imported_models"
+
+// ModelAutomationDefaults maps each model automation settings switch to its
+// value while absent from settings. Compose fills them, so every reader sees
+// the default without knowing it.
+var ModelAutomationDefaults = map[string]bool{
+	ModelsAutoSyncKey:       true,
+	"disable_failed_models": true,
+	TestImportedModelsKey:   false,
+	SortModelsKey:           true,
+}
 
 // splitProviderConfig divides a dashboard configuration map into router
 // columns and plugin settings. BaseURL copies when a non-empty string
@@ -65,12 +73,12 @@ func splitProviderConfig(configuration map[string]any) (baseURL *string, proxy m
 // columns and settings. BaseURL appears at the top level when set;
 // proxy appears when a pool reads set; disable_failed_credentials
 // always appears with its stored value; the model automation switches
-// (ModelAutomationKeys) read true while absent; remaining
+// (ModelAutomationDefaults) read their defaults while absent; remaining
 // keys come from settings. The result is a fresh map on every call.
 func composeProviderConfig(baseURL *string, proxyPoolID *string, proxyCountries []string, proxyFallback string, proxyStickyTTL int, disableFailed bool, settings map[string]any) map[string]any {
-	configuration := make(map[string]any, len(settings)+len(ModelAutomationKeys)+3)
-	for _, key := range ModelAutomationKeys {
-		configuration[key] = true
+	configuration := make(map[string]any, len(settings)+len(ModelAutomationDefaults)+3)
+	for key, value := range ModelAutomationDefaults {
+		configuration[key] = value
 	}
 	for key, value := range settings {
 		configuration[key] = value

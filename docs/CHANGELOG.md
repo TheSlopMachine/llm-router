@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Test imported models off by default.** New providers and providers without a stored `test_imported_models` value now default it to `false` instead of `true`.
+
 - **Provider Virtual models tab.** Moved the provider virtual models switch out of the Models tab's Automation section into a dedicated `Virtual models` tab right after `Models` (`#/providers/{id}/virtual`), restoring the per-endpoint virtual models table (including `/v1/videos`) shown below the switch when enabled.
 
 - **Removed `Needs Docker` chip in Plugins list.** Removed the `Needs Docker` warning chip from the Plugins table and its `dockerConfigured` page state, keeping the Docker setup prompt when installing or enabling a Docker plugin without a configured host.

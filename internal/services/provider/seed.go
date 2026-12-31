@@ -139,7 +139,7 @@ func (s *GormService) SyncDefaultProviders(ctx context.Context) error {
 // through it.
 func PinNetworkSettings(configuration map[string]any) map[string]any {
 	configuration[ModelsAutoSyncKey] = false
-	configuration["test_imported_models"] = false
+	configuration[TestImportedModelsKey] = false
 	configuration["disable_failed_models"] = false
 	return configuration
 }
