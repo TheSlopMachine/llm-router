@@ -20,7 +20,6 @@ export type ApiErrorCode =
   | 'provider_unshareable'
   | 'provider_offered_by_network'
   | 'auto_proxy_pool_rejected'
-  | 'permissions_changed'
   | 'view_session_missing'
   | 'view_stale'
   | 'view_busy'

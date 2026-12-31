@@ -37,7 +37,7 @@ const (
 )
 
 // ErrDowngrade refuses a version older than the installed one.
-var ErrDowngrade = errors.New("the plugin version is older than the installed one: old code may misread migrated data")
+var ErrDowngrade = errors.New("version is older than installed")
 
 // LibraryResolver finds a library version that satisfies a range, from the
 // repository the plugin came from or the router's library cache.
@@ -193,10 +193,6 @@ type InstallRequest struct {
 	// Libraries are library files that came with the plugin, tried before
 	// the resolver.
 	Libraries []Library
-	// ApprovedDigest is the digest of the permissions the operator
-	// approved. Empty approves nothing: API clients install without a
-	// review.
-	ApprovedDigest string
 	// Force installs a version older than the installed one.
 	Force bool
 }
@@ -486,14 +482,10 @@ func (s *Service) Install(ctx context.Context, request InstallRequest) (*PluginR
 		return nil, err
 	}
 	manifest := prepared.manifest
-	permissions := manifest.Permissions(libraryApprovals(prepared.libraries))
-	if request.ApprovedDigest != "" && request.ApprovedDigest != permissions.Digest {
-		return nil, ErrPermissionsChanged
-	}
 	existing := prepared.existing
 	existingCompatible := existing != nil && existing.Descriptor != nil && CheckAPI(existing.PluginAPI) == nil
 	if existingCompatible && isDowngrade(existing.Version, manifest.Version) && !request.Force {
-		return nil, fmt.Errorf("%w: installed %s, new %s", ErrDowngrade, existing.Version, manifest.Version)
+		return nil, fmt.Errorf("%w (%s < %s)", ErrDowngrade, manifest.Version, existing.Version)
 	}
 	if err := s.checkKeyConflicts(ctx, manifest.ID, prepared.descriptor); err != nil {
 		return nil, err

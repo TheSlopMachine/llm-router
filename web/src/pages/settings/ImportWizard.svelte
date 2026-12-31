@@ -203,6 +203,9 @@
       {:else}
         <Banner tint="success" text={t('data.import.done.title')} />
       {/if}
+      {#each result.warnings as warning, index (index)}
+        <Banner tint="warning" text={warningText(warning)} />
+      {/each}
       <List>
         {#each result.sections as counts (counts.section)}
           <ListRow title={sectionTitle(counts.section)} subtitle={countsSummary(counts)} />

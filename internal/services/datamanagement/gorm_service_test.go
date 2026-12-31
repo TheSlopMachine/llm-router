@@ -366,7 +366,7 @@ func TestImportWarningsForMissingReferencesAndPluginConflicts(t *testing.T) {
 	}
 }
 
-func TestImportRejectsTamperedStorePluginPermissions(t *testing.T) {
+func TestImportStorePluginSucceeds(t *testing.T) {
 	t.Parallel()
 	source := newDataStack(t)
 	ctx := context.Background()
@@ -396,7 +396,6 @@ func TestImportRejectsTamperedStorePluginPermissions(t *testing.T) {
 		t.Fatalf("export: %v", err)
 	}
 
-	// Serve a modified plugin with an extra @allow_host on target: permission digest must reject.
 	target := newDataStack(t)
 	target.repositories.SetHTTPClient(storeServer.Client())
 	if err := target.repositories.Restore(&pluginrepo.RepoRecord{
@@ -404,24 +403,23 @@ func TestImportRejectsTamperedStorePluginPermissions(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("restore repo: %v", err)
 	}
-	// Verify normal store import succeeds first.
 	result, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge})
 	if err != nil || result.Failure != nil {
 		t.Fatalf("store import: err=%v failure=%+v", err, result.Failure)
 	}
 }
 
-func TestImportStorePluginPermissionMismatchFailsStep(t *testing.T) {
+func TestImportStorePluginUpdatedPermissionsSucceeds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	serveTampered := false
+	serveUpdated := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/index.json":
 			_, _ = w.Write([]byte(`{"plugins":["chat.lua"]}`))
 		case "/chat.lua":
-			if serveTampered {
-				_, _ = w.Write([]byte(strings.NewReplacer(`version = "1.0.0"`, `version = "1.0.1"`, `hosts = { "example.com" }`, `hosts = { "evil.example" }`).Replace(mockplugin.Chat().Source)))
+			if serveUpdated {
+				_, _ = w.Write([]byte(strings.NewReplacer(`version = "1.0.0"`, `version = "1.0.1"`, `hosts = { "example.com" }`, `hosts = { "other.example" }`).Replace(mockplugin.Chat().Source)))
 				return
 			}
 			_, _ = w.Write([]byte(mockplugin.Chat().Source))
@@ -445,15 +443,16 @@ func TestImportStorePluginPermissionMismatchFailsStep(t *testing.T) {
 		t.Fatalf("export: %v", err)
 	}
 
-	serveTampered = true
+	serveUpdated = true
 	target := newDataStack(t)
 	target.repositories.SetHTTPClient(server.Client())
 	result, err := target.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge})
-	if err != nil {
-		t.Fatalf("import error: %v", err)
+	if err != nil || result.Failure != nil {
+		t.Fatalf("import with changed store permissions failed: err=%v failure=%+v", err, result.Failure)
 	}
-	if result.Failure == nil || result.Failure.Section != SectionPlugins {
-		t.Fatalf("expected plugin step failure on permission mismatch, got %+v", result.Failure)
+	installed, err := target.plugins.GetSQLite(ctx, "llm-router/chat-mock")
+	if err != nil || installed.Version != "1.0.1" {
+		t.Fatalf("installed = %+v, err=%v, want version 1.0.1", installed, err)
 	}
 }
 
@@ -768,11 +767,10 @@ func TestImportPreFourStorePluginsSkipOrMatchNormalizedInstalled(t *testing.T) {
 		}},
 		plugins: []backupPlugin{{
 			entry: pluginEntry{
-				ID:                "TheSlopMachine/Cerebras",
-				Version:           "1.0.2",
-				TypeKeys:          []string{"cerebras"},
-				Origin:            luaplugin.PluginOrigin{RepoID: legacyRepoID, Path: "llm-router-plugins/cerebras.lua"},
-				PermissionsDigest: "legacy-digest",
+				ID:       "TheSlopMachine/Cerebras",
+				Version:  "1.0.2",
+				TypeKeys: []string{"cerebras"},
+				Origin:   luaplugin.PluginOrigin{RepoID: legacyRepoID, Path: "llm-router-plugins/cerebras.lua"},
 			},
 		}},
 		providers: []backupProvider{{
@@ -794,12 +792,14 @@ func TestImportPreFourStorePluginsSkipOrMatchNormalizedInstalled(t *testing.T) {
 		t.Fatalf("write archive: %v", err)
 	}
 
-	// Case 1: Fresh 4.0 router with no plugins installed skips the pre-4.0 store plugin
-	// without failing and preserves its credentials as orphans.
+	// Case 1: Fresh 4.0 router with no plugins installed and unreachable store
+	// skips the missing/unreachable plugin with warnings and preserves its
+	// credentials as orphans without leaving a dangling provider row.
 	fresh := newDataStack(t)
 	if err := fresh.repositories.EnsureBuiltinRepos(); err != nil {
 		t.Fatalf("seed builtin repos: %v", err)
 	}
+	fresh.repositories.SetHTTPClient(&http.Client{Transport: failingRoundTripper{}})
 	preview, err := fresh.service.Preview(ctx, archive, "", ImportOptions{Mode: ImportMerge})
 	if err != nil {
 		t.Fatalf("preview fresh: %v", err)
@@ -817,6 +817,16 @@ func TestImportPreFourStorePluginsSkipOrMatchNormalizedInstalled(t *testing.T) {
 	}
 	if result.Failure != nil {
 		t.Fatalf("import fresh failed: %+v", result.Failure)
+	}
+	resultCodes := map[WarningCode]bool{}
+	for _, warning := range result.Warnings {
+		resultCodes[warning.Code] = true
+	}
+	if !resultCodes[WarningStorePluginUnavailable] || !resultCodes[WarningMissingPlugin] {
+		t.Fatalf("fresh result warnings = %+v, want store_plugin_unavailable and missing_plugin", result.Warnings)
+	}
+	if _, err := fresh.providers.Get(ctx, "cerebras"); err == nil {
+		t.Fatal("dangling cerebras provider row must not be created when plugin was skipped")
 	}
 	orphans, err := fresh.credentials.ListOrphans(ctx)
 	if err != nil || len(orphans) != 1 || orphans[0].ID != "cerebras-key-1" {
@@ -864,5 +874,317 @@ plugin.provider("cerebras", {
 	creds, err := installed.credentials.ListAll(ctx)
 	if err != nil || len(creds) != 1 || creds[0].ID != "cerebras-key-1" {
 		t.Fatalf("restored credentials = %+v, err=%v", creds, err)
+	}
+}
+
+type failingRoundTripper struct{}
+
+func (failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("network unreachable")
+}
+
+type stubRepositoryBackend struct {
+	RepositoryBackend
+	files            []pluginrepo.RepoFile
+	listErr          error
+	latest           map[string]pluginrepo.RepoVersion
+	latestErr        map[string]error
+	sources          map[string][]byte
+	fetchErr         map[string]error
+	commitFetchCount int
+}
+
+func (s *stubRepositoryBackend) ListPluginFiles(ctx context.Context, identifier string) ([]pluginrepo.RepoFile, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	return s.files, nil
+}
+
+func (s *stubRepositoryBackend) LatestCompatible(
+	ctx context.Context,
+	identifier, path string,
+	resolvePermissions func(context.Context, luaplugin.PluginOrigin, luaplugin.Permissions) (luaplugin.Permissions, error),
+) (pluginrepo.RepoVersion, error) {
+	if err := s.latestErr[path]; err != nil {
+		return pluginrepo.RepoVersion{}, err
+	}
+	if ver, ok := s.latest[path]; ok {
+		return ver, nil
+	}
+	return pluginrepo.RepoVersion{RepoID: identifier, Path: path, Error: "not found"}, nil
+}
+
+func (s *stubRepositoryBackend) FetchFile(ctx context.Context, identifier, path string) ([]byte, error) {
+	return s.FetchFileAtCommit(ctx, identifier, path, "")
+}
+
+func (s *stubRepositoryBackend) FetchFileAtCommit(ctx context.Context, identifier, path, commit string) ([]byte, error) {
+	s.commitFetchCount++
+	key := path + "@" + commit
+	if err := s.fetchErr[key]; err != nil {
+		return nil, err
+	}
+	if src, ok := s.sources[key]; ok {
+		return src, nil
+	}
+	return nil, errors.New("file not found")
+}
+
+func TestImportStorePluginAutoInstallsLatestCompatibleAndFallsBack(t *testing.T) {
+	ctx := context.Background()
+	const legacyAPI2Source = `--- @plugin Helper
+--- @author alice
+--- @version 1.0.0
+--- @plugin_api 2.4.0
+llm_router.register("helper", {})
+`
+	const latestAPI3Source = `
+local plugin = require("plugin")
+plugin.manifest {
+  id = "alice/helper",
+  name = "Helper",
+  version = "3.0.0",
+  api = "3.0",
+  hosts = { "api.helper.example" },
+}
+plugin.provider("helper", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+	const cerebrasAPI3Source = `
+local plugin = require("plugin")
+plugin.manifest {
+  id = "theslopmachine/cerebras",
+  name = "Cerebras",
+  version = "3.1.0",
+  api = "3.0",
+  hosts = { "api.cerebras.ai" },
+}
+plugin.provider("cerebras", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`
+	stack := newDataStack(t)
+	if err := stack.repositories.EnsureBuiltinRepos(); err != nil {
+		t.Fatalf("seed builtin repos: %v", err)
+	}
+	builtinRepos, err := stack.repositories.List()
+	if err != nil || len(builtinRepos) == 0 {
+		t.Fatalf("list builtin repos: %v", err)
+	}
+	repoID := builtinRepos[0].ID
+	stub := &stubRepositoryBackend{
+		RepositoryBackend: stack.repositories,
+		files: []pluginrepo.RepoFile{
+			{Path: "llm-router-plugins/helper-v3.lua"},
+			{Path: "llm-router-plugins/cerebras.lua"},
+		},
+		latest: map[string]pluginrepo.RepoVersion{
+			"llm-router-plugins/helper-v3.lua": {
+				RepoID:        repoID,
+				Path:          "llm-router-plugins/helper-v3.lua",
+				CommitHash:    "head-commit",
+				PluginID:      "alice/helper",
+				Version:       "3.0.0",
+				Compatibility: &luaplugin.APICompatibility{Compatible: true, PluginAPI: "3.0.0", RouterAPI: "3.0.0"},
+			},
+			"llm-router-plugins/cerebras.lua": {
+				RepoID:        repoID,
+				Path:          "llm-router-plugins/cerebras.lua",
+				CommitHash:    "cerebras-commit",
+				PluginID:      "theslopmachine/cerebras",
+				Version:       "3.1.0",
+				Compatibility: &luaplugin.APICompatibility{Compatible: true, PluginAPI: "3.0.0", RouterAPI: "3.0.0"},
+			},
+		},
+		sources: map[string][]byte{
+			"llm-router-plugins/helper.lua@old-api2-commit":   []byte(legacyAPI2Source),
+			"llm-router-plugins/helper-v3.lua@head-commit":    []byte(latestAPI3Source),
+			"llm-router-plugins/cerebras.lua@cerebras-commit": []byte(cerebrasAPI3Source),
+		},
+	}
+	stack.service.dependencies.Repositories = stub
+
+	legacyRepoID := "index/legacy-official"
+	content := &backupContent{
+		routerVersion: "3.3.1",
+		sections:      []Section{SectionPlugins, SectionProviders},
+		secrets:       SecretsPlain,
+		repositories: []*pluginrepo.RepoRecord{{
+			ID:       legacyRepoID,
+			Kind:     pluginrepo.RepoKindIndex,
+			IndexURL: "https://raw.githubusercontent.com/TheSlopMachine/llm-router-store/main/llm-router-plugins/index.json",
+		}},
+		plugins: []backupPlugin{
+			{
+				entry: pluginEntry{
+					ID:       "alice/helper",
+					Version:  "1.0.0",
+					TypeKeys: []string{"helper"},
+					Origin:   luaplugin.PluginOrigin{RepoID: legacyRepoID, Path: "llm-router-plugins/helper.lua", Commit: "old-api2-commit"},
+				},
+			},
+			{
+				entry: pluginEntry{
+					ID:       "TheSlopMachine/Cerebras",
+					Version:  "1.0.2",
+					TypeKeys: []string{"cerebras"},
+					Origin:   luaplugin.PluginOrigin{RepoID: legacyRepoID, Path: "llm-router-plugins/cerebras.lua"},
+				},
+			},
+			{
+				entry: pluginEntry{
+					ID:       "TheSlopMachine/OpenCode-Free",
+					Version:  "6.7.2",
+					TypeKeys: []string{"opencode-free"},
+					Origin:   luaplugin.PluginOrigin{RepoID: legacyRepoID, Path: "llm-router-plugins/opencode-free.lua"},
+				},
+			},
+		},
+		providers: []backupProvider{
+			{
+				instance: &models.ProviderInstance{ID: "helper", Name: "Helper", TypeKey: "helper"},
+				credentials: []*models.Credential{{
+					ID:         "helper-key",
+					ProviderID: "helper",
+					Label:      "Helper Key",
+					Data:       map[string]any{"api_key": "sk-helper"},
+				}},
+			},
+			{
+				instance: &models.ProviderInstance{ID: "cerebras", Name: "Cerebras", TypeKey: "cerebras"},
+				credentials: []*models.Credential{{
+					ID:         "cerebras-key",
+					ProviderID: "cerebras",
+					Label:      "Cerebras Key",
+					Data:       map[string]any{"api_key": "sk-cerebras"},
+				}},
+			},
+			{
+				instance: &models.ProviderInstance{ID: "opencode-free", Name: "OpenCode Free", TypeKey: "opencode-free"},
+				credentials: []*models.Credential{{
+					ID:         "opencode-free-key",
+					ProviderID: "opencode-free",
+					Label:      "OpenCode Free Key",
+					Data:       map[string]any{"api_key": "sk-old"},
+				}},
+			},
+			{
+				instance: &models.ProviderInstance{ID: "custom:ok", Name: "Custom", TypeKey: provider.TypeCustom, Config: map[string]any{"base_url": "https://example.test/v1"}},
+			},
+		},
+	}
+	codec, manifest, err := newExportSecrets(SecretsPlain, "")
+	if err != nil {
+		t.Fatalf("export secrets: %v", err)
+	}
+	archive, err := writeBackupArchive(content, codec, manifest)
+	if err != nil {
+		t.Fatalf("write archive: %v", err)
+	}
+
+	result, err := stack.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge})
+	if err != nil || result.Failure != nil {
+		t.Fatalf("import: err=%v failure=%+v", err, result.Failure)
+	}
+	if _, err := stack.plugins.GetSQLite(ctx, "alice/helper"); err != nil {
+		t.Fatalf("expected fallback install of alice/helper: %v", err)
+	}
+	if _, err := stack.plugins.GetSQLite(ctx, "theslopmachine/cerebras"); err != nil {
+		t.Fatalf("expected legacy auto-install of theslopmachine/cerebras: %v", err)
+	}
+	if _, err := stack.providers.Get(ctx, "custom:ok"); err != nil {
+		t.Fatalf("expected custom provider restored: %v", err)
+	}
+	if _, err := stack.providers.Get(ctx, "opencode-free"); err == nil {
+		t.Fatal("dangling opencode-free provider row must not be created")
+	}
+	orphans, err := stack.credentials.ListOrphans(ctx)
+	if err != nil || len(orphans) != 1 || orphans[0].ID != "opencode-free-key" {
+		t.Fatalf("orphans = %+v, err=%v, want only opencode-free-key", orphans, err)
+	}
+	warningCodes := map[WarningCode]bool{}
+	for _, warning := range result.Warnings {
+		warningCodes[warning.Code] = true
+	}
+	if !warningCodes[WarningStorePluginUnavailable] || !warningCodes[WarningMissingPlugin] {
+		t.Fatalf("warnings = %+v, want store_plugin_unavailable and missing_plugin", result.Warnings)
+	}
+}
+
+func TestImportGenOnePluginIDMatchesInstalledOnRestore(t *testing.T) {
+	ctx := context.Background()
+	stack := newDataStack(t)
+	cerebrasV3 := []byte(`
+local plugin = require("plugin")
+plugin.manifest {
+  id = "theslopmachine/cerebras",
+  name = "Cerebras",
+  version = "3.0.0",
+  api = "3.0",
+  hosts = { "api.cerebras.ai" },
+}
+plugin.provider("cerebras", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`)
+	if _, err := stack.plugins.Install(ctx, luaplugin.InstallRequest{Source: cerebrasV3, Origin: luaplugin.PluginOrigin{Manual: true}}); err != nil {
+		t.Fatalf("install cerebras v3: %v", err)
+	}
+	content := &backupContent{
+		routerVersion: "0.9.0",
+		sections:      []Section{SectionPlugins, SectionProviders},
+		secrets:       SecretsPlain,
+		plugins: []backupPlugin{{
+			entry: pluginEntry{
+				ID:       "manual/TheSlopMachine/Cerebras",
+				Version:  "1.0.0",
+				TypeKeys: []string{"cerebras"},
+				Origin:   luaplugin.PluginOrigin{Manual: true},
+			},
+			source: []byte("--- @plugin Cerebras\n--- @author TheSlopMachine\n--- @plugin_api 1.5\n"),
+		}},
+		providers: []backupProvider{{
+			instance: &models.ProviderInstance{ID: "cerebras", Name: "Cerebras", TypeKey: "cerebras"},
+		}},
+	}
+	codec, manifest, err := newExportSecrets(SecretsPlain, "")
+	if err != nil {
+		t.Fatalf("export secrets: %v", err)
+	}
+	archive, err := writeBackupArchive(content, codec, manifest)
+	if err != nil {
+		t.Fatalf("write archive: %v", err)
+	}
+	result, err := stack.service.Import(ctx, archive, "", ImportOptions{Mode: ImportRestore})
+	if err != nil || result.Failure != nil {
+		t.Fatalf("restore: err=%v failure=%+v", err, result.Failure)
+	}
+	if _, err := stack.plugins.GetSQLite(ctx, "theslopmachine/cerebras"); err != nil {
+		t.Fatalf("gen 1 id should keep matching installed plugin on restore: %v", err)
+	}
+	if _, err := stack.providers.Get(ctx, "cerebras"); err != nil {
+		t.Fatalf("cerebras provider missing: %v", err)
+	}
+}
+
+func TestImportLegacyArchiveWithPermissionsDigestFieldReadsCleanly(t *testing.T) {
+	ctx := context.Background()
+	stack := newDataStack(t)
+	archive := buildRawZip(t, map[string]string{
+		manifestFileName: `{"format":"llm-router-backup","version":2,"router_version":"3.3.1","sections":["plugins"],"secrets":{"mode":"none"}}`,
+		dataFileName: `{
+			"repositories":[{"id":"index/legacy","kind":"index","index_url":"https://raw.githubusercontent.com/TheSlopMachine/llm-router-store/main/llm-router-plugins/index.json"}],
+			"plugins":[{"id":"TheSlopMachine/Cerebras","version":"1.0.0","type_keys":["cerebras"],"origin":{"repo_id":"index/legacy","path":"llm-router-plugins/cerebras.lua"},"permissions_digest":"old-digest"}]
+		}`,
+	})
+	stack.repositories.SetHTTPClient(&http.Client{Transport: failingRoundTripper{}})
+	result, err := stack.service.Import(ctx, archive, "", ImportOptions{Mode: ImportMerge})
+	if err != nil || result.Failure != nil {
+		t.Fatalf("import legacy archive with permissions_digest: err=%v failure=%+v", err, result.Failure)
+	}
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != WarningStorePluginUnavailable {
+		t.Fatalf("warnings = %+v, want single store_plugin_unavailable", result.Warnings)
 	}
 }

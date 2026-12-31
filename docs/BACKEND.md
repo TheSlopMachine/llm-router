@@ -340,9 +340,7 @@ the kiro keys peers share, pooled under that id. No id names a network.
   budget), clamps to the aggregate minima and Docker host `NCPU`/`MemTotal`,
   and writes per-container limits. Non-opt-in plugins keep per-container
   ceilings. Gateway and netns limits stay fixed and outside the budget.
-- The user approves the permissions of a plugin at install.
-  `InstallRequest.ApprovedDigest` must match them. A mismatch returns
-  `ErrPermissionsChanged` (409).
+- Plugin permissions (hosts, Docker table, libraries, `unsafe`) are exposed in plugin and store responses for display only; install and update endpoints do not require an approved digest.
 - A Docker plugin stays disabled while no Docker host is configured: install and update store it disabled, enabling fails with `ErrDockerUnconfigured`. Removing the host disables these plugins through the connection removed hook. Installing or updating an enabled Docker plugin runs `dockerhost.Refresh`: it prepares the declared images, pulls tag-only references again on update, and once every image is ready removes the containers on an outdated image (`retireOutdated`).
 - Provider gate (`luaplugin.pluginIdle` over `provider.AnyEnabled`): while a plugin serves provider types and none of their providers is enabled, container create and start calls fail with `provider_disabled`. The last provider disable or delete stops the plugin's containers after its `stop` hook.
 - Platform split: `connection_kinds_windows.go`, `connection_kinds_freebsd.go` and `connection_kinds_local.go` (Linux, macOS) own the ways a router reaches Docker. `ConnectionSettings.connection_kinds` hands them to the wizard, and `validateEndpoint` refuses the rest. Each platform registers its own routes through `registerDockerPlatformRoutes`: WSL on Windows (`dockerhost/wsl_windows.go`, `dashboard/docker_wsl_windows.go`), local sockets on Linux and macOS (`dockerhost/local_docker.go`, `dashboard/docker_local.go`), none on FreeBSD, which has no native Docker.

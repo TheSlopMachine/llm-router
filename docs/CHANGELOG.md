@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (v4.1.0)
+
+- **Resilient legacy backup import.** Importing backups now normalizes Gen 1 and Gen 2 plugin IDs, matches official store repositories across trailing slashes, `.git` suffixes, host casing, and raw index URLs, resolves missing or pre-4.0 store plugins to their latest compatible API 3.0 version, skips missing, replaced, or unreachable store plugins with a `store_plugin_unavailable` warning while preserving orphan credentials (no dangling provider rows), and surfaces import warnings on the completion step.
+
+- **Informational plugin permissions.** Removed permission digest enforcement (`ApprovedDigest`, `permissions_digest`, `409 permissions_changed`) from plugin installs, updates, and backups. Removed the install and permission review modals so installing, updating, `Update all`, and file uploads run directly (keeping the Docker setup prompt when needed), and replaced the plugin info modal with a flat icon-heading-text floating view.
+
 ## Done (2026-12-31, v4.0.5)
 
 - **Busy state for plugin view buttons.** Clicking a plugin view button right after editing a field now disables the button and shows its spinner immediately, and unchanged actions keep stable handles across re-renders so the busy state stays active until the action finishes.

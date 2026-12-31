@@ -132,15 +132,14 @@ type archiveData struct {
 }
 
 // pluginEntry is one plugin in data.json. A store plugin installs from
-// Origin only when it requests the permissions of PermissionsDigest.
+// Origin (or its latest compatible store version).
 type pluginEntry struct {
-	ID                string                 `json:"id"`
-	Version           string                 `json:"version"`
-	PluginAPI         string                 `json:"plugin_api_version,omitempty"`
-	TypeKeys          []string               `json:"type_keys"`
-	Origin            luaplugin.PluginOrigin `json:"origin"`
-	Disabled          bool                   `json:"disabled"`
-	PermissionsDigest string                 `json:"permissions_digest,omitempty"`
+	ID        string                 `json:"id"`
+	Version   string                 `json:"version"`
+	PluginAPI string                 `json:"plugin_api_version,omitempty"`
+	TypeKeys  []string               `json:"type_keys"`
+	Origin    luaplugin.PluginOrigin `json:"origin"`
+	Disabled  bool                   `json:"disabled"`
 }
 
 // fromStore reports whether the plugin came from a store repository.
@@ -246,6 +245,10 @@ const (
 	// WarningIncompatiblePlugin: the backup plugin targets an incompatible
 	// plugin API version; it is skipped so the rest of the backup imports.
 	WarningIncompatiblePlugin WarningCode = "incompatible_plugin"
+	// WarningStorePluginUnavailable: a store plugin could not be found in its
+	// repository or the repository could not be reached; it is skipped so the
+	// rest of the backup imports.
+	WarningStorePluginUnavailable WarningCode = "store_plugin_unavailable"
 )
 
 // ImportWarning is one item the import changes or skips. Item names the
@@ -285,5 +288,6 @@ type ImportFailure struct {
 // of the same file finishes the rest.
 type ImportResult struct {
 	Sections []SectionCounts `json:"sections"`
+	Warnings []ImportWarning `json:"warnings"`
 	Failure  *ImportFailure  `json:"failure,omitempty"`
 }

@@ -261,17 +261,11 @@ func (h *Handler) readPluginUpload(w http.ResponseWriter, r *http.Request) (luap
 	return request, true
 }
 
-// installPlugin installs a plugin once it requests the approved
-// permissions. An empty digest approves nothing: API clients install
-// without a review.
+// installPlugin installs a plugin.
 func (h *Handler) installPlugin(w http.ResponseWriter, r *http.Request, request luaplugin.InstallRequest) (*luaplugin.PluginRecord, bool) {
 	request.Force = r.URL.Query().Get("force") == "true"
 	record, err := h.luaService.Install(r.Context(), request)
 	if err != nil {
-		if stdErrors.Is(err, luaplugin.ErrPermissionsChanged) {
-			h.jsonErrCode(w, http.StatusConflict, errorCodePermissionsChanged, err.Error())
-			return nil, false
-		}
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return nil, false
 	}
@@ -327,17 +321,15 @@ func (h *Handler) apiPluginsPreviewFile(w http.ResponseWriter, r *http.Request) 
 
 // apiPluginsInstallFile installs a plugin from uploaded source.
 // @Summary      Install plugin file
-// @Description  Installs a Lua plugin from uploaded source, or from multipart/form-data with a "source" part and "library" parts. With permissions_digest set, the source must request exactly the permissions the operator approved.
+// @Description  Installs a Lua plugin from uploaded source, or from multipart/form-data with a "source" part and "library" parts.
 // @Tags         Plugins
 // @Accept       plain
 // @Accept       mpfd
 // @Produce      json
 // @Param        source body string true "Lua plugin source"
-// @Param        permissions_digest query string false "Digest of the approved permissions"
 // @Success      200 {object} object{id=string,version=string}
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
-// @Failure      409 {object} models.ErrorResponse
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/plugins/install-file [post]
 func (h *Handler) apiPluginsInstallFile(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +337,6 @@ func (h *Handler) apiPluginsInstallFile(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	request.ApprovedDigest = r.URL.Query().Get("permissions_digest")
 	record, ok := h.installPlugin(w, r, request)
 	if !ok {
 		return

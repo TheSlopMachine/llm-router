@@ -257,19 +257,19 @@ export const api = {
         body: source,
       }).then(assertOk),
 
-    /** installs when the source requests the permissions with this digest */
-    installFile: (source: string, permissionsDigest: string): Promise<Plugin> =>
-      fetch(`/api/llm-router/dashboard/plugins/install-file?permissions_digest=${encodeURIComponent(permissionsDigest)}`, {
+    /** installs an uploaded plugin source */
+    installFile: (source: string): Promise<Plugin> =>
+      fetch('/api/llm-router/dashboard/plugins/install-file', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
         body: source,
       }).then(assertOk),
 
-    /** installs when the file requests the permissions with this digest */
-    installFromRepo: (repo_id: string, path: string, permissionsDigest: string, commit?: string, options?: { force?: boolean }): Promise<Plugin> =>
+    /** installs a plugin file from a repository */
+    installFromRepo: (repo_id: string, path: string, commit?: string, options?: { force?: boolean }): Promise<Plugin> =>
       postJson(
         `/api/llm-router/dashboard/plugins/install-from-repo${options?.force ? '?force=true' : ''}`,
-        { repo_id, path, commit, permissions_digest: permissionsDigest },
+        { repo_id, path, commit },
       ),
 
     remove: (id: string): Promise<void> =>

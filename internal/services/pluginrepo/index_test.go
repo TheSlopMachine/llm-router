@@ -18,6 +18,7 @@ func TestCanonicalGitURL(t *testing.T) {
 	}{
 		{"https://github.com/o/r", "https://github.com/o/r"},
 		{"https://github.com/o/r/", "https://github.com/o/r"},
+		{"HTTPS://GitHub.COM/o/r/", "https://github.com/o/r"},
 		{"https://git.example.com/team/plugins.git?foo=1#bar", "https://git.example.com/team/plugins.git"},
 	}
 	for _, tc := range cases {
@@ -34,6 +35,51 @@ func TestCanonicalGitURL(t *testing.T) {
 		if _, err := canonicalGitURL(in); err == nil {
 			t.Errorf("canonicalGitURL(%q): expected error", in)
 		}
+	}
+}
+
+func TestCanonicalIDAndSameIdentity(t *testing.T) {
+	builtin := &RepoRecord{
+		ID:        repositoryIDForGit(BuiltinRepos[0].Source),
+		Kind:      RepoKindGit,
+		SourceURL: BuiltinRepos[0].Source,
+	}
+	trailingGit := &RepoRecord{
+		ID:        "git/old-id",
+		Kind:      RepoKindGit,
+		SourceURL: "HTTPS://github.com/theslopmachine/llm-router-store.git/",
+	}
+	legacyIndexWithSource := &RepoRecord{
+		ID:        "index/legacy-official",
+		Kind:      RepoKindIndex,
+		SourceURL: BuiltinRepos[0].Source + "/",
+		IndexURL:  "https://raw.githubusercontent.com/TheSlopMachine/llm-router-store/main/llm-router-plugins/index.json",
+	}
+	legacyIndexRawOnly := &RepoRecord{
+		ID:       "index/legacy-raw-only",
+		Kind:     RepoKindIndex,
+		IndexURL: "https://raw.githubusercontent.com/TheSlopMachine/llm-router-store/main/llm-router-plugins/index.json",
+	}
+	other := &RepoRecord{
+		ID:        repositoryIDForIndex("https://example.com/store/index.json"),
+		Kind:      RepoKindIndex,
+		IndexURL:  "https://example.com/store/index.json",
+		SourceURL: "https://example.com/store",
+	}
+	for name, candidate := range map[string]*RepoRecord{
+		"trailing slash and .git":  trailingGit,
+		"legacy index with source": legacyIndexWithSource,
+		"legacy index raw only":    legacyIndexRawOnly,
+	} {
+		if got := CanonicalID(candidate); got != builtin.ID {
+			t.Errorf("%s: CanonicalID = %q, want %q", name, got, builtin.ID)
+		}
+		if !SameIdentity(builtin, candidate) {
+			t.Errorf("%s: SameIdentity returned false", name)
+		}
+	}
+	if SameIdentity(builtin, other) {
+		t.Error("SameIdentity matched unrelated repository")
 	}
 }
 

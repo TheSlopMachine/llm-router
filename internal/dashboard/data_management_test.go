@@ -596,10 +596,10 @@ func TestBackupStorePluginInstallsFromItsStore(test *testing.T) {
 	}
 }
 
-// TestBackupStorePluginNeedsItsApprovedPermissions imports a store plugin
-// whose store version asks for another host: the import stops at the plugin
-// and installs nothing.
-func TestBackupStorePluginNeedsItsApprovedPermissions(test *testing.T) {
+// TestBackupStorePluginAllowsChangedPermissions imports a store plugin whose
+// store version asks for another host: permissions are informational, so the
+// import succeeds and installs the plugin.
+func TestBackupStorePluginAllowsChangedPermissions(test *testing.T) {
 	handler, mux := wiredDataMux(test)
 	store := newFakeStore(test)
 	installFromStore(test, handler, store)
@@ -608,11 +608,11 @@ func TestBackupStorePluginNeedsItsApprovedPermissions(test *testing.T) {
 	store.source = strings.Replace(archivePluginSource, `hosts = { "example.com" }`, `hosts = { "example.com", "other.example.com" }`, 1)
 	response := uploadBackup(test, mux, "import", archive, "", datamanagement.ImportOptions{Mode: datamanagement.ImportMerge})
 	var result datamanagement.ImportResult
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Failure == nil || result.Failure.Section != datamanagement.SectionPlugins {
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Failure != nil {
 		test.Fatalf("import with changed permissions: %d %s", response.Code, response.Body.String())
 	}
-	if plugins, err := handler.luaService.ListSQLite(context.Background()); err != nil || len(plugins) != 0 {
-		test.Fatalf("plugins after the refused import: %+v, %v", plugins, err)
+	if plugins, err := handler.luaService.ListSQLite(context.Background()); err != nil || len(plugins) != 1 {
+		test.Fatalf("plugins after import: %+v, %v", plugins, err)
 	}
 }
 

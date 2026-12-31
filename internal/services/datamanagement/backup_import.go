@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,39 +29,99 @@ func (s *GormService) Preview(ctx context.Context, archive []byte, password stri
 	return &ImportPreview{Backup: content.info(), Sections: plan.counts(len(plan.steps)), Warnings: plan.warnings}, nil
 }
 
-// Import applies a backup. The plan is the one Preview reports, built again
-// from the current state. Steps run in restore order and stop at the first
-// failure, which the result names. Every step keeps stable identifiers, so a
-// repeated import of the same file changes nothing that is already in place.
+// Import applies a backup in two phases. Settings, repositories and plugins
+// run first so later sections plan against the provider types that are
+// actually installed; skipped store plugins leave their credentials as orphans.
+// Every step keeps stable identifiers, so a repeated import changes nothing
+// that is already in place.
 func (s *GormService) Import(ctx context.Context, archive []byte, password string, options ImportOptions) (*ImportResult, error) {
-	content, plan, err := s.prepareImport(ctx, archive, password, options)
+	content, sections, err := s.openImport(archive, password, options)
 	if err != nil {
 		return nil, err
 	}
-	result := &ImportResult{}
+	planner := &importPlanner{
+		service:       s,
+		content:       content,
+		restore:       options.Mode == ImportRestore,
+		chosen:        sections,
+		credentialMap: map[string]string{},
+		plan:          &importPlan{sections: sections, warnings: []ImportWarning{}},
+	}
+	result := &ImportResult{Warnings: []ImportWarning{}}
 	done := 0
-	for _, step := range plan.steps {
-		if step.run != nil {
-			if err := step.run(ctx); err != nil {
-				s.log().Error("Backup import stopped", "subsystem", string(step.section), "detail", step.item, "error", err)
-				result.Failure = &ImportFailure{Section: step.section, Kind: step.kind, Item: step.item, Error: err.Error()}
-				break
+	runPending := func() bool {
+		for done < len(planner.plan.steps) {
+			step := planner.plan.steps[done]
+			if step.run != nil {
+				if err := step.run(ctx); err != nil {
+					s.log().Error("Backup import stopped", "subsystem", string(step.section), "detail", step.item, "error", err)
+					result.Failure = &ImportFailure{Section: step.section, Kind: step.kind, Item: step.item, Error: err.Error()}
+					return false
+				}
+			}
+			done++
+		}
+		return true
+	}
+
+	ok := true
+	if planner.includes(SectionSettings) {
+		if err := planner.planSettings(ctx); err != nil {
+			s.log().Error("Backup import plan fails", "error", err)
+			return nil, fmt.Errorf("plan %s: %w", SectionSettings, err)
+		}
+		ok = runPending()
+	}
+	if ok {
+		if planner.includes(SectionPlugins) {
+			if err := planner.applyPlugins(ctx, result, &done); err != nil {
+				s.log().Error("Backup import plan fails", "error", err)
+				return nil, fmt.Errorf("plan %s: %w", SectionPlugins, err)
+			}
+			ok = result.Failure == nil
+		} else if err := planner.keepPlugins(ctx); err != nil {
+			s.log().Error("Backup import plan fails", "error", err)
+			return nil, fmt.Errorf("plan %s: %w", SectionPlugins, err)
+		}
+	}
+	if ok {
+		phaseTwo := []struct {
+			section Section
+			build   func(ctx context.Context) error
+			skip    func(ctx context.Context) error
+		}{
+			{SectionProxy, planner.planProxy, planner.keepProxy},
+			{SectionProviders, planner.planProviders, planner.keepProviders},
+			{SectionVirtualModels, planner.planVirtualModels, nil},
+			{SectionTokens, planner.planTokens, nil},
+		}
+		for _, builder := range phaseTwo {
+			run := builder.skip
+			if planner.includes(builder.section) {
+				run = builder.build
+			}
+			if run == nil {
+				continue
+			}
+			if err := run(ctx); err != nil {
+				s.log().Error("Backup import plan fails", "error", err)
+				return nil, fmt.Errorf("plan %s: %w", builder.section, err)
 			}
 		}
-		done++
+		runPending()
 	}
-	if slices.Contains(plan.sections, SectionPlugins) || slices.Contains(plan.sections, SectionProviders) {
+	if slices.Contains(planner.plan.sections, SectionPlugins) || slices.Contains(planner.plan.sections, SectionProviders) {
 		if err := s.restoreDefaultProviders(ctx); err != nil && result.Failure == nil {
 			result.Failure = &ImportFailure{Section: SectionProviders, Kind: KindProviders, Error: err.Error()}
 		}
 	}
-	result.Sections = plan.counts(done)
+	result.Sections = planner.plan.counts(done)
+	result.Warnings = planner.plan.warnings
 	s.log().Info("Backup imported", "subsystem", "backup", "operation", "import", "count", done, "version", content.routerVersion)
 	return result, nil
 }
 
-// prepareImport reads the backup and plans every section it carries.
-func (s *GormService) prepareImport(ctx context.Context, archive []byte, password string, options ImportOptions) (*backupContent, *importPlan, error) {
+func (s *GormService) openImport(archive []byte, password string, options ImportOptions) (*backupContent, []Section, error) {
 	content, err := readBackupArchive(archive, password)
 	if err != nil {
 		return nil, nil, err
@@ -70,6 +131,16 @@ func (s *GormService) prepareImport(ctx context.Context, archive []byte, passwor
 	}
 	sections := orderedSections(content.sections)
 	if err := s.requireSections(sections); err != nil {
+		return nil, nil, err
+	}
+	return content, sections, nil
+}
+
+// prepareImport reads the backup and builds a static preview plan without
+// writing to storage or syncing remote repositories.
+func (s *GormService) prepareImport(ctx context.Context, archive []byte, password string, options ImportOptions) (*backupContent, *importPlan, error) {
+	content, sections, err := s.openImport(archive, password, options)
+	if err != nil {
 		return nil, nil, err
 	}
 	planner := &importPlanner{service: s, content: content, restore: options.Mode == ImportRestore, chosen: sections, plan: &importPlan{sections: sections, warnings: []ImportWarning{}}}
@@ -311,22 +382,51 @@ func (planner *importPlanner) keepPlugins(ctx context.Context) error {
 	return nil
 }
 
-// planPlugins plans the store repositories and the plugins. Steps run in this
-// order: repositories a plugin installs from, plugin removals, plugin
-// installs, repository removals. A removal goes before the installs, so a
-// backup plugin can take over the types of a removed one.
-func (planner *importPlanner) planPlugins(ctx context.Context) error {
-	partial := planner.partial(SectionPlugins)
-	removes := planner.removes(SectionPlugins)
+type pluginPlanContext struct {
+	partial          bool
+	removes          bool
+	repositories     []*pluginrepo.RepoRecord
+	stored           []*luaplugin.PluginRecord
+	repoIDMap        map[string]string
+	repoLabels       map[string]string
+	legacyIndexToGit map[string]bool
+}
+
+func samePluginIdentity(storedID, entryID string) bool {
+	if storedID == entryID {
+		return true
+	}
+	normalized := luaplugin.NormalizeLegacyID(entryID)
+	return normalized != "" && normalized == storedID
+}
+
+func repoDisplayLabel(repository *pluginrepo.RepoRecord) string {
+	if repository == nil {
+		return ""
+	}
+	if repository.Title != "" {
+		return repository.Title
+	}
+	if repository.SourceURL != "" {
+		return repository.SourceURL
+	}
+	if repository.IndexURL != "" {
+		return repository.IndexURL
+	}
+	return repository.ID
+}
+
+func (planner *importPlanner) preparePluginContext(ctx context.Context) (*pluginPlanContext, error) {
 	repositories, err := planner.dependencies().Repositories.List()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stored, err := planner.dependencies().Plugins.ListSQLite(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	repoIDMap := make(map[string]string, len(planner.content.repositories))
+	repoLabels := make(map[string]string, len(planner.content.repositories))
 	legacyIndexToGit := map[string]bool{}
 	for _, repository := range planner.content.repositories {
 		if repository == nil || repository.ID == "" {
@@ -337,80 +437,106 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		if strings.HasPrefix(targetID, "git/") {
 			targetKind = pluginrepo.RepoKindGit
 		}
+		label := repoDisplayLabel(repository)
 		if existingIndex := slices.IndexFunc(repositories, func(current *pluginrepo.RepoRecord) bool {
-			return sameRepoIdentity(current, repository)
+			return pluginrepo.SameIdentity(current, repository)
 		}); existingIndex >= 0 {
 			targetID = repositories[existingIndex].ID
 			targetKind = repositories[existingIndex].Kind
+			if existingLabel := repoDisplayLabel(repositories[existingIndex]); existingLabel != "" {
+				label = existingLabel
+			}
 		}
 		repoIDMap[repository.ID] = targetID
+		repoLabels[repository.ID] = label
+		repoLabels[targetID] = label
 		if repository.Kind == pluginrepo.RepoKindIndex && targetKind == pluginrepo.RepoKindGit {
 			legacyIndexToGit[repository.ID] = true
 		}
 	}
-	remapOrigin := func(origin luaplugin.PluginOrigin) luaplugin.PluginOrigin {
-		if origin.Manual || origin.RepoID == "" {
-			return origin
-		}
-		if mapped, ok := repoIDMap[origin.RepoID]; ok && mapped != "" {
-			origin.RepoID = mapped
-		}
+	return &pluginPlanContext{
+		partial:          planner.partial(SectionPlugins),
+		removes:          planner.removes(SectionPlugins),
+		repositories:     repositories,
+		stored:           stored,
+		repoIDMap:        repoIDMap,
+		repoLabels:       repoLabels,
+		legacyIndexToGit: legacyIndexToGit,
+	}, nil
+}
+
+func (pluginContext *pluginPlanContext) remapOrigin(origin luaplugin.PluginOrigin) luaplugin.PluginOrigin {
+	if origin.Manual || origin.RepoID == "" {
 		return origin
 	}
-	isIncompatibleStoreEntry := func(entry pluginEntry, originalRepoID string) bool {
-		if entry.PluginAPI != "" {
-			return luaplugin.CheckAPI(entry.PluginAPI) != nil
-		}
-		if normalized := luaplugin.NormalizeLegacyID(entry.ID); normalized != "" && normalized != entry.ID {
-			return true
-		}
-		return legacyIndexToGit[originalRepoID] && entry.Origin.Commit == ""
+	if mapped, ok := pluginContext.repoIDMap[origin.RepoID]; ok && mapped != "" {
+		origin.RepoID = mapped
 	}
-	matchStored := func(entry pluginEntry) int {
-		if index := slices.IndexFunc(stored, func(current *luaplugin.PluginRecord) bool { return current.ID == entry.ID }); index >= 0 {
-			return index
-		}
-		normalized := luaplugin.NormalizeLegacyID(entry.ID)
-		if normalized == "" || normalized == entry.ID {
-			return -1
-		}
-		return slices.IndexFunc(stored, func(current *luaplugin.PluginRecord) bool { return current.ID == normalized })
+	return origin
+}
+
+func (pluginContext *pluginPlanContext) isLegacyOrIncompatibleStoreEntry(entry pluginEntry, originalRepoID string) bool {
+	if entry.PluginAPI != "" {
+		return luaplugin.CheckAPI(entry.PluginAPI) != nil
 	}
-	// needed reports a plugin the import installs: every plugin of a chosen
-	// section, else one serving the type of a backup provider.
-	needed := func(plugin backupPlugin) bool {
-		return !partial || slices.ContainsFunc(planner.content.providers, func(entry backupProvider) bool {
-			return slices.Contains(plugin.entry.TypeKeys, entry.instance.TypeKey)
+	if !luaplugin.ValidID(entry.ID) {
+		return true
+	}
+	if normalized := luaplugin.NormalizeLegacyID(entry.ID); normalized != "" && normalized != entry.ID {
+		return true
+	}
+	return pluginContext.legacyIndexToGit[originalRepoID] && entry.Origin.Commit == ""
+}
+
+func (pluginContext *pluginPlanContext) matchStored(entry pluginEntry) int {
+	if index := slices.IndexFunc(pluginContext.stored, func(current *luaplugin.PluginRecord) bool { return current.ID == entry.ID }); index >= 0 {
+		return index
+	}
+	return slices.IndexFunc(pluginContext.stored, func(current *luaplugin.PluginRecord) bool {
+		return samePluginIdentity(current.ID, entry.ID)
+	})
+}
+
+func (planner *importPlanner) pluginNeeded(pluginContext *pluginPlanContext, plugin backupPlugin) bool {
+	return !pluginContext.partial || slices.ContainsFunc(planner.content.providers, func(entry backupProvider) bool {
+		return slices.Contains(plugin.entry.TypeKeys, entry.instance.TypeKey)
+	})
+}
+
+// takenBy names the stored plugin that stays and already serves a type of
+// the backup plugin: a type has one plugin.
+func (planner *importPlanner) takenBy(pluginContext *pluginPlanContext, plugin backupPlugin) string {
+	for _, current := range pluginContext.stored {
+		staying := !pluginContext.removes || slices.ContainsFunc(planner.content.plugins, func(entry backupPlugin) bool {
+			return samePluginIdentity(current.ID, entry.entry.ID)
 		})
-	}
-	// takenBy names the stored plugin that stays and already serves a type
-	// of the backup plugin: a type has one plugin.
-	takenBy := func(plugin backupPlugin) string {
-		for _, current := range stored {
-			staying := !removes || slices.ContainsFunc(planner.content.plugins, func(entry backupPlugin) bool {
-				if entry.entry.ID == current.ID {
-					return true
-				}
-				return luaplugin.NormalizeLegacyID(entry.entry.ID) == current.ID
-			})
-			if current.ID != plugin.entry.ID && staying && slices.ContainsFunc(plugin.entry.TypeKeys, func(typeKey string) bool { return slices.Contains(current.TypeKeys(), typeKey) }) {
-				return current.ID
-			}
+		if !samePluginIdentity(current.ID, plugin.entry.ID) && staying && slices.ContainsFunc(plugin.entry.TypeKeys, func(typeKey string) bool { return slices.Contains(current.TypeKeys(), typeKey) }) {
+			return current.ID
 		}
-		return ""
+	}
+	return ""
+}
+
+// planPlugins builds a static preview plan for repositories and plugins.
+// Steps run in this order: repositories a plugin installs from, plugin
+// removals, plugin installs, repository removals.
+func (planner *importPlanner) planPlugins(ctx context.Context) error {
+	pluginContext, err := planner.preparePluginContext(ctx)
+	if err != nil {
+		return err
 	}
 	var installs, removals []importStep
 	handled := []string{}
 	storeRepositories := []string{}
 	for _, plugin := range planner.content.plugins {
-		if !needed(plugin) {
+		if !planner.pluginNeeded(pluginContext, plugin) {
 			continue
 		}
 		originalRepoID := plugin.entry.Origin.RepoID
-		plugin.entry.Origin = remapOrigin(plugin.entry.Origin)
-		index := matchStored(plugin.entry)
+		plugin.entry.Origin = pluginContext.remapOrigin(plugin.entry.Origin)
+		index := pluginContext.matchStored(plugin.entry)
 		if index >= 0 {
-			current := stored[index]
+			current := pluginContext.stored[index]
 			handled = append(handled, current.ID)
 			if plugin.source != nil && !pluginSourceCompatible(plugin.source) {
 				planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
@@ -419,17 +545,17 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 			}
 			// A partial section keeps an installed plugin as it is. A store
 			// plugin updates from the store page, never from a backup.
-			if partial || plugin.source == nil {
+			if pluginContext.partial || plugin.source == nil {
 				planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
 				action := actionUnchanged
-				if !partial {
+				if !pluginContext.partial {
 					action = changeAction(true, current.Disabled == plugin.entry.Disabled)
 				}
 				installs = append(installs, newStep(SectionPlugins, KindPlugins, action, current.ID, planner.installPlugin(plugin, current.ID, false)))
 				continue
 			}
 			sameSource := bytes.Equal(current.Source, plugin.source)
-			if !sameSource && !removes {
+			if !sameSource && !pluginContext.removes {
 				if order, err := luaplugin.CompareVersions(plugin.entry.Version, current.Version); err == nil && order < 0 {
 					planner.warn(SectionPlugins, WarningOlderPlugin, plugin.entry.ID, current.Version)
 					planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
@@ -454,15 +580,11 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 			planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
 			continue
 		}
-		if plugin.source == nil && isIncompatibleStoreEntry(plugin.entry, originalRepoID) {
-			// Pre-4.0 store plugins target Plugin API 1.x/2.x and carry older
-			// permissions digests, so they cannot auto-install onto API 3.0.
-			// Skip them so credentials are preserved as orphans until the
-			// operator installs the 3.0 versions from the store.
+		if plugin.source == nil && pluginContext.isLegacyOrIncompatibleStoreEntry(plugin.entry, originalRepoID) {
 			planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
 			continue
 		}
-		if owner := takenBy(plugin); owner != "" {
+		if owner := planner.takenBy(pluginContext, plugin); owner != "" {
 			planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, owner)
 			continue
 		}
@@ -472,10 +594,10 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		}
 		installs = append(installs, newStep(SectionPlugins, KindPlugins, actionCreate, plugin.entry.ID, planner.installPlugin(plugin, plugin.entry.ID, true)))
 	}
-	for _, current := range stored {
+	for _, current := range pluginContext.stored {
 		switch {
 		case slices.Contains(handled, current.ID):
-		case removes:
+		case pluginContext.removes:
 			// Removing a plugin deletes the providers of its types.
 			planner.removedTypes = append(planner.removedTypes, current.TypeKeys()...)
 			removals = append(removals, newStep(SectionPlugins, KindPlugins, actionRemove, current.ID, func(ctx context.Context) error {
@@ -486,39 +608,331 @@ func (planner *importPlanner) planPlugins(ctx context.Context) error {
 		}
 	}
 	for _, repository := range planner.content.repositories {
-		if partial && !slices.Contains(storeRepositories, repository.ID) && !slices.Contains(storeRepositories, repoIDMap[repository.ID]) {
+		if pluginContext.partial && !slices.Contains(storeRepositories, repository.ID) && !slices.Contains(storeRepositories, pluginContext.repoIDMap[repository.ID]) {
 			continue
 		}
-		exists := slices.ContainsFunc(repositories, func(current *pluginrepo.RepoRecord) bool {
-			return sameRepoIdentity(current, repository)
+		exists := slices.ContainsFunc(pluginContext.repositories, func(current *pluginrepo.RepoRecord) bool {
+			return pluginrepo.SameIdentity(current, repository)
 		})
-		label := repository.SourceURL
-		if label == "" {
-			label = repository.IndexURL
-		}
-		planner.step(SectionPlugins, KindRepositories, changeAction(exists, true), label, func(context.Context) error {
+		planner.step(SectionPlugins, KindRepositories, changeAction(exists, true), repoDisplayLabel(repository), func(context.Context) error {
 			return planner.dependencies().Repositories.Restore(repository)
 		})
 	}
 	planner.plan.steps = append(planner.plan.steps, removals...)
 	planner.plan.steps = append(planner.plan.steps, installs...)
-	if removes {
-		for _, current := range repositories {
+	if pluginContext.removes {
+		for _, current := range pluginContext.repositories {
 			if current.Builtin || slices.ContainsFunc(planner.content.repositories, func(repository *pluginrepo.RepoRecord) bool {
-				return sameRepoIdentity(current, repository)
+				return pluginrepo.SameIdentity(current, repository)
 			}) {
 				continue
 			}
-			label := current.SourceURL
-			if label == "" {
-				label = current.IndexURL
-			}
-			planner.step(SectionPlugins, KindRepositories, actionRemove, label, func(context.Context) error {
+			planner.step(SectionPlugins, KindRepositories, actionRemove, repoDisplayLabel(current), func(context.Context) error {
 				return planner.dependencies().Repositories.Remove(current.ID)
 			})
 		}
 	}
 	return nil
+}
+
+// applyPlugins executes repository restores, plugin removals, plugin installs
+// (falling back to the latest compatible store version for legacy or missing
+// commits), and repository removals. Only actually installed plugins populate
+// servedTypes for later phases.
+func (planner *importPlanner) applyPlugins(ctx context.Context, result *ImportResult, done *int) error {
+	pluginContext, err := planner.preparePluginContext(ctx)
+	if err != nil {
+		return err
+	}
+	recordStep := func(section Section, kind ItemKind, action stepAction, item string, run func(ctx context.Context) error) bool {
+		step := newStep(section, kind, action, item, run)
+		planner.plan.steps = append(planner.plan.steps, step)
+		if step.run != nil {
+			if err := step.run(ctx); err != nil {
+				planner.service.log().Error("Backup import stopped", "subsystem", string(step.section), "detail", step.item, "error", err)
+				result.Failure = &ImportFailure{Section: step.section, Kind: step.kind, Item: step.item, Error: err.Error()}
+				return false
+			}
+		}
+		*done++
+		return true
+	}
+
+	storeRepositories := []string{}
+	handled := []string{}
+	for _, plugin := range planner.content.plugins {
+		if !planner.pluginNeeded(pluginContext, plugin) {
+			continue
+		}
+		originalRepoID := plugin.entry.Origin.RepoID
+		remappedOrigin := pluginContext.remapOrigin(plugin.entry.Origin)
+		if index := pluginContext.matchStored(plugin.entry); index >= 0 {
+			handled = append(handled, pluginContext.stored[index].ID)
+			continue
+		}
+		if plugin.source == nil {
+			storeRepositories = append(storeRepositories, originalRepoID, remappedOrigin.RepoID)
+		}
+	}
+
+	// Restore repositories before resolving store plugins so newly added
+	// stores can be synced and queried.
+	for _, repository := range planner.content.repositories {
+		if pluginContext.partial && !slices.Contains(storeRepositories, repository.ID) && !slices.Contains(storeRepositories, pluginContext.repoIDMap[repository.ID]) {
+			continue
+		}
+		exists := slices.ContainsFunc(pluginContext.repositories, func(current *pluginrepo.RepoRecord) bool {
+			return pluginrepo.SameIdentity(current, repository)
+		})
+		if !recordStep(SectionPlugins, KindRepositories, changeAction(exists, true), repoDisplayLabel(repository), func(context.Context) error {
+			return planner.dependencies().Repositories.Restore(repository)
+		}) {
+			return nil
+		}
+	}
+
+	// Remove plugins before installing new ones so replacements can claim
+	// their provider type keys.
+	for _, current := range pluginContext.stored {
+		switch {
+		case slices.Contains(handled, current.ID):
+		case pluginContext.removes:
+			planner.removedTypes = append(planner.removedTypes, current.TypeKeys()...)
+			if !recordStep(SectionPlugins, KindPlugins, actionRemove, current.ID, func(ctx context.Context) error {
+				return planner.dependencies().Plugins.DeleteSQLite(ctx, current.ID)
+			}) {
+				return nil
+			}
+		default:
+			planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
+		}
+	}
+
+	for _, plugin := range planner.content.plugins {
+		if !planner.pluginNeeded(pluginContext, plugin) {
+			continue
+		}
+		originalRepoID := plugin.entry.Origin.RepoID
+		plugin.entry.Origin = pluginContext.remapOrigin(plugin.entry.Origin)
+		index := pluginContext.matchStored(plugin.entry)
+		if index >= 0 {
+			current := pluginContext.stored[index]
+			if plugin.source != nil && !pluginSourceCompatible(plugin.source) {
+				planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
+				planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
+				continue
+			}
+			if pluginContext.partial || plugin.source == nil {
+				planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
+				action := actionUnchanged
+				if !pluginContext.partial {
+					action = changeAction(true, current.Disabled == plugin.entry.Disabled)
+				}
+				if !recordStep(SectionPlugins, KindPlugins, action, current.ID, planner.installPlugin(plugin, current.ID, false)) {
+					return nil
+				}
+				continue
+			}
+			sameSource := bytes.Equal(current.Source, plugin.source)
+			if !sameSource && !pluginContext.removes {
+				if order, err := luaplugin.CompareVersions(plugin.entry.Version, current.Version); err == nil && order < 0 {
+					planner.warn(SectionPlugins, WarningOlderPlugin, plugin.entry.ID, current.Version)
+					planner.servedTypes = append(planner.servedTypes, current.TypeKeys()...)
+					recordStep(SectionPlugins, KindPlugins, actionUnchanged, current.ID, nil)
+					continue
+				}
+			}
+			if !sameSource {
+				for _, typeKey := range current.TypeKeys() {
+					if !slices.Contains(plugin.entry.TypeKeys, typeKey) {
+						planner.removedTypes = append(planner.removedTypes, typeKey)
+					}
+				}
+			}
+			action := changeAction(true, sameSource && current.Disabled == plugin.entry.Disabled)
+			if !recordStep(SectionPlugins, KindPlugins, action, current.ID, planner.installPlugin(plugin, current.ID, !sameSource)) {
+				return nil
+			}
+			planner.servedTypes = append(planner.servedTypes, plugin.entry.TypeKeys...)
+			continue
+		}
+		if plugin.source != nil {
+			if !pluginSourceCompatible(plugin.source) {
+				planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
+				continue
+			}
+			if owner := planner.takenBy(pluginContext, plugin); owner != "" {
+				planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, owner)
+				continue
+			}
+			installed, err := planner.dependencies().Plugins.Install(ctx, luaplugin.InstallRequest{Source: plugin.source, Origin: plugin.entry.Origin})
+			if err != nil {
+				if errors.Is(err, luaplugin.ErrTypeKeyConflict) {
+					planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, err.Error())
+					continue
+				}
+				result.Failure = &ImportFailure{Section: SectionPlugins, Kind: KindPlugins, Item: plugin.entry.ID, Error: err.Error()}
+				planner.plan.steps = append(planner.plan.steps, newStep(SectionPlugins, KindPlugins, actionCreate, plugin.entry.ID, nil))
+				return nil
+			}
+			if installed.Disabled != plugin.entry.Disabled {
+				if _, err := planner.dependencies().Plugins.SetDisabled(ctx, installed.ID, plugin.entry.Disabled); err != nil {
+					result.Failure = &ImportFailure{Section: SectionPlugins, Kind: KindPlugins, Item: installed.ID, Error: err.Error()}
+					planner.plan.steps = append(planner.plan.steps, newStep(SectionPlugins, KindPlugins, actionCreate, installed.ID, nil))
+					return nil
+				}
+			}
+			planner.servedTypes = append(planner.servedTypes, installed.TypeKeys()...)
+			recordStep(SectionPlugins, KindPlugins, actionCreate, installed.ID, nil)
+			continue
+		}
+		if owner := planner.takenBy(pluginContext, plugin); owner != "" {
+			planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, owner)
+			continue
+		}
+		installed, ok := planner.resolveAndInstallStorePlugin(ctx, plugin, originalRepoID, pluginContext)
+		if !ok {
+			continue
+		}
+		if installed.Disabled != plugin.entry.Disabled {
+			if _, err := planner.dependencies().Plugins.SetDisabled(ctx, installed.ID, plugin.entry.Disabled); err != nil {
+				result.Failure = &ImportFailure{Section: SectionPlugins, Kind: KindPlugins, Item: installed.ID, Error: err.Error()}
+				planner.plan.steps = append(planner.plan.steps, newStep(SectionPlugins, KindPlugins, actionCreate, installed.ID, nil))
+				return nil
+			}
+		}
+		planner.servedTypes = append(planner.servedTypes, installed.TypeKeys()...)
+		recordStep(SectionPlugins, KindPlugins, actionCreate, installed.ID, nil)
+	}
+
+	if pluginContext.removes {
+		for _, current := range pluginContext.repositories {
+			if current.Builtin || slices.ContainsFunc(planner.content.repositories, func(repository *pluginrepo.RepoRecord) bool {
+				return pluginrepo.SameIdentity(current, repository)
+			}) {
+				continue
+			}
+			if !recordStep(SectionPlugins, KindRepositories, actionRemove, repoDisplayLabel(current), func(context.Context) error {
+				return planner.dependencies().Repositories.Remove(current.ID)
+			}) {
+				return nil
+			}
+		}
+	}
+	return nil
+}
+
+// resolveAndInstallStorePlugin tries the exact backup reference first when it
+// is a compatible API 3 entry, then falls back to the latest compatible version
+// in the repository (searching by normalized plugin ID if the path moved). Any
+// missing, incompatible, or unreachable store plugin logs a warning and is
+// skipped so the rest of the backup imports.
+func (planner *importPlanner) resolveAndInstallStorePlugin(
+	ctx context.Context,
+	plugin backupPlugin,
+	originalRepoID string,
+	pluginContext *pluginPlanContext,
+) (*luaplugin.PluginRecord, bool) {
+	origin := plugin.entry.Origin
+	repoTarget := pluginContext.repoLabels[origin.RepoID]
+	if repoTarget == "" {
+		repoTarget = pluginContext.repoLabels[originalRepoID]
+	}
+	if repoTarget == "" {
+		repoTarget = origin.RepoID
+	}
+	tryInstall := func(source []byte, targetOrigin luaplugin.PluginOrigin, requireExactID bool) (*luaplugin.PluginRecord, bool, bool) {
+		manifest, err := luaplugin.ParseManifest(source)
+		if err != nil || luaplugin.CheckAPI(manifest.API) != nil {
+			return nil, false, false
+		}
+		if requireExactID {
+			if manifest.ID != plugin.entry.ID {
+				return nil, false, false
+			}
+		} else if !samePluginIdentity(manifest.ID, plugin.entry.ID) {
+			return nil, false, false
+		}
+		installed, err := planner.dependencies().Plugins.Install(ctx, luaplugin.InstallRequest{Source: source, Origin: targetOrigin})
+		if err != nil {
+			if errors.Is(err, luaplugin.ErrTypeKeyConflict) {
+				planner.warn(SectionPlugins, WarningPluginTypeTaken, plugin.entry.ID, err.Error())
+				return nil, true, false
+			}
+			var compatError *luaplugin.APICompatError
+			if errors.As(err, &compatError) {
+				planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
+				return nil, true, false
+			}
+			return nil, false, false
+		}
+		return installed, true, true
+	}
+
+	if !pluginContext.isLegacyOrIncompatibleStoreEntry(plugin.entry, originalRepoID) {
+		var source []byte
+		var err error
+		if origin.Commit != "" {
+			source, err = planner.dependencies().Repositories.FetchFileAtCommit(ctx, origin.RepoID, origin.Path, origin.Commit)
+		} else {
+			source, err = planner.dependencies().Repositories.FetchFile(ctx, origin.RepoID, origin.Path)
+		}
+		if err == nil {
+			if installed, handled, ok := tryInstall(source, origin, true); handled {
+				return installed, ok
+			}
+		}
+	}
+
+	resolve := planner.dependencies().Plugins.ResolvePermissions
+	candidate, err := planner.dependencies().Repositories.LatestCompatible(ctx, origin.RepoID, origin.Path, resolve)
+	if err != nil {
+		planner.warn(SectionPlugins, WarningStorePluginUnavailable, plugin.entry.ID, repoTarget)
+		return nil, false
+	}
+	if candidate.PluginID == "" || !samePluginIdentity(candidate.PluginID, plugin.entry.ID) {
+		files, listErr := planner.dependencies().Repositories.ListPluginFiles(ctx, origin.RepoID)
+		if listErr != nil {
+			planner.warn(SectionPlugins, WarningStorePluginUnavailable, plugin.entry.ID, repoTarget)
+			return nil, false
+		}
+		found := false
+		for _, file := range files {
+			if file.Path == origin.Path {
+				continue
+			}
+			alt, altErr := planner.dependencies().Repositories.LatestCompatible(ctx, origin.RepoID, file.Path, resolve)
+			if altErr != nil || alt.PluginID == "" || !samePluginIdentity(alt.PluginID, plugin.entry.ID) {
+				continue
+			}
+			candidate = alt
+			found = true
+			break
+		}
+		if !found {
+			planner.warn(SectionPlugins, WarningStorePluginUnavailable, plugin.entry.ID, repoTarget)
+			return nil, false
+		}
+	}
+	if candidate.Compatibility != nil && !candidate.Compatibility.Compatible {
+		planner.warn(SectionPlugins, WarningIncompatiblePlugin, plugin.entry.ID, luaplugin.PluginAPIVersion.String())
+		return nil, false
+	}
+	if candidate.Error != "" {
+		planner.warn(SectionPlugins, WarningStorePluginUnavailable, plugin.entry.ID, repoTarget)
+		return nil, false
+	}
+	source, err := planner.dependencies().Repositories.FetchFileAtCommit(ctx, origin.RepoID, candidate.Path, candidate.CommitHash)
+	if err != nil {
+		planner.warn(SectionPlugins, WarningStorePluginUnavailable, plugin.entry.ID, repoTarget)
+		return nil, false
+	}
+	targetOrigin := luaplugin.PluginOrigin{RepoID: origin.RepoID, Path: candidate.Path, Commit: candidate.CommitHash}
+	if installed, handled, ok := tryInstall(source, targetOrigin, false); handled {
+		return installed, ok
+	}
+	planner.warn(SectionPlugins, WarningStorePluginUnavailable, plugin.entry.ID, repoTarget)
+	return nil, false
 }
 
 // installPlugin installs the plugin when install is set, then sets the
@@ -530,7 +944,7 @@ func (planner *importPlanner) installPlugin(plugin backupPlugin, targetID string
 			if err != nil {
 				return err
 			}
-			installed, err := planner.dependencies().Plugins.Install(ctx, luaplugin.InstallRequest{Source: source, Origin: plugin.entry.Origin, ApprovedDigest: plugin.entry.PermissionsDigest})
+			installed, err := planner.dependencies().Plugins.Install(ctx, luaplugin.InstallRequest{Source: source, Origin: plugin.entry.Origin})
 			if err != nil {
 				return err
 			}
@@ -545,8 +959,7 @@ func (planner *importPlanner) installPlugin(plugin backupPlugin, targetID string
 }
 
 // pluginSource returns the backup source of a plugin, or downloads a store
-// plugin from its repository. The download must hold the same plugin and
-// request the permissions the plugin was approved with.
+// plugin from its repository.
 func (planner *importPlanner) pluginSource(ctx context.Context, plugin backupPlugin) ([]byte, error) {
 	if plugin.source != nil {
 		return plugin.source, nil
@@ -566,7 +979,7 @@ func (planner *importPlanner) pluginSource(ctx context.Context, plugin backupPlu
 	if err != nil {
 		return nil, fmt.Errorf("plugin %q in the store: manifest: %w", plugin.entry.ID, err)
 	}
-	if manifest.ID != plugin.entry.ID {
+	if !samePluginIdentity(manifest.ID, plugin.entry.ID) {
 		return nil, fmt.Errorf("the store file %s holds plugin %q, not %q: %w", origin.Path, manifest.ID, plugin.entry.ID, apierrors.ErrInvalidInput)
 	}
 	return source, nil
@@ -578,19 +991,6 @@ func pluginSourceCompatible(source []byte) bool {
 		return false
 	}
 	return luaplugin.CheckAPI(manifest.API) == nil
-}
-
-func sameRepoIdentity(a, b *pluginrepo.RepoRecord) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	if a.ID != "" && a.ID == b.ID {
-		return true
-	}
-	if a.SourceURL != "" && a.SourceURL == b.SourceURL {
-		return true
-	}
-	return a.IndexURL != "" && a.IndexURL == b.IndexURL
 }
 
 // ─────────────────────────────────────────────

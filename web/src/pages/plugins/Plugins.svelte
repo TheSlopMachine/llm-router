@@ -249,7 +249,7 @@
       {/each}
     {/if}
 
-    <PluginsTable rows={visibleRows} loading={tableLoading} {dockerConfigured} {pluginState} ondetails={(row) => pluginState.openDetails(row)} {empty} />
+    <PluginsTable rows={visibleRows} loading={tableLoading} {dockerConfigured} {pluginState} {empty} />
   </Section>
 {/if}
 </Swap>

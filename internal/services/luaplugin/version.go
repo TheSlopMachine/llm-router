@@ -31,14 +31,23 @@ func normalizeLegacyIDPart(value string) string {
 	return part
 }
 
-// NormalizeLegacyID converts a pre-API-3 plugin id into its lowercase API 3 form.
-// An empty string means id has no owner/name pair to normalize.
+// NormalizeLegacyID converts a pre-API-3 plugin id into a lowercase API 3
+// candidate id for matching installed plugins or store manifests.
+// Gen 2 ("Author/Plugin-Name") normalizes both segments; Gen 1
+// ("manual/Author/Plugin-Name" or "<repo>/Author/basename") normalizes the
+// last two segments. Empty string means id cannot be normalized.
 func NormalizeLegacyID(id string) string {
-	owner, name, found := strings.Cut(id, "/")
-	if !found {
+	parts := strings.Split(id, "/")
+	if len(parts) < 2 {
 		return ""
 	}
-	owner, name = normalizeLegacyIDPart(owner), normalizeLegacyIDPart(name)
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return ""
+		}
+	}
+	owner := normalizeLegacyIDPart(parts[len(parts)-2])
+	name := normalizeLegacyIDPart(parts[len(parts)-1])
 	if owner == "" || name == "" {
 		return ""
 	}

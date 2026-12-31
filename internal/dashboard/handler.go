@@ -476,7 +476,6 @@ const (
 	errorCodeAlreadyExists         = "already_exists"
 	errorCodeConcurrentUpdate      = "concurrent_update"
 	errorCodeAutoProxyPoolRejected = "auto_proxy_pool_rejected"
-	errorCodePermissionsChanged    = "permissions_changed"
 	errorCodeViewSessionMissing    = "view_session_missing"
 	errorCodeViewStale             = "view_stale"
 	errorCodeViewBusy              = "view_busy"

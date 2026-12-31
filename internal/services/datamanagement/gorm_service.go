@@ -65,17 +65,20 @@ type TokenBackend interface {
 type PluginBackend interface {
 	ListSQLite(ctx context.Context) ([]*luaplugin.PluginRecord, error)
 	Install(ctx context.Context, request luaplugin.InstallRequest) (*luaplugin.PluginRecord, error)
+	ResolvePermissions(ctx context.Context, origin luaplugin.PluginOrigin, requested luaplugin.Permissions) (luaplugin.Permissions, error)
 	SetDisabled(ctx context.Context, pluginID string, disabled bool) (*luaplugin.PluginRecord, error)
 	DeleteSQLite(ctx context.Context, pluginID string) error
 	ClearCache(ctx context.Context) error
 }
 
 // RepositoryBackend is the plugin store repository surface backups and
-// cache clear need. FetchFile downloads a store plugin an import installs.
+// cache clear need.
 type RepositoryBackend interface {
 	List() ([]*pluginrepo.RepoRecord, error)
 	Restore(repository *pluginrepo.RepoRecord) error
 	Remove(identifier string) error
+	ListPluginFiles(ctx context.Context, identifier string) ([]pluginrepo.RepoFile, error)
+	LatestCompatible(ctx context.Context, identifier, path string, resolvePermissions func(context.Context, luaplugin.PluginOrigin, luaplugin.Permissions) (luaplugin.Permissions, error)) (pluginrepo.RepoVersion, error)
 	FetchFile(ctx context.Context, identifier, path string) ([]byte, error)
 	FetchFileAtCommit(ctx context.Context, identifier, path, commit string) ([]byte, error)
 	ClearCache(ctx context.Context) error

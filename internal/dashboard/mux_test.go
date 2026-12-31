@@ -48,8 +48,8 @@ func TestRegisterBuildsMux(t *testing.T) {
 	}
 }
 
-// TestPluginFileRoutes guards the upload review: a preview reports the
-// permissions, and an install with another approved digest is refused.
+// TestPluginFileRoutes verifies that file preview returns plugin metadata and
+// that file install succeeds without a matching permissions digest.
 func TestPluginFileRoutes(t *testing.T) {
 	luaService, err := luaplugin.New(testutil.SetupTestSQLite(t), nil)
 	if err != nil {
@@ -70,14 +70,14 @@ func TestPluginFileRoutes(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &preview); err != nil || recorder.Code != http.StatusOK {
 		t.Fatalf("preview: got %d %s", recorder.Code, recorder.Body.String())
 	}
-	if preview.ID == "" || preview.Permissions.Digest == "" || len(preview.Permissions.Hosts) != 1 {
+	if preview.ID == "" || len(preview.Permissions.Hosts) != 1 {
 		t.Fatalf("preview: %+v", preview)
 	}
-	if recorder := serve("/api/llm-router/dashboard/plugins/install-file?permissions_digest=other"); recorder.Code != http.StatusConflict {
-		t.Fatalf("install with another digest: got %d %s", recorder.Code, recorder.Body.String())
+	if recorder := serve("/api/llm-router/dashboard/plugins/install-file?permissions_digest=other"); recorder.Code != http.StatusOK {
+		t.Fatalf("install ignoring stale digest: got %d %s", recorder.Code, recorder.Body.String())
 	}
-	if recorder := serve("/api/llm-router/dashboard/plugins/install-file?permissions_digest=" + preview.Permissions.Digest); recorder.Code != http.StatusOK {
-		t.Fatalf("install with the approved digest: got %d %s", recorder.Code, recorder.Body.String())
+	if recorder := serve("/api/llm-router/dashboard/plugins/install-file"); recorder.Code != http.StatusOK {
+		t.Fatalf("install without digest: got %d %s", recorder.Code, recorder.Body.String())
 	}
 }
 

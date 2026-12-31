@@ -1152,7 +1152,7 @@ export type BackupSection = 'settings' | 'plugins' | 'proxy' | 'providers' | 'vi
 export type BackupSecrets = 'router_key' | 'password' | 'plain' | 'none'
 export type BackupImportMode = 'merge' | 'restore'
 export type BackupItemKind = 'settings' | 'repositories' | 'plugins' | 'proxy_settings' | 'proxy_pools' | 'providers' | 'credentials' | 'virtual_models' | 'tokens'
-export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin' | 'plugin_type_taken' | 'incompatible_plugin'
+export type BackupWarningCode = 'missing_plugin' | 'missing_proxy_pool' | 'missing_provider' | 'missing_credential' | 'older_plugin' | 'plugin_type_taken' | 'incompatible_plugin' | 'store_plugin_unavailable'
 
 export interface SectionStats {
   section: BackupSection
@@ -1208,6 +1208,7 @@ export interface BackupPreview {
 
 export interface BackupImportResult {
   sections: BackupSectionCounts[]
+  warnings: BackupWarning[]
   failure?: { section: BackupSection; kind: BackupItemKind; item: string; error: string }
 }
 

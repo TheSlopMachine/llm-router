@@ -273,46 +273,12 @@ func (h *Handler) describeFiles(r *http.Request, repoID string, files []pluginre
 	return out
 }
 
-// latestCompatible picks the newest cached version of a plugin that matches
-// this router's plugin API and resolves its library dependencies. Newer
-// commits for future router APIs or unparseable formats are skipped so older
-// routers keep installing and updating cleanly. When no version is compatible,
-// a structured incompatibility entry is preferred over a raw parse error.
 func (h *Handler) latestCompatible(ctx context.Context, repoID, path string) pluginrepo.RepoVersion {
-	versions, _, err := h.repositoryService.ListCachedVersions(ctx, repoID, path)
-	if err != nil || len(versions) == 0 {
-		return h.withResolvedPermissions(ctx, h.repositoryService.Head(ctx, repoID, path))
+	version, err := h.repositoryService.LatestCompatible(ctx, repoID, path, h.luaService.ResolvePermissions)
+	if err != nil {
+		return pluginrepo.RepoVersion{RepoID: repoID, Path: path, Subsystems: []string{}, Error: err.Error()}
 	}
-	var incompatibleFallback *pluginrepo.RepoVersion
-	var resolveFailure *pluginrepo.RepoVersion
-	for index := range versions {
-		candidate := versions[index]
-		if candidate.Error != "" {
-			continue
-		}
-		if candidate.Compatibility == nil || !candidate.Compatibility.Compatible {
-			if incompatibleFallback == nil && candidate.Compatibility != nil {
-				copied := candidate
-				incompatibleFallback = &copied
-			}
-			continue
-		}
-		resolved := h.withResolvedPermissions(ctx, candidate)
-		if resolved.Error == "" && resolved.Permissions != nil {
-			return resolved
-		}
-		if resolveFailure == nil {
-			copied := resolved
-			resolveFailure = &copied
-		}
-	}
-	if resolveFailure != nil {
-		return *resolveFailure
-	}
-	if incompatibleFallback != nil {
-		return *incompatibleFallback
-	}
-	return versions[0]
+	return version
 }
 
 func (h *Handler) withResolvedPermissions(ctx context.Context, version pluginrepo.RepoVersion) pluginrepo.RepoVersion {
@@ -366,24 +332,22 @@ func (h *Handler) pluginUpdate(ctx context.Context, installed *luaplugin.PluginR
 
 // apiPluginsInstallFromRepo downloads a file and installs it.
 // @Summary      Install plugin from repository
-// @Description  Downloads a plugin file at the requested commit, or the latest compatible commit when omitted, and installs it. With permissions_digest set, the file must request exactly the permissions the operator approved.
+// @Description  Downloads a plugin file at the requested commit, or the latest compatible commit when omitted, and installs it.
 // @Tags         Plugins
 // @Accept       json
 // @Produce      json
-// @Param        body body object{repo_id=string,path=string,commit=string,permissions_digest=string} true "Plugin location and approved permissions"
+// @Param        body body object{repo_id=string,path=string,commit=string} true "Plugin location"
 // @Param        force query bool false "Allow installing a version older than the installed one"
 // @Success      200 {object} object{id=string,version=string}
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
-// @Failure      409 {object} models.ErrorResponse
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/plugins/install-from-repo [post]
 func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		RepoID            string `json:"repo_id"`
-		Path              string `json:"path"`
-		Commit            string `json:"commit"`
-		PermissionsDigest string `json:"permissions_digest"`
+		RepoID string `json:"repo_id"`
+		Path   string `json:"path"`
+		Commit string `json:"commit"`
 	}
 	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
@@ -402,9 +366,8 @@ func (h *Handler) apiPluginsInstallFromRepo(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	record, ok := h.installPlugin(w, r, luaplugin.InstallRequest{
-		Source:         source,
-		Origin:         luaplugin.PluginOrigin{RepoID: body.RepoID, Path: body.Path, Commit: resolvedCommit},
-		ApprovedDigest: body.PermissionsDigest,
+		Source: source,
+		Origin: luaplugin.PluginOrigin{RepoID: body.RepoID, Path: body.Path, Commit: resolvedCommit},
 	})
 	if !ok {
 		return

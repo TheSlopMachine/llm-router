@@ -334,10 +334,44 @@ func canonicalGitURL(raw string) (string, error) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return "", fmt.Errorf("invalid repository url")
 	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
 	parsed.Fragment = ""
 	parsed.RawQuery = ""
 	cleaned := strings.TrimRight(parsed.String(), "/")
 	return cleaned, nil
+}
+
+func comparableRepoURL(raw string) string {
+	cleaned, err := canonicalGitURL(raw)
+	if err != nil {
+		return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+	}
+	return strings.TrimSuffix(cleaned, ".git")
+}
+
+func matchesBuiltinGitSource(rawURL string, builtin BuiltinRepo) bool {
+	if builtin.Kind != RepoKindGit || strings.TrimSpace(rawURL) == "" {
+		return false
+	}
+	return strings.EqualFold(comparableRepoURL(rawURL), comparableRepoURL(builtin.Source))
+}
+
+func isOfficialStoreIndexURL(rawIndexURL string, builtin BuiltinRepo) bool {
+	if builtin.Kind != RepoKindGit || strings.TrimSpace(rawIndexURL) == "" {
+		return false
+	}
+	sourceURL, err := url.Parse(comparableRepoURL(builtin.Source))
+	if err != nil || !strings.EqualFold(sourceURL.Host, "github.com") {
+		return false
+	}
+	indexURL, err := url.Parse(strings.TrimSpace(rawIndexURL))
+	if err != nil || !strings.EqualFold(indexURL.Host, "raw.githubusercontent.com") {
+		return false
+	}
+	sourcePath := strings.Trim(strings.ToLower(sourceURL.Path), "/")
+	indexPath := strings.Trim(strings.ToLower(indexURL.Path), "/")
+	return sourcePath != "" && strings.HasPrefix(indexPath, sourcePath+"/")
 }
 
 // AddRepo validates a Git repository URL or index.json URL, performs an initial
@@ -476,6 +510,15 @@ func normalizeRestoredRepo(repo *RepoRecord) (RepoRecord, error) {
 		if source == "" {
 			return RepoRecord{}, fmt.Errorf("git repository source url is required")
 		}
+		if canonical, err := canonicalGitURL(source); err == nil {
+			source = canonical
+		}
+		for _, builtin := range BuiltinRepos {
+			if matchesBuiltinGitSource(source, builtin) {
+				source = builtin.Source
+				break
+			}
+		}
 		restored.SourceURL = source
 		restored.IndexURL = ""
 		restored.ID = repositoryIDForGit(source)
@@ -488,15 +531,35 @@ func normalizeRestoredRepo(repo *RepoRecord) (RepoRecord, error) {
 		restored.ID = repositoryIDForIndex(indexURL)
 		// Map legacy official store index backups to the built-in git store.
 		for _, builtin := range BuiltinRepos {
-			if builtin.Kind == RepoKindGit && strings.TrimSpace(restored.SourceURL) == builtin.Source {
+			if matchesBuiltinGitSource(restored.SourceURL, builtin) || isOfficialStoreIndexURL(restored.IndexURL, builtin) {
 				restored.ID = repositoryIDForGit(builtin.Source)
 				restored.Kind = RepoKindGit
+				restored.SourceURL = builtin.Source
 				restored.IndexURL = ""
 				break
 			}
 		}
 	}
 	return restored, nil
+}
+
+// SameIdentity reports whether two repository records identify the same store,
+// ignoring trailing slashes, .git suffixes, query/fragment, and scheme/host case.
+func SameIdentity(first, second *RepoRecord) bool {
+	if first == nil || second == nil {
+		return false
+	}
+	if first.ID != "" && first.ID == second.ID {
+		return true
+	}
+	firstCanonical := CanonicalID(first)
+	if firstCanonical != "" && firstCanonical == CanonicalID(second) {
+		return true
+	}
+	if first.SourceURL != "" && second.SourceURL != "" && comparableRepoURL(first.SourceURL) == comparableRepoURL(second.SourceURL) {
+		return true
+	}
+	return first.IndexURL != "" && second.IndexURL != "" && comparableRepoURL(first.IndexURL) == comparableRepoURL(second.IndexURL)
 }
 
 // CanonicalID returns the stored repository ID that Restore resolves repo to.
@@ -1222,6 +1285,68 @@ func (s *Service) ListCachedVersions(ctx context.Context, id, path string) ([]Re
 		return out[i].CommitHash > out[j].CommitHash
 	})
 	return deduplicateRepoVersions(out), rec.Kind == RepoKindGit, nil
+}
+
+// LatestCompatible picks the newest cached version at path that matches this
+// router's plugin API and resolves its library dependencies. Newer commits for
+// future router APIs or unparseable formats are skipped so older routers keep
+// installing and updating cleanly. When no version is compatible, a structured
+// incompatibility entry is preferred over a raw parse error.
+func (s *Service) LatestCompatible(
+	ctx context.Context,
+	repoID, path string,
+	resolvePermissions func(context.Context, luaplugin.PluginOrigin, luaplugin.Permissions) (luaplugin.Permissions, error),
+) (RepoVersion, error) {
+	applyResolve := func(version RepoVersion) RepoVersion {
+		if resolvePermissions == nil || version.Permissions == nil {
+			return version
+		}
+		origin := luaplugin.PluginOrigin{RepoID: version.RepoID, Path: version.Path, Commit: version.CommitHash}
+		resolved, err := resolvePermissions(ctx, origin, *version.Permissions)
+		if err != nil {
+			version.Permissions, version.Error = nil, err.Error()
+			return version
+		}
+		version.Permissions = &resolved
+		return version
+	}
+	versions, _, err := s.ListCachedVersions(ctx, repoID, path)
+	if err != nil {
+		return RepoVersion{}, err
+	}
+	if len(versions) == 0 {
+		return applyResolve(s.Head(ctx, repoID, path)), nil
+	}
+	var incompatibleFallback *RepoVersion
+	var resolveFailure *RepoVersion
+	for index := range versions {
+		candidate := versions[index]
+		if candidate.Error != "" {
+			continue
+		}
+		if candidate.Compatibility == nil || !candidate.Compatibility.Compatible {
+			if incompatibleFallback == nil && candidate.Compatibility != nil {
+				copied := candidate
+				incompatibleFallback = &copied
+			}
+			continue
+		}
+		resolved := applyResolve(candidate)
+		if resolved.Error == "" && resolved.Permissions != nil {
+			return resolved, nil
+		}
+		if resolveFailure == nil {
+			copied := resolved
+			resolveFailure = &copied
+		}
+	}
+	if resolveFailure != nil {
+		return *resolveFailure, nil
+	}
+	if incompatibleFallback != nil {
+		return *incompatibleFallback, nil
+	}
+	return versions[0], nil
 }
 
 // deduplicateRepoVersions keeps only the newest commit per declared version so

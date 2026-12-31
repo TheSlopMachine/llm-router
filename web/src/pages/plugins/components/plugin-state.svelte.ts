@@ -2,13 +2,10 @@ import { api } from '$lib/api'
 import { confirmAt, modal, toast } from '@fuckyouryan/fui'
 import DockerWizard from '../../../components/domain/DockerWizard.svelte'
 import DockerRequiredModal from './DockerRequiredModal.svelte'
-import PluginPermissionsModal from './PluginPermissionsModal.svelte'
-import BatchUpdateModal, { type BatchPermissionChangeItem, type BatchUnchangedItem } from './BatchUpdateModal.svelte'
-import { errorCode, getErrorMessage } from '$lib/errors'
+import { getErrorMessage } from '$lib/errors'
 import { t, tx } from '$lib/i18n.svelte'
-import { diffPermissions, permissionsChanged } from '$lib/plugin-permissions'
-import { describeCompatibility, describeUpdate, isVersionDowngrade, type PluginRow } from '$lib/plugin-search'
-import type { Plugin, PluginPreview, PluginUpdate, PluginVersion } from '$lib/types'
+import type { PluginRow } from '$lib/plugin-search'
+import type { Plugin, PluginUpdate, PluginVersion } from '$lib/types'
 
 /**
  * Plugin actions for the Plugins page: install, update, toggle, delete and file upload.
@@ -110,13 +107,33 @@ export function createPluginState(options: {
     }
   }
 
-  /** installs a catalog file when it requests the approved permissions */
-  async function install(row: PluginRow, approvedDigest: string): Promise<boolean> {
+  async function ensureDockerForInstall(row: PluginRow, onReady?: () => void): Promise<boolean> {
+    if (!row.permissions?.docker) return true
+    if (installingKeys.includes(row.key)) return false
+    installingKeys = [...installingKeys, row.key]
+    try {
+      if (!(await ensureDockerConfigured())) {
+        openDockerRequired(row.name, () => {
+          if (onReady) onReady()
+          else void install(row)
+        })
+        return false
+      }
+      return true
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+      return false
+    } finally {
+      installingKeys = installingKeys.filter((key) => key !== row.key)
+    }
+  }
+
+  async function install(row: PluginRow): Promise<boolean> {
     const file = row.file
     if (!file || installingKeys.includes(row.key)) return false
     installingKeys = [...installingKeys, row.key]
     try {
-      options.onPluginSaved(await api.plugins.installFromRepo(file.repo_id, file.path, approvedDigest, file.commit))
+      options.onPluginSaved(await api.plugins.installFromRepo(file.repo_id, file.path, file.commit))
       await options.onUpdatesRefresh()
       return true
     } catch (e) {
@@ -127,13 +144,12 @@ export function createPluginState(options: {
     }
   }
 
-  /** installs the store version when it requests the approved permissions */
-  async function updatePlugin(row: PluginRow, approvedDigest: string): Promise<boolean> {
+  async function updatePlugin(row: PluginRow): Promise<boolean> {
     const { plugin, update } = row
     if (!plugin || !update || updatingKeys.includes(row.key)) return false
     updatingKeys = [...updatingKeys, row.key]
     try {
-      const rec = await api.plugins.installFromRepo(update.repo_id, update.path, approvedDigest, update.commit)
+      const rec = await api.plugins.installFromRepo(update.repo_id, update.path, update.commit)
       toast.success(
         update.libraries.length > 0
           ? tx('plugins.toast.libraries_updated', { name: plugin.display_name })
@@ -143,19 +159,6 @@ export function createPluginState(options: {
       await options.onUpdatesRefresh()
       return true
     } catch (e) {
-      if (errorCode(e) === 'permissions_changed') {
-        await options.onUpdatesRefresh()
-        const refreshed = options.findUpdate(plugin.id)
-        const latestPlugin = options.findPlugin(plugin.id)
-        if (latestPlugin && refreshed?.new_permissions) {
-          openUpdateReview(
-            { ...row, plugin: latestPlugin, update: refreshed },
-            latestPlugin,
-            refreshed,
-          )
-          return false
-        }
-      }
       toast.error(getErrorMessage(e))
       return false
     } finally {
@@ -163,127 +166,20 @@ export function createPluginState(options: {
     }
   }
 
-  function rowSource(row: PluginRow): string {
-    if (row.repo) return row.repo.title || row.repo.id
-    return row.plugin?.origin.manual ? t('plugins.installed_manually') : ''
-  }
-
-  function rowModalProps(row: PluginRow) {
-    return {
-      description: row.description,
-      author: row.author,
-      license: row.license,
-      source: rowSource(row),
-      sourceUrl: row.repo?.url,
-      iconUrl: row.iconUrl,
-      subsystems: row.subsystems,
-    }
-  }
-
-  function openDetails(row: PluginRow): void {
-    const error = row.incompatible && row.incompatibleDetail
-      ? describeCompatibility(row.incompatibleDetail)
-      : row.file?.error || undefined
-    modal.open({
-      title: row.name,
-      subtitle: row.version ? `v${row.version}` : undefined,
-      size: 'md',
-      severity: 'low',
-      content: PluginPermissionsModal,
-      props: {
-        ...rowModalProps(row),
-        permissions: row.permissions,
-        error,
-        pages: row.plugin ? row.plugin.pages : [],
-        pluginId: row.plugin?.id,
-      },
-    })
-  }
-
-  function showInstallPermissions(row: PluginRow): void {
-    const permissions = row.permissions
-    if (!row.file || !permissions || row.incompatible) return
-    modal.open({
-      title: row.name,
-      subtitle: row.version ? `v${row.version}` : undefined,
-      size: 'md',
-      severity: 'medium',
-      content: PluginPermissionsModal,
-      props: {
-        ...rowModalProps(row),
-        permissions,
-        diff: null,
-        confirmLabel: t('plugins.install'),
-        onConfirm: () => install(row, permissions.digest),
-      },
-    })
-  }
-
-  async function startInstallReview(row: PluginRow): Promise<void> {
-    const permissions = row.permissions
-    if (!row.file || !permissions || row.incompatible) return
-    if (!permissions.docker) {
-      showInstallPermissions(row)
-      return
-    }
-    if (installingKeys.includes(row.key)) return
-    installingKeys = [...installingKeys, row.key]
-    try {
-      if (!(await ensureDockerConfigured())) {
-        openDockerRequired(row.name, () => showInstallPermissions(row))
-        return
-      }
-      showInstallPermissions(row)
-    } catch (e) {
-      toast.error(getErrorMessage(e))
-    } finally {
-      installingKeys = installingKeys.filter((key) => key !== row.key)
-    }
-  }
-
-  function openUpdateReview(row: PluginRow, plugin: Plugin, update: PluginUpdate): void {
-    const nextPermissions = update.new_permissions
-    if (!nextPermissions) return
-    modal.open({
-      title: plugin.display_name,
-      subtitle: describeUpdate(update),
-      size: 'md',
-      severity: 'medium',
-      content: PluginPermissionsModal,
-      props: {
-        ...rowModalProps(row),
-        permissions: nextPermissions,
-        diff: diffPermissions(plugin.permissions, nextPermissions),
-        confirmLabel: t('common.actions.update'),
-        onConfirm: () => updatePlugin(row, nextPermissions.digest),
-      },
-    })
-  }
-
-  /** starts an install or update: unchanged update permissions run immediately, changes open a modal */
-  function reviewOrApply(row: PluginRow): void {
-    if (!row.plugin) {
-      void startInstallReview(row)
-      return
-    }
-    const { plugin, update } = row
-    if (!update || !update.new_permissions) return
-    if (permissionsChanged(plugin.permissions, update.new_permissions)) {
-      openUpdateReview(row, plugin, update)
-      return
-    }
-    void updatePlugin(row, plugin.permissions.digest)
-  }
-
-  async function applyBatchUpdates(items: Array<{ plugin: Plugin; update: PluginUpdate; digest: string }>): Promise<void> {
-    if (updatingAll || items.length === 0) return
+  async function updateAll(rows: PluginRow[]): Promise<void> {
+    if (updatingAll) return
+    const items = rows.filter(
+      (row): row is PluginRow & { plugin: Plugin; update: PluginUpdate } =>
+        Boolean(row.plugin && row.update && row.update.update_available && row.update.compatibility?.compatible !== false),
+    )
+    if (items.length === 0) return
     updatingAll = true
     const failures: string[] = []
     let succeeded = 0
     try {
-      for (const { plugin, update, digest } of items) {
+      for (const { plugin, update } of items) {
         try {
-          const rec = await api.plugins.installFromRepo(update.repo_id, update.path, digest, update.commit)
+          const rec = await api.plugins.installFromRepo(update.repo_id, update.path, update.commit)
           options.onPluginSaved(rec)
           succeeded++
         } catch (e) {
@@ -302,65 +198,11 @@ export function createPluginState(options: {
     }
   }
 
-  function updateAll(rows: PluginRow[]): void {
-    if (updatingAll) return
-    const unchanged: BatchUnchangedItem[] = []
-    const changed: BatchPermissionChangeItem[] = []
-    for (const { plugin, update } of rows) {
-      if (!plugin || !update || !update.update_available || !update.new_permissions) continue
-      if (update.compatibility && !update.compatibility.compatible) continue
-      if (permissionsChanged(plugin.permissions, update.new_permissions)) {
-        changed.push({
-          plugin,
-          update,
-          permissions: update.new_permissions,
-          diff: diffPermissions(plugin.permissions, update.new_permissions),
-        })
-      } else {
-        unchanged.push({ plugin, update })
-      }
-    }
-    if (unchanged.length === 0 && changed.length === 0) return
-    if (changed.length === 0) {
-      void applyBatchUpdates(
-        unchanged.map((item) => ({
-          plugin: item.plugin,
-          update: item.update,
-          digest: item.plugin.permissions.digest,
-        })),
-      )
-      return
-    }
-    modal.open({
-      title: t('plugins.update_all.review.title'),
-      size: 'md',
-      severity: 'medium',
-      content: BatchUpdateModal,
-      props: {
-        unchanged,
-        changed,
-        onApply: (approvedChanged: BatchPermissionChangeItem[]) =>
-          applyBatchUpdates([
-            ...unchanged.map((item) => ({
-              plugin: item.plugin,
-              update: item.update,
-              digest: item.plugin.permissions.digest,
-            })),
-            ...approvedChanged.map((item) => ({
-              plugin: item.plugin,
-              update: item.update,
-              digest: item.permissions.digest,
-            })),
-          ]),
-      },
-    })
-  }
-
-  async function installReviewedFile(source: string, preview: PluginPreview, target: Plugin | null): Promise<boolean> {
+  async function installUploadedFile(source: string, target: Plugin | null): Promise<boolean> {
     if (installingFile) return false
     installingFile = true
     try {
-      const rec = await api.plugins.installFile(source, preview.permissions.digest)
+      const rec = await api.plugins.installFile(source)
       if (target && rec.id !== target.id) {
         toast.success(tx('plugins.toast.installed_separately', { name: rec.display_name, version: rec.version }))
       } else if (target) {
@@ -376,33 +218,17 @@ export function createPluginState(options: {
     }
   }
 
-  function showFilePermissions(source: string, preview: PluginPreview, current: Plugin | null, target: Plugin | null): void {
-    modal.open({
-      title: preview.display_name,
-      subtitle: current ? `v${current.version} -> v${preview.version}` : `v${preview.version}`,
-      size: 'md',
-      severity: 'medium',
-      content: PluginPermissionsModal,
-      props: {
-        permissions: preview.permissions,
-        diff: current ? diffPermissions(current.permissions, preview.permissions) : null,
-        confirmLabel: current ? t('common.actions.update') : t('plugins.install'),
-        onConfirm: () => installReviewedFile(source, preview, target),
-      },
-    })
-  }
-
-  /** reads an uploaded file and asks the operator to approve its permissions */
+  /** reads an uploaded file, checks Docker availability if needed, and installs it */
   async function reviewFile(file: File, target: Plugin | null): Promise<void> {
     try {
       const source = await file.text()
       const preview = await api.plugins.previewFile(source)
       const current = options.findPlugin(preview.id)
       if (!current && preview.permissions.docker && !(await ensureDockerConfigured())) {
-        openDockerRequired(preview.display_name, () => showFilePermissions(source, preview, current, target))
+        openDockerRequired(preview.display_name, () => void installUploadedFile(source, target))
         return
       }
-      showFilePermissions(source, preview, current, target)
+      await installUploadedFile(source, target)
     } catch (e) {
       toast.error(getErrorMessage(e))
     }
@@ -434,7 +260,6 @@ export function createPluginState(options: {
     repoId: string,
     path: string,
     version: PluginVersion,
-    approvedDigest: string,
     plugin: Plugin | null,
     force: boolean,
   ): Promise<boolean> {
@@ -442,7 +267,7 @@ export function createPluginState(options: {
     if (updatingKeys.includes(key)) return false
     updatingKeys = [...updatingKeys, key]
     try {
-      const rec = await api.plugins.installFromRepo(repoId, path, approvedDigest, version.commit, { force })
+      const rec = await api.plugins.installFromRepo(repoId, path, version.commit, { force })
       toast.success(tx('plugins.toast.updated', { name: plugin?.display_name ?? rec.display_name, version: version.version }))
       options.onPluginSaved(rec)
       await options.onUpdatesRefresh()
@@ -455,43 +280,12 @@ export function createPluginState(options: {
     }
   }
 
-  function reviewOrInstallVersion(
-    row: PluginRow,
-    repoId: string,
-    path: string,
-    version: PluginVersion,
-    plugin: Plugin | null,
-  ): void {
-    const permissions = version.permissions
-    if (!permissions || version.compatibility?.compatible === false) return
-    const downgrade = Boolean(plugin && plugin.compatibility.compatible && isVersionDowngrade(plugin.version, version.version))
-    const confirmLabel = !plugin ? t('plugins.install') : downgrade ? t('plugins.rollback') : t('common.actions.update')
-    if (!plugin || downgrade || permissionsChanged(plugin.permissions, permissions)) {
-      modal.open({
-        title: plugin?.display_name ?? path,
-        subtitle: plugin ? `v${plugin.version} -> v${version.version}` : `v${version.version}`,
-        size: 'md',
-        severity: 'medium',
-        content: PluginPermissionsModal,
-        props: {
-          ...rowModalProps(row),
-          permissions,
-          diff: plugin ? diffPermissions(plugin.permissions, permissions) : null,
-          warning: downgrade ? t('plugins.downgrade.warning') : undefined,
-          confirmLabel,
-          onConfirm: () => installVersion(repoId, path, version, permissions.digest, plugin, downgrade),
-        },
-      })
-      return
-    }
-    void installVersion(repoId, path, version, plugin.permissions.digest, plugin, false)
-  }
-
   return {
-    openDetails,
-    reviewOrApply,
-    reviewOrInstallVersion,
-    updateAll,
+    ensureDockerForInstall,
+    install,
+    updatePlugin,
+    installVersion,
+    updateAll: (rows: PluginRow[]) => void updateAll(rows),
     togglePlugin,
     isToggling,
     isInstalling,

@@ -258,7 +258,7 @@ func TestStoreSearchAndUpdatesRejectIncompatiblePluginAPI(t *testing.T) {
 	}
 }
 
-func TestInstallFromRepoPermissionsChangedReturnsErrorCode(t *testing.T) {
+func TestInstallFromRepoIgnoresStalePermissionsDigest(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/files/index.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -286,11 +286,8 @@ func TestInstallFromRepoPermissionsChangedReturnsErrorCode(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	h.apiPluginsInstallFromRepo(recorder, request)
 
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("status: got %d, want %d (%s)", recorder.Code, http.StatusConflict, recorder.Body.String())
-	}
-	if code := responseErrorCode(t, recorder); code != errorCodePermissionsChanged {
-		t.Fatalf("error code: got %q, want %q", code, errorCodePermissionsChanged)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status: got %d, want %d (%s)", recorder.Code, http.StatusOK, recorder.Body.String())
 	}
 }
 
@@ -356,9 +353,9 @@ plugin.provider("shared", { chat = function(ctx, request, reply) reply:finish("s
 		}
 		return body.Updates[0]
 	}
-	install := func(digest string) {
+	install := func() {
 		t.Helper()
-		body := fmt.Sprintf(`{"repo_id":"index/shared","path":"llm-router-plugins/a.lua","permissions_digest":%q}`, digest)
+		body := `{"repo_id":"index/shared","path":"llm-router-plugins/a.lua"}`
 		request := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
@@ -368,7 +365,7 @@ plugin.provider("shared", { chat = function(ctx, request, reply) reply:finish("s
 		}
 	}
 
-	install(h.latestCompatible(context.Background(), "index/shared", "llm-router-plugins/a.lua").Permissions.Digest)
+	install()
 	if update := checkUpdate(); update.Available || update.Libraries == nil || len(update.Libraries) != 0 {
 		t.Fatalf("fresh install: %+v", update)
 	}
@@ -384,7 +381,7 @@ plugin.provider("shared", { chat = function(ctx, request, reply) reply:finish("s
 	if !update.Available || len(update.Libraries) != 1 || update.Libraries[0] != want {
 		t.Fatalf("newer library: %+v", update)
 	}
-	install(update.NewPermissions.Digest)
+	install()
 	if update := checkUpdate(); update.Available {
 		t.Fatalf("after the update: %+v", update)
 	}
@@ -582,7 +579,7 @@ plugin.manifest { id = "tester/futureonly", name = "Future Only", version = "1.0
 	}
 
 	// 3. Installing without explicit commit resolves to c2 (not HEAD).
-	installBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua","permissions_digest":%q}`, repoID, demoFile.Permissions.Digest)
+	installBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua"}`, repoID)
 	installRec := httptest.NewRecorder()
 	installReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo", strings.NewReader(installBody))
 	installReq.Header.Set("Content-Type", "application/json")
@@ -621,7 +618,7 @@ plugin.manifest { id = "tester/futureonly", name = "Future Only", version = "1.0
 		t.Fatalf("expected c1 installable, got %+v", v1)
 	}
 
-	rollbackBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua","commit":%q,"permissions_digest":%q}`, repoID, c1, v1.Permissions.Digest)
+	rollbackBody := fmt.Sprintf(`{"repo_id":%q,"path":"llm-router-plugins/demo.lua","commit":%q}`, repoID, c1)
 	rollbackRec := httptest.NewRecorder()
 	rollbackReq := httptest.NewRequest(http.MethodPost, "/api/llm-router/dashboard/plugins/install-from-repo?force=true", strings.NewReader(rollbackBody))
 	rollbackReq.Header.Set("Content-Type", "application/json")

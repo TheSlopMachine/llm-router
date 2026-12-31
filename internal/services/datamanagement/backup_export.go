@@ -213,8 +213,7 @@ func (s *GormService) collectPlugins(ctx context.Context, content *backupContent
 }
 
 // backupPluginFromRecord builds the backup entry of a plugin. A store plugin
-// whose repository is stored becomes a reference with the digest of the
-// permissions it was approved with.
+// whose repository is stored becomes a reference to that repository.
 func backupPluginFromRecord(plugin *luaplugin.PluginRecord, repositoryStored bool) (backupPlugin, error) {
 	entry := pluginEntry{
 		ID:        plugin.ID,
@@ -227,6 +226,5 @@ func backupPluginFromRecord(plugin *luaplugin.PluginRecord, repositoryStored boo
 	if !entry.fromStore() || !repositoryStored {
 		return backupPlugin{entry: entry, source: plugin.Source}, nil
 	}
-	entry.PermissionsDigest = plugin.Permissions().Digest
 	return backupPlugin{entry: entry}, nil
 }
