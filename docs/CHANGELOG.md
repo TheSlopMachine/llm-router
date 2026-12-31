@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Responsive table sizing and overflow.** Added `minWidth` bounds and dynamic `full` -> `merged` column folding in `ModelsTable` so headers and `ModalitiesFlow` chips never wrap mid-word or overlap neighboring columns, added `lineLimit={1}` to context values, added `minWidth` floors across the remaining dashboard tables, and (with FUI `v6.5.3` `Table` updates) kept headers single-line, clipped cell overflow, and enabled synchronized horizontal scrolling outside card mode.
+
 - **Credentials visibility filter and search.** Added the `All` / `Enabled` / `Disabled` segmented filter with counts and search field to the provider Credentials tab inside a `Toolbar`, matching the Models tab layout.
 
 - **Aligned plugin list default icons.** Passed empty `iconUrl` strings directly to `ListRow`'s `image` slot in the Plugins table so fallback subsystem icons use the same 32px box as custom plugin icons and align row text in one column.

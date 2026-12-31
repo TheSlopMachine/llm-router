@@ -182,9 +182,10 @@
         key: 'time',
         title: t('metrics.logs.column_time.label'),
         width: spansMultipleDays ? 'var(--fui-table-col-2xl)' : 'var(--fui-table-col-md)',
+        minWidth: spansMultipleDays ? 'var(--fui-table-col-2xl)' : 'var(--fui-table-col-md)',
       })
     }
-    items.push({ key: 'message', title: t('metrics.logs.column_message.label'), width: '1fr' })
+    items.push({ key: 'message', title: t('metrics.logs.column_message.label'), width: '1fr', minWidth: 'var(--fui-table-col-2xl)' })
     return items
   })
 

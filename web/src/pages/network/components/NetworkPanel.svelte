@@ -13,18 +13,18 @@
   type NodeRow = { kind: 'member'; member: NetworkMember } | { kind: 'invite'; invite: NetworkInvite }
 
   const nodeColumns: TableColumn[] = [
-    { key: 'node', title: t('network.members.node'), width: '1fr', priority: 1 },
-    { key: 'status', title: t('network.members.status'), width: 'var(--fui-table-col-xl)', priority: 1 },
-    { key: 'sharing', title: t('network.members.sharing'), width: 'var(--fui-table-col-lg)', priority: 2 },
-    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-xs)', align: 'right', priority: 1 },
+    { key: 'node', title: t('network.members.node'), width: '1fr', minWidth: 'var(--fui-table-col-2xl)', priority: 1 },
+    { key: 'status', title: t('network.members.status'), width: 'var(--fui-table-col-xl)', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
+    { key: 'sharing', title: t('network.members.sharing'), width: 'var(--fui-table-col-lg)', minWidth: 'var(--fui-table-col-lg)', priority: 2 },
+    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-xs)', minWidth: 'var(--fui-table-col-xs)', align: 'right', priority: 1 },
   ]
 
   const shareColumns: TableColumn[] = [
-    { key: 'provider', title: t('network.shares.provider'), width: '1fr', priority: 1 },
-    { key: 'scope', title: t('network.shares.scope'), width: 'var(--fui-table-col-xl)', priority: 2 },
-    { key: 'limit', title: t('network.shares.limit'), width: 'var(--fui-table-col-lg)', priority: 3 },
-    { key: 'served', title: t('network.shares.served'), width: 'var(--fui-table-col-lg)', priority: 3 },
-    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-md)', align: 'right', priority: 1 },
+    { key: 'provider', title: t('network.shares.provider'), width: '1fr', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
+    { key: 'scope', title: t('network.shares.scope'), width: 'var(--fui-table-col-xl)', minWidth: 'var(--fui-table-col-xl)', priority: 2 },
+    { key: 'limit', title: t('network.shares.limit'), width: 'var(--fui-table-col-lg)', minWidth: 'var(--fui-table-col-lg)', priority: 3 },
+    { key: 'served', title: t('network.shares.served'), width: 'var(--fui-table-col-lg)', minWidth: 'var(--fui-table-col-lg)', priority: 3 },
+    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-md)', minWidth: 'var(--fui-table-col-md)', align: 'right', priority: 1 },
   ]
 
   // A node row is a name over an address; an open invite is one line in a row of the same height.

@@ -24,13 +24,13 @@
 
   const columns: TableColumn[] = [
     { key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' },
-    { key: 'model', title: t('metrics.usage.model.label'), width: '2fr', priority: 1, sortable: true },
-    { key: 'share', title: t('metrics.usage.share.label'), align: 'right', priority: 2, sortable: true },
-    { key: 'requests', title: t('metrics.usage.requests.label'), align: 'right', priority: 1, sortable: true },
-    { key: 'errors', title: t('metrics.usage.errors.label'), align: 'right', priority: 1, sortable: true },
-    { key: 'input', title: t('metrics.usage.input.label'), align: 'right', priority: 2, sortable: true },
-    { key: 'output', title: t('metrics.usage.output.label'), align: 'right', priority: 2, sortable: true },
-    { key: 'cost', title: t('metrics.usage.cost.label'), align: 'right', priority: 1, sortable: true },
+    { key: 'model', title: t('metrics.usage.model.label'), width: '2fr', minWidth: 'var(--fui-table-col-2xl)', priority: 1, sortable: true },
+    { key: 'share', title: t('metrics.usage.share.label'), minWidth: 'var(--fui-table-col-xs)', align: 'right', priority: 2, sortable: true },
+    { key: 'requests', title: t('metrics.usage.requests.label'), minWidth: 'var(--fui-table-col-md)', align: 'right', priority: 1, sortable: true },
+    { key: 'errors', title: t('metrics.usage.errors.label'), minWidth: 'var(--fui-table-col-sm)', align: 'right', priority: 1, sortable: true },
+    { key: 'input', title: t('metrics.usage.input.label'), minWidth: 'var(--fui-table-col-sm)', align: 'right', priority: 2, sortable: true },
+    { key: 'output', title: t('metrics.usage.output.label'), minWidth: 'var(--fui-table-col-sm)', align: 'right', priority: 2, sortable: true },
+    { key: 'cost', title: t('metrics.usage.cost.label'), minWidth: 'var(--fui-table-col-xs)', align: 'right', priority: 1, sortable: true },
   ]
 
   let sortKey = $state<string | null>(null)

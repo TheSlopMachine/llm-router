@@ -92,32 +92,44 @@
   // width; it only sees the resulting column set.
   // null until the first layout
   let tableWidth = $state<number | null>(null)
+  const fullMinWidth = $derived(
+    (select ? 42 : 0)
+    + 200
+    + 110
+    + (showPrices ? 110 : 0)
+    + 160
+    + 120
+    + (status ? 140 : 0)
+    + (!readonly ? 110 : 0)
+    + 24
+  )
+
   const mode = $derived.by((): 'full' | 'merged' | 'compact' => {
     const w = tableWidth
     if (w == null) return 'full'
     if (w < 640) return 'compact'
-    if (w < 900) return 'merged'
+    if (w < fullMinWidth) return 'merged'
     return 'full'
   })
 
   function modeColumns(mode: 'full' | 'merged' | 'compact', readonly: boolean, sortable: boolean): TableColumn[] {
     if (mode === 'full') {
       return [
-        { key: 'context', title: t('models.context.title'), width: '0.9fr', sortable },
-        ...(showPrices ? [{ key: 'price', title: t('models.price.title'), width: '1.1fr', sortable }] : []),
-        { key: 'modalities', title: t('models.modalities.title'), width: '1.2fr', sortable, align: 'center' as const },
-        { key: 'capabilities', title: t('models.capabilities.title'), width: readonly ? '1.1fr' : '1.2fr', sortable, align: 'left' as const },
+        { key: 'context', title: t('models.context.title'), width: '0.9fr', minWidth: 'var(--fui-table-col-md)', sortable },
+        ...(showPrices ? [{ key: 'price', title: t('models.price.title'), width: '1.1fr', minWidth: 'var(--fui-table-col-md)', sortable }] : []),
+        { key: 'modalities', title: t('models.modalities.title'), width: '1.2fr', minWidth: 'var(--fui-table-col-2xl)', sortable, align: 'center' as const },
+        { key: 'capabilities', title: t('models.capabilities.title'), width: readonly ? '1.1fr' : '1.2fr', minWidth: 'var(--fui-table-col-lg)', sortable, align: 'left' as const },
       ]
     }
     if (mode === 'merged') {
-      return [{ key: 'ctxmods', title: t('models.context_modalities'), width: '2.1fr', sortable }]
+      return [{ key: 'ctxmods', title: t('models.context_modalities'), width: '2.1fr', minWidth: '180px', sortable }]
     }
     return [{ key: 'all', title: t('models.capabilities.title'), width: '2.5fr' }]
   }
 
   const columns = $derived<TableColumn[]>([
     ...(select && mode !== 'compact' ? [{ key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' }] : []),
-    { key: 'model', title: t('models.list.title'), width: readonly ? '3.6fr' : '3.2fr', sortable },
+    { key: 'model', title: t('models.list.title'), width: readonly ? '3.6fr' : '3.2fr', minWidth: mode === 'full' ? '200px' : '160px', sortable },
     ...modeColumns(mode, readonly, sortable),
     ...(status && mode !== 'compact' ? [{ key: 'status', title: t('models.status.title'), width: '1.2fr', minWidth: 'var(--fui-table-col-xl)', sortable }] : []),
     ...(!readonly ? [{ key: 'actions', title: '', width: '0.9fr', minWidth: 'var(--fui-table-col-md)', align: 'right' as const }] : []),
@@ -195,6 +207,7 @@
     <Text
       size="sm"
       foregroundStyle="secondary"
+      lineLimit={1}
       title={`${t('models.context.window_up_to')} ${(model.contextWindow ?? 0).toLocaleString()} ${t('models.context.input_tokens')} · ${t('models.output.max_up_to')} ${(model.maxTokens ?? 0).toLocaleString()} ${t('models.output.tokens_per_response')}`}
     >
       {model.contextWindow ? `${(model.contextWindow / 1000).toFixed(0)}k` : '—'} / {model.maxTokens ? `${(model.maxTokens / 1000).toFixed(0)}k` : '—'}

@@ -40,15 +40,15 @@
   let error = $state('')
 
   const poolColumns: TableColumn[] = [
-    { key: 'name', title: t('common.labels.name'), width: '1fr', priority: 1 },
-    { key: 'proxies', title: t('proxy.title'), width: 'var(--fui-table-col-lg)', align: 'right', priority: 2 },
+    { key: 'name', title: t('common.labels.name'), width: '1fr', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
+    { key: 'proxies', title: t('proxy.title'), width: 'var(--fui-table-col-lg)', minWidth: 'var(--fui-table-col-md)', align: 'right', priority: 2 },
     { key: 'actions', title: t('common.labels.actions'), width: 'auto', align: 'right', priority: 1 },
   ]
 
   // One table for sources: the configuration row (name, key, last fetch, candidates) joined with
   // the live pool counters by source name.
   const sourceColumns: TableColumn[] = [
-    { key: 'name', title: t('common.labels.name'), width: '1fr', priority: 1 },
+    { key: 'name', title: t('common.labels.name'), width: '1fr', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
     { key: 'fetched', title: t('proxy.sources.last_fetched'), width: 'max-content', align: 'right', priority: 3 },
     { key: 'candidates', title: t('proxy.sources.candidates'), width: 'max-content', align: 'right', priority: 2 },
     { key: 'alive', title: t('proxy.pool.alive'), width: 'max-content', align: 'right', priority: 1 },
@@ -74,9 +74,9 @@
   const idleLane = $derived(status ? (status.mode === 'background' && !status.forced_foreground ? 'foreground' : 'background') : '')
 
   const laneColumns: TableColumn[] = [
-    { key: 'lane', title: t('common.labels.name'), width: '1fr', priority: 1 },
-    { key: 'inflight', title: t('proxy.pool.inflight'), width: 'var(--fui-table-col-md)', align: 'right', priority: 1 },
-    { key: 'queued', title: t('proxy.pool.queued'), width: 'var(--fui-table-col-md)', align: 'right', priority: 1 },
+    { key: 'lane', title: t('common.labels.name'), width: '1fr', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
+    { key: 'inflight', title: t('proxy.pool.inflight'), width: 'var(--fui-table-col-md)', minWidth: 'var(--fui-table-col-md)', align: 'right', priority: 1 },
+    { key: 'queued', title: t('proxy.pool.queued'), width: 'var(--fui-table-col-md)', minWidth: 'var(--fui-table-col-md)', align: 'right', priority: 1 },
   ]
 
   onMount(() => {

@@ -39,12 +39,12 @@
   }
 
   const columns: TableColumn[] = [
-    { key: 'plugin', title: t('metrics.performance.plugin.label'), width: '1fr', priority: 1 },
-    { key: 'container', title: t('providers.docker.container.label'), width: '1fr', priority: 1 },
-    { key: 'status', title: t('common.labels.status'), width: '1fr', priority: 2 },
-    { key: 'cpu', title: t('metrics.performance.cpu.label'), align: 'right', priority: 1 },
-    { key: 'memory', title: t('metrics.performance.memory.label'), align: 'right', priority: 2 },
-    { key: 'storage', title: t('metrics.performance.storage.label'), align: 'right', priority: 3 },
+    { key: 'plugin', title: t('metrics.performance.plugin.label'), width: '1fr', minWidth: 'var(--fui-table-col-lg)', priority: 1 },
+    { key: 'container', title: t('providers.docker.container.label'), width: '1fr', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
+    { key: 'status', title: t('common.labels.status'), width: '1fr', minWidth: 'var(--fui-table-col-lg)', priority: 2 },
+    { key: 'cpu', title: t('metrics.performance.cpu.label'), minWidth: 'var(--fui-table-col-xs)', align: 'right', priority: 1 },
+    { key: 'memory', title: t('metrics.performance.memory.label'), minWidth: 'var(--fui-table-col-sm)', align: 'right', priority: 2 },
+    { key: 'storage', title: t('metrics.performance.storage.label'), minWidth: 'var(--fui-table-col-sm)', align: 'right', priority: 3 },
   ]
 
   function containerName(container: PerformanceContainer): string {

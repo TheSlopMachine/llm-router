@@ -130,9 +130,10 @@
       key: 'time',
       title: t('metrics.logs.column_time.label'),
       width: longRange ? 'var(--fui-table-col-2xl)' : 'var(--fui-table-col-md)',
+      minWidth: longRange ? 'var(--fui-table-col-2xl)' : 'var(--fui-table-col-md)',
     },
-    { key: 'message', title: t('metrics.logs.column_message.label'), width: '1fr' },
-    { key: 'attributes', title: t('metrics.logs.detail_keys.title'), width: '2fr', priority: 2 },
+    { key: 'message', title: t('metrics.logs.column_message.label'), width: '1fr', minWidth: 'var(--fui-table-col-2xl)' },
+    { key: 'attributes', title: t('metrics.logs.detail_keys.title'), width: '2fr', minWidth: 'var(--fui-table-col-2xl)', priority: 2 },
   ])
 
   async function scrollToTop(): Promise<void> {
