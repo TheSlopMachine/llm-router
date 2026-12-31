@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (v4.1.0)
+## Done (2026-12-31, v4.1.0)
 
 - **Provider navigation preference.** Added a `Navigation preference` switcher (`Tabs | Scroll`, defaulting to `Scroll`) in Settings -> Appearance after `Background brightness` that switches the provider detail page between the tabbed layout and a single scrolling page with section headers and extra spacing between categories. Moved provider `Settings` after any plugin pages in both modes, hid the category picker in `Scroll` mode, and capped stacked Credentials and Models tables at `60vh` while disabling `grow` in stacked plugin views.
 
