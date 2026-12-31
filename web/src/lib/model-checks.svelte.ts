@@ -2,7 +2,6 @@
 // records kept in this browser, and the toasts. A model is addressed by its provider id and name,
 // so a test from either page shows on both.
 import { toast } from '@fuckyouryan/fui'
-import { createSubscriber } from 'svelte/reactivity'
 import { api } from './api'
 import { hasModalities } from './capabilities'
 import { getErrorMessage } from './errors'
@@ -42,15 +41,12 @@ export interface RunOutcome {
   cancelled: boolean
 }
 
-export type BatchRetestMode = 'new_or_failed' | 'outdated'
+export type BatchRetestMode = 'new_or_failed' | 'all'
 
 export interface BatchPlan {
   mode: BatchRetestMode
   targets: CheckTarget[]
-  hasEligible: boolean
 }
-
-export const MODEL_RETEST_COOLDOWN_MS = 15 * 60 * 1000
 
 const STORE_PREFIX = 'llm-router:model-checks:'
 
@@ -118,11 +114,6 @@ export class ModelChecks {
   #running = $state<Record<string, true>>({})
   // one store per provider, created when first needed; the key is the one the provider page used
   #stores = new Map<string, Persisted<Record<string, CheckRecord>>>()
-  // Re-evaluates cooldown-dependent UI state while a page is mounted.
-  #subscribeNow = createSubscriber((update) => {
-    const timer = setInterval(update, 15_000)
-    return () => clearInterval(timer)
-  })
 
   #store(providerId: string): Persisted<Record<string, CheckRecord>> {
     let store = this.#stores.get(providerId)
@@ -159,32 +150,21 @@ export class ModelChecks {
     return this.#batch.has(`${providerId}/${name}`)
   }
 
-  #isFreshPassing(target: CheckTarget, now: number): boolean {
-    const record = this.record(target.providerId, target.name)
-    if (!record || !record.result.ok) return false
-    const checkedAt = Date.parse(record.at)
-    return Number.isFinite(checkedAt) && now - checkedAt < MODEL_RETEST_COOLDOWN_MS
-  }
-
   /**
-   * Plans the next batch test: never checked and failed models come first, whatever their age.
-   * Without any, it takes the outdated ones: passing, but checked before the cooldown.
+   * Plans the next batch test: never checked and failed models come first.
+   * Without any, it takes all eligible models.
    */
   batchPlan(targets: CheckTarget[]): BatchPlan {
-    this.#subscribeNow()
-    const now = Date.now()
     const newOrFailed: CheckTarget[] = []
-    const outdated: CheckTarget[] = []
-    let hasEligible = false
+    const eligible: CheckTarget[] = []
     for (const target of targets) {
       if (!isBatchCheckEligible(target)) continue
-      hasEligible = true
+      eligible.push(target)
       const record = this.record(target.providerId, target.name)
       if (!record || !record.result.ok) newOrFailed.push(target)
-      else if (!this.#isFreshPassing(target, now)) outdated.push(target)
     }
-    if (newOrFailed.length > 0) return { mode: 'new_or_failed', targets: newOrFailed, hasEligible }
-    return { mode: 'outdated', targets: outdated, hasEligible }
+    if (newOrFailed.length > 0) return { mode: 'new_or_failed', targets: newOrFailed }
+    return { mode: 'all', targets: eligible }
   }
 
   #remember(providerId: string, name: string, result: TestResult): void {
@@ -267,9 +247,8 @@ export class ModelChecks {
       return undefined
     }
     const outcome: RunOutcome = { tested: 0, failedCount: 0, failing: [], cancelled: false }
-    const startedAt = Date.now()
     const batch = targets.filter((target) =>
-      options.picked ? target.local : isBatchCheckEligible(target) && !this.#isFreshPassing(target, startedAt),
+      options.picked ? target.local : isBatchCheckEligible(target),
     )
     if (batch.length === 0) return outcome
     this.testing = true

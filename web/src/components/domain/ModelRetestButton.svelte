@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Batch test button for models: takes new and failed models first, then outdated ones, skipping
-  // models that passed within the cooldown window.
+  // Batch test button for models: takes new and failed models first, otherwise all eligible ones.
   import { Button } from '@fuckyouryan/fui'
   import type { CheckTarget, ModelChecks } from '$lib/model-checks.svelte'
   import { t } from '$lib/i18n.svelte'
@@ -20,13 +19,11 @@
         ? t('models.actions.test_new_or_failed')
         : t('models.actions.test_outdated'),
   )
-  const title = $derived(disabled && plan.hasEligible ? t('models.test.recently_checked_hint') : undefined)
 </script>
 
 <Button
   icon={{ name: checks.testing ? 'stop' : 'network_check', filled: checks.testing }}
   text={label}
-  {title}
   {disabled}
   onclick={() => onrun(checks.testing ? [] : plan.targets)}
 />

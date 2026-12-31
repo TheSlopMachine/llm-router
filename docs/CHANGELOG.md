@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Simplified model batch test button and removed retest cooldown.** Removed the 15-minute cooldown check that blocked `ModelRetestButton` and skipped recently passing models during batch checks, along with `models.test.recently_checked_hint`. Shortened the button labels to `Test all` and `Test unchecked`, updated the Russian `credentials.testing` label, and dropped "custom" from `models.actions.add_custom`.
+
 - **Selective data clearing.** Restored selective category clearing in Settings -> Data between `Backup` and `Cache` for `tokens`, `credentials` (including orphans), manual `virtual_models`, `providers`, `plugins` (keeping provider credentials as orphans), `proxy` pools, `budgets`, `metrics`, and `events` via `GET /api/llm-router/dashboard/data/clear` and `POST /api/llm-router/dashboard/data/{category}/clear`. Fixed clipped left edge of `DeleteButton` in the `Orphans` table by sizing its column to `var(--fui-ctl-md)`.
 
 - **Test imported models off by default.** New providers and providers without a stored `test_imported_models` value now default it to `false` instead of `true`.

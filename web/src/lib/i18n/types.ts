@@ -205,7 +205,6 @@ export type TranslationKey =
   | 'models.test.batch_ok'
   | 'models.test.batch_failed'
   | 'models.test.disabled'
-  | 'models.test.recently_checked_hint'
   | 'models.bulk.select'
   | 'models.bulk.select_none'
   | 'models.bulk.select_row'
