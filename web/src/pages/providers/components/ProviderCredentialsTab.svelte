@@ -56,7 +56,7 @@
   let cardMenu = $state<{ cred: Credential; anchor: HTMLElement } | null>(null)
 
   type CredentialFilter = 'all' | 'enabled' | 'disabled'
-  const filterChoice = $derived(new Persisted<CredentialFilter>(`llm-router:credential-filter:${provider.id}`, 'all', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
+  const filterChoice = $derived(new Persisted<CredentialFilter>(`llm-router:credential-filter:${provider.id}`, 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
 
   const filterCounts = $derived({
     all: credentials.length,
