@@ -123,6 +123,15 @@ func New(parameters Params) (*Handler, error) {
 	if parameters.ConfigSvc != nil {
 		dataDependencies.Settings = parameters.ConfigSvc
 	}
+	if parameters.BudgetsSvc != nil {
+		dataDependencies.Budgets = parameters.BudgetsSvc
+	}
+	if parameters.MetricsSvc != nil {
+		dataDependencies.Metrics = parameters.MetricsSvc
+	}
+	if parameters.EventsSvc != nil {
+		dataDependencies.Events = parameters.EventsSvc
+	}
 	if parameters.PricingSvc != nil {
 		dataDependencies.Datasets = append(dataDependencies.Datasets, parameters.PricingSvc)
 	}

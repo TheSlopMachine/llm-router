@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
@@ -480,5 +481,20 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	delete(s.entries, id)
+	return nil
+}
+
+// Clear removes every budget.
+func (s *Service) Clear(ctx context.Context) error {
+	s.changeMutex.Lock()
+	defer s.changeMutex.Unlock()
+	if err := s.database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		return db.Translate(transaction.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&record.Budget{}).Error)
+	}); err != nil {
+		return fmt.Errorf("clear budgets: %w", err)
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	clear(s.entries)
 	return nil
 }

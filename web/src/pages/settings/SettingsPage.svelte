@@ -4,7 +4,7 @@
   import { t } from '$lib/i18n.svelte'
   import { getErrorMessage } from '$lib/errors'
   import { Button, Card, TextField, Banner, Header, Field, Form, ProgressView, Swap } from '@fuckyouryan/fui'
-  import type { Budget, DockerConnection, DockerRegistry, MetricsPeriod, OrphanCredential, Provider, RouterConfiguration, SectionStats, Token, UpdateStatus } from '$lib/types'
+  import type { Budget, ClearStats, DockerConnection, DockerRegistry, MetricsPeriod, OrphanCredential, Provider, RouterConfiguration, SectionStats, Token, UpdateStatus } from '$lib/types'
   import UpdateCard from './UpdateCard.svelte'
   import AppearanceCard from './AppearanceCard.svelte'
   import BudgetsCard from './BudgetsCard.svelte'
@@ -26,6 +26,7 @@
   let dockerRegistries = $state.raw<DockerRegistry[]>([])
   let dockerError = $state('')
   let dataStats = $state.raw<SectionStats[] | null>(null)
+  let dataClearStats = $state.raw<ClearStats[]>([])
   let dataOrphans = $state.raw<OrphanCredential[]>([])
   let dataError = $state('')
 
@@ -36,7 +37,7 @@
       api.metrics.period({ period: 'day', offset: 0 }),
       Promise.all([api.budgets.list(), api.providers.list(), api.tokens.list()]),
       Promise.all([api.docker.connection(), api.docker.registries()]),
-      Promise.all([api.data.stats(), api.data.listOrphanCredentials()]),
+      Promise.all([api.data.stats(), api.data.clearStats(), api.data.listOrphanCredentials()]),
     ])
     if (updateRes.status === 'fulfilled') updateStatus = updateRes.value
     else updateError = getErrorMessage(updateRes.reason)
@@ -57,8 +58,9 @@
       dockerError = getErrorMessage(dockerRes.reason)
     }
     if (dataRes.status === 'fulfilled') {
-      const [stats, orphans] = dataRes.value
+      const [stats, clearStats, orphans] = dataRes.value
       dataStats = stats
+      dataClearStats = clearStats
       dataOrphans = orphans
     } else {
       dataError = getErrorMessage(dataRes.reason)
@@ -142,6 +144,6 @@
 
   <DockerCard initialConnection={dockerConnection} initialRegistries={dockerRegistries} initialError={dockerError} />
 
-  <DataCard initialStats={dataStats} initialOrphans={dataOrphans} initialError={dataError} />
+  <DataCard initialStats={dataStats} initialClearStats={dataClearStats} initialOrphans={dataOrphans} initialError={dataError} />
 {/if}
 </Swap>

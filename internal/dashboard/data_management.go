@@ -37,6 +37,48 @@ func (h *Handler) apiDataStats(w http.ResponseWriter, r *http.Request) {
 	h.json(w, http.StatusOK, statistics)
 }
 
+// apiDataClearStats returns the record count of every clearable category.
+// @Summary      Get clearable category record counts
+// @Tags         Data
+// @Produce      json
+// @Success      200 {array} datamanagement.ClearStats
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/data/clear [get]
+func (h *Handler) apiDataClearStats(w http.ResponseWriter, r *http.Request) {
+	statistics, err := h.dataGormService.ClearStats(r.Context())
+	if err != nil {
+		h.logError("Clear category statistics read fails", "error", err)
+		h.jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.json(w, http.StatusOK, statistics)
+}
+
+// apiDataClear deletes every record of a category.
+// @Summary      Clear a data category
+// @Tags         Data
+// @Produce      json
+// @Param        category path string true "Category (tokens, credentials, virtual_models, providers, plugins, proxy, budgets, metrics, events)"
+// @Success      200 {object} object{ok=bool}
+// @Security     SessionAuth
+// @Router       /api/llm-router/dashboard/data/{category}/clear [post]
+func (h *Handler) apiDataClear(w http.ResponseWriter, r *http.Request) {
+	category := datamanagement.ClearCategory(r.PathValue("category"))
+	if err := h.dataGormService.Clear(r.Context(), category); err != nil {
+		status := http.StatusInternalServerError
+		switch {
+		case errors.Is(err, apierrors.ErrInvalidInput):
+			status = http.StatusBadRequest
+		case errors.Is(err, apierrors.ErrProviderOfferedByNetwork):
+			status = http.StatusConflict
+		}
+		h.logFailure(status, "Clear category fails", "subsystem", string(category), "error", err)
+		h.jsonErr(w, status, err.Error())
+		return
+	}
+	h.json(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // apiBackupExport builds a backup archive.
 // @Summary      Export a backup
 // @Description  Returns a zip archive: manifest.json, data.json and one plugins/<plugin id>.lua per plugin. provider_ids limits the providers and the plugins and proxy pools they need.

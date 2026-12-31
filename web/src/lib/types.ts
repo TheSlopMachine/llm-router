@@ -1161,6 +1161,13 @@ export interface SectionStats {
   needs_secrets: boolean
 }
 
+export type ClearCategory = 'tokens' | 'credentials' | 'virtual_models' | 'providers' | 'plugins' | 'proxy' | 'budgets' | 'metrics' | 'events'
+
+export interface ClearStats {
+  category: ClearCategory
+  count: number
+}
+
 export interface OrphanCredential {
   id: string
   provider_id: string

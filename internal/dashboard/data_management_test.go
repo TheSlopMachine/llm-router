@@ -771,3 +771,40 @@ func TestProviderPurgeRemovesCustomProvider(test *testing.T) {
 func customProviderConfig() map[string]any {
 	return map[string]any{"base_url": "https://api.example.com/v1"}
 }
+
+func TestDataClearEndpoints(test *testing.T) {
+	handler, mux := wiredDataMux(test)
+	ctx := context.Background()
+	if _, err := handler.gormTokenService.Create(ctx, token.CreateOptions{Name: "clear-me", Rules: models.AccessRules{AllowAllModels: true}}); err != nil {
+		test.Fatalf("create token: %v", err)
+	}
+	listed := serveData(test, mux, http.MethodGet, "/api/llm-router/dashboard/data/clear", "", nil)
+	if listed.Code != http.StatusOK {
+		test.Fatalf("GET data/clear: got %d (%s)", listed.Code, listed.Body.String())
+	}
+	var stats []datamanagement.ClearStats
+	if err := json.Unmarshal(listed.Body.Bytes(), &stats); err != nil {
+		test.Fatalf("decode clear stats: %v", err)
+	}
+	foundTokens := false
+	for _, entry := range stats {
+		if entry.Category == datamanagement.ClearTokens {
+			foundTokens = true
+			if entry.Count != 1 {
+				test.Fatalf("tokens clear count = %d, want 1", entry.Count)
+			}
+		}
+	}
+	if !foundTokens {
+		test.Fatalf("clear stats missing tokens: %+v", stats)
+	}
+	if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/unknown/clear", "", nil); got.Code != http.StatusBadRequest {
+		test.Fatalf("POST unknown clear: got %d, want 400", got.Code)
+	}
+	if got := serveData(test, mux, http.MethodPost, "/api/llm-router/dashboard/data/tokens/clear", "", nil); got.Code != http.StatusOK {
+		test.Fatalf("POST tokens clear: got %d (%s)", got.Code, got.Body.String())
+	}
+	if tokens, err := handler.gormTokenService.List(ctx); err != nil || len(tokens) != 0 {
+		test.Fatalf("tokens after clear = %d, %v; want 0", len(tokens), err)
+	}
+}

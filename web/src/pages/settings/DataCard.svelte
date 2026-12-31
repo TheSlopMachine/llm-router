@@ -1,22 +1,42 @@
 <script lang="ts">
-  // Settings Data card: full backup import/export, orphaned credentials from removed plugins,
-  // and rebuildable cache cleanup.
+  // Settings Data card: full backup import/export, selective category clearing,
+  // orphaned credentials from removed plugins, and rebuildable cache cleanup.
   import { onMount } from 'svelte'
-  import { Banner, Button, Card, DeleteButton, Field, Form, HStack, RelativeTime, Table, Text, confirmAt, modal, toast, type TableColumn } from '@fuckyouryan/fui'
+  import { Banner, Button, Card, Chip, DeleteButton, Field, Form, HStack, List, ListRow, RelativeTime, Table, Text, confirmAt, modal, toast, type TableColumn } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
-  import { t, tx } from '$lib/i18n.svelte'
-  import type { OrphanCredential, SectionStats } from '$lib/types'
+  import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
+  import type { ClearCategory, ClearStats, OrphanCredential, SectionStats } from '$lib/types'
   import ExportWizard from './ExportWizard.svelte'
   import ImportWizard from './ImportWizard.svelte'
 
-  let { initialStats, initialOrphans, initialError = '' }: {
+  const clearTitleKeys: Record<ClearCategory, TranslationKey> = {
+    tokens: 'data.section.tokens.title',
+    credentials: 'data.kind.credentials.label',
+    virtual_models: 'data.section.virtual_models.title',
+    providers: 'data.section.providers.title',
+    plugins: 'data.section.plugins.title',
+    proxy: 'data.section.proxy.title',
+    budgets: 'data.clear.category.budgets.title',
+    metrics: 'data.clear.category.metrics.title',
+    events: 'data.clear.category.events.title',
+  }
+
+  const clearDescriptionKeys: Partial<Record<ClearCategory, TranslationKey>> = {
+    plugins: 'data.clear.plugins.desc',
+    credentials: 'data.clear.credentials.desc',
+    virtual_models: 'data.clear.virtual_models.desc',
+  }
+
+  let { initialStats, initialClearStats, initialOrphans, initialError = '' }: {
     initialStats?: SectionStats[] | null
+    initialClearStats?: ClearStats[]
     initialOrphans?: OrphanCredential[]
     initialError?: string
   } = $props()
 
   let stats = $derived<SectionStats[] | null>(initialStats ?? null)
+  let clearStats = $derived<ClearStats[]>(initialClearStats ?? [])
   let orphans = $derived<OrphanCredential[]>(initialOrphans ?? [])
   let loading = $derived(initialStats === undefined && !initialError)
   let error = $derived(initialError)
@@ -25,7 +45,7 @@
     { key: 'provider', title: t('data.orphans.credentials.provider.label'), width: '1fr', priority: 1 },
     { key: 'label', title: t('data.orphans.credentials.label.label'), width: '1fr', priority: 1 },
     { key: 'last_used', title: t('data.orphans.credentials.last_used.label'), width: '140px', priority: 2 },
-    { key: 'actions', contentWidth: 'var(--fui-ctl-tile-sm)', align: 'right', priority: 1 },
+    { key: 'actions', contentWidth: 'var(--fui-ctl-md)', align: 'right', priority: 1 },
   ])
 
   onMount(() => {
@@ -35,14 +55,43 @@
   async function load(): Promise<void> {
     error = ''
     try {
-      const [nextStats, nextOrphans] = await Promise.all([api.data.stats(), api.data.listOrphanCredentials()])
+      const [nextStats, nextClearStats, nextOrphans] = await Promise.all([
+        api.data.stats(),
+        api.data.clearStats(),
+        api.data.listOrphanCredentials(),
+      ])
       stats = nextStats
+      clearStats = nextClearStats
       orphans = nextOrphans
     } catch (e) {
       error = getErrorMessage(e)
     } finally {
       loading = false
     }
+  }
+
+  function clearCategoryTitle(category: ClearCategory): string {
+    return t(clearTitleKeys[category])
+  }
+
+  function clearCategoryDescription(category: ClearCategory): string {
+    return t(clearDescriptionKeys[category] ?? 'data.clear.desc')
+  }
+
+  async function clearCategory(category: ClearCategory, anchor: HTMLElement): Promise<void> {
+    try {
+      const cleared = await confirmAt(anchor, {
+        title: clearCategoryTitle(category),
+        body: clearCategoryDescription(category),
+        confirmLabel: t('data.clear.action'),
+        run: () => api.data.clearCategory(category),
+      })
+      if (!cleared) return
+      toast.success(t('data.clear.success'))
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    }
+    await load()
   }
 
   function openExport(): void {
@@ -96,6 +145,19 @@
         <Button buttonStyle="neutral" icon={{ name: 'upload' }} text={t('data.import.action')} onclick={openImport} />
         <Button buttonStyle="prominent" icon={{ name: 'download' }} text={t('data.export.action')} onclick={openExport} disabled={loading} />
       </HStack>
+    </Field>
+
+    <Field label={t('data.clear.title')}>
+      <List>
+        {#each clearStats as entry (entry.category)}
+          <ListRow title={clearCategoryTitle(entry.category)}>
+            {#snippet accessories()}<Chip text={String(entry.count)} />{/snippet}
+            {#snippet trailing()}
+              <DeleteButton label={t('data.clear.action')} disabled={entry.count === 0} onclick={(e) => void clearCategory(entry.category, e.currentTarget as HTMLElement)} />
+            {/snippet}
+          </ListRow>
+        {/each}
+      </List>
     </Field>
 
     {#if orphans.length > 0}

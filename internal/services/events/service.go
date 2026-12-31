@@ -396,3 +396,25 @@ func (s *Service) assemble(ctx context.Context, rows []record.EventRecord) ([]En
 	}
 	return entries, nil
 }
+
+// Count returns the number of stored event records.
+func (s *Service) Count(ctx context.Context) (int64, error) {
+	count, err := dbquery.Count[record.EventRecord](ctx, s.database.Events)
+	if err != nil {
+		return 0, fmt.Errorf("count events: %w", err)
+	}
+	return count, nil
+}
+
+// Clear deletes every stored event record and its metadata keys.
+func (s *Service) Clear(ctx context.Context) error {
+	return s.database.Events.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if err := transaction.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&record.EventKey{}).Error; err != nil {
+			return fmt.Errorf("clear event keys: %w", err)
+		}
+		if err := transaction.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&record.EventRecord{}).Error; err != nil {
+			return fmt.Errorf("clear event records: %w", err)
+		}
+		return nil
+	})
+}

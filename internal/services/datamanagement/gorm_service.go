@@ -13,9 +13,12 @@ import (
 	stdErrors "errors"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	configsvc "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
+	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -92,13 +95,33 @@ type ModelInfoBackend interface {
 	ClearCache(ctx context.Context) error
 }
 
-// ProxyBackend is the proxy surface backups and cache clear need.
+// ProxyBackend is the proxy surface backups, clears and cache clear need.
 type ProxyBackend interface {
 	DataCounts(ctx context.Context) (pools, proxies int, err error)
 	ExportPools(ctx context.Context) (*models.ProxyPoolsBundle, error)
 	ImportPools(ctx context.Context, bundle *models.ProxyPoolsBundle) error
 	DeleteCustomPool(ctx context.Context, identifier string) error
+	ClearPools(ctx context.Context) error
 	ClearProxies(ctx context.Context) error
+}
+
+// BudgetsBackend is the budget surface selective clears need.
+type BudgetsBackend interface {
+	List() []budgets.Status
+	Clear(ctx context.Context) error
+	Refresh(ctx context.Context) error
+}
+
+// MetricsBackend is the metrics surface selective clears need.
+type MetricsBackend interface {
+	CountBuckets(ctx context.Context) (int64, error)
+	Clear(ctx context.Context) error
+}
+
+// EventsBackend is the events surface selective clears need.
+type EventsBackend interface {
+	Count(ctx context.Context) (int64, error)
+	Clear(ctx context.Context) error
 }
 
 // SettingsBackend is the instance settings surface backups need.
@@ -123,11 +146,14 @@ var (
 	_ RepositoryBackend = (*pluginrepo.Service)(nil)
 	_ ProxyBackend      = (*proxypool.Service)(nil)
 	_ SettingsBackend   = (*configsvc.Service)(nil)
+	_ BudgetsBackend    = (*budgets.Service)(nil)
+	_ MetricsBackend    = (*metrics.Service)(nil)
+	_ EventsBackend     = (*events.Service)(nil)
 )
 
 // Dependencies are the services the data service works through. A nil
-// plugin, repository, proxy, or settings backend makes its sections
-// unavailable: exports omit them and counts leave them out.
+// plugin, repository, proxy, settings, budgets, metrics, or events backend
+// makes its sections unavailable: exports omit them and counts leave them out.
 type Dependencies struct {
 	Providers     ProviderBackend
 	Credentials   CredentialBackend
@@ -138,6 +164,9 @@ type Dependencies struct {
 	Repositories  RepositoryBackend
 	Proxy         ProxyBackend
 	Settings      SettingsBackend
+	Budgets       BudgetsBackend
+	Metrics       MetricsBackend
+	Events        EventsBackend
 	Datasets      []CacheClearer
 	RouterVersion string
 	Logger        *slog.Logger

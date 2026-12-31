@@ -310,12 +310,14 @@ func (h *Handler) RegisterAPI(mux *http.ServeMux) {
 
 	// Data management
 	mux.HandleFunc("GET /api/llm-router/dashboard/data/stats", h.requireAuth(h.apiDataStats))
+	mux.HandleFunc("GET /api/llm-router/dashboard/data/clear", h.requireAuth(h.apiDataClearStats))
 	mux.HandleFunc("POST /api/llm-router/dashboard/data/export", h.requireAuth(h.apiBackupExport))
 	mux.HandleFunc("POST /api/llm-router/dashboard/data/import/preview", h.requireAuth(h.apiBackupPreview))
 	mux.HandleFunc("POST /api/llm-router/dashboard/data/import", h.requireAuth(h.apiBackupImport))
 	mux.HandleFunc("GET /api/llm-router/dashboard/data/orphans/credentials", h.requireAuth(h.apiOrphanCredentialsList))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/data/orphans/credentials/{id}", h.requireAuth(h.apiOrphanCredentialDelete))
 	mux.HandleFunc("POST /api/llm-router/dashboard/data/cache/clear", h.requireAuth(h.apiCacheClear))
+	mux.HandleFunc("POST /api/llm-router/dashboard/data/{category}/clear", h.requireAuth(h.apiDataClear))
 	mux.HandleFunc("DELETE /api/llm-router/dashboard/providers/{id}/purge", h.requireAuth(h.apiProviderPurge))
 
 	// Chat proxy (dashboard session -> router, no token required)

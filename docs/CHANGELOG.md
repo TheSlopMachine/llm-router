@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Selective data clearing.** Restored selective category clearing in Settings -> Data between `Backup` and `Cache` for `tokens`, `credentials` (including orphans), manual `virtual_models`, `providers`, `plugins` (keeping provider credentials as orphans), `proxy` pools, `budgets`, `metrics`, and `events` via `GET /api/llm-router/dashboard/data/clear` and `POST /api/llm-router/dashboard/data/{category}/clear`. Fixed clipped left edge of `DeleteButton` in the `Orphans` table by sizing its column to `var(--fui-ctl-md)`.
+
 - **Test imported models off by default.** New providers and providers without a stored `test_imported_models` value now default it to `false` instead of `true`.
 
 - **Provider Virtual models tab.** Moved the provider virtual models switch out of the Models tab's Automation section into a dedicated `Virtual models` tab right after `Models` (`#/providers/{id}/virtual`), restoring the per-endpoint virtual models table (including `/v1/videos`) shown below the switch when enabled.

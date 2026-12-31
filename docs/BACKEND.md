@@ -41,7 +41,7 @@ internal/services/
   healthcheck/           failure-triggered credential verification (test_credential, cooldown, singleflight, disable on unhealthy only with automation on)
   admin/                 dashboard password (one hash, no accounts) + sessions; "password set" cached once true
   config/                instance-wide router configuration
-  datamanagement/        backups (zip export, import preview, import; "Backups" below), orphan credentials, rebuildable cache clear, provider purge
+  datamanagement/        backups (zip export, import preview, import; "Backups" below), selective category clear, orphan credentials, rebuildable cache clear, provider purge
   proxypool/             free-pool hosting, Lua feed bridge, SQLite cache, custom pools (built-in auto row seeded), lane scheduler adapter, in-process proxy router
   dockerhost/            plugin containers on the configured Docker host: connection settings, registry logins, directives and spec rules, compose YAML subset, naming and ownership labels, egress gateway, image pulls and builds, reconcile, container dials, cleanup
 internal/httpkit/        shared transport helpers (SSE headers, StreamWriter: 200 + headers on the first byte, flush per write; SSEFrameSplitter: frames on lines, CR-tolerant, capped at MaxSSEFrame)

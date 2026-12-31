@@ -2,12 +2,14 @@ package metrics
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/calendar"
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/db/query"
 	"github.com/TheSlopMachine/llm-router/internal/db/record"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -74,4 +76,49 @@ func (s *Service) loadDistinctModelsFromDB() ([]string, error) {
 		}
 	}
 	return models, nil
+}
+
+// CountBuckets returns the number of stored metric buckets plus unflushed
+// in-memory minute buckets.
+func (s *Service) CountBuckets(ctx context.Context) (int64, error) {
+	var stored int64
+	if s.sqliteDatabase != nil {
+		count, err := query.Count[record.MetricBucket](ctx, s.sqliteDatabase)
+		if err != nil {
+			return 0, fmt.Errorf("count metric buckets: %w", db.Translate(err))
+		}
+		stored = count
+	}
+	s.mutex.RLock()
+	pending := int64(len(s.recentBuckets))
+	s.mutex.RUnlock()
+	return stored + pending, nil
+}
+
+// Clear removes every stored metric bucket and discards queued or unflushed
+// in-memory metrics.
+func (s *Service) Clear(ctx context.Context) error {
+	s.flushMutex.Lock()
+	defer s.flushMutex.Unlock()
+	s.mutex.Lock()
+	// Drain queued events under mutex so they cannot repopulate buckets right after clearing.
+	for drained := false; !drained; {
+		select {
+		case <-s.eventChannel:
+		default:
+			drained = true
+		}
+	}
+	clear(s.recentBuckets)
+	s.mutex.Unlock()
+	if s.sqliteDatabase == nil {
+		return nil
+	}
+	if err := s.sqliteDatabase.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		return db.Translate(transaction.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&record.MetricBucket{}).Error)
+	}); err != nil {
+		return fmt.Errorf("clear metric buckets: %w", err)
+	}
+	s.logger.Info("Metrics cleared", "subsystem", "metrics")
+	return nil
 }

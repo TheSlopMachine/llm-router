@@ -5,18 +5,25 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/adapters/generic"
 	"github.com/TheSlopMachine/llm-router/internal/db"
+	"github.com/TheSlopMachine/llm-router/internal/db/query"
+	"github.com/TheSlopMachine/llm-router/internal/db/record"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	configsvc "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
+	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
+	"github.com/TheSlopMachine/llm-router/internal/services/metrics"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/pluginrepo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -1186,5 +1193,214 @@ func TestImportLegacyArchiveWithPermissionsDigestFieldReadsCleanly(t *testing.T)
 	}
 	if len(result.Warnings) != 1 || result.Warnings[0].Code != WarningStorePluginUnavailable {
 		t.Fatalf("warnings = %+v, want single store_plugin_unavailable", result.Warnings)
+	}
+}
+
+func findClearStats(stats []ClearStats, category ClearCategory) (ClearStats, bool) {
+	for _, entry := range stats {
+		if entry.Category == category {
+			return entry, true
+		}
+	}
+	return ClearStats{}, false
+}
+
+func newClearStack(t *testing.T) (*dataStack, *budgets.Service, *metrics.Service, *events.Service) {
+	t.Helper()
+	stack := newDataStack(t)
+	stack.plugins.SetOnTypesRemoved(stack.providers.DeleteByTypes)
+	logger := slog.New(slog.DiscardHandler)
+	metricsService := metrics.New(stack.database, logger)
+	budgetsService := budgets.New(stack.database, metricsService, logger)
+	eventsService, err := events.New(stack.database, 7)
+	if err != nil {
+		t.Fatalf("new events service: %v", err)
+	}
+	stack.service = NewGorm(Dependencies{
+		Providers:     stack.providers,
+		Credentials:   stack.credentials,
+		Virtual:       stack.virtuals,
+		Tokens:        stack.tokens,
+		ModelInfo:     stack.modelInfo,
+		Plugins:       stack.plugins,
+		Repositories:  stack.repositories,
+		Proxy:         stack.proxies,
+		Settings:      stack.settings,
+		Budgets:       budgetsService,
+		Metrics:       metricsService,
+		Events:        eventsService,
+		RouterVersion: "1.2.3",
+		Logger:        logger,
+	})
+	return stack, budgetsService, metricsService, eventsService
+}
+
+func TestClearRejectsUnknownCategory(t *testing.T) {
+	stack, _, _, _ := newClearStack(t)
+	err := stack.service.Clear(context.Background(), ClearCategory("settings"))
+	if !errors.Is(err, apierrors.ErrInvalidInput) {
+		t.Fatalf("Clear(settings) = %v, want ErrInvalidInput", err)
+	}
+}
+
+func TestClearCategoriesAndCounts(t *testing.T) {
+	ctx := context.Background()
+	stack, budgetsService, metricsService, eventsService := newClearStack(t)
+
+	// Token
+	if _, err := stack.tokens.Create(ctx, token.CreateOptions{Name: "tok", Rules: models.AccessRules{AllowAllModels: true}}); err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	// Custom provider + active credential + orphan credential
+	custom, _ := installCustomProvider(t, stack, "Clear Custom")
+	if err := stack.credentials.Restore(ctx, &models.Credential{ID: "orphan-1", ProviderID: "removed-provider", Label: "orphan", Data: map[string]any{"api_key": "k"}}); err != nil {
+		t.Fatalf("seed orphan credential: %v", err)
+	}
+	// Manual and managed virtual models
+	if err := stack.virtuals.Restore(ctx, &models.VirtualModel{ID: "manual-vm", Name: "Manual", Models: []models.VirtualModelEntry{{ModelID: models.ModelId(custom.ID + "/m")}}}); err != nil {
+		t.Fatalf("seed manual virtual model: %v", err)
+	}
+	endpointSlug := "chat"
+	now := time.Now().UTC()
+	managedVM := record.VirtualModel{
+		ID:                  "managed-vm",
+		Name:                "Managed",
+		NameKey:             "managed",
+		ManagedProviderID:   &custom.ID,
+		ManagedEndpointSlug: &endpointSlug,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+	if err := query.Create(ctx, stack.database.Handle, &managedVM); err != nil {
+		t.Fatalf("seed managed virtual model: %v", err)
+	}
+	// Plugin + custom repo + builtin repo
+	if err := stack.repositories.EnsureBuiltinRepos(); err != nil {
+		t.Fatalf("ensure builtin repos: %v", err)
+	}
+	if err := stack.repositories.Restore(&pluginrepo.RepoRecord{ID: "custom/repo", Kind: pluginrepo.RepoKindIndex, IndexURL: "https://example.com/index.json"}); err != nil {
+		t.Fatalf("restore custom repo: %v", err)
+	}
+	pluginSource := []byte(`local plugin = require("plugin")
+plugin.manifest { id = "tester/clear-plugin", name = "Clear Plugin", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+plugin.provider("clear-type", {
+  chat = function(ctx, request, reply) reply:finish("stop") end,
+})
+`)
+	if _, err := stack.plugins.Install(ctx, luaplugin.InstallRequest{Source: pluginSource, Origin: luaplugin.PluginOrigin{Manual: true}}); err != nil {
+		t.Fatalf("install plugin: %v", err)
+	}
+	if err := stack.providers.SyncDefaultProviders(ctx); err != nil {
+		t.Fatalf("sync default providers: %v", err)
+	}
+	if err := stack.credentials.Restore(ctx, &models.Credential{ID: "plugin-cred", ProviderID: "clear-type", Label: "plugin key", Data: map[string]any{"api_key": "pk"}}); err != nil {
+		t.Fatalf("seed plugin credential: %v", err)
+	}
+	// Budget, metric, event
+	if _, err := budgetsService.Create(ctx, budgets.Input{Name: "Monthly", AmountUSD: 10, Period: "month"}); err != nil {
+		t.Fatalf("create budget: %v", err)
+	}
+	metricsService.RecordRequest(models.MetricEvent{Timestamp: time.Now().UTC(), ProviderID: custom.ID, Model: "m", TokensInput: 5})
+	metricsService.Start()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		count, _ := metricsService.CountBuckets(ctx)
+		if count > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Cleanup(metricsService.Stop)
+	if err := eventsService.Append(ctx, time.Now().UTC(), events.SeverityInfo, "hello", map[string]string{"k": "v"}); err != nil {
+		t.Fatalf("append event: %v", err)
+	}
+
+	stats, err := stack.service.ClearStats(ctx)
+	if err != nil {
+		t.Fatalf("ClearStats: %v", err)
+	}
+	expectCount := func(category ClearCategory, want int) {
+		t.Helper()
+		entry, ok := findClearStats(stats, category)
+		if !ok || entry.Count != want {
+			t.Fatalf("ClearStats[%s] = (%+v, %v), want count %d", category, entry, ok, want)
+		}
+	}
+	expectCount(ClearTokens, 1)
+	expectCount(ClearCredentials, 3)   // custom + plugin + orphan
+	expectCount(ClearVirtualModels, 1) // manual only
+	expectCount(ClearProviders, 2)     // custom + clear-type
+	expectCount(ClearPlugins, 2)       // 1 plugin + 1 custom repo
+	expectCount(ClearBudgets, 1)
+	expectCount(ClearMetrics, 1)
+	expectCount(ClearEvents, 1)
+
+	// Clearing virtual models removes only manual rows.
+	if err := stack.service.Clear(ctx, ClearVirtualModels); err != nil {
+		t.Fatalf("Clear(virtual_models): %v", err)
+	}
+	remainingVMs, err := stack.virtuals.List(ctx)
+	if err != nil {
+		t.Fatalf("list virtual models: %v", err)
+	}
+	if len(remainingVMs) != 1 || remainingVMs[0].ID != "managed-vm" {
+		t.Fatalf("remaining virtual models = %+v, want only managed-vm", remainingVMs)
+	}
+
+	// Clearing plugins keeps plugin provider credentials as orphans and preserves builtin repos.
+	if err := stack.service.Clear(ctx, ClearPlugins); err != nil {
+		t.Fatalf("Clear(plugins): %v", err)
+	}
+	repos, err := stack.repositories.List()
+	if err != nil {
+		t.Fatalf("list repos: %v", err)
+	}
+	for _, repo := range repos {
+		if !repo.Builtin {
+			t.Fatalf("non-builtin repo %q survived Clear(plugins)", repo.ID)
+		}
+	}
+	orphans, err := stack.credentials.ListOrphans(ctx)
+	if err != nil {
+		t.Fatalf("list orphans: %v", err)
+	}
+	hasPluginOrphan := false
+	for _, orphan := range orphans {
+		if orphan.ID == "plugin-cred" {
+			hasPluginOrphan = true
+		}
+	}
+	if !hasPluginOrphan {
+		t.Fatalf("orphans = %+v, want plugin-cred preserved as orphan", orphans)
+	}
+
+	// Clearing credentials deletes active AND orphan credentials.
+	if err := stack.service.Clear(ctx, ClearCredentials); err != nil {
+		t.Fatalf("Clear(credentials): %v", err)
+	}
+	if active, err := stack.credentials.ListAll(ctx); err != nil || len(active) != 0 {
+		t.Fatalf("active credentials after clear = %d, %v; want 0", len(active), err)
+	}
+	if orphansAfter, err := stack.credentials.ListOrphans(ctx); err != nil || len(orphansAfter) != 0 {
+		t.Fatalf("orphan credentials after clear = %d, %v; want 0", len(orphansAfter), err)
+	}
+
+	// Clear tokens, budgets, metrics, events.
+	for _, category := range []ClearCategory{ClearTokens, ClearBudgets, ClearMetrics, ClearEvents} {
+		if err := stack.service.Clear(ctx, category); err != nil {
+			t.Fatalf("Clear(%s): %v", category, err)
+		}
+	}
+	if tokens, err := stack.tokens.List(ctx); err != nil || len(tokens) != 0 {
+		t.Fatalf("tokens after clear = %d, %v; want 0", len(tokens), err)
+	}
+	if got := budgetsService.List(); len(got) != 0 {
+		t.Fatalf("budgets after clear = %d; want 0", len(got))
+	}
+	if count, err := metricsService.CountBuckets(ctx); err != nil || count != 0 {
+		t.Fatalf("metrics after clear = %d, %v; want 0", count, err)
+	}
+	if count, err := eventsService.Count(ctx); err != nil || count != 0 {
+		t.Fatalf("events after clear = %d, %v; want 0", count, err)
 	}
 }
