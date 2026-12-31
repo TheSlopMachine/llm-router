@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Credentials visibility filter and search.** Added the `All` / `Enabled` / `Disabled` segmented filter with counts and search field to the provider Credentials tab inside a `Toolbar`, matching the Models tab layout.
+
 - **Aligned plugin list default icons.** Passed empty `iconUrl` strings directly to `ListRow`'s `image` slot in the Plugins table so fallback subsystem icons use the same 32px box as custom plugin icons and align row text in one column.
 
 - **Plugins and credentials toolbar polish.** Removed the spacer after the Plugins search field (with FUI `v6.5.2` stretching `Toolbar` rows that contain a filling `ToolbarItem`), restored contextual tab selection on `#/plugins` (`Updates` when compatible updates exist, else `Catalog`) resolved before mounting the picker so no slide animation plays, shortened the Catalog `Manage` and `Refresh` button labels, and right-aligned `Test all` and `Add credential` on the provider Credentials tab.

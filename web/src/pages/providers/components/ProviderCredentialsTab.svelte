@@ -2,14 +2,17 @@
   import { onMount } from 'svelte'
   import {
     Banner, Button, Chip, ContentUnavailable, DeleteButton, Divider, FloatingView, HStack,
-    Menu, RelativeTime, Section, Spacer, Table, Text, Toggle, VStack, confirmAt, modal, toast,
+    Menu, Picker, RelativeTime, SearchField, Section, Spacer, Table, Text, Toggle, Toolbar,
+    ToolbarItem, ToolbarSpacer, VStack, confirmAt, modal, toast,
     type IconName, type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
+  import { filterByFields } from '$lib/filter'
   import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
   import { formatDisableReason } from '$lib/format'
   import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
+  import { Persisted, oneOf } from '$lib/persisted.svelte'
   import { viewport } from '$lib/viewport.svelte'
   import type { Credential, MeterScopeState, Provider, ProviderMeter, SurfaceMeter, TestResult } from '$lib/types'
   import MeterBars from '../../../components/domain/MeterBars.svelte'
@@ -45,11 +48,33 @@
   } = $props()
 
   let error = $state('')
+  let credentialSearch = $state('')
   let credentialTestResults = $state<Record<string, TestResult | 'loading'>>({})
   const resultTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let testingAllCreds = $state(false)
   let testAllCredsCancel = $state(false)
   let cardMenu = $state<{ cred: Credential; anchor: HTMLElement } | null>(null)
+
+  type CredentialFilter = 'all' | 'enabled' | 'disabled'
+  const filterChoice = $derived(new Persisted<CredentialFilter>(`llm-router:credential-filter:${provider.id}`, 'all', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
+
+  const filterCounts = $derived({
+    all: credentials.length,
+    enabled: credentials.filter((c) => !c.disabled).length,
+    disabled: credentials.filter((c) => c.disabled).length,
+  })
+
+  const filteredCredentials = $derived.by(() => {
+    let list = credentials
+    if (filterChoice.value === 'enabled') list = list.filter((c) => !c.disabled)
+    if (filterChoice.value === 'disabled') list = list.filter((c) => c.disabled)
+    return filterByFields(list, credentialSearch, (c) => [
+      c.label || t('common.labels.unnamed'),
+      t(BILLING[c.billing]),
+      c.status?.text,
+      c.disabled_reason || undefined,
+    ])
+  })
 
   function toggleCardMenu(cred: Credential, anchor: HTMLElement): void {
     cardMenu = cardMenu?.cred.id === cred.id ? null : { cred, anchor }
@@ -299,16 +324,34 @@
   {/if}
 
   <div class="table-region">
-    <HStack valign="center" halign="end" wrap>
-      <Button icon={{ name: testingAllCreds ? 'stop' : 'network_check', filled: testingAllCreds }} onclick={testAllCredentials}>
-        {testingAllCreds ? t('credentials.testing') : t('credentials.test_all')}
-      </Button>
-      <Button buttonStyle="prominent" onclick={openAddCredential} icon={{ name: 'add' }}>{t('credentials.add')}</Button>
-    </HStack>
+    <Toolbar overflow="wrap">
+      <Picker
+        pickerStyle="segmented"
+        value={filterChoice.value}
+        options={[
+          { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
+          { value: 'enabled', label: t('common.labels.enabled'), badge: filterCounts.enabled },
+          { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
+        ]}
+        ariaLabel={t('credentials.filter.visibility')}
+        onchange={(next) => { filterChoice.value = next as CredentialFilter }}
+      />
+      <ToolbarSpacer />
+      <ToolbarItem priority={1}>
+        <Button icon={{ name: testingAllCreds ? 'stop' : 'network_check', filled: testingAllCreds }} onclick={testAllCredentials}>
+          {testingAllCreds ? t('credentials.testing') : t('credentials.test_all')}
+        </Button>
+      </ToolbarItem>
+      <ToolbarItem pinned>
+        <Button buttonStyle="prominent" onclick={openAddCredential} icon={{ name: 'add' }}>{t('credentials.add')}</Button>
+      </ToolbarItem>
+    </Toolbar>
+
+    <SearchField bind:value={credentialSearch} placeholder={t('credentials.filter.placeholder')} />
 
     <Table
       columns={credentialColumns}
-      rows={credentials}
+      rows={filteredCredentials}
       rowKey={(cred) => cred.id}
       loading={credentialsLoading}
       {...tableBounds}
@@ -371,7 +414,11 @@
         </VStack>
       {/snippet}
       {#snippet empty()}
-        <ContentUnavailable title={t('credentials.empty')} caption={t('credentials.empty_desc')} />
+        {#if credentials.length === 0}
+          <ContentUnavailable title={t('credentials.empty')} caption={t('credentials.empty_desc')} />
+        {:else}
+          <ContentUnavailable title={t('credentials.no_filter_match')} icon="search" />
+        {/if}
       {/snippet}
     </Table>
   </div>
