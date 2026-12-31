@@ -3,6 +3,7 @@ package luaplugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -552,5 +553,77 @@ ui.view("main", { render = function() return ui.text { "ok" } end, actions = { g
 		if _, err := service.Install(context.Background(), InstallRequest{Source: []byte(bad)}); err == nil {
 			t.Errorf("%s: expected install error", name)
 		}
+	}
+}
+
+func TestViewHandlesStayStableForUnchangedActions(t *testing.T) {
+	source := `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "test/stable-handles", name = "Stable Handles", version = "1.0.0", api = "3.0", hosts = { "example.com" } }
+local page = ui.view("main", {
+  init = function() return { count = 1, show = true } end,
+  render = function(view)
+    return ui.vstack {
+      ui.when(view.state.show, ui.button { "Save", on_click = { "save", id = view.state.count } }),
+      ui.button { "Bump", on_click = "bump" },
+      ui.button { "Toggle", on_click = "toggle" },
+    }
+  end,
+  actions = {
+    save = function() end,
+    bump = function(view) view.state.count = view.state.count + 1 end,
+    toggle = function(view) view.state.show = not view.state.show end,
+  },
+})
+plugin.page("main", { title = "Main", view = page })
+plugin.provider("stablehandles", { chat = function(ctx, request, reply) reply:finish("stop") end })
+`
+	service, record := installViewPlugin(t, source)
+	render, err := service.OpenView(context.Background(), ViewOpen{
+		Login: "login", Slot: SlotPluginPage, PluginID: record.ID, Page: "main", View: "main",
+	})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	save1 := findClick(render.Tree, "Save")
+	bump1 := findClick(render.Tree, "Bump")
+	toggle1 := findClick(render.Tree, "Toggle")
+
+	// Empty-handle values sync must preserve handles of unchanged actions.
+	synced, err := service.ViewEvent(context.Background(), "login", render.Session, render.Revision, "", nil, nil, "")
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := findClick(synced.Tree, "Save"); got != save1 {
+		t.Fatalf("Save handle changed on unchanged render: %s -> %s", save1, got)
+	}
+	if got := findClick(synced.Tree, "Bump"); got != bump1 {
+		t.Fatalf("Bump handle changed on unchanged render: %s -> %s", bump1, got)
+	}
+
+	// Changing action args must rotate that action's handle while keeping others stable.
+	bumped, err := service.ViewEvent(context.Background(), "login", synced.Session, synced.Revision, bump1, nil, nil, "")
+	if err != nil {
+		t.Fatalf("bump: %v", err)
+	}
+	if got := findClick(bumped.Tree, "Save"); got == save1 {
+		t.Fatalf("Save handle stayed %s after args changed", save1)
+	}
+	if got := findClick(bumped.Tree, "Bump"); got != bump1 {
+		t.Fatalf("Bump handle changed unexpectedly: %s -> %s", bump1, got)
+	}
+	save2 := findClick(bumped.Tree, "Save")
+
+	// Hiding the button for two renders must still invalidate its old handle.
+	hidden, err := service.ViewEvent(context.Background(), "login", bumped.Session, bumped.Revision, toggle1, nil, nil, "")
+	if err != nil {
+		t.Fatalf("hide: %v", err)
+	}
+	if _, err := service.ViewEvent(context.Background(), "login", hidden.Session, hidden.Revision, "", nil, nil, ""); err != nil {
+		t.Fatalf("sync while hidden: %v", err)
+	}
+	if _, err := service.ViewEvent(context.Background(), "login", hidden.Session, hidden.Revision+1, save2, nil, nil, ""); !errors.Is(err, ErrViewStale) {
+		t.Fatalf("expected ErrViewStale for removed button handle, got %v", err)
 	}
 }

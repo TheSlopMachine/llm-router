@@ -594,8 +594,8 @@
         text={node.text}
         title={node.tooltip ?? ''}
         ariaLabel={node.tooltip || node.text || undefined}
-        loading={Boolean(node.on_click) && node.busy === true && host.busy && host.busyHandle === node.on_click}
-        disabled={disabledOf(node) || (Boolean(node.on_click) && host.busy && host.busyHandle === node.on_click)}
+        loading={node.busy === true && host.isBusy(node.on_click)}
+        disabled={disabledOf(node) || host.isBusy(node.on_click)}
         onclick={(event) => click(node, event)}
       />
     {:else if node.type === 'menu'}

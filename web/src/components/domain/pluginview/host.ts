@@ -5,6 +5,8 @@ import type { ViewNode, ViewQuery, ViewRows } from '$lib/types'
 export interface ViewHost {
   readonly busy: boolean
   readonly busyHandle: string
+  /** True while the handle is running or queued to run. */
+  isBusy(handle: string | undefined): boolean
   /** Display value of a bound path: the local edit, else the value of the last render. */
   value(bind: string): unknown
   /** Records a local edit. The edit travels with the next event; on_change sends one now. */

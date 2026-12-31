@@ -1,5 +1,11 @@
 # Changelog
 
+## Done (2026-12-31, v4.0.5)
+
+- **Busy state for plugin view buttons.** Clicking a plugin view button right after editing a field now disables the button and shows its spinner immediately, and unchanged actions keep stable handles across re-renders so the busy state stays active until the action finishes.
+
+- **Drain active container requests before replacing outdated images.** Updating a plugin image now waits for active HTTP requests (including open streams) to finish before removing the old container, preventing mid-request EOF errors.
+
 ## Done (2026-12-31, v4.0.4)
 
 - **Per-action timeouts on `ui.view` actions.** View `actions` entries now accept `{ timeout = "3m", run = function(view, ctx, args, event) ... end }` (bounds `"1s"` to `"15m"`, default `"30s"`) alongside plain functions, so slow browser or Docker sign-in actions no longer hit the hardcoded 30s limit.

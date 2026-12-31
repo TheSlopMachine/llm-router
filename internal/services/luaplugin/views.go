@@ -1180,7 +1180,27 @@ func (inv *invocation) renderView(session *viewSession) (*ViewRender, uint64, er
 		return nil, 0, err
 	}
 	state, _ := view.RawGetString("state").(*lua.LTable)
-	renderer := &treeRenderer{inv: inv, L: L, locale: session.locale, slot: session.slot, state: state, handles: map[string]viewAction{}, bindings: map[string]viewBinding{}, loaders: map[string]string{}}
+	session.mutex.Lock()
+	reuseHandles := make(map[string]string, len(session.handles))
+	for id, action := range session.handles {
+		if key, ok := canonicalActionKey(action); ok {
+			if existing, exists := reuseHandles[key]; !exists || id < existing {
+				reuseHandles[key] = id
+			}
+		}
+	}
+	session.mutex.Unlock()
+	renderer := &treeRenderer{
+		inv:          inv,
+		L:            L,
+		locale:       session.locale,
+		slot:         session.slot,
+		state:        state,
+		handles:      map[string]viewAction{},
+		reuseHandles: reuseHandles,
+		bindings:     map[string]viewBinding{},
+		loaders:      map[string]string{},
+	}
 	children := L.NewTable()
 	appendChildren(L, children, results[0], false, 0)
 	tree := make([]any, 0, children.Len())
@@ -1300,6 +1320,7 @@ type treeRenderer struct {
 	slot          string
 	state         *lua.LTable
 	handles       map[string]viewAction
+	reuseHandles  map[string]string
 	bindings      map[string]viewBinding
 	loaders       map[string]string
 	subscriptions []viewSubscription
@@ -1318,6 +1339,18 @@ var knownWidgets = func() map[string]bool {
 	}
 	return known
 }()
+
+func canonicalActionKey(action viewAction) (string, bool) {
+	encoded, err := json.Marshal(struct {
+		Name      string         `json:"name"`
+		Args      map[string]any `json:"args,omitempty"`
+		Skippable bool           `json:"skippable,omitempty"`
+	}{Name: action.name, Args: action.args, Skippable: action.skippable})
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
+}
 
 func (renderer *treeRenderer) handle(value lua.LValue, skippable bool) (string, error) {
 	action := viewAction{skippable: skippable}
@@ -1352,6 +1385,18 @@ func (renderer *treeRenderer) handle(value lua.LValue, skippable bool) (string, 
 	definition := renderer.inv.sb.declared.views[renderer.inv.view.viewID]
 	if definition == nil || definition.actions[action.name] == nil {
 		return "", fmt.Errorf("the view declares no action %q", action.name)
+	}
+	if renderer.reuseHandles != nil {
+		if key, ok := canonicalActionKey(action); ok {
+			if id, exists := renderer.reuseHandles[key]; exists {
+				renderer.handles[id] = action
+				return id, nil
+			}
+			id := randomID("h")[:17]
+			renderer.reuseHandles[key] = id
+			renderer.handles[id] = action
+			return id, nil
+		}
 	}
 	id := randomID("h")[:17]
 	renderer.handles[id] = action

@@ -72,7 +72,7 @@
     event?: Record<string, unknown>
     source: 'tree' | 'modalClose' | 'other'
   }
-  let queue: QueuedEvent[] = []
+  let queue = $state<QueuedEvent[]>([])
   let currentTreeHandles = new Set<string>()
   let previousTreeHandles = new Set<string>()
   let currentBindNodes = new Map<string, ViewNode>()
@@ -329,6 +329,11 @@
     )
   }
 
+  function isHandleBusy(handle: string | undefined): boolean {
+    if (!handle || !busy) return false
+    return busyHandle === handle || queue.some((item) => item.handle === handle)
+  }
+
   const viewHost: ViewHost = {
     get busy() {
       return busy
@@ -336,6 +341,7 @@
     get busyHandle() {
       return busyHandle
     },
+    isBusy: isHandleBusy,
     value: (bind: string) => values[bind],
     edit,
     send: enqueue,
@@ -498,8 +504,8 @@
       label: node.text ?? '',
       buttonStyle: node.style === 'primary' ? 'prominent' : node.style === 'plain' ? 'text' : 'neutral',
       role: node.tint === 'danger' ? 'destructive' : undefined,
-      disabled: node.disabled === true || (Boolean(node.on_click) && busy && busyHandle === node.on_click),
-      loading: Boolean(node.on_click) && busy && node.busy === true && busyHandle === node.on_click,
+      disabled: node.disabled === true || isHandleBusy(node.on_click),
+      loading: node.busy === true && isHandleBusy(node.on_click),
       onclick: () => {
         if (node.on_click) enqueue(node.on_click)
       },

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TheSlopMachine/llm-router/internal/dockerengine"
@@ -20,6 +22,67 @@ type transportKey struct {
 	pluginID string
 	target   string
 	port     int
+}
+
+type containerKey struct {
+	pluginID string
+	target   string
+}
+
+type requestTracker struct {
+	count int
+	idle  chan struct{}
+}
+
+type trackedReadCloser struct {
+	io.ReadCloser
+	done func()
+}
+
+func (body *trackedReadCloser) Close() error {
+	err := body.ReadCloser.Close()
+	body.done()
+	return err
+}
+
+func (service *Service) beginRequest(key containerKey) func() {
+	service.requestsMu.Lock()
+	if service.inFlight == nil {
+		service.inFlight = map[containerKey]*requestTracker{}
+	}
+	tracker, ok := service.inFlight[key]
+	if !ok {
+		tracker = &requestTracker{idle: make(chan struct{})}
+		service.inFlight[key] = tracker
+	}
+	tracker.count++
+	service.requestsMu.Unlock()
+	return sync.OnceFunc(func() { service.endRequest(key) })
+}
+
+func (service *Service) endRequest(key containerKey) {
+	service.requestsMu.Lock()
+	tracker, ok := service.inFlight[key]
+	if ok {
+		tracker.count--
+		if tracker.count == 0 {
+			delete(service.inFlight, key)
+			close(tracker.idle)
+		}
+	}
+	service.requestsMu.Unlock()
+}
+
+// inFlightIdle returns a channel closed when active requests to key finish,
+// or (nil, true) when none are active.
+func (service *Service) inFlightIdle(key containerKey) (<-chan struct{}, bool) {
+	service.requestsMu.Lock()
+	defer service.requestsMu.Unlock()
+	tracker, ok := service.inFlight[key]
+	if !ok || tracker.count == 0 {
+		return nil, true
+	}
+	return tracker.idle, false
 }
 
 // Transport bounds of container HTTP clients.
@@ -104,7 +167,14 @@ type containerTransport struct {
 }
 
 func (transport containerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return transport.service.cachedTransport(transport.key, transport.dial).RoundTrip(request)
+	done := transport.service.beginRequest(containerKey{pluginID: transport.key.pluginID, target: transport.key.target})
+	response, err := transport.service.cachedTransport(transport.key, transport.dial).RoundTrip(request)
+	if err != nil || response == nil || response.Body == nil || response.Body == http.NoBody {
+		done()
+		return response, err
+	}
+	response.Body = &trackedReadCloser{ReadCloser: response.Body, done: done}
+	return response, nil
 }
 
 // cachedTransport returns the transport of key, creating it when missing.

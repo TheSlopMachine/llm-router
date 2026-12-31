@@ -252,11 +252,43 @@ func (service *Service) removeLabeled(ctx context.Context, current *session, lab
 	return failures
 }
 
+var retireDrainTimeout = 2 * time.Minute
+
+type outdatedContainer struct {
+	id    string
+	place target
+	image string
+}
+
+// waitContainerIdle waits until in-flight HTTP calls to key finish, the
+// context ends, or deadline passes. It returns true when idle.
+func (service *Service) waitContainerIdle(ctx context.Context, key containerKey, deadline time.Time) (bool, error) {
+	idle, ok := service.inFlightIdle(key)
+	if ok {
+		return true, nil
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return false, nil
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-idle:
+		return true, nil
+	case <-timer.C:
+		return false, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
 // retireOutdated removes the workload containers of a plugin that run an
 // outdated image: a reference the policy no longer declares, or an image ID
 // other than the one the reference resolves to now. A declared reference
 // with no image keeps its containers. Volumes stay, and the next ensure
-// creates the container again. It holds the plugin lock exclusively.
+// creates the container again. It waits outside the plugin lock for
+// in-flight HTTP calls to finish before removing each container.
 func (service *Service) retireOutdated(ctx context.Context, current *session, policy Policy) error {
 	declared := map[string]string{}
 	for _, request := range current.declaredImages(policy) {
@@ -267,12 +299,13 @@ func (service *Service) retireOutdated(ctx context.Context, current *session, po
 		declared[request.reference] = summary.ID
 	}
 	unlock := service.lockPlugin(policy.PluginID)
-	defer unlock()
 	containers, err := service.pluginContainers(ctx, current, policy.PluginID, "")
 	if err != nil {
+		unlock()
 		return err
 	}
 	var failures error
+	outdated := []outdatedContainer{}
 	for _, summary := range containers {
 		details, err := current.client.ContainerInspect(ctx, summary.ID)
 		if errors.Is(err, dockerengine.ErrNotFound) {
@@ -286,15 +319,53 @@ func (service *Service) retireOutdated(ctx context.Context, current *session, po
 		if listed && (imageID == "" || imageID == details.Image) {
 			continue
 		}
-		if err := current.client.ContainerRemove(ctx, details.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
-			failures = errors.Join(failures, service.faultFromError(err, "remove container %s", firstName(summary)))
-			continue
-		}
 		place := target{key: details.Config.Labels[labelKey], service: details.Config.Labels[labelService]}
-		service.dropTransports(func(key transportKey) bool {
-			return key.pluginID == policy.PluginID && key.target == place.String()
-		})
-		service.logInfo("Docker container outdated", "plugin_id", policy.PluginID, "container_key", place.String(), "image", details.Config.Image)
+		outdated = append(outdated, outdatedContainer{id: details.ID, place: place, image: details.Config.Image})
+	}
+	unlock()
+
+	for _, item := range outdated {
+		key := containerKey{pluginID: policy.PluginID, target: item.place.String()}
+		deadline := time.Now().Add(retireDrainTimeout)
+		for {
+			idle, err := service.waitContainerIdle(ctx, key, deadline)
+			if err != nil {
+				return errors.Join(failures, err)
+			}
+			unlock := service.lockPlugin(policy.PluginID)
+			_, stillIdle := service.inFlightIdle(key)
+			if !stillIdle && idle && time.Now().Before(deadline) {
+				unlock()
+				continue
+			}
+			details, err := current.client.ContainerInspect(ctx, item.id)
+			if errors.Is(err, dockerengine.ErrNotFound) {
+				unlock()
+				break
+			}
+			if err != nil {
+				unlock()
+				failures = errors.Join(failures, service.faultFromError(err, "inspect container %s", item.place.String()))
+				break
+			}
+			// Re-check under the lock in case Ensure replaced the container while draining.
+			imageID, listed := declared[details.Config.Image]
+			if listed && (imageID == "" || imageID == details.Image) {
+				unlock()
+				break
+			}
+			if err := current.client.ContainerRemove(ctx, details.ID); err != nil && !errors.Is(err, dockerengine.ErrNotFound) {
+				unlock()
+				failures = errors.Join(failures, service.faultFromError(err, "remove container %s", item.place.String()))
+				break
+			}
+			service.dropTransports(func(transport transportKey) bool {
+				return transport.pluginID == policy.PluginID && transport.target == item.place.String()
+			})
+			unlock()
+			service.logInfo("Docker container outdated", "plugin_id", policy.PluginID, "container_key", item.place.String(), "image", details.Config.Image)
+			break
+		}
 	}
 	return failures
 }

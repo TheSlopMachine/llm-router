@@ -29,6 +29,7 @@
     get busyHandle() {
       return host.busyHandle
     },
+    isBusy: (handle) => host.isBusy(handle),
     value: (bind) => host.value(bind),
     edit: (node, value, debounce) => host.edit(node, value, debounce),
     send: (handle, event) => host.send(handle, event),
@@ -67,8 +68,8 @@
           label: node.text ?? '',
           buttonStyle: node.style === 'primary' ? 'prominent' : node.style === 'plain' ? 'text' : 'neutral',
           role: node.tint === 'danger' ? 'destructive' : undefined,
-          disabled: node.disabled === true || (Boolean(node.on_click) && state.busy && state.busyHandle === node.on_click),
-          loading: Boolean(node.on_click) && state.busy && node.busy === true && state.busyHandle === node.on_click,
+          disabled: node.disabled === true || host.isBusy(node.on_click),
+          loading: node.busy === true && host.isBusy(node.on_click),
           onclick: () => {
             if (node.on_click) host.send(node.on_click)
           },

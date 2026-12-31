@@ -2,7 +2,11 @@ package dockerhost
 
 import (
 	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // A tag pulled again under the same name gets a new image ID. The next
@@ -84,5 +88,86 @@ func TestRetireOutdatedRemovesOutdatedContainers(t *testing.T) {
 	}
 	if daemon.container(current.gatewayName(policy.PluginID)) == nil {
 		t.Error("gateway was removed")
+	}
+}
+
+func TestRetireOutdatedWaitsForInFlightRequest(t *testing.T) {
+	ctx := context.Background()
+	service, current, daemon := newFakeSession(t)
+	policy := testPolicy(t)
+	if _, err := service.Ensure(ctx, policy, "web", ContainerSpec{Image: "node:20-alpine"}); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	daemon.mu.Lock()
+	daemon.images["node:20-alpine"] = "image-2"
+	daemon.mu.Unlock()
+
+	headersSent := make(chan struct{})
+	releaseBody := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		writer.(http.Flusher).Flush()
+		close(headersSent)
+		<-releaseBody
+		_, _ = writer.Write([]byte("done"))
+	}))
+	defer server.Close()
+
+	transport := containerTransport{
+		service: service,
+		key:     transportKey{pluginID: policy.PluginID, target: "web", port: 8080},
+		dial: func(dialCtx context.Context) (net.Conn, error) {
+			var dialer net.Dialer
+			return dialer.DialContext(dialCtx, "tcp", server.Listener.Addr().String())
+		},
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		t.Fatalf("round trip: %v", err)
+	}
+	<-headersSent
+
+	retired := make(chan error, 1)
+	go func() {
+		retired <- service.retireOutdated(ctx, current, policy)
+	}()
+
+	select {
+	case err := <-retired:
+		t.Fatalf("retireOutdated returned while streaming body was open: %v", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+	daemon.mu.Lock()
+	stillPresent := daemon.container(current.containerName(policy.PluginID, target{key: "web"})) != nil
+	daemon.mu.Unlock()
+	if !stillPresent {
+		t.Fatal("retireOutdated removed container while streaming body was open")
+	}
+
+	// Status must not deadlock while retireOutdated waits outside the plugin lock.
+	if _, err := service.Status(ctx, policy, "web"); err != nil {
+		t.Fatalf("status while draining: %v", err)
+	}
+
+	close(releaseBody)
+	if err := response.Body.Close(); err != nil {
+		t.Fatalf("close body: %v", err)
+	}
+	select {
+	case err := <-retired:
+		if err != nil {
+			t.Fatalf("retireOutdated failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("retireOutdated did not finish after body closed")
+	}
+	daemon.mu.Lock()
+	defer daemon.mu.Unlock()
+	if daemon.container(current.containerName(policy.PluginID, target{key: "web"})) != nil {
+		t.Fatal("outdated container still present after drain completed")
 	}
 }

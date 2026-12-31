@@ -59,6 +59,9 @@ type Service struct {
 	transportsMu sync.Mutex
 	transports   map[transportKey]*http.Transport
 
+	requestsMu sync.Mutex
+	inFlight   map[containerKey]*requestTracker
+
 	wslKeeper wslKeeper
 }
 
@@ -68,6 +71,7 @@ func New(database *db.Database) *Service {
 		database:   database.Handle,
 		images:     map[string]*imageTask{},
 		transports: map[transportKey]*http.Transport{},
+		inFlight:   map[containerKey]*requestTracker{},
 	}
 	svc.uplink = newUplinkManager(svc)
 	return svc
