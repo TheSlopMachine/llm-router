@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.1.0)
 
+- **Plugins and credentials toolbar polish.** Removed the spacer after the Plugins search field (with FUI `v6.5.2` stretching `Toolbar` rows that contain a filling `ToolbarItem`), restored contextual tab selection on `#/plugins` (`Updates` when compatible updates exist, else `Catalog`) resolved before mounting the picker so no slide animation plays, shortened the Catalog `Manage` and `Refresh` button labels, and right-aligned `Test all` and `Add credential` on the provider Credentials tab.
+
 - **Resilient legacy backup import.** Importing backups now normalizes Gen 1 and Gen 2 plugin IDs, matches official store repositories across trailing slashes, `.git` suffixes, host casing, and raw index URLs, resolves missing or pre-4.0 store plugins to their latest compatible API 3.0 version, skips missing, replaced, or unreachable store plugins with a `store_plugin_unavailable` warning while preserving orphan credentials (no dangling provider rows), and surfaces import warnings on the completion step.
 
 - **Informational plugin permissions.** Removed permission digest enforcement (`ApprovedDigest`, `permissions_digest`, `409 permissions_changed`) from plugin installs, updates, and backups. Removed the install and permission review modals so installing, updating, `Update all`, and file uploads run directly (keeping the Docker setup prompt when needed), and replaced the plugin info modal with a flat icon-heading-text floating view.

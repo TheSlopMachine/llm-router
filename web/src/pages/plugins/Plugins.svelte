@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
-  import { Banner, Button, ContentUnavailable, FilePicker, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, ToolbarSpacer, modal, toast } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, FilePicker, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, modal, toast } from '@fuckyouryan/fui'
   import PluginsTable from './components/PluginsTable.svelte'
   import ManageRepositoriesModal from './components/ManageRepositoriesModal.svelte'
   import { createPluginState } from './components/plugin-state.svelte'
@@ -16,7 +16,7 @@
     tab,
     ontabchange
   }: {
-    /** unset: Catalog while nothing is installed, else Installed */
+    /** unset: Updates when a compatible update is available, else Catalog */
     tab?: PluginsTab
     ontabchange: (next: PluginsTab) => void
   } = $props()
@@ -30,7 +30,7 @@
   let pluginsError = $state('')
   let storeError = $state('')
 
-  // Picked once from the local plugins load so store sync never shifts the active tab.
+  // Picked once before the picker mounts so the tab appears selected without animating.
   let defaultTab = $state<PluginsTab | null>(null)
 
   async function loadLocal(): Promise<void> {
@@ -42,7 +42,6 @@
       ])
       plugins = installedPlugins ?? []
       dockerConfigured = dockerConnection ? Boolean(dockerConnection.endpoint) : null
-      defaultTab ??= plugins.length === 0 ? 'catalog' : 'installed'
     } catch (e) {
       pluginsError = getErrorMessage(e)
     } finally {
@@ -58,11 +57,17 @@
         api.store.search(),
         api.store.updates().catch(() => ({ updates: [] as PluginUpdate[] })),
       ])
+      const loadedUpdates = updateList.updates ?? []
       repos = search.repos ?? []
-      updates = updateList.updates ?? []
+      updates = loadedUpdates
+      const compatibleUpdateExists = loadedUpdates.some(
+        (u) => u.update_available && (u.compatibility?.compatible ?? true) && u.new_permissions !== null,
+      )
+      defaultTab ??= compatibleUpdateExists ? 'updates' : 'catalog'
     } catch (e) {
       storeError = getErrorMessage(e)
     } finally {
+      defaultTab ??= 'catalog'
       storeLoading = false
     }
   }
@@ -76,8 +81,9 @@
   let refreshing = $state(false)
 
   let rows = $derived(buildPluginRows(plugins, repos, updates))
-  let view = $derived(tab ?? defaultTab ?? 'installed')
+  let view = $derived(tab ?? defaultTab ?? 'catalog')
   let visibleRows = $derived(rows[view].filter((row) => matchesRow(row, query)))
+  let pageLoading = $derived(pluginsLoading || (!tab && defaultTab === null && storeLoading))
   let tableLoading = $derived(view !== 'installed' && storeLoading && visibleRows.length === 0)
   let failedRepos = $derived(repos.filter((entry) => entry.error))
 
@@ -179,8 +185,8 @@
   {/if}
 {/snippet}
 
-<Swap key={pluginsLoading}>
-{#if pluginsLoading}
+<Swap key={pageLoading}>
+{#if pageLoading}
   <ProgressView />
 {:else if pluginsError && plugins.length === 0 && repos.length === 0}
   <Banner tint="danger" text={pluginsError} />
@@ -201,7 +207,6 @@
       <ToolbarItem pinned fill="md">
         <SearchField bind:value={query} placeholder={t('plugins.search')} />
       </ToolbarItem>
-      <ToolbarSpacer />
       {#if view === 'catalog'}
         <ToolbarItem priority={1}>
           <Button buttonStyle="prominent" icon={{ name: 'source' }} text={t('plugins.repo.manage')} onclick={openManageRepositories} />

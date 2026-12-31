@@ -124,7 +124,7 @@
     return panel
   })
 
-  // #/plugins leaves the tab to the page, which picks it from what is installed and updatable.
+  // #/plugins leaves the tab to the page, which picks Updates when available, else Catalog.
   let pluginsTab = $derived<PluginsTab | undefined>(
     routeSegments[0] === 'catalog' || routeSegments[0] === 'installed' || routeSegments[0] === 'updates' ? routeSegments[0] : undefined
   )

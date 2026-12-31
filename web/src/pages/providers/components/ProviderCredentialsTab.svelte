@@ -299,7 +299,7 @@
   {/if}
 
   <div class="table-region">
-    <HStack valign="center" wrap>
+    <HStack valign="center" halign="end" wrap>
       <Button icon={{ name: testingAllCreds ? 'stop' : 'network_check', filled: testingAllCreds }} onclick={testAllCredentials}>
         {testingAllCreds ? t('credentials.testing') : t('credentials.test_all')}
       </Button>
