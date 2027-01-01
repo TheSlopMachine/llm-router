@@ -1,10 +1,10 @@
 <script lang="ts">
-  // Provider models tab: unified filters and catalog actions above the table, automation section below.
+  // Provider models tab: unified filters, account selector, and catalog actions above the table, automation section below.
   import { onMount } from 'svelte'
   import {
     Banner, Button, Checkbox, ContentUnavailable, DeleteButton, Grid, HStack,
     Picker, SearchField, Section, Toggle, Toolbar, ToolbarItem, ToolbarSpacer,
-    VStack, confirmAt,
+    VStack, confirmAt, type PickerOption,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { hasFeature } from '$lib/capabilities'
@@ -12,11 +12,11 @@
   import { filterByFields } from '$lib/filter'
   import { t, tx } from '$lib/i18n.svelte'
   import { openFormModal } from '$lib/modal-helpers'
-  import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
+  import { ModelChecks, isFailingModel, reportCheck, reportTest, statusOrder, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
   import { RowSelection } from '$lib/row-selection.svelte'
   import { Persisted, oneOf } from '$lib/persisted.svelte'
   import { viewport } from '$lib/viewport.svelte'
-  import type { MeterScopeState, Provider, ProviderMeter, ProviderModel, SurfaceMeter } from '$lib/types'
+  import type { Credential, MeterScopeState, Provider, ProviderMeter, ProviderModel, SurfaceMeter } from '$lib/types'
   import MeterBars from '../../../components/domain/MeterBars.svelte'
   import ModelCheckButton from '../../../components/domain/ModelCheckButton.svelte'
   import ModelCheckStatus from '../../../components/domain/ModelCheckStatus.svelte'
@@ -29,6 +29,8 @@
 
   let {
     provider = $bindable(),
+    credentials = [],
+    credentialsEnabled = true,
     waitingText = '',
     initialModels,
     initialModelsError = '',
@@ -41,6 +43,8 @@
     stacked = false,
   }: {
     provider: Provider
+    credentials?: Credential[]
+    credentialsEnabled?: boolean
     /** set while the provider's containers prepare: a failed discovery shows it instead of the error */
     waitingText?: string
     initialModels?: ProviderModel[] | null
@@ -60,15 +64,38 @@
 
   const providerId = $derived(provider.id)
   const networkBacked = $derived(provider.type_key === 'network')
+  const showAccountPicker = $derived(credentialsEnabled && !networkBacked)
   const isShared = (state: MeterScopeState): boolean => !state.credential_id
 
+  const accountChoice = $derived(new Persisted<string>(`llm-router:model-account:${providerId}`, '', { parse: (stored) => stored }))
+  const effectiveAccount = $derived(
+    showAccountPicker && accountChoice.value && credentials.some((cred) => cred.id === accountChoice.value)
+      ? accountChoice.value
+      : '',
+  )
+
+  const accountOptions = $derived<PickerOption[]>([
+    { value: '', label: t('models.filter.all_accounts') },
+    ...credentials.map((cred) => ({
+      value: cred.id,
+      label: cred.label || t('common.labels.unnamed'),
+      ...(cred.disabled ? { badge: t('common.labels.disabled') } : {}),
+    })),
+  ])
+
   let error = $state('')
-  let models = $derived<ProviderModel[]>(initialModels ?? [])
-  let modelsLoading = $derived(initialModels === undefined && !initialModelsError)
-  let modelsError = $derived(initialModelsError)
-  let discoveryFailed = $derived(Boolean(initialModelsError))
+  let loadedModels = $state.raw<ProviderModel[] | null>(null)
+  let modelsLoading = $state(false)
+  let modelsError = $state('')
+  let discoveryFailed = $state(false)
   let modelSearch = $state('')
   let importing = $state(false)
+  let requestSequence = 0
+
+  const models = $derived<ProviderModel[]>(loadedModels ?? (effectiveAccount === '' ? (initialModels ?? []) : []))
+  const showingLoading = $derived(modelsLoading || (loadedModels === null && effectiveAccount === '' && initialModels === undefined && !initialModelsError))
+  const effectiveError = $derived(modelsError || (loadedModels === null && effectiveAccount === '' ? initialModelsError : ''))
+  const effectiveDiscoveryFailed = $derived(discoveryFailed || (loadedModels === null && effectiveAccount === '' && Boolean(initialModelsError)))
 
   type ModelFilter = 'all' | 'enabled' | 'disabled'
   const filterChoice = $derived(new Persisted<ModelFilter>(`llm-router:model-filter:${providerId}`, 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
@@ -76,9 +103,9 @@
   const selection = new RowSelection<string>()
 
   onMount(() => {
-    if (initialModels !== undefined || initialModelsError) {
-      checks.retainModels(providerId, models.map((model) => model.name))
-    } else {
+    if (effectiveAccount !== '') {
+      void reloadModels({ peek: true })
+    } else if (initialModels === undefined && !initialModelsError) {
       void reloadModels()
     }
     return () => checks.cancel()
@@ -87,6 +114,12 @@
   /** retries discovery: a key added to a credential-less provider, or containers that finished preparing */
   export function retryDiscovery(): void {
     void reloadModels()
+  }
+
+  /** refreshes live statuses from cache without hitting upstream discovery */
+  export function refreshStatuses(): void {
+    if (modelsLoading || importing || checks.testing) return
+    void reloadModels({ peek: true, silent: true })
   }
 
   // Writable deriveds: toggle writes override locally until the provider prop changes.
@@ -156,6 +189,14 @@
     return filterByFields(list, modelSearch, (row) => [row.id, row.name])
   })
 
+  async function selectAccount(next: string): Promise<void> {
+    if (next === accountChoice.value && loadedModels !== null) return
+    accountChoice.value = next
+    selection.clear()
+    checks.batchShown = false
+    await reloadModels({ credentialId: next, peek: true })
+  }
+
   async function saveModelsFilter(next: ModelFilter | 'testing'): Promise<void> {
     checks.batchShown = next === 'testing'
     if (next === 'testing') return
@@ -168,21 +209,34 @@
     }
   }
 
-  async function reloadModels(): Promise<void> {
-    modelsLoading = true
-    modelsError = ''
-    discoveryFailed = false
-    try {
-      models = await api.models.forProvider(providerId)
-      checks.retainModels(providerId, models.map((model) => model.name))
-    } catch (e) {
-      modelsError = `${t('models.discovery_failed')}: ${getErrorMessage(e)}`
-      models = []
-      discoveryFailed = true
-    } finally {
-      modelsLoading = false
+  async function reloadModels(options: { credentialId?: string; peek?: boolean; silent?: boolean } = {}): Promise<void> {
+    const credentialId = options.credentialId !== undefined ? options.credentialId : effectiveAccount
+    const sequence = ++requestSequence
+    if (!options.silent) {
+      modelsLoading = true
+      modelsError = ''
+      discoveryFailed = false
     }
-    onModelsChanged?.()
+    try {
+      const next = await api.models.forProvider(providerId, {
+        credentialId: credentialId || undefined,
+        peek: options.peek,
+      })
+      if (sequence !== requestSequence) return
+      loadedModels = next
+      modelsError = ''
+      discoveryFailed = false
+    } catch (e) {
+      if (sequence !== requestSequence) return
+      if (!options.silent) {
+        modelsError = `${t('models.discovery_failed')}: ${getErrorMessage(e)}`
+        loadedModels = []
+        discoveryFailed = true
+      }
+    } finally {
+      if (sequence === requestSequence && !options.silent) modelsLoading = false
+    }
+    if (!options.silent) onModelsChanged?.()
   }
 
   async function importModels(): Promise<void> {
@@ -191,9 +245,7 @@
     modelsError = ''
     try {
       const result = await api.models.import(providerId)
-      models = result.models
-      onModelsChanged?.()
-      checks.rememberAll(providerId, result.checks)
+      await reloadModels({ peek: true })
       const tested = Object.values(result.checks)
       reportCheck(tested.length, tested.filter((check) => !check.ok).length, result.disabled.length)
     } catch (e) {
@@ -206,7 +258,7 @@
   async function toggleModel(m: ProviderModel, enabled: boolean): Promise<void> {
     try {
       await api.models.setOverride(providerId, m.name, { disabled: !enabled })
-      await reloadModels()
+      await reloadModels({ peek: true })
     } catch (e) {
       modelsError = getErrorMessage(e)
     }
@@ -221,45 +273,50 @@
       disabled: m.disabled,
       inputModalities: m.input_modalities,
       outputModalities: m.output_modalities,
+      status: m.status,
     }
   }
 
   function applyProbe(target: CheckTarget, outcome: ProbeOutcome): void {
     if (outcome.writeError) modelsError = outcome.writeError
     const verified = outcome.verified
-    if (verified) models = models.map((model) => (model.name === target.name ? { ...model, ...verified } : model))
+    if (verified && loadedModels) {
+      loadedModels = loadedModels.map((model) => (model.name === target.name ? { ...model, ...verified } : model))
+    }
   }
 
   async function testModel(m: ProviderModel): Promise<void> {
+    const credentialId = effectiveAccount || undefined
     const target = targetOf(m)
-    const outcome = await checks.probe(target)
+    const outcome = await checks.probe(target, credentialId)
     applyProbe(target, outcome)
-    let disabled = 0
-    if (!outcome.result.ok && disableFailedModels && isFailingModel(outcome.result)) {
+    let disabled = outcome.result.disabled ? 1 : 0
+    if (!credentialId && !outcome.result.ok && disableFailedModels && isFailingModel(outcome.result)) {
       try {
         await api.models.setOverride(providerId, m.name, { disabled: true })
         disabled = 1
-        await reloadModels()
       } catch (e) {
         modelsError = getErrorMessage(e)
       }
     }
+    await reloadModels({ peek: true, silent: true })
     reportTest(m.name, outcome.result, disabled)
   }
 
   async function testTargets(targets: CheckTarget[], picked: boolean): Promise<void> {
-    const outcome = await checks.run(targets, { picked, onProbed: applyProbe })
+    const credentialId = effectiveAccount || undefined
+    const outcome = await checks.run(targets, { picked, credentialId, onProbed: applyProbe })
     if (!outcome) return
-    let disabledCount = 0
-    if (!outcome.cancelled && disableFailedModels && outcome.failing.length > 0) {
+    let disabledCount = outcome.disabledCount
+    if (!credentialId && !outcome.cancelled && disableFailedModels && outcome.failing.length > 0) {
       try {
         for (const target of outcome.failing) await api.models.setOverride(providerId, target.name, { disabled: true })
         disabledCount = outcome.failing.length
-        await reloadModels()
       } catch (e) {
         modelsError = getErrorMessage(e)
       }
     }
+    await reloadModels({ peek: true, silent: true })
     reportCheck(outcome.tested, outcome.failedCount, disabledCount)
   }
 
@@ -274,7 +331,7 @@
     modelsError = ''
     try {
       for (const m of pickedModels) await api.models.setOverride(providerId, m.name, { disabled })
-      await reloadModels()
+      await reloadModels({ peek: true })
     } catch (e) {
       modelsError = getErrorMessage(e)
     } finally {
@@ -283,7 +340,7 @@
   }
 
   function openAddCustomModel(): void {
-    openFormModal(AddCustomModelModal, { title: t('models.actions.add_custom'), size: 'md', props: { providerId }, onReload: () => void reloadModels() })
+    openFormModal(AddCustomModelModal, { title: t('models.actions.add_custom'), size: 'md', props: { providerId }, onReload: () => void reloadModels({ peek: true }) })
   }
 
   async function deleteCustomModel(m: ProviderModel, anchor: HTMLElement): Promise<void> {
@@ -295,7 +352,7 @@
         busyLabel: t('common.actions.deleting'),
         run: () => api.models.deleteOverride(providerId, m.name),
       })
-      if (deleted) await reloadModels()
+      if (deleted) await reloadModels({ peek: true })
     } catch (e) {
       modelsError = getErrorMessage(e)
     }
@@ -305,7 +362,7 @@
 {#snippet modelActions(m: ProviderModel)}
   <HStack>
     {#if m.local}
-      <ModelCheckButton {checks} {providerId} name={m.name} onclick={() => void testModel(m)} />
+      <ModelCheckButton {checks} {providerId} name={m.name} status={m.status} onclick={() => void testModel(m)} />
     {/if}
     {#if m.custom}
       <DeleteButton label={t('models.actions.delete_custom')} onclick={(e) => void deleteCustomModel(m, e.currentTarget as HTMLElement)} />
@@ -314,7 +371,7 @@
   </HStack>
 {/snippet}
 
-{#if discoveryFailed && !modelsLoading && waitingText}
+{#if effectiveDiscoveryFailed && !showingLoading && waitingText}
   {#if showSharedLimits}
     <Section title={t('meters.title')}>
       {#if metersError}
@@ -331,7 +388,7 @@
     </Section>
   {/if}
   <Banner tint="info" text={tx('models.discovery_waiting.status', { detail: waitingText })} />
-{:else if discoveryFailed && !modelsLoading}
+{:else if effectiveDiscoveryFailed && !showingLoading}
   {#if showSharedLimits}
     <Section title={t('meters.title')}>
       {#if metersError}
@@ -347,7 +404,7 @@
       {/if}
     </Section>
   {/if}
-  <Banner tint="danger" text={modelsError} />
+  <Banner tint="danger" text={effectiveError} />
 {:else}
   <VStack grow={!boundedLayout} spacing="section" minHeight={boundedLayout ? undefined : 'var(--app-section-min-h)'}>
     {#if showSharedLimits}
@@ -387,6 +444,17 @@
           ariaLabel={t('models.filter.visibility')}
           onchange={(next) => void saveModelsFilter(next as ModelFilter | 'testing')}
         />
+        {#if showAccountPicker}
+          <Picker
+            pickerStyle="menu"
+            autoWidth
+            searchThreshold={8}
+            value={effectiveAccount}
+            options={accountOptions}
+            ariaLabel={t('models.filter.account')}
+            onchange={(next) => void selectAccount(next)}
+          />
+        {/if}
         {#if !networkBacked}
           <ToolbarSpacer />
           <ToolbarItem priority={2}>
@@ -410,8 +478,8 @@
 
       <ModelFeatureFilter embedded models={rows} bind:picked={() => (checks.batchShown ? [] : featureFilter), (next) => { featureFilter = next; checks.batchShown = false }} />
 
-      {#if modelsError}
-        <Banner tint="danger" text={modelsError} />
+      {#if effectiveError}
+        <Banner tint="danger" text={effectiveError} />
       {/if}
 
       <ModelsTable
@@ -420,22 +488,22 @@
         showPrices
         lazy
         maxHeight={boundedLayout ? '60vh' : undefined}
-        loading={modelsLoading && models.length === 0}
-        statusValue={(model) => checks.statusOrder(providerId, model.id)}
+        loading={showingLoading && models.length === 0}
+        statusValue={(model) => statusOrder((model.source as ProviderModel).status)}
       >
         {#snippet select({ model })}
           <Checkbox checked={selection.has(model.fullId ?? '')} ariaLabel={t('models.bulk.select_row')} onchange={(next) => selection.set(model.fullId ?? '', next)} />
         {/snippet}
         {#snippet status({ model })}
           {@const m = model.source as ProviderModel}
-          <ModelCheckStatus {checks} {providerId} name={m.name} local={m.local} nodes={m.nodes} />
+          <ModelCheckStatus {checks} {providerId} name={m.name} status={m.status} local={m.local} nodes={m.nodes} />
         {/snippet}
         {#snippet actions({ model })}
           {@render modelActions(model.source as ProviderModel)}
         {/snippet}
         {#snippet empty()}
           {#if models.length === 0}
-            <ContentUnavailable title={t('providers.models.empty')} />
+            <ContentUnavailable title={effectiveAccount !== '' ? t('providers.models.account_empty') : t('providers.models.empty')} />
           {:else}
             <ContentUnavailable title={t('providers.models.no_filter_match')} icon="search" />
           {/if}

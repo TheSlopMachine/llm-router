@@ -26,6 +26,7 @@ type ModelCatalog interface {
 	RescheduleModelRecheck(ctx context.Context, providerID, modelName, endpoint, code string, expectedUpdatedAt, nextCheckAt time.Time) error
 	ClearModelRecheck(ctx context.Context, providerID, modelName string) error
 	DueModelRechecks(ctx context.Context, now time.Time, limit int) ([]modelinfo.ModelRecheck, error)
+	SaveModelCheck(ctx context.Context, check modelinfo.ModelCheckRecord) error
 }
 
 // ModelProber verifies one model. The router service satisfies it.

@@ -754,6 +754,7 @@ func (s *GormService) ClearCache(ctx context.Context) error {
 			&record.ModelInfo{},
 			&record.ModelInfoSnapshot{},
 			&record.ModelRecheck{},
+			&record.ModelCheckState{},
 		} {
 			if err := everything.Delete(model).Error; err != nil {
 				return db.Translate(err)

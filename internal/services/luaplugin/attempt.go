@@ -806,7 +806,11 @@ func (run *attemptRun) serve(handle *credentialHandle) (int, serveOutcome) {
 				case decided.coolGroup != "":
 					model, group = "", decided.coolGroup
 				}
-				if err := inv.block(credentialID, model, group, decided.duration, decided.reason); err != nil {
+				code := ""
+				if decided.err != nil {
+					code = decided.err.Code
+				}
+				if err := inv.block(credentialID, model, group, decided.duration, decided.reason, code); err != nil {
 					inv.fail(L, "try:cool", err)
 				}
 			}

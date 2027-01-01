@@ -51,6 +51,27 @@ func (s *Service) ModelGroup(providerID, model string) string {
 	return s.catalogs.get(providerID).groups[model]
 }
 
+// ModelCredentials returns a copy of the model-to-credential-IDs index for a
+// provider, or nil when the provider shares one catalog across credentials.
+func (s *Service) ModelCredentials(providerID string) map[string][]string {
+	credentials := s.catalogs.get(providerID).credentials
+	if credentials == nil {
+		return nil
+	}
+	copied := make(map[string][]string, len(credentials))
+	for model, ids := range credentials {
+		copied[model] = slices.Clone(ids)
+	}
+	return copied
+}
+
+// ModelsPerCredential reports whether a provider type fetches a separate model
+// catalog per credential.
+func (s *Service) ModelsPerCredential(typeKey string) bool {
+	_, provider, err := s.ProviderDescriptor(typeKey)
+	return err == nil && provider.ModelsPerCredential
+}
+
 // credentialListsModel reports whether a credential listed a model. Before
 // the first catalog fetch of a provider every credential qualifies, and the
 // request decides.
@@ -95,6 +116,70 @@ func (s *Service) storeCatalog(ctx context.Context, providerID string, catalog p
 	row := record.PluginCatalog{ProviderID: providerID, Credentials: credentials, Groups: groups}
 	if err := query.Create(ctx, s.cache, &row, clause.OnConflict{UpdateAll: true}); err != nil {
 		return fmt.Errorf("store the catalog of provider %q: %w", providerID, err)
+	}
+	return nil
+}
+
+// ForgetCredentials removes deleted credential IDs from every stored
+// per-credential catalog index.
+func (s *Service) ForgetCredentials(ctx context.Context, credentialIDs []string) error {
+	if len(credentialIDs) == 0 {
+		return nil
+	}
+	removed := make(map[string]bool, len(credentialIDs))
+	for _, id := range credentialIDs {
+		removed[id] = true
+	}
+	s.catalogs.mutex.Lock()
+	var changed []struct {
+		providerID string
+		catalog    providerCatalog
+	}
+	for providerID, catalog := range s.catalogs.providers {
+		if catalog.credentials == nil {
+			continue
+		}
+		dirty := false
+		updated := make(map[string][]string, len(catalog.credentials))
+		for model, ids := range catalog.credentials {
+			kept := make([]string, 0, len(ids))
+			for _, id := range ids {
+				if removed[id] {
+					dirty = true
+					continue
+				}
+				kept = append(kept, id)
+			}
+			if len(kept) > 0 {
+				updated[model] = kept
+			}
+		}
+		if dirty {
+			next := providerCatalog{credentials: updated, groups: catalog.groups}
+			s.catalogs.providers[providerID] = next
+			changed = append(changed, struct {
+				providerID string
+				catalog    providerCatalog
+			}{providerID: providerID, catalog: next})
+		}
+	}
+	s.catalogs.mutex.Unlock()
+	if s.cache == nil {
+		return nil
+	}
+	for _, entry := range changed {
+		credentials, err := json.Marshal(entry.catalog.credentials)
+		if err != nil {
+			return fmt.Errorf("encode the catalog of provider %q: %w", entry.providerID, err)
+		}
+		groups, err := json.Marshal(entry.catalog.groups)
+		if err != nil {
+			return fmt.Errorf("encode the meter groups of provider %q: %w", entry.providerID, err)
+		}
+		row := record.PluginCatalog{ProviderID: entry.providerID, Credentials: credentials, Groups: groups}
+		if err := query.Create(ctx, s.cache, &row, clause.OnConflict{UpdateAll: true}); err != nil {
+			return fmt.Errorf("store the catalog of provider %q: %w", entry.providerID, err)
+		}
 	}
 	return nil
 }

@@ -296,9 +296,9 @@
   {:else if isPluginDisabled(cred)}
     <Text variant="caption" tint="danger">{t('providers.detail.disabled_by_plugin')}{formatDisableReason(cred.disabled_reason)}</Text>
   {/if}
-  {#each cred.blocks as block (`${block.model}/${block.group}`)}
-    <Text variant="caption" tint="warning">
-      {[t('credentials.blocked.status'), block.model ?? block.group].filter(Boolean).join(' · ')}{#if block.reason}: {block.reason}{/if}{' · '}{t('meters.opens.label')} <RelativeTime date={block.until} />
+  {#each cred.blocks as block (block.code || block.reason)}
+    <Text variant="caption" tint="danger">
+      {t('credentials.blocked.status')}{#if block.reason}: {block.reason}{/if}{' · '}{t('meters.opens.label')} <RelativeTime date={block.until} />
     </Text>
   {/each}
   <MeterBars {meters} belongs={(state) => state.credential_id === cred.id} />

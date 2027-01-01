@@ -93,6 +93,26 @@ func (ModelRecheck) TableName() string {
 	return "model_rechecks"
 }
 
+// ModelCheckState stores the latest health probe outcome for one model and
+// credential. An empty CredentialID stores a provider-level check without a
+// single credential scope.
+type ModelCheckState struct {
+	ProviderID   string    `gorm:"primaryKey"`
+	ModelName    string    `gorm:"primaryKey"`
+	CredentialID string    `gorm:"primaryKey"`
+	OK           bool      `gorm:"not null"`
+	LatencyMs    int64     `gorm:"not null"`
+	Code         string    `gorm:"not null;default:''"`
+	Summary      string    `gorm:"not null;default:''"`
+	Error        string    `gorm:"not null;default:''"`
+	CheckedAt    time.Time `gorm:"not null"`
+}
+
+// TableName pins the model check states table name.
+func (ModelCheckState) TableName() string {
+	return "model_check_states"
+}
+
 // Dataset is the last download of one public data file, such as the model
 // ranking. The embedded snapshot serves while the row is missing.
 type Dataset struct {

@@ -370,7 +370,7 @@ func TestAvailableModelsIncludesVirtualWithoutCredentials(t *testing.T) {
 		t.Fatalf("expected zero virtual credentials, got %d", len(rows))
 	}
 
-	items, err := h.availableModels(ctx, false)
+	items, err := h.availableModels(ctx, false, "en")
 	if err != nil {
 		t.Fatalf("available models failed: %v", err)
 	}

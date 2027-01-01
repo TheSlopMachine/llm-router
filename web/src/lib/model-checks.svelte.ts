@@ -1,15 +1,12 @@
-// Model tests shared by the provider's model list and the global one: the probe, the check
-// records kept in this browser, and the toasts. A model is addressed by its provider id and name,
-// so a test from either page shows on both.
+// Model tests shared by the provider's model list and the global one: the probe runner,
+// live in-flight state, and toasts. Persisted check outcomes live on the backend per
+// (provider, model, credential).
 import { toast } from '@fuckyouryan/fui'
 import { api } from './api'
 import { hasModalities } from './capabilities'
 import { getErrorMessage } from './errors'
 import { t, tb, tx } from './i18n.svelte'
-import { Persisted, persistedKeys, removePersisted } from './persisted.svelte'
-import type { TestResult } from './types'
-
-export type CheckRecord = { result: TestResult; at: string }
+import type { ModelAccountStatus, TestResult } from './types'
 
 /** what a model test needs; both lists map their rows to it */
 export interface CheckTarget {
@@ -21,6 +18,7 @@ export interface CheckTarget {
   disabled: boolean
   inputModalities?: string[]
   outputModalities?: string[]
+  status: ModelAccountStatus
 }
 
 type Modalities = { input_modalities: string[]; output_modalities: string[] }
@@ -38,6 +36,8 @@ export interface RunOutcome {
   failedCount: number
   /** models whose failure proves them missing or unavailable */
   failing: CheckTarget[]
+  /** models already disabled by the backend during single-account probing */
+  disabledCount: number
   cancelled: boolean
 }
 
@@ -47,8 +47,6 @@ export interface BatchPlan {
   mode: BatchRetestMode
   targets: CheckTarget[]
 }
-
-const STORE_PREFIX = 'llm-router:model-checks:'
 
 /** Batch re-tests skip non-local, disabled, and billed media models. */
 export function isBatchCheckEligible(target: CheckTarget): boolean {
@@ -79,6 +77,17 @@ export function failureReason(result: TestResult): string {
 /** Only model failures disable a model. Credential, provider, and transport errors never do. */
 export function isFailingModel(result: TestResult): boolean {
   return result.code === 'model_unavailable' || result.code === 'not_found'
+}
+
+/** sort key of the status column: healthy, limited, failed, unavailable, unchecked */
+export function statusOrder(status: ModelAccountStatus): number {
+  switch (status.state) {
+    case 'healthy': return 0
+    case 'limited': return 1
+    case 'failed': return 2
+    case 'unavailable': return 3
+    case 'unchecked': return 4
+  }
 }
 
 /** one toast for one model test */
@@ -112,31 +121,6 @@ export class ModelChecks {
   #batch = $state.raw<ReadonlySet<string>>(new Set())
   #cancelled = false
   #running = $state<Record<string, true>>({})
-  // one store per provider, created when first needed; the key is the one the provider page used
-  #stores = new Map<string, Persisted<Record<string, CheckRecord>>>()
-
-  #store(providerId: string): Persisted<Record<string, CheckRecord>> {
-    let store = this.#stores.get(providerId)
-    if (store === undefined) {
-      store = new Persisted<Record<string, CheckRecord>>(`${STORE_PREFIX}${providerId}`, {}, {
-        parse: (stored) => JSON.parse(stored) as Record<string, CheckRecord>,
-        serialize: (value) => JSON.stringify(value),
-      })
-      this.#stores.set(providerId, store)
-    }
-    return store
-  }
-
-  record(providerId: string, name: string): CheckRecord | undefined {
-    return this.#store(providerId).value[name]
-  }
-
-  /** sort key of the status column: working, failed, never checked */
-  statusOrder(providerId: string, name: string): number {
-    const record = this.record(providerId, name)
-    if (!record) return 2
-    return record.result.ok ? 0 : 1
-  }
 
   isRunning(providerId: string, name: string): boolean {
     return this.#running[`${providerId}/${name}`] === true
@@ -151,7 +135,7 @@ export class ModelChecks {
   }
 
   /**
-   * Plans the next batch test: never checked and failed models come first.
+   * Plans the next batch test: never checked and non-healthy models come first.
    * Without any, it takes all eligible models.
    */
   batchPlan(targets: CheckTarget[]): BatchPlan {
@@ -160,39 +144,10 @@ export class ModelChecks {
     for (const target of targets) {
       if (!isBatchCheckEligible(target)) continue
       eligible.push(target)
-      const record = this.record(target.providerId, target.name)
-      if (!record || !record.result.ok) newOrFailed.push(target)
+      if (target.status.state !== 'healthy') newOrFailed.push(target)
     }
     if (newOrFailed.length > 0) return { mode: 'new_or_failed', targets: newOrFailed }
     return { mode: 'all', targets: eligible }
-  }
-
-  #remember(providerId: string, name: string, result: TestResult): void {
-    const store = this.#store(providerId)
-    store.value = { ...store.value, [name]: { result, at: new Date().toISOString() } }
-  }
-
-  /**
-   * Drops the records of models the provider no longer lists. Records are kept across visits, so
-   * without this every model a provider ever listed would stay. An empty list keeps them: a failed
-   * discovery is no proof the models are gone.
-   */
-  retainModels(providerId: string, names: string[]): void {
-    if (names.length === 0) return
-    const listed = new Set(names)
-    const store = this.#store(providerId)
-    const kept = Object.fromEntries(Object.entries(store.value).filter(([name]) => listed.has(name)))
-    if (Object.keys(kept).length !== Object.keys(store.value).length) store.value = kept
-  }
-
-  /** Drops the records of providers that no longer exist. */
-  retainProviders(providerIds: Set<string>): void {
-    for (const key of persistedKeys(STORE_PREFIX)) {
-      const providerId = key.slice(STORE_PREFIX.length)
-      if (providerIds.has(providerId)) continue
-      this.#stores.delete(providerId)
-      removePersisted(key)
-    }
   }
 
   /** Stops a run whose page closed: no one is left to see its results or cancel it. */
@@ -200,17 +155,12 @@ export class ModelChecks {
     if (this.testing) this.#cancelled = true
   }
 
-  /** keeps the checks of models a provider import tested */
-  rememberAll(providerId: string, results: Record<string, TestResult>): void {
-    for (const [name, result] of Object.entries(results)) this.#remember(providerId, name, result)
-  }
-
-  async probe(target: CheckTarget): Promise<ProbeOutcome> {
+  async probe(target: CheckTarget, credentialId?: string): Promise<ProbeOutcome> {
     const key = `${target.providerId}/${target.name}`
     this.#running = { ...this.#running, [key]: true }
     const outcome: ProbeOutcome = { result: { ok: false, latency_ms: 0 } }
     try {
-      outcome.result = await api.models.test(key, target.probeEndpoint)
+      outcome.result = await api.models.test(key, target.probeEndpoint, credentialId)
       if (outcome.result.ok && !hasModalities(target)) {
         // Rows with plugin-declared modalities skip this: the probe only proves liveness, and a
         // redundant write would mask model_specs.
@@ -232,7 +182,6 @@ export class ModelChecks {
     const rest = { ...this.#running }
     delete rest[key]
     this.#running = rest
-    this.#remember(target.providerId, target.name, outcome.result)
     return outcome
   }
 
@@ -241,12 +190,15 @@ export class ModelChecks {
    * returns undefined. A picked list is probed whole; an unpicked one skips disabled models and
    * the priced media generations (each video job bills on render, each image bills per image).
    */
-  async run(targets: CheckTarget[], options: { picked: boolean; onProbed?: (target: CheckTarget, outcome: ProbeOutcome) => void }): Promise<RunOutcome | undefined> {
+  async run(
+    targets: CheckTarget[],
+    options: { picked: boolean; credentialId?: string; onProbed?: (target: CheckTarget, outcome: ProbeOutcome) => void },
+  ): Promise<RunOutcome | undefined> {
     if (this.testing) {
       this.#cancelled = true
       return undefined
     }
-    const outcome: RunOutcome = { tested: 0, failedCount: 0, failing: [], cancelled: false }
+    const outcome: RunOutcome = { tested: 0, failedCount: 0, failing: [], disabledCount: 0, cancelled: false }
     const batch = targets.filter((target) =>
       options.picked ? target.local : isBatchCheckEligible(target),
     )
@@ -258,9 +210,10 @@ export class ModelChecks {
     try {
       for (const target of batch) {
         if (this.#cancelled) break
-        const probed = await this.probe(target)
+        const probed = await this.probe(target, options.credentialId)
         options.onProbed?.(target, probed)
         outcome.tested++
+        if (probed.result.disabled) outcome.disabledCount++
         if (!probed.result.ok) {
           outcome.failedCount++
           if (isFailingModel(probed.result)) outcome.failing.push(target)

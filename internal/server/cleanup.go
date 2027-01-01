@@ -73,10 +73,8 @@ func startupCleanup(logger *slog.Logger, credentialService *credential.GormServi
 	}
 }
 
-// wireInvalidation refreshes cached model lists and meter states when
-// providers or plugins change. Credential changes never invalidate a model
-// list: discovery uses the first answering key, so the upstream list does not
-// depend on the pool.
+// wireInvalidation refreshes cached model lists, model checks, and meter
+// states when providers, credentials, or plugins change.
 func wireInvalidation(logger *slog.Logger, providerService *provider.GormService, credentialService *credential.GormService, modelInfoService *modelinfo.GormService, luaService *luaplugin.Service, proxyService *proxypool.Service, dockerService *dockerhost.Service, meterService *meters.Service, genericAdapter *generic.Adapter) {
 	ctx := context.Background()
 	reevaluateMeters := func(providerID string) {
@@ -88,11 +86,32 @@ func wireInvalidation(logger *slog.Logger, providerService *provider.GormService
 		if err := meterService.ForgetCredentials(ctx, credentialIDs); err != nil {
 			logger.Warn("Meter cleanup fails", "subsystem", "meters", "count", len(credentialIDs), "error", err)
 		}
+		if err := modelInfoService.ForgetModelChecksForCredentials(ctx, credentialIDs); err != nil {
+			logger.Warn("Model check cleanup fails", "count", len(credentialIDs), "error", err)
+		}
+		if err := luaService.ForgetCredentials(ctx, credentialIDs); err != nil {
+			logger.Warn("Plugin catalog credential cleanup fails", "subsystem", "plugins", "count", len(credentialIDs), "error", err)
+		}
+	})
+	luaService.SetOnCredentialsReset(func(callCtx context.Context, providerID string, credentialIDs []string, perCredential bool) {
+		if len(credentialIDs) > 0 {
+			if err := modelInfoService.ForgetModelChecksForCredentials(callCtx, credentialIDs); err != nil {
+				logger.Warn("Model check cleanup fails", "provider_id", providerID, "count", len(credentialIDs), "error", err)
+			}
+		}
+		if perCredential {
+			if err := modelInfoService.InvalidateProvider(callCtx, providerID); err != nil {
+				logger.Warn("Model cache invalidate fails", "provider_id", providerID, "error", err)
+			}
+		}
 	})
 	invalidate := func(change provider.Change) {
 		if change.Deleted {
 			if err := meterService.ForgetProvider(ctx, change.ProviderID); err != nil {
 				logger.Warn("Meter cleanup fails", "subsystem", "meters", "provider_id", change.ProviderID, "error", err)
+			}
+			if err := modelInfoService.ForgetModelChecksForProvider(ctx, change.ProviderID); err != nil {
+				logger.Warn("Model check cleanup fails", "provider_id", change.ProviderID, "error", err)
 			}
 			if err := luaService.ForgetProvider(ctx, change.ProviderID); err != nil {
 				logger.Warn("Plugin catalog cleanup fails", "subsystem", "plugins", "provider_id", change.ProviderID, "error", err)

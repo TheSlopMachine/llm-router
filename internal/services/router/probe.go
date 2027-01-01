@@ -181,6 +181,12 @@ func (s *Service) logProbeResult(model models.ModelId, result TestResult) {
 // never disable models; callers disable explicitly on ModelUnavailable
 // verdicts.
 func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoint string) TestResult {
+	return s.TestModelForCredential(ctx, modelID, endpoint, "")
+}
+
+// TestModelForCredential behaves like TestModel, scoped to a single credential
+// when credentialID is non-empty.
+func (s *Service) TestModelForCredential(ctx context.Context, modelID models.ModelId, endpoint, credentialID string) TestResult {
 	if endpoint == "" {
 		endpoint = "chat"
 	}
@@ -202,6 +208,21 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 		result := TestResult{Error: err.Error(), Code: apierrors.ToAPIError(err).Code, Latency: time.Since(start).Milliseconds(), Summary: "probe failed"}
 		s.logProbeResult(modelID, result)
 		return result
+	}
+	if credentialID != "" {
+		credential, credErr := s.credentialService.Get(ctx, credentialID)
+		if credErr != nil {
+			s.debug("Probing model fails for missing credential",
+				"provider_id", providerID, "model", modelID.String(), "credential_id", credentialID,
+				"reason", "credential_not_found", "error", credErr)
+			return TestResult{Error: "credential not found", Code: "not_found", Summary: "probe failed", Latency: time.Since(start).Milliseconds()}
+		}
+		if credential.ProviderID != providerID {
+			s.debug("Probing model fails for mismatched credential provider",
+				"provider_id", providerID, "model", modelID.String(), "credential_id", credentialID,
+				"reason", "credential_provider_mismatch", "detail", credential.ProviderID)
+			return TestResult{Error: "credential does not belong to this provider", Code: "invalid_request_error", Summary: "probe failed", Latency: time.Since(start).Milliseconds()}
+		}
 	}
 	if !resolved.IsLua() {
 		s.debug("Probing model skips unsupported model check",
@@ -230,6 +251,9 @@ func (s *Service) TestModel(ctx context.Context, modelID models.ModelId, endpoin
 		Record: func(used luaplugin.RequestRecord) {
 			accounting.ReportFrom(checkCtx).Use(resolved.Instance.ID, modelID, used)
 		},
+	}
+	if credentialID != "" {
+		metadata.AllowedCredentials = []string{credentialID}
 	}
 	family, input := testFamily(endpoint)
 	health, checkError := luaService.TestModel(checkCtx, metadata, family, input)

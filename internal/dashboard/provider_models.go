@@ -3,6 +3,7 @@ package dashboard
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
@@ -12,11 +13,15 @@ import (
 
 // apiProviderModels returns the provider's models merged with admin overrides
 // @Summary      List provider models with overrides
-// @Description  Returns the upstream model list merged with enable/disable state and custom models.
+// @Description  Returns the upstream model list merged with enable/disable state, custom models, and live availability status.
 // @Tags         Providers
 // @Produce      json
 // @Param        id path string true "Provider ID"
-// @Success      200 {array} modelinfo.ModelView
+// @Param        credential_id query string false "Limit models and status to one credential"
+// @Param        peek query bool false "Read cache only without upstream discovery"
+// @Param        locale query string false "Locale"
+// @Success      200 {array} providerModelView
+// @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
 // @Failure      404 {object} models.ErrorResponse
 // @Failure      502 {object} models.ErrorResponse
@@ -24,11 +29,37 @@ import (
 // @Router       /api/llm-router/dashboard/providers/{id}/models [get]
 func (h *Handler) apiProviderModels(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("id")
-	if _, ok := h.loadVisibleProvider(r.Context(), providerID); !ok {
+	instance, ok := h.loadVisibleProvider(r.Context(), providerID)
+	if !ok {
 		h.jsonErr(w, http.StatusNotFound, "provider not found")
 		return
 	}
-	views, err := h.gormModelInfoService.MergedView(r.Context(), providerID)
+	credentialID := r.URL.Query().Get("credential_id")
+	if credentialID != "" {
+		cred, err := h.gormCredentialService.Get(r.Context(), credentialID)
+		if err != nil || cred.ProviderID != providerID {
+			h.jsonErr(w, http.StatusNotFound, "credential not found")
+			return
+		}
+	}
+	peek := false
+	if raw := r.URL.Query().Get("peek"); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			h.jsonErr(w, http.StatusBadRequest, "peek must be true or false")
+			return
+		}
+		peek = parsed
+	}
+	var (
+		views []modelinfo.ModelView
+		err   error
+	)
+	if peek {
+		views, err = h.gormModelInfoService.PeekMergedView(r.Context(), providerID)
+	} else {
+		views, err = h.gormModelInfoService.MergedView(r.Context(), providerID)
+	}
 	if err != nil {
 		h.logWarn("Provider model listing fails", "provider_id", providerID, "error", err)
 		h.jsonErr(w, http.StatusBadGateway, discoveryErrorMessage(err))
@@ -39,10 +70,12 @@ func (h *Handler) apiProviderModels(w http.ResponseWriter, r *http.Request) {
 	}
 	// Viewing warms the cache on a miss; rebuild managed virtual models
 	// from the warmed list so they never linger missing until a toggle.
-	if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), providerID); err != nil {
-		h.logWarn("Managed virtual model sync fails", "provider_id", providerID, "error", err)
+	if !peek && credentialID == "" && h.gormVirtualService != nil {
+		if _, err := h.gormVirtualService.SyncProviderModels(r.Context(), providerID); err != nil {
+			h.logWarn("Managed virtual model sync fails", "provider_id", providerID, "error", err)
+		}
 	}
-	h.json(w, http.StatusOK, views)
+	h.json(w, http.StatusOK, h.attachModelStatuses(r.Context(), instance, credentialID, requestLocale(r), views))
 }
 
 // apiProviderModelSetOverride creates or updates the override for one model
@@ -331,20 +364,22 @@ func (h *Handler) apiProviderVirtualSettingsUpdate(w http.ResponseWriter, r *htt
 
 // apiModelTest verifies one model through the type's check_model handler.
 // @Summary      Test model
-// @Description  Delegates liveness to the plugin check_model handler and reports success and latency. Endpoint passes through verbatim (chat default); the plugin reports unsupported endpoints.
+// @Description  Delegates liveness to the plugin check_model handler and reports success and latency. When credential_id is set, probes only that credential and disables the model globally only if every owning enabled credential is unavailable.
 // @Tags         Models
 // @Accept       json
 // @Produce      json
-// @Param        body body object{model_id=string,endpoint=string} true "Full model id (provider/model) plus probe endpoint"
-// @Success      200 {object} object{ok=bool,latency_ms=int,error=string,response=string,quota_exceeded=bool,code=string,summary=string,proxy=string}
+// @Param        body body object{model_id=string,endpoint=string,credential_id=string} true "Full model id (provider/model), optional probe endpoint, and optional credential id"
+// @Success      200 {object} object{ok=bool,latency_ms=int,error=string,response=string,quota_exceeded=bool,code=string,summary=string,proxy=string,disabled=bool}
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
+// @Failure      404 {object} models.ErrorResponse
 // @Security     SessionAuth
 // @Router       /api/llm-router/dashboard/models/test [post]
 func (h *Handler) apiModelTest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ModelID  string `json:"model_id"`
-		Endpoint string `json:"endpoint"`
+		ModelID      string `json:"model_id"`
+		Endpoint     string `json:"endpoint"`
+		CredentialID string `json:"credential_id"`
 	}
 	if !h.decodeJSONBody(w, r, &body, maxDashboardJSONBytes, "invalid request body") {
 		return
@@ -354,16 +389,95 @@ func (h *Handler) apiModelTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	modelID := models.ModelId(body.ModelID)
-	result := h.routerService.TestModel(r.Context(), modelID, body.Endpoint)
-	if h.maintenanceService != nil {
+	providerID, modelName, parseErr := modelID.Parse()
+	if parseErr != nil {
+		h.jsonErr(w, http.StatusBadRequest, parseErr.Error())
+		return
+	}
+	if body.CredentialID != "" {
+		cred, err := h.gormCredentialService.Get(r.Context(), body.CredentialID)
+		if err != nil {
+			h.jsonErr(w, http.StatusNotFound, "credential not found")
+			return
+		}
+		if cred.ProviderID != providerID {
+			h.jsonErr(w, http.StatusBadRequest, "credential does not belong to this provider")
+			return
+		}
+	}
+	result := h.routerService.TestModelForCredential(r.Context(), modelID, body.Endpoint, body.CredentialID)
+	disabled := false
+	if body.CredentialID != "" {
+		if h.gormModelInfoService != nil {
+			if saveErr := h.gormModelInfoService.SaveModelCheck(r.Context(), modelinfo.ModelCheckRecord{
+				ProviderID:   providerID,
+				ModelName:    modelName,
+				CredentialID: body.CredentialID,
+				OK:           result.OK,
+				LatencyMs:    result.Latency,
+				Code:         result.Code,
+				Summary:      result.Summary,
+				Error:        result.Error,
+			}); saveErr != nil {
+				h.logWarn("Model check state save fails", "provider_id", providerID, "model", body.ModelID, "credential_id", body.CredentialID, "error", saveErr)
+			}
+		}
+		if result.OK && h.metersService != nil {
+			h.metersService.UnblockModel(providerID, body.CredentialID, modelName)
+		}
+		if !result.OK && result.ModelUnavailable() {
+			if instance, err := h.gormProviderService.Get(r.Context(), providerID); err == nil {
+				if enabled, _ := instance.Config["disable_failed_models"].(bool); enabled && h.gormModelInfoService != nil {
+					if views, err := h.gormModelInfoService.PeekMergedView(r.Context(), providerID); err == nil {
+						statuses := h.resolveProviderModelStatuses(r.Context(), providerID, instance.TypeKey, "", requestLocale(r), views)
+						if statuses[modelName].State == modelStatusUnavailable {
+							if disableErr := h.gormModelInfoService.DisableModel(r.Context(), providerID, modelName); disableErr != nil {
+								h.logError("Model auto-disable fails", "provider_id", providerID, "model", body.ModelID, "error", disableErr)
+							} else {
+								disabled = true
+								if h.gormVirtualService != nil {
+									if _, syncErr := h.gormVirtualService.SyncProviderModels(r.Context(), providerID); syncErr != nil {
+										h.logWarn("Managed virtual model sync fails", "provider_id", providerID, "error", syncErr)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	} else if h.maintenanceService != nil {
 		h.maintenanceService.ObserveModelCheck(r.Context(), modelID, body.Endpoint, result)
 	}
 	if !result.OK {
 		arguments := []any{"model", body.ModelID, "endpoint", body.Endpoint, "error", result.Error}
+		if body.CredentialID != "" {
+			arguments = append(arguments, "credential_id", body.CredentialID)
+		}
 		if result.Proxy != "" {
 			arguments = append(arguments, "proxy_url", result.Proxy)
 		}
 		h.logWarn("Model probe fails", arguments...)
 	}
-	h.json(w, http.StatusOK, result)
+	h.json(w, http.StatusOK, struct {
+		OK            bool   `json:"ok"`
+		Latency       int64  `json:"latency_ms"`
+		Error         string `json:"error,omitempty"`
+		Response      string `json:"response,omitempty"`
+		QuotaExceeded bool   `json:"quota_exceeded,omitempty"`
+		Code          string `json:"code,omitempty"`
+		Summary       string `json:"summary,omitempty"`
+		Proxy         string `json:"proxy,omitempty"`
+		Disabled      bool   `json:"disabled,omitempty"`
+	}{
+		OK:            result.OK,
+		Latency:       result.Latency,
+		Error:         result.Error,
+		Response:      result.Response,
+		QuotaExceeded: result.QuotaExceeded,
+		Code:          result.Code,
+		Summary:       result.Summary,
+		Proxy:         result.Proxy,
+		Disabled:      disabled,
+	})
 }

@@ -234,7 +234,9 @@ func (inv *invocation) usableCredentials(query usableQuery) ([]*models.Credentia
 		if credential.ExpiresAt != nil && !now.Before(*credential.ExpiresAt) && !refresh {
 			continue
 		}
-		if usage != nil && usage.Closed(inv.instance.ID, credential.ID, query.model, group) != nil {
+		// Manual single-credential probes test whether a cooled model recovered.
+		bypassBlocks := inv.probe && inv.restricted && len(inv.allowed) == 1
+		if !bypassBlocks && usage != nil && usage.Closed(inv.instance.ID, credential.ID, query.model, group) != nil {
 			continue
 		}
 		if query.model != "" && inv.provider.ModelsPerCredential && !inv.service.credentialListsModel(inv.instance.ID, credential.ID, query.model) {
@@ -272,6 +274,25 @@ func (inv *invocation) usableCredentials(query usableQuery) ([]*models.Credentia
 	return usable, nil
 }
 
+func isTemporaryClosureCode(code string) bool {
+	return code == "" || code == luaerror.CodeRateLimit || code == luaerror.CodeQuota
+}
+
+func closureCodePriority(code string) int {
+	switch code {
+	case luaerror.CodeModelNotFound:
+		return 0
+	case luaerror.CodePermission:
+		return 1
+	case luaerror.CodePayment:
+		return 2
+	case luaerror.CodeAuthentication:
+		return 3
+	default:
+		return 4
+	}
+}
+
 // exhaustionError explains why no credential answers a query.
 func (inv *invocation) exhaustionError(query usableQuery) *luaerror.Error {
 	_, store, _, usage := inv.service.wiring()
@@ -284,10 +305,13 @@ func (inv *invocation) exhaustionError(query usableQuery) *luaerror.Error {
 	}
 	now := inv.sb.clock.Now()
 	group := cmp.Or(query.group, inv.service.ModelGroup(inv.instance.ID, query.model))
-	var soonest *Closure
+	var soonestMeter, soonestTemporary, chosenPermanent *Closure
 	considered, exhausted := 0, 0
 	for _, credential := range listed {
 		if credential.Disabled || !inv.credentialAllowed(credential.ID) {
+			continue
+		}
+		if query.model != "" && inv.provider.ModelsPerCredential && !inv.service.credentialListsModel(inv.instance.ID, credential.ID, query.model) {
 			continue
 		}
 		considered++
@@ -300,19 +324,43 @@ func (inv *invocation) exhaustionError(query usableQuery) *luaerror.Error {
 		}
 		if closure.Meter != "" {
 			exhausted++
+			if soonestMeter == nil || closure.Until.Before(soonestMeter.Until) {
+				soonestMeter = closure
+			}
+			continue
 		}
-		if soonest == nil || closure.Until.Before(soonest.Until) {
-			soonest = closure
+		if isTemporaryClosureCode(closure.Code) {
+			if soonestTemporary == nil || closure.Until.Before(soonestTemporary.Until) {
+				soonestTemporary = closure
+			}
+			continue
+		}
+		if chosenPermanent == nil ||
+			closureCodePriority(closure.Code) < closureCodePriority(chosenPermanent.Code) ||
+			(closureCodePriority(closure.Code) == closureCodePriority(chosenPermanent.Code) && closure.Until.Before(chosenPermanent.Until)) {
+			chosenPermanent = closure
 		}
 	}
-	if soonest == nil {
+	if considered == 0 || (soonestMeter == nil && soonestTemporary == nil && chosenPermanent == nil) {
 		return luaerror.New(luaerror.CodeUnavailable, "no usable credential")
 	}
-	wait := max(soonest.Until.Sub(now), time.Second)
 	if exhausted == considered {
-		return luaerror.New(luaerror.CodeQuota, fmt.Sprintf("every credential is out of %s", soonest.Reason)).WithRetryAfter(wait)
+		wait := max(soonestMeter.Until.Sub(now), time.Second)
+		return luaerror.New(luaerror.CodeQuota, fmt.Sprintf("every credential is out of %s", soonestMeter.Reason)).WithRetryAfter(wait)
 	}
-	return luaerror.New(luaerror.CodeRateLimit, "every credential is cooling down").WithRetryAfter(wait)
+	if soonestTemporary != nil || soonestMeter != nil {
+		soonest := soonestTemporary
+		if soonest == nil || (soonestMeter != nil && soonestMeter.Until.Before(soonest.Until)) {
+			soonest = soonestMeter
+		}
+		wait := max(soonest.Until.Sub(now), time.Second)
+		return luaerror.New(luaerror.CodeRateLimit, "every credential is cooling down").WithRetryAfter(wait)
+	}
+	message := chosenPermanent.Reason
+	if message == "" {
+		message = "no usable credential"
+	}
+	return luaerror.New(chosenPermanent.Code, message)
 }
 
 // credentialsValue builds ctx.credentials.
@@ -512,7 +560,7 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 		if options.Has("model") && options.Has("group") {
 			L.RaiseError("credential:cool: pass model or group, not both")
 		}
-		if err := handle.inv.block(handle.credential.ID, options.String("model", ""), options.String("group", ""), duration, options.String("reason", "")); err != nil {
+		if err := handle.inv.block(handle.credential.ID, options.String("model", ""), options.String("group", ""), duration, options.String("reason", ""), ""); err != nil {
 			handle.inv.fail(L, "credential:cool", err)
 		}
 		return 0
@@ -551,6 +599,7 @@ func credentialMethods(L *lua.LState) *lua.LTable {
 			if err := handle.inv.usageRecorder(L, "credential:update").ForgetCredentials(handle.inv.ctx, []string{updated.ID}); err != nil {
 				handle.inv.fail(L, "credential:update", err)
 			}
+			handle.inv.notifyCredentialsReset([]string{updated.ID})
 		}
 		handle.credential = updated
 		handle.data = nil
@@ -610,14 +659,17 @@ func coolDuration(L *lua.LState) time.Duration {
 }
 
 // block closes a credential, or one model or meter group of it.
-func (inv *invocation) block(credentialID, model, group string, duration time.Duration, reason string) error {
+func (inv *invocation) block(credentialID, model, group string, duration time.Duration, reason, code string) error {
 	_, _, _, usage := inv.service.wiring()
 	if usage == nil || inv.instance == nil {
 		return errors.New("the usage engine is not available")
 	}
-	until := usage.Block(BlockScope{ProviderID: inv.instance.ID, CredentialID: credentialID, Model: model, Group: group}, reason, duration)
+	until := usage.Block(BlockScope{ProviderID: inv.instance.ID, CredentialID: credentialID, Model: model, Group: group}, reason, code, duration)
 	inv.service.sticky.forget(credentialID)
 	attributes := []any{"plugin", inv.record.ID, "provider_id", inv.providerID(), "credential_id", credentialID, "reason", reason, "until", until.UTC().Format(time.RFC3339)}
+	if code != "" {
+		attributes = append(attributes, "code", code)
+	}
 	if model != "" {
 		attributes = append(attributes, "model", model)
 	}
@@ -637,7 +689,7 @@ func (inv *invocation) reject(credentialID, reason string) {
 	}
 	logger := inv.service.getLogger()
 	if !inv.disableFailed() {
-		if err := inv.block(credentialID, "", "", 0, reason); err != nil {
+		if err := inv.block(credentialID, "", "", 0, reason, luaerror.CodeAuthentication); err != nil {
 			logger.Error("Credential block fails", "plugin", inv.record.ID, "credential_id", credentialID, "error", err.Error())
 			return
 		}
@@ -729,7 +781,20 @@ func (inv *invocation) createCredential(data map[string]any, label string, expir
 			return nil, err
 		}
 	}
+	inv.notifyCredentialsReset(nil)
 	return created, nil
+}
+
+func (inv *invocation) notifyCredentialsReset(credentialIDs []string) {
+	if inv.instance == nil || inv.provider == nil {
+		return
+	}
+	inv.service.wiringMu.RLock()
+	hook := inv.service.credentialsReset
+	inv.service.wiringMu.RUnlock()
+	if hook != nil {
+		hook(inv.ctx, inv.instance.ID, credentialIDs, inv.provider.ModelsPerCredential)
+	}
 }
 
 // patchCredential merges patch into the data, validates and saves, then

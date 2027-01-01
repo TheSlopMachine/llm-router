@@ -39,8 +39,8 @@ export interface Credential {
   disabled_by?: 'admin' | 'system' | 'healthcheck' | 'plugin' | null
   disabled_reason?: string | null
   disabled_at?: string | null
-  /** what closes the key, or one model or meter group of it, for a time */
-  blocks: { model?: string; group?: string; reason?: string; until: string }[]
+  /** terminal blocks closing the whole credential for a time */
+  blocks: { model?: string; group?: string; reason?: string; code?: string; until: string }[]
   order?: number
   request_count?: number
   success_count?: number
@@ -110,6 +110,22 @@ export interface ModelReasoning {
   mandatory?: boolean
 }
 
+export type ModelStatusState = 'healthy' | 'limited' | 'unavailable' | 'failed' | 'unchecked'
+
+export interface ModelAccountStatus {
+  state: ModelStatusState
+  latency_ms?: number
+  code?: string
+  summary?: string
+  error?: string
+  checked_at?: string
+  until?: string
+  total_accounts?: number
+  available_accounts?: number
+  unavailable_accounts?: number
+  limited_accounts?: number
+}
+
 export interface ProviderModel {
   name: string
   display_name: string
@@ -136,6 +152,7 @@ export interface ProviderModel {
   /** both are absent when no price is known */
   pricing?: ModelPricing
   price_source?: PriceSource
+  status: ModelAccountStatus
 }
 
 /** One model import: the merged list, the tests of the new models, and the models it disabled. */
@@ -161,6 +178,7 @@ export interface TestResult {
   code?: string
   summary?: string
   proxy?: string
+  disabled?: boolean
 }
 
 // Discriminated success/error result. New code prefers this over the flat
@@ -482,6 +500,7 @@ export interface AvailableModel {
   /** both are absent when no price is known */
   pricing?: ModelPricing
   price_source?: PriceSource
+  status: ModelAccountStatus
 }
 
 export interface VirtualModel {

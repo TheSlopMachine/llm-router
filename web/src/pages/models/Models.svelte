@@ -13,7 +13,7 @@
   import { t, tx } from '$lib/i18n.svelte'
   import { Button, Checkbox, ContentUnavailable, DeleteButton, HStack, Picker, ProgressView, SearchField, Section, Swap, Toggle, Banner, Header, confirmAt } from '@fuckyouryan/fui'
   import { hasFeature } from '$lib/capabilities'
-  import { ModelChecks, isFailingModel, reportCheck, reportTest, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
+  import { ModelChecks, isFailingModel, reportCheck, reportTest, statusOrder, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
   import { RowSelection } from '$lib/row-selection.svelte'
   import { rankModels, matchesVirtualModel } from '$lib/model-search'
   import { unionMembers as unionIds, minPositive, maxPositive } from '$lib/model-aggregates'
@@ -155,20 +155,12 @@
     const failures: string[] = []
     if (models.status === 'fulfilled') {
       allModels = models.value
-      const namesByProvider = new Map<string, string[]>()
-      for (const model of allModels) {
-        const names = namesByProvider.get(model.provider_id)
-        if (names) names.push(model.model_name)
-        else namesByProvider.set(model.provider_id, [model.model_name])
-      }
-      for (const [providerId, names] of namesByProvider) checks.retainModels(providerId, names)
     } else {
       failures.push(getErrorMessage(models.reason))
     }
     if (virtual.status === 'fulfilled') virtualModels = Array.isArray(virtual.value) ? (virtual.value as VirtualModel[]) : []
     else failures.push(getErrorMessage(virtual.reason))
     if (providers.status === 'fulfilled') {
-      checks.retainProviders(new Set((providers.value as Provider[]).map((p) => p.id)))
       disableFailedProviders = new Set(
         (providers.value as Provider[])
           .filter((p) => p.config?.disable_failed_models === true)
@@ -199,6 +191,7 @@
       disabled: model.disabled,
       inputModalities: model.input_modalities,
       outputModalities: model.output_modalities,
+      status: model.status,
     }
   }
 
@@ -219,11 +212,11 @@
       try {
         await api.models.setOverride(model.provider_id, model.model_name, { disabled: true })
         disabled = 1
-        await load()
       } catch (e) {
         error = getErrorMessage(e)
       }
     }
+    await load()
     reportTest(model.full_model_id, outcome.result, disabled)
   }
 
@@ -236,11 +229,11 @@
       try {
         for (const target of failing) await api.models.setOverride(target.providerId, target.name, { disabled: true })
         disabledCount = failing.length
-        await load()
       } catch (e) {
         error = getErrorMessage(e)
       }
     }
+    await load()
     reportCheck(outcome.tested, outcome.failedCount, disabledCount)
   }
 
@@ -338,7 +331,7 @@
 
 {#snippet statusCell({ model }: { model: ModelsTableModel })}
   {@const source = model.source as AvailableModel}
-  <ModelCheckStatus {checks} providerId={source.provider_id} name={source.model_name} local={source.local} nodes={source.nodes} />
+  <ModelCheckStatus {checks} providerId={source.provider_id} name={source.model_name} status={source.status} local={source.local} nodes={source.nodes} />
 {/snippet}
 
 <Swap key={loading}>
@@ -390,7 +383,7 @@
     {loading}
     select={kind === 'real' ? selectCell : undefined}
     status={kind === 'real' ? statusCell : undefined}
-    statusValue={(model) => checks.statusOrder(model.providerId ?? '', model.id)}
+    statusValue={(model) => statusOrder((model.source as AvailableModel).status)}
   >
     {#snippet actions({ model })}
       {#if model.kind === 'virtual'}
@@ -407,7 +400,7 @@
         {@const realModel = model.source as AvailableModel}
         <HStack valign="center" halign="end">
           {#if realModel.local}
-            <ModelCheckButton {checks} providerId={realModel.provider_id} name={realModel.model_name} onclick={() => void testModel(realModel)} />
+            <ModelCheckButton {checks} providerId={realModel.provider_id} name={realModel.model_name} status={realModel.status} onclick={() => void testModel(realModel)} />
           {/if}
           {#if realModel.custom}
             <DeleteButton label={t('models.actions.delete_custom')} onclick={(e) => void deleteCustomModel(realModel, e.currentTarget as HTMLElement)} />

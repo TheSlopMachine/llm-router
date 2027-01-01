@@ -243,6 +243,7 @@
       if (document.hidden) return
       void loadMeters()
       if (credentialsEnabled) void loadCredentials()
+      modelsTab?.refreshStatuses()
     }, LIMIT_REFRESH)
     return () => {
       stopDocker()
@@ -406,6 +407,8 @@
     <ProviderModelsTab
       bind:this={modelsTab}
       bind:provider={() => p, (next) => { provider = next }}
+      {credentials}
+      {credentialsEnabled}
       waitingText={docker.waitText}
       {initialModels}
       {initialModelsError}

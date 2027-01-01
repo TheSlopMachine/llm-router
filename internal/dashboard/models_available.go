@@ -33,6 +33,7 @@ type availableModelView struct {
 	Nodes               int                    `json:"nodes"`
 	Pricing             *models.ModelPricing   `json:"pricing,omitempty"`
 	PriceSource         string                 `json:"price_source,omitempty" enums:"provider,catalog"`
+	Status              ModelAccountStatus     `json:"status"`
 }
 
 // apiAvailableModels documentation
@@ -58,7 +59,7 @@ func (h *Handler) apiAvailableModels(w http.ResponseWriter, r *http.Request) {
 		includeDisabled = parsed
 	}
 
-	items, err := h.availableModels(r.Context(), includeDisabled)
+	items, err := h.availableModels(r.Context(), includeDisabled, requestLocale(r))
 	if err != nil {
 		h.logError("Available model listing fails", "error", err)
 		h.jsonErr(w, http.StatusInternalServerError, err.Error())
@@ -70,7 +71,7 @@ func (h *Handler) apiAvailableModels(w http.ResponseWriter, r *http.Request) {
 
 // availableModels lists the models of enabled non-virtual providers; disabled
 // models only when includeDisabled.
-func (h *Handler) availableModels(ctx context.Context, includeDisabled bool) ([]availableModelView, error) {
+func (h *Handler) availableModels(ctx context.Context, includeDisabled bool, locale string) ([]availableModelView, error) {
 	providers, err := h.gormProviderService.List(ctx)
 	if err != nil {
 		return nil, err
@@ -89,6 +90,7 @@ func (h *Handler) availableModels(ctx context.Context, includeDisabled bool) ([]
 			continue
 		}
 
+		statuses := h.resolveProviderModelStatuses(ctx, providerRecord.ID, providerRecord.TypeKey, "", locale, modelInfos)
 		for _, modelInfo := range modelInfos {
 			if modelInfo.Disabled && !includeDisabled {
 				continue
@@ -96,6 +98,10 @@ func (h *Handler) availableModels(ctx context.Context, includeDisabled bool) ([]
 			displayName := modelInfo.DisplayName
 			if displayName == "" {
 				displayName = modelInfo.Name
+			}
+			status := statuses[modelInfo.Name]
+			if status.State == "" {
+				status.State = modelStatusUnchecked
 			}
 
 			items = append(items, availableModelView{
@@ -121,6 +127,7 @@ func (h *Handler) availableModels(ctx context.Context, includeDisabled bool) ([]
 				Nodes:               modelInfo.Nodes,
 				Pricing:             modelInfo.Pricing,
 				PriceSource:         modelInfo.PriceSource,
+				Status:              status,
 			})
 		}
 	}

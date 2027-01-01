@@ -44,6 +44,7 @@ type CredentialBlock struct {
 	Model        string    `gorm:"primaryKey"`
 	Group        string    `gorm:"primaryKey;column:meter_group"`
 	Reason       string    `gorm:"not null"`
+	Code         string    `gorm:"not null;default:''"`
 	Until        time.Time `gorm:"not null"`
 	// Refusals counts the blocks in a row whose end nobody knew.
 	Refusals int `gorm:"not null"`

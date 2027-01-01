@@ -95,6 +95,19 @@ func TestCatalogSurvivesARestartAndAFailedFetch(t *testing.T) {
 	if keys := usable(restarted); keys != "a" {
 		t.Fatalf("credentials after a failed fetch: %q", keys)
 	}
+	if !restarted.ModelsPerCredential("catalog") {
+		t.Fatal("expected ModelsPerCredential to return true")
+	}
+	index := restarted.ModelCredentials(instance.ID)
+	if len(index["a"]) != 1 || len(index["b"]) != 1 {
+		t.Fatalf("ModelCredentials = %+v, want one credential per model", index)
+	}
+	if err := restarted.ForgetCredentials(ctx, index["a"]); err != nil {
+		t.Fatalf("forget credential: %v", err)
+	}
+	if after := restarted.ModelCredentials(instance.ID); len(after["a"]) != 0 || len(after["b"]) != 1 {
+		t.Fatalf("ModelCredentials after forget = %+v", after)
+	}
 
 	if err := restarted.ForgetProvider(ctx, instance.ID); err != nil {
 		t.Fatalf("forget provider: %v", err)

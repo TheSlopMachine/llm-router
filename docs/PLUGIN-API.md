@@ -1084,7 +1084,7 @@ A credential object:
 | `credential:stick()` | First choice for this conversation and model until closed, rejected or replaced. |
 | `credential:update(patch)` | Merges `patch` into `data` and saves. `json.null` deletes a key. Runs `validate`. In a view it also forgets the credential's readings and cooldowns: a person who signs in again may use another account. |
 | `credential:refresh()` | Runs the provider's `credentials.refresh` now, with the same single-flight rule. |
-| `credential:status { text, tint, detail }` | Shows a short status in the credential list, such as the plan name or a sign-in problem. `tint` is `"neutral"`, `"info"`, `"success"`, `"warning"` or `"danger"`. Replaces the previous status. `credential:status(nil)` clears it. Limits and balances are [meters](#meters), not statuses. |
+| `credential:status { text, tint, detail }` | Shows a short status in the credential list, strictly for account-level state such as the plan name or a sign-in problem, never for per-model errors. `tint` is `"neutral"`, `"info"`, `"success"`, `"warning"` or `"danger"`. Replaces the previous status. `credential:status(nil)` clears it. Limits and balances are [meters](#meters), not statuses. |
 | `credential:observe(meter, observation)` | Records a meter reading for this credential. See [Meters](#meters). |
 | `credential:billing(kind)` | Sets how requests on this credential are paid. See [Billing kinds](#billing-kinds). |
 
@@ -1099,6 +1099,7 @@ They survive a restart and never show in charts.
 - **Unknown end.** Pass no duration. The pause starts at one minute and doubles with every refusal in a row, up to six hours. A served request starts it over. Refusals that arrive while the scope is already closed do not count.
 - **Longest wins.** A cooldown never shortens a longer one.
 - **Early end.** A healthy test from the dashboard, switching the credential off and on, and new credential data open it at once. Background tests do not.
+- **Display and exhaustion.** Only terminal whole-account blocks (`authentication_error`, `payment_required`, `permission_denied`) appear on the Credentials tab; per-model and per-group blocks and transient pauses surface on the Models tab. When every credential is closed without a meter and none is temporarily cooling down, the attempt raises the block's error code instead of `rate_limit`.
 
 ## Usage, cost and limits
 

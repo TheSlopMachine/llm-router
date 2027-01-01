@@ -10,6 +10,7 @@ import (
 
 	lua "github.com/TheSlopMachine/gopher-lua"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 	"github.com/TheSlopMachine/llm-router/internal/services/proxypool"
 )
@@ -99,7 +100,7 @@ func (s *Service) TestCredential(ctx context.Context, providerID, typeKey string
 		switch result.Status {
 		case TestLimited:
 			if len(inv.observed) == 0 {
-				if err := inv.block(credential.ID, "", "", min(result.RetryAfter, maxBlockDuration), truncateText(result.Message, maxStatusText)); err != nil {
+				if err := inv.block(credential.ID, "", "", min(result.RetryAfter, maxBlockDuration), truncateText(result.Message, maxStatusText), luaerror.CodeRateLimit); err != nil {
 					return err
 				}
 			}

@@ -47,6 +47,7 @@ var RegistryCache = []migrate.Migration{
 	{Version: 20, Name: "plugin_repo_reindex", Up: upCacheReindexPluginRepos},
 	{Version: 21, Name: "plugin_repo_indexed_api", Up: upCachePluginRepoIndexedAPI},
 	{Version: 22, Name: "cache_plugin_api_three_ids", Up: upCachePluginAPIThreeIDs},
+	{Version: 23, Name: "model_account_status", Up: upCacheModelAccountStatus},
 }
 
 type cacheSession struct {

@@ -214,7 +214,7 @@ func (s *Service) blockRows() []record.CredentialBlock {
 		for scope, block := range blocks {
 			rows = append(rows, record.CredentialBlock{
 				ProviderID: scope.ProviderID, CredentialID: scope.CredentialID, Model: scope.Model, Group: scope.Group,
-				Reason: block.reason, Until: block.until, Refusals: block.refusals,
+				Reason: block.reason, Code: block.code, Until: block.until, Refusals: block.refusals,
 			})
 		}
 	}

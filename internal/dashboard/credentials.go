@@ -38,6 +38,20 @@ type credentialView struct {
 	Status *statusView `json:"status,omitempty"`
 }
 
+// isTerminalAccountBlock reports whether a block is a terminal error of the
+// whole credential (not scoped to a model or group, and not a transient pause).
+func isTerminalAccountBlock(block luaplugin.Block) bool {
+	if block.Model != "" || block.Group != "" {
+		return false
+	}
+	switch block.Code {
+	case "authentication_error", "payment_required", "permission_denied":
+		return true
+	default:
+		return false
+	}
+}
+
 // toCredentialView renders a credential of owner, which is nil when the
 // provider is gone.
 func (h *Handler) toCredentialView(r *http.Request, credential *models.Credential, owner *models.ProviderInstance) credentialView {
@@ -66,7 +80,11 @@ func (h *Handler) toCredentialView(r *http.Request, credential *models.Credentia
 		view.Status = h.pluginStatus(owner.TypeKey, credential.StatusJSON, requestLocale(r))
 	}
 	if h.metersService != nil {
-		view.Blocks = h.metersService.Blocks(credential.ProviderID, credential.ID)
+		for _, block := range h.metersService.Blocks(credential.ProviderID, credential.ID) {
+			if isTerminalAccountBlock(block) {
+				view.Blocks = append(view.Blocks, block)
+			}
+		}
 	}
 	return view
 }
@@ -145,6 +163,11 @@ func (h *Handler) apiCredentialsCreate(w http.ResponseWriter, r *http.Request) {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if h.luaService != nil && h.luaService.ModelsPerCredential(provider.TypeKey) && h.gormModelInfoService != nil {
+		if invalidateErr := h.gormModelInfoService.InvalidateProvider(r.Context(), body.ProviderID); invalidateErr != nil {
+			h.logWarn("Model cache invalidate fails", "provider_id", body.ProviderID, "error", invalidateErr)
+		}
+	}
 	h.logInfo("Credential created", "credential_id", credential.ID, "provider_id", body.ProviderID)
 	h.json(w, http.StatusOK, h.toCredentialView(r, credential, provider))
 }
@@ -204,13 +227,28 @@ func (h *Handler) apiCredentialsUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 // reopenCredential ends what closes a credential after a person changed it.
-// Other data can belong to another account, so its limits go as well.
+// Other data can belong to another account, so its limits and checks go as well.
 func (h *Handler) reopenCredential(ctx context.Context, credential *models.Credential, replaced, enabled bool) error {
 	switch {
-	case h.metersService == nil:
 	case replaced:
-		return h.metersService.ForgetCredentials(ctx, []string{credential.ID})
-	case enabled:
+		if h.metersService != nil {
+			if err := h.metersService.ForgetCredentials(ctx, []string{credential.ID}); err != nil {
+				return err
+			}
+		}
+		if h.gormModelInfoService != nil {
+			if err := h.gormModelInfoService.ForgetModelChecksForCredentials(ctx, []string{credential.ID}); err != nil {
+				return err
+			}
+			if h.luaService != nil {
+				if owner, err := h.gormProviderService.Get(ctx, credential.ProviderID); err == nil && h.luaService.ModelsPerCredential(owner.TypeKey) {
+					if invalidateErr := h.gormModelInfoService.InvalidateProvider(ctx, credential.ProviderID); invalidateErr != nil {
+						h.logWarn("Model cache invalidate fails", "provider_id", credential.ProviderID, "error", invalidateErr)
+					}
+				}
+			}
+		}
+	case enabled && h.metersService != nil:
 		h.metersService.Unblock(credential.ProviderID, credential.ID)
 	}
 	return nil

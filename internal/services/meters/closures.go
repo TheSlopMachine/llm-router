@@ -36,6 +36,7 @@ func pause(refusals int) time.Duration {
 // refusals in a row.
 type blockState struct {
 	reason   string
+	code     string
 	until    time.Time
 	refusals int
 }
@@ -57,7 +58,7 @@ func blockCovers(scope luaplugin.BlockScope, credentialID, model, group string) 
 // when it opens again. Without a duration the pause grows with every refusal
 // in a row. Requests that ran in parallel are one refusal, and a block never
 // shortens a longer one.
-func (s *Service) Block(scope luaplugin.BlockScope, reason string, duration time.Duration) time.Time {
+func (s *Service) Block(scope luaplugin.BlockScope, reason, code string, duration time.Duration) time.Time {
 	now := s.now().UTC()
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -74,7 +75,7 @@ func (s *Service) Block(scope luaplugin.BlockScope, reason string, duration time
 	if closed && !until.After(block.until) {
 		return block.until
 	}
-	block.reason, block.until = reason, until
+	block.reason, block.code, block.until = reason, code, until
 	s.setBlock(scope, block)
 	s.changes.note(scope.ProviderID, luaplugin.TopicCredentials)
 	return until
@@ -117,6 +118,18 @@ func (s *Service) Unblock(providerID, credentialID string) {
 	})
 }
 
+// UnblockModel ends the block of one model on a credential.
+func (s *Service) UnblockModel(providerID, credentialID, model string) {
+	if model == "" {
+		return
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.dropBlocks(func(scope luaplugin.BlockScope, _ blockState) bool {
+		return scope.ProviderID == providerID && scope.CredentialID == credentialID && scope.Model == model
+	})
+}
+
 // Blocks lists the active blocks of a credential, the whole key first.
 func (s *Service) Blocks(providerID, credentialID string) []luaplugin.Block {
 	now := s.now()
@@ -124,7 +137,7 @@ func (s *Service) Blocks(providerID, credentialID string) []luaplugin.Block {
 	s.mutex.RLock()
 	for scope, block := range s.blocks[providerID] {
 		if scope.CredentialID == credentialID && block.until.After(now) {
-			output = append(output, luaplugin.Block{Model: scope.Model, Group: scope.Group, Reason: block.reason, Until: block.until})
+			output = append(output, luaplugin.Block{Model: scope.Model, Group: scope.Group, Reason: block.reason, Code: block.code, Until: block.until})
 		}
 	}
 	s.mutex.RUnlock()
@@ -140,21 +153,21 @@ func (s *Service) Blocks(providerID, credentialID string) []luaplugin.Block {
 func (s *Service) Closed(providerID, credentialID, model, group string) *luaplugin.Closure {
 	now := s.now()
 	var closure *luaplugin.Closure
-	note := func(meter, reason string, until time.Time) {
+	note := func(meter, reason, code string, until time.Time) {
 		if until.After(now) && (closure == nil || until.After(closure.Until)) {
-			closure = &luaplugin.Closure{Meter: meter, Reason: reason, Until: until}
+			closure = &luaplugin.Closure{Meter: meter, Reason: reason, Code: code, Until: until}
 		}
 	}
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()
 	for _, entry := range s.exhausted[providerID] {
 		if covers(entry.scope, entry.key, credentialID, model, group) {
-			note(entry.key.Meter, entry.title, entry.until)
+			note(entry.key.Meter, entry.title, "", entry.until)
 		}
 	}
 	for scope, block := range s.blocks[providerID] {
 		if blockCovers(scope, credentialID, model, group) {
-			note("", block.reason, block.until)
+			note("", block.reason, block.code, block.until)
 		}
 	}
 	return closure

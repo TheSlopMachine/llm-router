@@ -222,6 +222,14 @@ func (s *Service) SetModelMissing(missing func(providerID, model string)) {
 	s.modelMissing = missing
 }
 
+// SetOnCredentialsReset wires cache and model-check cleanup after credentials
+// are created or replaced through a plugin view or job.
+func (s *Service) SetOnCredentialsReset(hook func(ctx context.Context, providerID string, credentialIDs []string, perCredential bool)) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.credentialsReset = hook
+}
+
 func usedCredentials(inv *invocation) []string {
 	used := make([]string, 0, len(inv.used))
 	for id := range inv.used {

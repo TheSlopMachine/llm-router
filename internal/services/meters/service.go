@@ -118,7 +118,7 @@ func (s *Service) Load(ctx context.Context) error {
 	defer s.mutex.Unlock()
 	for _, row := range blocks {
 		scope := luaplugin.BlockScope{ProviderID: row.ProviderID, CredentialID: row.CredentialID, Model: row.Model, Group: row.Group}
-		s.setBlock(scope, blockState{reason: row.Reason, until: row.Until, refusals: row.Refusals})
+		s.setBlock(scope, blockState{reason: row.Reason, code: row.Code, until: row.Until, refusals: row.Refusals})
 	}
 	s.blocksChanged = false
 	for _, row := range rows {

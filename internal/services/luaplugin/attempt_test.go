@@ -35,12 +35,12 @@ func newMemoryUsage() *memoryUsage {
 	return &memoryUsage{blocks: map[BlockScope]Closure{}, durations: map[BlockScope]time.Duration{}, exhausted: map[string]Closure{}}
 }
 
-func (usage *memoryUsage) Block(scope BlockScope, reason string, duration time.Duration) time.Time {
+func (usage *memoryUsage) Block(scope BlockScope, reason, code string, duration time.Duration) time.Time {
 	usage.mutex.Lock()
 	defer usage.mutex.Unlock()
 	usage.durations[scope] = duration
 	until := time.Now().Add(max(duration, time.Minute))
-	usage.blocks[scope] = Closure{Reason: reason, Until: until}
+	usage.blocks[scope] = Closure{Reason: reason, Code: code, Until: until}
 	return until
 }
 
@@ -385,7 +385,7 @@ func TestExhaustedKeysRaiseQuotaAndMixedOnesRateLimit(t *testing.T) {
 			t.Fatalf("the message must name the meter: %q", pluginError.Err.Message)
 		}
 		delete(usage.exhausted, "b")
-		usage.Block(BlockScope{ProviderID: "kit-provider", CredentialID: "b"}, "rate limited", time.Minute)
+		usage.Block(BlockScope{ProviderID: "kit-provider", CredentialID: "b"}, "rate limited", "rate_limit", time.Minute)
 	}
 }
 
@@ -456,5 +456,135 @@ plugin.provider("scoped", {
 				t.Fatalf("blocks = %+v, want %+v (%q)", usage.blocks, tc.want, tc.reason)
 			}
 		})
+	}
+}
+
+func TestExhaustionErrorPreservesPermanentAndMixedCodes(t *testing.T) {
+	source := `
+local plugin = require("plugin")
+local ui = require("ui")
+local errors = require("errors")
+plugin.manifest { id = "acme/exh", name = "Exhaust", version = "1.0.0", api = "3.0", hosts = { "api.exh.example" } }
+plugin.provider("exh", {
+  credentials = { ui.raw_json_form },
+  models = { { name = "m1" } },
+  chat = function(ctx, request, reply)
+    ctx:attempt {
+      cooldown = "model",
+      send = function(try) return try.http:post("https://api.exh.example/v1/chat", { json = {} }) end,
+    }
+  end,
+})
+`
+	meta := HandlerMeta{TypeKey: "exh", ProviderID: "exh-provider", Model: models.ModelId("exh/m1"), ProviderConfig: map[string]any{}}
+	chatRequest := &models.ChatCompletionRequest{Model: meta.Model, Messages: []models.ChatMessage{{Role: "user", Content: "hi"}}}
+
+	t.Run("all model_not_found returns model_not_found without retry_after", func(t *testing.T) {
+		service := newService(nil)
+		service.SetCredentialStore(newMemoryCredentials(
+			&models.Credential{ID: "a", ProviderID: "exh-provider", Data: map[string]any{"api_key": "key-a"}, CreatedAt: time.Now()},
+			&models.Credential{ID: "b", ProviderID: "exh-provider", Data: map[string]any{"api_key": "key-b"}, CreatedAt: time.Now()},
+		))
+		usage := newMemoryUsage()
+		usage.Block(BlockScope{ProviderID: "exh-provider", CredentialID: "a", Model: "m1"}, "model no longer available", "model_not_found", time.Minute)
+		usage.Block(BlockScope{ProviderID: "exh-provider", CredentialID: "b", Model: "m1"}, "model no longer available", "model_not_found", 2*time.Minute)
+		service.SetUsageRecorder(usage)
+		installTestRecord(t, service, source)
+
+		_, err := service.Complete(context.Background(), meta, chatRequest)
+		var pluginError *PluginError
+		if !errors.As(err, &pluginError) || pluginError.Err.Code != "model_not_found" || pluginError.Err.Message != "model no longer available" || pluginError.Err.HasRetryAfter {
+			t.Fatalf("error = %+v, want model_not_found without retry_after", err)
+		}
+	})
+
+	t.Run("mixed model_not_found and rate_limit returns rate_limit with retry_after", func(t *testing.T) {
+		service := newService(nil)
+		service.SetCredentialStore(newMemoryCredentials(
+			&models.Credential{ID: "a", ProviderID: "exh-provider", Data: map[string]any{"api_key": "key-a"}, CreatedAt: time.Now()},
+			&models.Credential{ID: "b", ProviderID: "exh-provider", Data: map[string]any{"api_key": "key-b"}, CreatedAt: time.Now()},
+		))
+		usage := newMemoryUsage()
+		usage.Block(BlockScope{ProviderID: "exh-provider", CredentialID: "a", Model: "m1"}, "model no longer available", "model_not_found", time.Minute)
+		usage.Block(BlockScope{ProviderID: "exh-provider", CredentialID: "b", Model: "m1"}, "rate limited", "rate_limit", 30*time.Second)
+		service.SetUsageRecorder(usage)
+		installTestRecord(t, service, source)
+
+		_, err := service.Complete(context.Background(), meta, chatRequest)
+		var pluginError *PluginError
+		if !errors.As(err, &pluginError) || pluginError.Err.Code != "rate_limit" || !pluginError.Err.HasRetryAfter {
+			t.Fatalf("error = %+v, want rate_limit with retry_after", err)
+		}
+	})
+
+	t.Run("models_per_credential skips credentials that do not list model", func(t *testing.T) {
+		perCredSource := strings.Replace(source, "models = { { name = \"m1\" } },", "models_per_credential = true,\n  models = function() return { { name = \"m1\" } } end,", 1)
+		service := newService(nil)
+		service.SetCredentialStore(newMemoryCredentials(
+			&models.Credential{ID: "a", ProviderID: "exh-provider", Data: map[string]any{"api_key": "key-a"}, CreatedAt: time.Now()},
+			&models.Credential{ID: "b", ProviderID: "exh-provider", Data: map[string]any{"api_key": "key-b"}, CreatedAt: time.Now()},
+		))
+		service.catalogs.set("exh-provider", providerCatalog{credentials: map[string][]string{"m1": {"a"}}})
+		usage := newMemoryUsage()
+		usage.Block(BlockScope{ProviderID: "exh-provider", CredentialID: "a", Model: "m1"}, "model no longer available", "model_not_found", time.Minute)
+		service.SetUsageRecorder(usage)
+		installTestRecord(t, service, perCredSource)
+
+		_, err := service.Complete(context.Background(), meta, chatRequest)
+		var pluginError *PluginError
+		if !errors.As(err, &pluginError) || pluginError.Err.Code != "model_not_found" {
+			t.Fatalf("error = %+v, want model_not_found", err)
+		}
+	})
+}
+
+func TestSingleCredentialProbeBypassesBlocksAndRejectSetsCode(t *testing.T) {
+	source := `
+local plugin = require("plugin")
+local ui = require("ui")
+plugin.manifest { id = "acme/probe-cred", name = "ProbeCred", version = "1.0.0", api = "3.0", hosts = { "api.probe.example" } }
+plugin.provider("probe", {
+  credentials = { ui.raw_json_form },
+  models = { { name = "m1" } },
+  chat = function() end,
+  test_credential = function(ctx, credential)
+    if credential.data.state == "limited" then return "limited", "slow down", "10s" end
+    return "unhealthy", "dead key"
+  end,
+  test_model = function(ctx, model)
+    local usable = ctx.credentials:usable { model = model.name }
+    if #usable == 1 and usable[1].id == "a" then
+      return "healthy", nil, "ok"
+    end
+    return "unknown", "no credential"
+  end,
+})
+`
+	service := newService(nil)
+	credA := &models.Credential{ID: "a", ProviderID: "probe-provider", Data: map[string]any{"state": "limited"}, CreatedAt: time.Now()}
+	credB := &models.Credential{ID: "b", ProviderID: "probe-provider", Data: map[string]any{"state": "dead"}, CreatedAt: time.Now()}
+	service.SetCredentialStore(newMemoryCredentials(credA, credB))
+	usage := newMemoryUsage()
+	usage.Block(BlockScope{ProviderID: "probe-provider", CredentialID: "a", Model: "m1"}, "gone", "model_not_found", time.Hour)
+	service.SetUsageRecorder(usage)
+	installTestRecord(t, service, source)
+
+	modelResult, err := service.TestModel(context.Background(), HandlerMeta{
+		ProviderID: "probe-provider", TypeKey: "probe", Model: "probe/m1", AllowedCredentials: []string{"a"},
+	}, "chat", "text")
+	if err != nil || modelResult.Status != TestHealthy {
+		t.Fatalf("single-credential probe = %+v, err = %v", modelResult, err)
+	}
+	if _, err := service.TestCredential(context.Background(), "probe-provider", "probe", credA); err != nil {
+		t.Fatalf("test_credential limited: %v", err)
+	}
+	if block := usage.blocks[BlockScope{ProviderID: "probe-provider", CredentialID: "a"}]; block.Code != "rate_limit" {
+		t.Fatalf("limited block = %+v, want code rate_limit", block)
+	}
+	if _, err := service.TestCredential(context.Background(), "probe-provider", "probe", credB); err != nil {
+		t.Fatalf("test_credential unhealthy: %v", err)
+	}
+	if block := usage.blocks[BlockScope{ProviderID: "probe-provider", CredentialID: "b"}]; block.Code != "authentication_error" {
+		t.Fatalf("rejected block = %+v, want code authentication_error", block)
 	}
 }

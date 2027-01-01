@@ -98,6 +98,7 @@ function toProviderModel(r: Record<string, unknown>): ProviderModel {
     nodes: r.nodes as number,
     pricing: r.pricing as ProviderModel['pricing'],
     price_source: r.price_source as ProviderModel['price_source'],
+    status: r.status as ProviderModel['status'],
   }
 }
 
@@ -379,9 +380,13 @@ export const api = {
     list: (providerIds: string[]) =>
       apiCall('get', '/api/llm-router/dashboard/models', { query: { provider_ids: providerIds } as unknown as never }),
 
-    // Merged view for one provider: upstream models + admin overrides.
-    forProvider: async (providerId: string): Promise<ProviderModel[]> => {
-      const response = await fetch(`/api/llm-router/dashboard/providers/${providerId}/models`)
+    // Merged view for one provider: upstream models + admin overrides + status.
+    forProvider: async (providerId: string, options: { credentialId?: string; peek?: boolean } = {}): Promise<ProviderModel[]> => {
+      const params = new URLSearchParams()
+      if (options.credentialId) params.set('credential_id', options.credentialId)
+      if (options.peek) params.set('peek', 'true')
+      const suffix = params.size > 0 ? `?${params.toString()}` : ''
+      const response = await fetch(`/api/llm-router/dashboard/providers/${providerId}/models${suffix}`)
       const raw = (await assertOk(response)) as unknown
       const records = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []
       return records.map(toProviderModel)
@@ -399,8 +404,12 @@ export const api = {
       return { ...raw, models: raw.models.map(toProviderModel) }
     },
 
-    test: (modelId: string, endpoint?: string): Promise<TestResult> =>
-      postJson('/api/llm-router/dashboard/models/test', { model_id: modelId, endpoint }),
+    test: (modelId: string, endpoint?: string, credentialId?: string): Promise<TestResult> =>
+      postJson('/api/llm-router/dashboard/models/test', {
+        model_id: modelId,
+        endpoint,
+        ...(credentialId ? { credential_id: credentialId } : {}),
+      }),
 
     /** models of enabled providers; disabled models too (marked `disabled`) with includeDisabled */
     available: async (options: { includeDisabled?: boolean } = {}): Promise<AvailableModel[]> => {
@@ -430,6 +439,7 @@ export const api = {
         nodes: r.nodes as number,
         pricing: r.pricing as AvailableModel['pricing'],
         price_source: r.price_source as AvailableModel['price_source'],
+        status: r.status as AvailableModel['status'],
       }))
     },
 

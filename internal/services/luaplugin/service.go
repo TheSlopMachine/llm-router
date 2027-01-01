@@ -226,6 +226,7 @@ type Service struct {
 	docker           DockerHost
 	jobTrigger       func(providerID, job string) error
 	modelMissing     func(providerID, model string)
+	credentialsReset func(ctx context.Context, providerID string, credentialIDs []string, perCredential bool)
 	libraryResolver  LibraryResolver
 	mock             http.RoundTripper
 	removeCredential func(ctx context.Context, id string) error

@@ -90,7 +90,7 @@ func (fixture *closingFixture) close(t *testing.T) {
 	if err := fixture.handler.metersService.Observe(context.Background(), scope, luaplugin.MeterObservation{Exhausted: true}); err != nil {
 		t.Fatalf("observe: %v", err)
 	}
-	fixture.handler.metersService.Block(luaplugin.BlockScope{ProviderID: scope.ProviderID, CredentialID: scope.CredentialID}, "rejected", time.Hour)
+	fixture.handler.metersService.Block(luaplugin.BlockScope{ProviderID: scope.ProviderID, CredentialID: scope.CredentialID}, "rejected", "authentication_error", time.Hour)
 }
 
 func (fixture *closingFixture) call(t *testing.T, handle http.HandlerFunc, body string) map[string]any {
@@ -109,16 +109,28 @@ func (fixture *closingFixture) closure() *luaplugin.Closure {
 	return fixture.handler.metersService.Closed(fixture.credential.ProviderID, fixture.credential.ID, "", "")
 }
 
-func TestCredentialListShowsBlocks(t *testing.T) {
+func TestCredentialListShowsOnlyTerminalAccountBlocks(t *testing.T) {
 	fixture := newClosingFixture(t)
-	fixture.close(t)
+	fixture.handler.metersService.Block(luaplugin.BlockScope{ProviderID: fixture.credential.ProviderID, CredentialID: fixture.credential.ID, Model: "llama"}, "model no longer available", "model_not_found", time.Hour)
+	fixture.handler.metersService.Block(luaplugin.BlockScope{ProviderID: fixture.credential.ProviderID, CredentialID: fixture.credential.ID, Group: "free"}, "free rpm", "rate_limit", time.Hour)
+	fixture.handler.metersService.Block(luaplugin.BlockScope{ProviderID: fixture.credential.ProviderID, CredentialID: fixture.credential.ID}, "rate limited", "rate_limit", 2*time.Minute)
 	recorder := httptest.NewRecorder()
 	fixture.handler.apiCredentialsList(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	var rows []credentialView
 	if err := json.Unmarshal(recorder.Body.Bytes(), &rows); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(rows) != 1 || len(rows[0].Blocks) != 1 || rows[0].Blocks[0].Reason != "rejected" || rows[0].Blocks[0].Until.IsZero() {
+	if len(rows) != 1 || len(rows[0].Blocks) != 0 {
+		t.Fatalf("non-terminal or scoped blocks leaked into credentials list: %+v", rows)
+	}
+
+	fixture.close(t)
+	recorder = httptest.NewRecorder()
+	fixture.handler.apiCredentialsList(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if err := json.Unmarshal(recorder.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(rows) != 1 || len(rows[0].Blocks) != 1 || rows[0].Blocks[0].Reason != "rejected" || rows[0].Blocks[0].Code != "authentication_error" || rows[0].Blocks[0].Until.IsZero() {
 		t.Fatalf("rows = %+v", rows)
 	}
 }

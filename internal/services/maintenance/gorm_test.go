@@ -216,6 +216,10 @@ func (s *stubModelInfo) ClearModelRecheck(_ context.Context, providerID, modelNa
 	return nil
 }
 
+func (s *stubModelInfo) SaveModelCheck(_ context.Context, _ modelinfo.ModelCheckRecord) error {
+	return nil
+}
+
 func (s *stubModelInfo) DueModelRechecks(_ context.Context, now time.Time, limit int) ([]modelinfo.ModelRecheck, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()

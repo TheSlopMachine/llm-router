@@ -27,25 +27,25 @@ func TestPauseDoublesUpToTheLongest(t *testing.T) {
 func TestBlockGrowsWithRefusalsInARow(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	service := consumeService(t, &now, false)
-	first := service.Block(key("", ""), "busy", 0)
+	first := service.Block(key("", ""), "busy", "rate_limit", 0)
 	if !first.Equal(now.Add(time.Minute)) {
 		t.Fatalf("first = %v", first)
 	}
 	// A request that was already on its way is the same refusal.
 	now = now.Add(10 * time.Second)
-	if again := service.Block(key("", ""), "busy", 0); !again.Equal(first) {
+	if again := service.Block(key("", ""), "busy", "rate_limit", 0); !again.Equal(first) {
 		t.Fatalf("a parallel refusal moved the end to %v", again)
 	}
 	now = first.Add(time.Second)
 	if service.Closed("groq", "key-a", "llama", "") != nil {
 		t.Fatal("the key must serve again after the pause")
 	}
-	if second := service.Block(key("", ""), "busy", 0); !second.Equal(now.Add(2 * time.Minute)) {
+	if second := service.Block(key("", ""), "busy", "rate_limit", 0); !second.Equal(now.Add(2 * time.Minute)) {
 		t.Fatalf("second = %v", second)
 	}
 	now = now.Add(3 * time.Minute)
 	consume(t, service, Request{})
-	if fresh := service.Block(key("", ""), "busy", 0); !fresh.Equal(now.Add(time.Minute)) {
+	if fresh := service.Block(key("", ""), "busy", "rate_limit", 0); !fresh.Equal(now.Add(time.Minute)) {
 		t.Fatalf("a served request must start the pause over: %v", fresh)
 	}
 	// Nobody tried for longer than the longest pause: the refusal is not in
@@ -54,7 +54,7 @@ func TestBlockGrowsWithRefusalsInARow(t *testing.T) {
 	if err := service.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if later := service.Block(key("", ""), "busy", 0); !later.Equal(now.Add(time.Minute)) {
+	if later := service.Block(key("", ""), "busy", "rate_limit", 0); !later.Equal(now.Add(time.Minute)) {
 		t.Fatalf("later = %v", later)
 	}
 }
@@ -62,14 +62,14 @@ func TestBlockGrowsWithRefusalsInARow(t *testing.T) {
 func TestBlockNeverShortensALongerOne(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	service := consumeService(t, &now, false)
-	long := service.Block(key("", ""), "arrears", time.Hour)
-	if got := service.Block(key("", ""), "rate limited", time.Minute); !got.Equal(long) {
+	long := service.Block(key("", ""), "arrears", "payment_required", time.Hour)
+	if got := service.Block(key("", ""), "rate limited", "rate_limit", time.Minute); !got.Equal(long) {
 		t.Fatalf("until = %v, want %v", got, long)
 	}
-	if blocks := service.Blocks("groq", "key-a"); len(blocks) != 1 || blocks[0].Reason != "arrears" {
+	if blocks := service.Blocks("groq", "key-a"); len(blocks) != 1 || blocks[0].Reason != "arrears" || blocks[0].Code != "payment_required" {
 		t.Fatalf("blocks = %+v", blocks)
 	}
-	if got := service.Block(key("", ""), "banned", 2*time.Hour); !got.Equal(now.Add(2 * time.Hour)) {
+	if got := service.Block(key("", ""), "banned", "permission_denied", 2*time.Hour); !got.Equal(now.Add(2 * time.Hour)) {
 		t.Fatalf("a longer block must win: %v", got)
 	}
 }
@@ -77,8 +77,8 @@ func TestBlockNeverShortensALongerOne(t *testing.T) {
 func TestClosedAnswersPerScopeAndNamesTheLastToEnd(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	service := consumeService(t, &now, false)
-	service.Block(key("llama", ""), "no access", time.Hour)
-	service.Block(key("", "family"), "busy", time.Hour)
+	service.Block(key("llama", ""), "no access", "permission_denied", time.Hour)
+	service.Block(key("", "family"), "busy", "rate_limit", time.Hour)
 	for _, test := range []struct {
 		model, group string
 		closed       bool
@@ -92,8 +92,8 @@ func TestClosedAnswersPerScopeAndNamesTheLastToEnd(t *testing.T) {
 	if closure := service.Closed("groq", "key-a", "llama", ""); closure.Meter != "daily" || !closure.Until.Equal(resets) {
 		t.Fatalf("closure = %+v, want the meter that ends last", closure)
 	}
-	service.Block(key("", ""), "rejected", 3*time.Hour)
-	if closure := service.Closed("groq", "key-a", "llama", ""); closure.Meter != "" || closure.Reason != "rejected" {
+	service.Block(key("", ""), "rejected", "authentication_error", 3*time.Hour)
+	if closure := service.Closed("groq", "key-a", "llama", ""); closure.Meter != "" || closure.Reason != "rejected" || closure.Code != "authentication_error" {
 		t.Fatalf("closure = %+v, want the block that ends last", closure)
 	}
 	if blocks := service.Blocks("groq", "key-a"); len(blocks) != 3 || blocks[0].Reason != "rejected" {
@@ -107,7 +107,7 @@ func TestUnblockKeepsMetersAndForgetDropsBoth(t *testing.T) {
 	service := consumeService(t, &now, false)
 	close := func() {
 		observe(t, service, "credits", "", luaplugin.MeterObservation{Exhausted: true})
-		service.Block(key("", ""), "rejected", 0)
+		service.Block(key("", ""), "rejected", "authentication_error", 0)
 	}
 	close()
 	service.Unblock("groq", "key-a")
@@ -134,12 +134,25 @@ func TestUnblockKeepsMetersAndForgetDropsBoth(t *testing.T) {
 	}
 }
 
+func TestUnblockModelRemovesOnlyTargetModel(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	service := consumeService(t, &now, false)
+	service.Block(key("", ""), "rejected", "authentication_error", time.Hour)
+	service.Block(key("alpha", ""), "gone", "model_not_found", time.Hour)
+	service.Block(key("beta", ""), "rate limited", "rate_limit", time.Hour)
+	service.UnblockModel("groq", "key-a", "alpha")
+	blocks := service.Blocks("groq", "key-a")
+	if len(blocks) != 2 || blocks[0].Model != "" || blocks[1].Model != "beta" {
+		t.Fatalf("blocks after UnblockModel = %+v", blocks)
+	}
+}
+
 func TestBlocksSurviveARestartAndStayOutOfTheHistory(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	service := consumeService(t, &now, false)
-	service.Block(key("", ""), "busy", 0)
-	until := service.Block(key("llama", ""), "no access", time.Hour)
+	service.Block(key("", ""), "busy", "rate_limit", 0)
+	until := service.Block(key("llama", ""), "no access", "permission_denied", time.Hour)
 	if err := service.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -154,11 +167,11 @@ func TestBlocksSurviveARestartAndStayOutOfTheHistory(t *testing.T) {
 	if err := reloaded.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if closure := reloaded.Closed("groq", "key-a", "llama", ""); closure == nil || closure.Reason != "no access" || !closure.Until.Equal(until) {
+	if closure := reloaded.Closed("groq", "key-a", "llama", ""); closure == nil || closure.Reason != "no access" || closure.Code != "permission_denied" || !closure.Until.Equal(until) {
 		t.Fatalf("closure after a restart = %+v", closure)
 	}
 	now = now.Add(2 * time.Minute)
-	if second := reloaded.Block(key("", ""), "busy", 0); !second.Equal(now.Add(2 * time.Minute)) {
+	if second := reloaded.Block(key("", ""), "busy", "rate_limit", 0); !second.Equal(now.Add(2 * time.Minute)) {
 		t.Fatalf("the refusals in a row must survive a restart: %v", second)
 	}
 

@@ -20,6 +20,26 @@ const (
 	maxRecheckBatch = 50
 )
 
+// recordModelCheck saves a provider-level probe result without a single
+// credential scope.
+func (s *GormService) recordModelCheck(ctx context.Context, providerID, modelName string, result router.TestResult) {
+	if s.modelCatalog == nil {
+		return
+	}
+	if err := s.modelCatalog.SaveModelCheck(ctx, modelinfo.ModelCheckRecord{
+		ProviderID: providerID,
+		ModelName:  modelName,
+		OK:         result.OK,
+		LatencyMs:  result.Latency,
+		Code:       result.Code,
+		Summary:    result.Summary,
+		Error:      result.Error,
+		CheckedAt:  nowUTC(),
+	}); err != nil {
+		s.logWarn("Model check state save fails", "provider_id", providerID, "model", providerID+"/"+modelName, "error", err)
+	}
+}
+
 // ObserveModelCheck records the outcome of any model health check (import,
 // failure-triggered, scheduled re-check, or manual dashboard test). Non-terminal
 // failures schedule a single next-day re-check; terminal outcomes clear any
@@ -32,6 +52,7 @@ func (s *GormService) ObserveModelCheck(ctx context.Context, modelID models.Mode
 	if err != nil {
 		return
 	}
+	s.recordModelCheck(ctx, providerID, modelName, result)
 	if endpoint == "" {
 		endpoint = models.ProbeChat
 	}
@@ -161,6 +182,7 @@ loop:
 			if ctx.Err() != nil {
 				return
 			}
+			s.recordModelCheck(ctx, work.item.ProviderID, work.item.ModelName, result)
 			switch {
 			case result.OK:
 				if clearErr := s.modelCatalog.ClearModelRecheck(ctx, work.item.ProviderID, work.item.ModelName); clearErr != nil {
