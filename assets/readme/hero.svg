@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="330" viewBox="0 0 1200 330"
+     role="img" aria-labelledby="title desc">
+  <title id="title">llm-router</title>
+  <desc id="desc">One endpoint for every AI model. Routes Claude Code, Codex CLI, and OpenAI SDK requests through cloud APIs, web and CLI plugins, proxy pools, and peer networks.</desc>
+
+  <path d="M 1168.00 0.00 L 1174.28 0.22 L 1178.85 0.88 L 1182.84 1.96 L 1186.38 3.48 L 1189.51 5.41 L 1192.25 7.75 L 1194.59 10.49 L 1196.52 13.62 L 1198.04 17.16 L 1199.12 21.15 L 1199.78 25.72 L 1200.00 32.00 L 1200.00 298.00 L 1199.78 304.28 L 1199.12 308.85 L 1198.04 312.84 L 1196.52 316.38 L 1194.59 319.51 L 1192.25 322.25 L 1189.51 324.59 L 1186.38 326.52 L 1182.84 328.04 L 1178.85 329.12 L 1174.28 329.78 L 1168.00 330.00 L 32.00 330.00 L 25.72 329.78 L 21.15 329.12 L 17.16 328.04 L 13.62 326.52 L 10.49 324.59 L 7.75 322.25 L 5.41 319.51 L 3.48 316.38 L 1.96 312.84 L 0.88 308.85 L 0.22 304.28 L 0.00 298.00 L 0.00 32.00 L 0.22 25.72 L 0.88 21.15 L 1.96 17.16 L 3.48 13.62 L 5.41 10.49 L 7.75 7.75 L 10.49 5.41 L 13.62 3.48 L 17.16 1.96 L 21.15 0.88 L 25.72 0.22 L 32.00 0.00 Z" fill="#141313"/>
+  <path d="M 1168.00 1.00 L 1174.08 1.21 L 1178.51 1.85 L 1182.38 2.90 L 1185.80 4.37 L 1188.84 6.24 L 1191.49 8.51 L 1193.76 11.16 L 1195.63 14.20 L 1197.10 17.62 L 1198.15 21.49 L 1198.79 25.92 L 1199.00 32.00 L 1199.00 298.00 L 1198.79 304.08 L 1198.15 308.51 L 1197.10 312.38 L 1195.63 315.80 L 1193.76 318.84 L 1191.49 321.49 L 1188.84 323.76 L 1185.80 325.63 L 1182.38 327.10 L 1178.51 328.15 L 1174.08 328.79 L 1168.00 329.00 L 32.00 329.00 L 25.92 328.79 L 21.49 328.15 L 17.62 327.10 L 14.20 325.63 L 11.16 323.76 L 8.51 321.49 L 6.24 318.84 L 4.37 315.80 L 2.90 312.38 L 1.85 308.51 L 1.21 304.08 L 1.00 298.00 L 1.00 32.00 L 1.21 25.92 L 1.85 21.49 L 2.90 17.62 L 4.37 14.20 L 6.24 11.16 L 8.51 8.51 L 11.16 6.24 L 14.20 4.37 L 17.62 2.90 L 21.49 1.85 L 25.92 1.21 L 32.00 1.00 Z" fill="none" stroke="#2c2b2b" stroke-width="1.5"/>
+
+  <g id="brand" transform="translate(64 68)">
+    <path d="M 39.00 0.00 L 42.33 0.12 L 44.77 0.47 L 46.88 1.04 L 48.76 1.85 L 50.43 2.87 L 51.88 4.12 L 53.13 5.57 L 54.15 7.24 L 54.96 9.12 L 55.53 11.23 L 55.88 13.67 L 56.00 17.00 L 56.00 39.00 L 55.88 42.33 L 55.53 44.77 L 54.96 46.88 L 54.15 48.76 L 53.13 50.43 L 51.88 51.88 L 50.43 53.13 L 48.76 54.15 L 46.88 54.96 L 44.77 55.53 L 42.33 55.88 L 39.00 56.00 L 17.00 56.00 L 13.67 55.88 L 11.23 55.53 L 9.12 54.96 L 7.24 54.15 L 5.57 53.13 L 4.12 51.88 L 2.87 50.43 L 1.85 48.76 L 1.04 46.88 L 0.47 44.77 L 0.12 42.33 L 0.00 39.00 L 0.00 17.00 L 0.12 13.67 L 0.47 11.23 L 1.04 9.12 L 1.85 7.24 L 2.87 5.57 L 4.12 4.12 L 5.57 2.87 L 7.24 1.85 L 9.12 1.04 L 11.23 0.47 L 13.67 0.12 L 17.00 0.00 Z" fill="#201f1f" stroke="#333131" stroke-width="1"/>
+    <polygon points="28,12 42,20 42,36 28,44 14,36 14,20"
+             fill="none" stroke="#5ea8f5" stroke-width="3.4" stroke-linejoin="round"/>
+
+    <text x="74" y="47"
+          font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+          font-size="68" font-weight="700" letter-spacing="-2" fill="#f2f0ef">llm-router</text>
+
+    <text x="0" y="122"
+          font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+          font-size="25" font-weight="500" fill="#e5e2e1">One endpoint for every AI model.</text>
+    <text x="0" y="158"
+          font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+          font-size="25" font-weight="400" fill="#a0a0a0">Route, fail over, and track spend.</text>
+  </g>
+
+  <g id="routing-card" transform="translate(612 44)">
+    <path d="M 500.00 0.00 L 504.71 0.16 L 508.14 0.66 L 511.13 1.47 L 513.78 2.61 L 516.13 4.06 L 518.19 5.81 L 519.94 7.87 L 521.39 10.22 L 522.53 12.87 L 523.34 15.86 L 523.84 19.29 L 524.00 24.00 L 524.00 218.00 L 523.84 222.71 L 523.34 226.14 L 522.53 229.13 L 521.39 231.78 L 519.94 234.13 L 518.19 236.19 L 516.13 237.94 L 513.78 239.39 L 511.13 240.53 L 508.14 241.34 L 504.71 241.84 L 500.00 242.00 L 24.00 242.00 L 19.29 241.84 L 15.86 241.34 L 12.87 240.53 L 10.22 239.39 L 7.87 237.94 L 5.81 236.19 L 4.06 234.13 L 2.61 231.78 L 1.47 229.13 L 0.66 226.14 L 0.16 222.71 L 0.00 218.00 L 0.00 24.00 L 0.16 19.29 L 0.66 15.86 L 1.47 12.87 L 2.61 10.22 L 4.06 7.87 L 5.81 5.81 L 7.87 4.06 L 10.22 2.61 L 12.87 1.47 L 15.86 0.66 L 19.29 0.16 L 24.00 0.00 Z" fill="#201f1f"/>
+
+    <g transform="translate(26 37)">
+      <text x="0" y="20" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" letter-spacing="0.8" fill="#787574">CLIENTS</text>
+      <path d="M 120.00 32.00 L 122.35 32.08 L 124.07 32.33 L 125.56 32.74 L 126.89 33.30 L 128.07 34.03 L 129.09 34.91 L 129.97 35.93 L 130.70 37.11 L 131.26 38.44 L 131.67 39.93 L 131.92 41.65 L 132.00 44.00 L 132.00 60.00 L 131.92 62.35 L 131.67 64.07 L 131.26 65.56 L 130.70 66.89 L 129.97 68.07 L 129.09 69.09 L 128.07 69.97 L 126.89 70.70 L 125.56 71.26 L 124.07 71.67 L 122.35 71.92 L 120.00 72.00 L 12.00 72.00 L 9.65 71.92 L 7.93 71.67 L 6.44 71.26 L 5.11 70.70 L 3.93 69.97 L 2.91 69.09 L 2.03 68.07 L 1.30 66.89 L 0.74 65.56 L 0.33 64.07 L 0.08 62.35 L 0.00 60.00 L 0.00 44.00 L 0.08 41.65 L 0.33 39.93 L 0.74 38.44 L 1.30 37.11 L 2.03 35.93 L 2.91 34.91 L 3.93 34.03 L 5.11 33.30 L 6.44 32.74 L 7.93 32.33 L 9.65 32.08 L 12.00 32.00 Z" fill="#272626"/>
+      <text x="66" y="57" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#e5e2e1">Claude Code</text>
+
+      <path d="M 120.00 86.00 L 122.35 86.08 L 124.07 86.33 L 125.56 86.74 L 126.89 87.30 L 128.07 88.03 L 129.09 88.91 L 129.97 89.93 L 130.70 91.11 L 131.26 92.44 L 131.67 93.93 L 131.92 95.65 L 132.00 98.00 L 132.00 114.00 L 131.92 116.35 L 131.67 118.07 L 131.26 119.56 L 130.70 120.89 L 129.97 122.07 L 129.09 123.09 L 128.07 123.97 L 126.89 124.70 L 125.56 125.26 L 124.07 125.67 L 122.35 125.92 L 120.00 126.00 L 12.00 126.00 L 9.65 125.92 L 7.93 125.67 L 6.44 125.26 L 5.11 124.70 L 3.93 123.97 L 2.91 123.09 L 2.03 122.07 L 1.30 120.89 L 0.74 119.56 L 0.33 118.07 L 0.08 116.35 L 0.00 114.00 L 0.00 98.00 L 0.08 95.65 L 0.33 93.93 L 0.74 92.44 L 1.30 91.11 L 2.03 89.93 L 2.91 88.91 L 3.93 88.03 L 5.11 87.30 L 6.44 86.74 L 7.93 86.33 L 9.65 86.08 L 12.00 86.00 Z" fill="#272626"/>
+      <text x="66" y="111" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#e5e2e1">Codex CLI</text>
+
+      <path d="M 120.00 140.00 L 122.35 140.08 L 124.07 140.33 L 125.56 140.74 L 126.89 141.30 L 128.07 142.03 L 129.09 142.91 L 129.97 143.93 L 130.70 145.11 L 131.26 146.44 L 131.67 147.93 L 131.92 149.65 L 132.00 152.00 L 132.00 168.00 L 131.92 170.35 L 131.67 172.07 L 131.26 173.56 L 130.70 174.89 L 129.97 176.07 L 129.09 177.09 L 128.07 177.97 L 126.89 178.70 L 125.56 179.26 L 124.07 179.67 L 122.35 179.92 L 120.00 180.00 L 12.00 180.00 L 9.65 179.92 L 7.93 179.67 L 6.44 179.26 L 5.11 178.70 L 3.93 177.97 L 2.91 177.09 L 2.03 176.07 L 1.30 174.89 L 0.74 173.56 L 0.33 172.07 L 0.08 170.35 L 0.00 168.00 L 0.00 152.00 L 0.08 149.65 L 0.33 147.93 L 0.74 146.44 L 1.30 145.11 L 2.03 143.93 L 2.91 142.91 L 3.93 142.03 L 5.11 141.30 L 6.44 140.74 L 7.93 140.33 L 9.65 140.08 L 12.00 140.00 Z" fill="#272626"/>
+      <text x="66" y="165" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#e5e2e1">OpenAI SDK</text>
+
+      <path d="M 132 52 C 158 52, 158 96, 184 96" fill="none" stroke="#333131" stroke-width="1.8"/>
+      <path d="M 132 106 L 184 106" fill="none" stroke="#2483e2" stroke-width="2"/>
+      <path d="M 132 160 C 158 160, 158 116, 184 116" fill="none" stroke="#333131" stroke-width="1.8"/>
+
+      <path d="M 238.00 68.00 L 241.53 68.12 L 244.10 68.49 L 246.35 69.10 L 248.34 69.96 L 250.10 71.04 L 251.64 72.36 L 252.96 73.90 L 254.04 75.66 L 254.90 77.65 L 255.51 79.90 L 255.88 82.47 L 256.00 86.00 L 256.00 126.00 L 255.88 129.53 L 255.51 132.10 L 254.90 134.35 L 254.04 136.34 L 252.96 138.10 L 251.64 139.64 L 250.10 140.96 L 248.34 142.04 L 246.35 142.90 L 244.10 143.51 L 241.53 143.88 L 238.00 144.00 L 202.00 144.00 L 198.47 143.88 L 195.90 143.51 L 193.65 142.90 L 191.66 142.04 L 189.90 140.96 L 188.36 139.64 L 187.04 138.10 L 185.96 136.34 L 185.10 134.35 L 184.49 132.10 L 184.12 129.53 L 184.00 126.00 L 184.00 86.00 L 184.12 82.47 L 184.49 79.90 L 185.10 77.65 L 185.96 75.66 L 187.04 73.90 L 188.36 72.36 L 189.90 71.04 L 191.66 69.96 L 193.65 69.10 L 195.90 68.49 L 198.47 68.12 L 202.00 68.00 Z" fill="#213142"/>
+      <polygon points="220,83 234,91 234,107 220,115 206,107 206,91"
+               fill="none" stroke="#5ea8f5" stroke-width="2.6" stroke-linejoin="round"/>
+      <text x="220" y="133" text-anchor="middle" font-family="'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#5ea8f5">route</text>
+
+      <path d="M 256 91 C 276 91, 276 47, 296 47" fill="none" stroke="#30d158" stroke-width="1.8" opacity="0.85"/>
+      <path d="M 256 101 C 276 101, 276 87, 296 87" fill="none" stroke="#bf5af2" stroke-width="1.8" opacity="0.85"/>
+      <path d="M 256 111 C 276 111, 276 127, 296 127" fill="none" stroke="#ff9f0a" stroke-width="1.8" opacity="0.85"/>
+      <path d="M 256 121 C 276 121, 276 167, 296 167" fill="none" stroke="#40c8e0" stroke-width="1.8" opacity="0.85"/>
+
+      <text x="296" y="20" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" letter-spacing="0.8" fill="#787574">BACKENDS</text>
+      <path d="M 456.00 32.00 L 458.75 32.10 L 460.75 32.38 L 462.49 32.86 L 464.04 33.52 L 465.41 34.37 L 466.61 35.39 L 467.63 36.59 L 468.48 37.96 L 469.14 39.51 L 469.62 41.25 L 469.90 43.25 L 470.00 46.00 L 470.00 172.00 L 469.90 174.75 L 469.62 176.75 L 469.14 178.49 L 468.48 180.04 L 467.63 181.41 L 466.61 182.61 L 465.41 183.63 L 464.04 184.48 L 462.49 185.14 L 460.75 185.62 L 458.75 185.90 L 456.00 186.00 L 310.00 186.00 L 307.25 185.90 L 305.25 185.62 L 303.51 185.14 L 301.96 184.48 L 300.59 183.63 L 299.39 182.61 L 298.37 181.41 L 297.52 180.04 L 296.86 178.49 L 296.38 176.75 L 296.10 174.75 L 296.00 172.00 L 296.00 46.00 L 296.10 43.25 L 296.38 41.25 L 296.86 39.51 L 297.52 37.96 L 298.37 36.59 L 299.39 35.39 L 300.59 34.37 L 301.96 33.52 L 303.51 32.86 L 305.25 32.38 L 307.25 32.10 L 310.00 32.00 Z" fill="#272626"/>
+
+      <circle cx="316" cy="51" r="4" fill="#30d158"/>
+      <text x="330" y="55.5" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#e5e2e1">Cloud APIs</text>
+      <line x1="310" y1="71" x2="456" y2="71" stroke="#313030" stroke-width="1"/>
+
+      <circle cx="316" cy="91" r="4" fill="#bf5af2"/>
+      <text x="330" y="95.5" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#e5e2e1">Web &amp; CLI</text>
+      <line x1="310" y1="111" x2="456" y2="111" stroke="#313030" stroke-width="1"/>
+
+      <circle cx="316" cy="131" r="4" fill="#ff9f0a"/>
+      <text x="330" y="135.5" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#e5e2e1">Proxy pool</text>
+      <line x1="310" y1="151" x2="456" y2="151" stroke="#313030" stroke-width="1"/>
+
+      <circle cx="316" cy="170" r="4" fill="#40c8e0"/>
+      <text x="330" y="174.5" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#e5e2e1">Peer mesh</text>
+    </g>
+  </g>
+</svg>

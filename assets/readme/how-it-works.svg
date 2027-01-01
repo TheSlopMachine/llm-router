@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="190" viewBox="0 0 1200 190"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Quick start steps</title>
+  <desc id="desc">Four-step FUI stepper to start using llm-router: install, add plugins, create token, and connect your app to localhost:8080/v1.</desc>
+
+  <path d="M 1168.00 0.00 L 1174.28 0.22 L 1178.85 0.88 L 1182.84 1.96 L 1186.38 3.48 L 1189.51 5.41 L 1192.25 7.75 L 1194.59 10.49 L 1196.52 13.62 L 1198.04 17.16 L 1199.12 21.15 L 1199.78 25.72 L 1200.00 32.00 L 1200.00 158.00 L 1199.78 164.28 L 1199.12 168.85 L 1198.04 172.84 L 1196.52 176.38 L 1194.59 179.51 L 1192.25 182.25 L 1189.51 184.59 L 1186.38 186.52 L 1182.84 188.04 L 1178.85 189.12 L 1174.28 189.78 L 1168.00 190.00 L 32.00 190.00 L 25.72 189.78 L 21.15 189.12 L 17.16 188.04 L 13.62 186.52 L 10.49 184.59 L 7.75 182.25 L 5.41 179.51 L 3.48 176.38 L 1.96 172.84 L 0.88 168.85 L 0.22 164.28 L 0.00 158.00 L 0.00 32.00 L 0.22 25.72 L 0.88 21.15 L 1.96 17.16 L 3.48 13.62 L 5.41 10.49 L 7.75 7.75 L 10.49 5.41 L 13.62 3.48 L 17.16 1.96 L 21.15 0.88 L 25.72 0.22 L 32.00 0.00 Z" fill="#141313"/>
+  <path d="M 1168.00 1.00 L 1174.08 1.21 L 1178.51 1.85 L 1182.38 2.90 L 1185.80 4.37 L 1188.84 6.24 L 1191.49 8.51 L 1193.76 11.16 L 1195.63 14.20 L 1197.10 17.62 L 1198.15 21.49 L 1198.79 25.92 L 1199.00 32.00 L 1199.00 158.00 L 1198.79 164.08 L 1198.15 168.51 L 1197.10 172.38 L 1195.63 175.80 L 1193.76 178.84 L 1191.49 181.49 L 1188.84 183.76 L 1185.80 185.63 L 1182.38 187.10 L 1178.51 188.15 L 1174.08 188.79 L 1168.00 189.00 L 32.00 189.00 L 25.92 188.79 L 21.49 188.15 L 17.62 187.10 L 14.20 185.63 L 11.16 183.76 L 8.51 181.49 L 6.24 178.84 L 4.37 175.80 L 2.90 172.38 L 1.85 168.51 L 1.21 164.08 L 1.00 158.00 L 1.00 32.00 L 1.21 25.92 L 1.85 21.49 L 2.90 17.62 L 4.37 14.20 L 6.24 11.16 L 8.51 8.51 L 11.16 6.24 L 14.20 4.37 L 17.62 2.90 L 21.49 1.85 L 25.92 1.21 L 32.00 1.00 Z" fill="none" stroke="#2c2b2b" stroke-width="1.5"/>
+
+  <path d="M 1152.00 22.00 L 1155.92 22.14 L 1158.78 22.55 L 1161.27 23.23 L 1163.49 24.17 L 1165.45 25.38 L 1167.16 26.84 L 1168.62 28.55 L 1169.83 30.51 L 1170.77 32.73 L 1171.45 35.22 L 1171.86 38.08 L 1172.00 42.00 L 1172.00 148.00 L 1171.86 151.92 L 1171.45 154.78 L 1170.77 157.27 L 1169.83 159.49 L 1168.62 161.45 L 1167.16 163.16 L 1165.45 164.62 L 1163.49 165.83 L 1161.27 166.77 L 1158.78 167.45 L 1155.92 167.86 L 1152.00 168.00 L 48.00 168.00 L 44.08 167.86 L 41.22 167.45 L 38.73 166.77 L 36.51 165.83 L 34.55 164.62 L 32.84 163.16 L 31.38 161.45 L 30.17 159.49 L 29.23 157.27 L 28.55 154.78 L 28.14 151.92 L 28.00 148.00 L 28.00 42.00 L 28.14 38.08 L 28.55 35.22 L 29.23 32.73 L 30.17 30.51 L 31.38 28.55 L 32.84 26.84 L 34.55 25.38 L 36.51 24.17 L 38.73 23.23 L 41.22 22.55 L 44.08 22.14 L 48.00 22.00 Z" fill="#201f1f"/>
+
+<rect x="208" y="65" width="224" height="2" rx="1" fill="#2483e2"/>
+<rect x="488" y="65" width="224" height="2" rx="1" fill="#2483e2"/>
+<rect x="768" y="65" width="224" height="2" rx="1" fill="#2e2c2c"/>
+  <g>
+    <circle cx="180" cy="66" r="16" fill="#2483e2"/><text x="180" y="71" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#ffffff">1</text>
+    <text x="180" y="110" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#f2f0ef">Install</text>
+    <text x="180" y="136" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14.5" fill="#a0a0a0">Release or package</text>
+  </g>
+  <g>
+    <circle cx="460" cy="66" r="16" fill="#2483e2"/><text x="460" y="71" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#ffffff">2</text>
+    <text x="460" y="110" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#f2f0ef">Add plugins</text>
+    <text x="460" y="136" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14.5" fill="#a0a0a0">Keys or account login</text>
+  </g>
+  <g>
+    <circle cx="740" cy="66" r="16" fill="#2483e2"/><text x="740" y="71" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#ffffff">3</text>
+    <text x="740" y="110" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#f2f0ef">Create token</text>
+    <text x="740" y="136" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14.5" fill="#a0a0a0">Models and budgets</text>
+  </g>
+  <g>
+    <circle cx="1020" cy="66" r="16" fill="#213142" stroke="#2483e2" stroke-width="2"/><text x="1020" y="71" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#5ea8f5">4</text>
+    <text x="1020" y="110" text-anchor="middle" font-family="'Raleway', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700" fill="#f2f0ef">Connect app</text>
+    <path d="M 1099.00 120.00 L 1100.77 120.06 L 1102.05 120.25 L 1103.17 120.55 L 1104.17 120.98 L 1105.05 121.52 L 1105.82 122.18 L 1106.48 122.95 L 1107.02 123.83 L 1107.45 124.83 L 1107.75 125.95 L 1107.94 127.23 L 1108.00 129.00 L 1108.00 137.00 L 1107.94 138.77 L 1107.75 140.05 L 1107.45 141.17 L 1107.02 142.17 L 1106.48 143.05 L 1105.82 143.82 L 1105.05 144.48 L 1104.17 145.02 L 1103.17 145.45 L 1102.05 145.75 L 1100.77 145.94 L 1099.00 146.00 L 941.00 146.00 L 939.23 145.94 L 937.95 145.75 L 936.83 145.45 L 935.83 145.02 L 934.95 144.48 L 934.18 143.82 L 933.52 143.05 L 932.98 142.17 L 932.55 141.17 L 932.25 140.05 L 932.06 138.77 L 932.00 137.00 L 932.00 129.00 L 932.06 127.23 L 932.25 125.95 L 932.55 124.83 L 932.98 123.83 L 933.52 122.95 L 934.18 122.18 L 934.95 121.52 L 935.83 120.98 L 936.83 120.55 L 937.95 120.25 L 939.23 120.06 L 941.00 120.00 Z" fill="#212f3e"/>
+    <text x="1020.0" y="137.4" text-anchor="middle" font-family="'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="500" fill="#5ea8f5">localhost:8080/v1</text>
+  </g>
+</svg>

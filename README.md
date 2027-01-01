@@ -1,72 +1,154 @@
-# llm-router
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="llm-router: one endpoint for every AI model.">
+</p>
 
-Single-binary OpenAI-compatible routing gateway. Go backend, Svelte dashboard, SQLite storage, one binary to run.
+<p align="center">
+  <a href="https://github.com/TheSlopMachine/llm-router/releases/latest"><img src="https://img.shields.io/github/v/release/TheSlopMachine/llm-router?style=flat-square&color=2483e2&label=release" alt="Latest release"></a>
+  <a href="./LICENSE.txt"><img src="https://img.shields.io/badge/license-MIT-30d158?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/github/go-mod/go-version/TheSlopMachine/llm-router?style=flat-square&color=40c8e0&logo=go&logoColor=white" alt="Go version">
+  <a href="https://github.com/TheSlopMachine/llm-router/stargazers"><img src="https://img.shields.io/github/stars/TheSlopMachine/llm-router?style=flat-square&color=5ea8f5" alt="GitHub stars"></a>
+</p>
 
-## Problems it solves
+<p align="center">
+  <a href="#providers">Providers</a> &middot;
+  <a href="#install">Install</a> &middot;
+  <a href="#quick-start">Quick start</a> &middot;
+  <a href="#supported-harnesses">Harnesses</a> &middot;
+  <a href="#running">Running</a> &middot;
+  <a href="#plugins">Plugins</a> &middot;
+  <a href="#virtual-models">Virtual models</a>
+</p>
 
-One central endpoint for every model. Seamlessly route through multiple providers and accounts. Never hit rate limits. Bypass region blocks with automatic proxying.
+<p align="center">
+  <img src="./assets/readme/features.svg" width="100%" alt="Core features: virtual models, Lua plugins, quota tracking, cost analytics, proxy pool, and router networks.">
+</p>
 
-## What makes it different
+## Providers
 
-Go plus Svelte, low memory footprint. One self-contained binary: no runtime, no external services, quick installation.
+<p align="center">
+  <img src="./assets/readme/providers.svg" width="100%" alt="Official providers grouped into Free, Paid, and Local.">
+</p>
 
-Free providers via Lua plugins. Install them from the catalog and use immediately.
+Browse the full catalog at [TheSlopMachine/llm-router-store](https://github.com/TheSlopMachine/llm-router-store).
 
-Speaks OpenAI- and Anthropic-compatible formats. Connect your harness to the router and you're done.
+## Install
 
-## Install from releases
+- Via [GitHub Releases](https://github.com/TheSlopMachine/llm-router/releases/latest)
+- Via package manager:
+  - [Windows](./docs/install/windows.md)
+  - [macOS](./docs/install/macos.md)
+  - [Linux](./docs/install/linux.md)
+  - [FreeBSD](./docs/install/freebsd.md)
 
-Download the latest release: https://github.com/TheSlopMachine/llm-router/releases/latest
+## Quick start
 
-## Install with a package manager
+<p align="center">
+  <img src="./assets/readme/how-it-works.svg" width="100%" alt="Four steps: install, add plugins, create token, and connect your app to localhost:8080/v1.">
+</p>
 
-Scoop, Homebrew, Nix, APT, DNF, Zypper, APK and FreeBSD pkg: https://github.com/TheSlopMachine/llm-packages
-
-## Install from source
-
-```bash
-make install
-```
-
-## Configure
-
-Configure with `llm-router config` or `LLM_ROUTER_*` environment variables. Old configuration files update on their own.
-
-```bash
-llm-router config init
+```sh
 llm-router passwd
 llm-router daemon start
 ```
 
-This starts the server on the configured port (default is `8080`).
+Open `http://localhost:8080`. The router uses defaults out of the box.
 
-`llm-router help` lists every command. The main ones:
+## Supported harnesses
 
-| Command | Purpose |
-|---|---|
-| `serve` | Run in the foreground. |
-| `daemon start\|stop\|restart\|status` | Run in the background. |
-| `daemon enable\|disable` | Start the package service at boot. |
-| `config` | Interactive settings menu. |
-| `passwd` | Set the dashboard password. |
-| `logs` | Print server events. |
-| `status` | Inspect the running server. |
-| `update` | Install the latest release. |
+- [Claude Code](./docs/harnesses/claude-code.md)
+- [Codex CLI](./docs/harnesses/codex.md)
+- [OpenCode](./docs/harnesses/opencode.md)
+- [Antigravity](./docs/harnesses/antigravity.md)
 
-### systemd and Docker
+Any OpenAI-compatible client also works with base URL `http://localhost:8080/v1` and a router token.
 
-Systemd and Docker should use this initialization logic:
+## Running
 
-```bash
-llm-router config init
-llm-router passwd --password-stdin --if-absent < /run/secrets/dashboard_password
-exec llm-router serve
+Run in the background:
+
+```sh
+llm-router daemon start
+llm-router daemon status
+llm-router daemon stop
 ```
 
-## Usage
+Start at boot:
 
-1. Install plugins.
-2. Add credentials.
-3. Create a new token.
-4. Pick a model.
-5. Connect your harness to the router. Set the base URL to `http://localhost:8080/v1` and the API key to the token you've just created.
+```sh
+llm-router daemon enable
+```
+
+Run in the foreground:
+
+```sh
+llm-router serve
+```
+
+Settings can be changed with `llm-router config` or `LLM_ROUTER_*` environment variables.
+
+No official prebuilt Docker image is published yet. To run in a container, download the Linux release binary into your image, mount a persistent data volume, and expose port `8080`.
+
+## Updating
+
+Update in one click from the dashboard, or run:
+
+```sh
+llm-router update
+```
+
+## Plugins
+
+Install, update, enable, or roll back providers and proxy sources right from the catalog.
+
+<p align="center">
+  <img src="./assets/readme/screenshots/plugins.png" width="100%" alt="Plugins page showing the catalog, installed plugins, version numbers, and quick install controls.">
+</p>
+
+## Tokens
+
+Create one access key per app. Limit each token to specific providers, models, credentials, or spend budgets.
+
+<p align="center">
+  <img src="./assets/readme/screenshots/tokens.png" width="100%" alt="Tokens page listing API access keys with usage counts and budget controls.">
+</p>
+
+## Virtual models
+
+Group multiple models behind one `virtual/<id>` endpoint with ordered fallback and automatic sorting by model ranking.
+
+<p align="center">
+  <img src="./assets/readme/screenshots/models.png" width="100%" alt="Models page filtered to virtual models with context windows, modalities, and capability badges.">
+</p>
+
+## Network
+
+Connect multiple `llm-router` instances into an encrypted mesh and share provider capacity without sharing raw keys.
+
+<p align="center">
+  <img src="./assets/readme/screenshots/network.png" width="100%" alt="Network page showing mesh nodes, invites, and shared providers.">
+</p>
+
+## Proxies
+
+Pull free proxy lists automatically, test exit health in the background, and rotate away from blocked exits.
+
+<p align="center">
+  <img src="./assets/readme/screenshots/proxy.png" width="100%" alt="Proxies page showing live pool health, ban reasons, and proxy feed sources.">
+</p>
+
+## Metrics
+
+Track requests, tokens, errors, paid spend vs API list value, logs, and host load across custom time ranges.
+
+<p align="center">
+  <img src="./assets/readme/screenshots/metrics.png" width="100%" alt="Metrics page showing request charts and per-model breakdown.">
+</p>
+
+<p align="center">
+  <a href="https://github.com/TheSlopMachine/llm-router/releases/latest">Releases</a> &middot;
+  <a href="https://github.com/TheSlopMachine/llm-packages">Packages</a> &middot;
+  <a href="https://github.com/TheSlopMachine/llm-router-store">Plugin Store</a> &middot;
+  <a href="./docs/PLUGIN-API.md">Plugin API</a> &middot;
+  <a href="./docs/CHANGELOG.md">Changelog</a> &middot;
+  <a href="./LICENSE.txt">MIT License</a>
+</p>
