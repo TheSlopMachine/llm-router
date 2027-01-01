@@ -1,27 +1,18 @@
-<script lang="ts" module>
-  import type { ProviderVMGroup } from '$lib/types'
-
-  export interface InitialVirtualModels {
-    enabled: boolean
-    groups: ProviderVMGroup[]
-  }
-</script>
-
 <script lang="ts">
-  // Provider virtual models tab: one provider-wide switch above a table of per-endpoint groups.
+  // Provider virtual models tab: table of per-endpoint groups with individual toggles.
   import { onMount } from 'svelte'
   import {
-    Banner, Card, ContentUnavailable, CopyButton, HStack, Table, Text, Toggle, VStack, toast,
+    Banner, ContentUnavailable, CopyButton, HStack, Table, Text, Toggle, VStack, toast,
     type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { t, type TranslationKey } from '$lib/i18n.svelte'
-  import type { VirtualModel } from '$lib/types'
+  import type { ProviderVMGroup, VirtualModel } from '$lib/types'
 
   let { providerId, initial, initialError = '' }: {
     providerId: string
-    initial?: InitialVirtualModels | null
+    initial?: ProviderVMGroup[] | null
     initialError?: string
   } = $props()
 
@@ -40,10 +31,8 @@
     { key: 'toggle', contentWidth: 'var(--fui-switch-sm-w)', align: 'right', priority: 1 },
   ]
 
-  let groups = $derived<ProviderVMGroup[]>(initial?.groups ?? [])
-  let enabled = $derived(initial?.enabled ?? false)
+  let groups = $derived<ProviderVMGroup[]>(initial ?? [])
   let error = $derived(initialError)
-  let switching = $state(false)
   // Managed records are ensured once per provider view: the toggle needs a record, and sync is
   // idempotent and cache-only.
   let syncEnsured = false
@@ -56,12 +45,8 @@
   export async function reload(): Promise<void> {
     error = ''
     try {
-      const [isEnabled, loaded] = await Promise.all([
-        api.providers.virtualModelsEnabled(providerId),
-        api.providers.virtualModels(providerId),
-      ])
-      enabled = isEnabled
-      if (isEnabled && loaded.some((group) => !group.virtual) && !syncEnsured) {
+      const loaded = await api.providers.virtualModels(providerId)
+      if (loaded.some((group) => !group.virtual) && !syncEnsured) {
         syncEnsured = true
         groups = await api.providers.syncVirtualModels(providerId)
       } else {
@@ -70,19 +55,6 @@
     } catch (e) {
       groups = []
       error = getErrorMessage(e)
-    }
-  }
-
-  async function switchAll(next: boolean): Promise<void> {
-    switching = true
-    error = ''
-    try {
-      groups = await api.providers.setVirtualModelsEnabled(providerId, next)
-      enabled = next
-    } catch (e) {
-      toast.error(getErrorMessage(e))
-    } finally {
-      switching = false
     }
   }
 
@@ -111,59 +83,47 @@
     <Banner tint="danger" text={error} />
   {/if}
 
-  <Card>
-    <Toggle
-      label={t('providers.virtual.enable')}
-      ariaLabel={t('providers.virtual.enable')}
-      checked={enabled}
-      disabled={switching}
-      onchange={(next) => void switchAll(next)}
-    />
-  </Card>
-
-  {#if enabled}
-    <Table
-      {columns}
-      rows={groups}
-      rowKey={(group) => group.endpoint}
-    >
-      {#snippet cell({ column, row })}
-        {@const group = row as ProviderVMGroup}
-        {#if column.key === 'vm'}
+  <Table
+    {columns}
+    rows={groups}
+    rowKey={(group) => group.endpoint}
+  >
+    {#snippet cell({ column, row })}
+      {@const group = row as ProviderVMGroup}
+      {#if column.key === 'vm'}
+        {#if group.virtual}
+          <Text size="md" weight="medium">{group.virtual.name}</Text>
+          <HStack spacing="tight" valign="center">
+            <Text mono size="sm">virtual/{group.virtual.id}</Text>
+            <CopyButton text={`virtual/${group.virtual.id}`} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
+          </HStack>
+        {:else}
+          <Text foregroundStyle="tertiary">—</Text>
+        {/if}
+      {:else if column.key === 'endpoint'}
+        {@const endpoint = endpointOf(group)}
+        <Text size="sm" foregroundStyle="secondary" title={t(endpoint.hint)}>{endpoint.path}</Text>
+      {:else}
+        {@render virtualToggle(group)}
+      {/if}
+    {/snippet}
+    {#snippet card({ row })}
+      {@const group = row as ProviderVMGroup}
+      <HStack valign="center">
+        <VStack spacing="tight" grow>
           {#if group.virtual}
-            <Text size="md" weight="medium">{group.virtual.name}</Text>
-            <HStack spacing="tight" valign="center">
-              <Text mono size="sm">virtual/{group.virtual.id}</Text>
-              <CopyButton text={`virtual/${group.virtual.id}`} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
-            </HStack>
+            <Text variant="value">{group.virtual.name}</Text>
+            <Text variant="caption" mono>virtual/{group.virtual.id}</Text>
           {:else}
             <Text foregroundStyle="tertiary">—</Text>
           {/if}
-        {:else if column.key === 'endpoint'}
-          {@const endpoint = endpointOf(group)}
-          <Text size="sm" foregroundStyle="secondary" title={t(endpoint.hint)}>{endpoint.path}</Text>
-        {:else}
-          {@render virtualToggle(group)}
-        {/if}
-      {/snippet}
-      {#snippet card({ row })}
-        {@const group = row as ProviderVMGroup}
-        <HStack valign="center">
-          <VStack spacing="tight" grow>
-            {#if group.virtual}
-              <Text variant="value">{group.virtual.name}</Text>
-              <Text variant="caption" mono>virtual/{group.virtual.id}</Text>
-            {:else}
-              <Text foregroundStyle="tertiary">—</Text>
-            {/if}
-          </VStack>
-          {@render virtualToggle(group)}
-        </HStack>
-        <Text variant="caption">{endpointOf(group).path}</Text>
-      {/snippet}
-      {#snippet empty()}
-        <ContentUnavailable title={t('providers.models.no_endpoint_groups')} />
-      {/snippet}
-    </Table>
-  {/if}
+        </VStack>
+        {@render virtualToggle(group)}
+      </HStack>
+      <Text variant="caption">{endpointOf(group).path}</Text>
+    {/snippet}
+    {#snippet empty()}
+      <ContentUnavailable title={t('providers.models.no_endpoint_groups')} />
+    {/snippet}
+  </Table>
 </VStack>

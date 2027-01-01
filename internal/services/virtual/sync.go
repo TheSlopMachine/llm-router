@@ -150,11 +150,10 @@ func (s *GormService) SyncAllProviders(ctx context.Context) error {
 // sort_models switch on). Managed VMs whose group emptied are
 // deleted. Disabled providers hold no groups: their managed rows delete so
 // a disabled provider never leaves routable-looking virtual models behind;
-// re-enabling recreates them from the cache. A provider with its virtual
-// models switched off (the default) holds no groups either. New models start
-// enabled unless the provider's stored switch state lists their endpoint as
-// switched off. Manual edits to name/description/instruction survive: only
-// the member list is rewritten.
+// re-enabling recreates them from the cache. New models start disabled
+// unless the provider's stored setting is switched on and does not list
+// their endpoint as disabled. Manual edits to name/description/instruction
+// survive: only the member list is rewritten.
 // Per-group failures accumulate into the returned error; completed groups
 // still apply.
 func (s *GormService) SyncProviderModels(ctx context.Context, providerID string) ([]ProviderVMGroup, error) {
@@ -178,9 +177,7 @@ func (s *GormService) SyncProviderModels(ctx context.Context, providerID string)
 		}
 	}
 	var groups []ProviderVMGroup
-	if !switchedOn(setting) {
-		s.log().Debug("Managed virtual model sync purges switched-off provider", "provider_id", providerID)
-	} else if !instance.Disabled {
+	if !instance.Disabled {
 		groups, err = s.GroupsForProvider(ctx, providerID)
 		if err != nil {
 			s.log().Error("Managed virtual model sync fails", "provider_id", providerID, "operation", "groups", "error", err)
@@ -238,15 +235,14 @@ func (s *GormService) SyncProviderModels(ctx context.Context, providerID string)
 				}
 				continue
 			}
-			// The provider switch is the admin's opt-in, so a new model
-			// starts enabled. An endpoint switched off before the provider
-			// switch went off stays off.
+			// New managed virtual models start disabled unless the provider's
+			// legacy switch is on and does not list this endpoint as disabled.
 			virtualModel := &models.VirtualModel{
 				Name:        autoName,
 				Description: fmt.Sprintf("Fall-through across %s %s models.", instance.Name, endpointNoun(group.Label)),
 				Models:      toEntries(entries),
 				ManagedBy:   marker,
-				Disabled:    keepDisabled[group.Endpoint],
+				Disabled:    !switchedOn(setting) || keepDisabled[group.Endpoint],
 			}
 			if err := s.Create(ctx, virtualModel); err != nil {
 				fail(group.Endpoint, "create", err)

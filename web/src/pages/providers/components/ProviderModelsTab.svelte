@@ -98,7 +98,7 @@
   const effectiveDiscoveryFailed = $derived(discoveryFailed || (loadedModels === null && effectiveAccount === '' && Boolean(initialModelsError)))
 
   type ModelFilter = 'all' | 'enabled' | 'disabled'
-  const filterChoice = $derived(new Persisted<ModelFilter>(`llm-router:model-filter:${providerId}`, 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
+  const filterChoice = $derived(new Persisted<ModelFilter>(`llm-router:model-filter:${providerId}`, 'all', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
   const checks = new ModelChecks()
   const selection = new RowSelection<string>()
 

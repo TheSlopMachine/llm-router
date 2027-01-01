@@ -5,29 +5,46 @@ import (
 	"testing"
 )
 
-func TestProviderVirtualModelsStartSwitchedOff(t *testing.T) {
+func TestProviderVirtualModelsStartDisabled(t *testing.T) {
 	service, _ := newSyncTestStackSwitchedOff(t)
 	ctx := context.Background()
 
-	settings, err := service.ProviderSettings(ctx, "demo")
-	if err != nil || settings.Enabled {
-		t.Fatalf("default settings: %+v, %v; want disabled", settings, err)
-	}
-	if _, err := service.SyncProviderModels(ctx, "demo"); err != nil {
+	groups, err := service.SyncProviderModels(ctx, "demo")
+	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	if all, _ := service.List(ctx); len(all) != 0 {
-		t.Fatalf("sync of a switched-off provider created %d models, want 0", len(all))
-	}
-
-	groups, err := service.SetProviderVirtualModelsEnabled(ctx, "demo", true)
-	if err != nil {
-		t.Fatalf("switch on: %v", err)
+	if len(groups) != 2 {
+		t.Fatalf("sync created %d groups, want 2", len(groups))
 	}
 	for _, group := range groups {
-		if group.Virtual == nil || group.Virtual.Disabled {
-			t.Fatalf("switching on enables every endpoint: %+v", group.Virtual)
+		if group.Virtual == nil || !group.Virtual.Disabled {
+			t.Fatalf("new managed models without legacy opt-in start disabled: %+v", group.Virtual)
 		}
+	}
+
+	// Enabling one model keeps the other disabled across resync and exports accurately.
+	chat := *groupByEndpoint(groups)["chat"].Virtual
+	chat.Disabled = false
+	if err := service.Update(ctx, chat.ID, &chat); err != nil {
+		t.Fatalf("enable chat: %v", err)
+	}
+	resynced, err := service.SyncProviderModels(ctx, "demo")
+	if err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	bySlug := groupByEndpoint(resynced)
+	if bySlug["chat"].Virtual == nil || bySlug["chat"].Virtual.Disabled {
+		t.Fatalf("chat should stay enabled after resync: %+v", bySlug["chat"].Virtual)
+	}
+	if bySlug["speech"].Virtual == nil || !bySlug["speech"].Virtual.Disabled {
+		t.Fatalf("speech should stay disabled after resync: %+v", bySlug["speech"].Virtual)
+	}
+	backup, err := service.ProviderVirtualBackup(ctx, "demo")
+	if err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	if !backup.Enabled || len(backup.DisabledEndpoints) != 1 || backup.DisabledEndpoints[0] != "speech" {
+		t.Fatalf("backup = %+v, want enabled with speech disabled", backup)
 	}
 }
 
@@ -57,12 +74,6 @@ func TestProviderVirtualModelsSwitchKeepsDisabledEndpoints(t *testing.T) {
 	}
 	if settings, err := service.ProviderSettings(ctx, "demo"); err != nil || settings.Enabled {
 		t.Fatalf("settings after off: %+v, %v; want disabled", settings, err)
-	}
-	if _, err := service.SyncProviderModels(ctx, "demo"); err != nil {
-		t.Fatalf("sync while off: %v", err)
-	}
-	if all, _ := service.List(ctx); len(all) != 0 {
-		t.Fatalf("sync while off created %d models, want 0", len(all))
 	}
 	// switching off twice keeps the stored state
 	if _, err := service.SetProviderVirtualModelsEnabled(ctx, "demo", false); err != nil {

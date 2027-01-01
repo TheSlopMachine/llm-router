@@ -21,7 +21,7 @@
   import { t, tx } from '$lib/i18n.svelte'
   import type {
     Credential, MeterScopeState, Provider, ProviderMeter, ProviderModel,
-    ProviderSurface, ProxyPool,
+    ProviderSurface, ProviderVMGroup, ProxyPool,
   } from '$lib/types'
   import { navigationMode } from '$lib/navigation.svelte'
   import { settingsPageHref } from '$lib/plugin-pages'
@@ -34,7 +34,7 @@
   import ProviderDockerTab from './components/ProviderDockerTab.svelte'
   import ProviderModelsTab from './components/ProviderModelsTab.svelte'
   import ProviderProxyTab from './components/ProviderProxyTab.svelte'
-  import ProviderVirtualModelsTab, { type InitialVirtualModels } from './components/ProviderVirtualModelsTab.svelte'
+  import ProviderVirtualModelsTab from './components/ProviderVirtualModelsTab.svelte'
 
   let { providerId, tab, ontabchange }: {
     providerId: string
@@ -61,7 +61,7 @@
 
   let initialModels = $state.raw<ProviderModel[] | undefined>(undefined)
   let initialModelsError = $state('')
-  let initialVirtual = $state.raw<InitialVirtualModels | null>(null)
+  let initialVirtual = $state.raw<ProviderVMGroup[] | null>(null)
   let initialVirtualError = $state('')
 
   let modelsTab = $state<ProviderModelsTab>()
@@ -199,15 +199,11 @@
         loadPools(),
         api.docker.provider(currentId),
         api.models.forProvider(currentId),
-        (async (): Promise<InitialVirtualModels> => {
-          const [isEnabled, loaded] = await Promise.all([
-            api.providers.virtualModelsEnabled(currentId),
-            api.providers.virtualModels(currentId),
-          ])
-          const groups = isEnabled && loaded.some((group) => !group.virtual)
+        (async (): Promise<ProviderVMGroup[]> => {
+          const loaded = await api.providers.virtualModels(currentId)
+          return loaded.some((group) => !group.virtual)
             ? await api.providers.syncVirtualModels(currentId)
             : loaded
-          return { enabled: isEnabled, groups }
         })(),
       ])
       if (dockerResult.status === 'fulfilled') docker.apply(dockerResult.value)

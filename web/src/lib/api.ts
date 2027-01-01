@@ -153,19 +153,6 @@ export const api = {
       return Array.isArray(raw) ? (raw as ProviderVMGroup[]) : []
     },
 
-    /** whether the provider's managed virtual models are on */
-    virtualModelsEnabled: async (id: string): Promise<boolean> => {
-      const response = await fetch(`/api/llm-router/dashboard/providers/${id}/virtual-models/settings`)
-      const raw = (await assertOk(response)) as { enabled: boolean }
-      return raw.enabled
-    },
-
-    /** switches the provider's managed virtual models; returns the endpoint groups */
-    setVirtualModelsEnabled: async (id: string, enabled: boolean): Promise<ProviderVMGroup[]> => {
-      const raw = await putJson(`/api/llm-router/dashboard/providers/${id}/virtual-models/settings`, { enabled })
-      return Array.isArray(raw) ? (raw as ProviderVMGroup[]) : []
-    },
-
     stats: async (): Promise<Record<string, ProviderStats>> => {
       const raw = (await apiCall('get', '/api/llm-router/dashboard/providers/stats')) as unknown as Record<string, Record<string, unknown>>
       const out: Record<string, ProviderStats> = {}

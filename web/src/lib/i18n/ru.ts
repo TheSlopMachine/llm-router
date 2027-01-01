@@ -1081,7 +1081,6 @@ export const ru: TranslationRecord = {
   'providers.detail.back_to_providers': 'Назад к провайдерам',
   'providers.detail.disabled_by_plugin': 'Отключён плагином',
   'providers.detail.automation': 'Автоматизация',
-  'providers.virtual.enable': 'Включить виртуальные модели',
   'providers.detail.migrating': 'Миграция данных',
   'providers.detail.migrating_text': 'Обновление плагина переносит данные этого провайдера. Запросы ждут окончания.',
   'providers.detail.migration_failed': 'Ошибка миграции',

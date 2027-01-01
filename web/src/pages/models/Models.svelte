@@ -25,7 +25,7 @@
   type ModelKind = 'real' | 'virtual'
   type ModelStatus = 'all' | 'enabled' | 'disabled'
   const kindChoice = new Persisted<ModelKind>('llm-router:models-kind', 'real', { parse: oneOf(['real', 'virtual'] as const) })
-  const statusChoice = new Persisted<ModelStatus>('llm-router:models-status', 'enabled', { parse: oneOf(['all', 'enabled', 'disabled'] as const) })
+  const statusChoice = new Persisted<ModelStatus>('llm-router:models-status', 'all', { parse: oneOf(['all', 'enabled', 'disabled'] as const) })
 
   const checks = new ModelChecks()
   const selection = new RowSelection<string>()

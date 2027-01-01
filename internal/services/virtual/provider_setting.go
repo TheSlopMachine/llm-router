@@ -89,9 +89,10 @@ type ProviderVirtualBackup struct {
 	DisabledEndpoints []string `json:"disabled_endpoints"`
 }
 
-// ProviderVirtualBackup reads a provider's switch for a backup. While on,
-// the switched-off endpoints come from the managed rows; while off, from the
-// stored switch row.
+// ProviderVirtualBackup reads a provider's switch for a backup. If any
+// managed model is enabled, Enabled is true and DisabledEndpoints records
+// the disabled ones. Otherwise, a stored off row keeps its endpoints and
+// an on row records the disabled managed rows.
 func (s *GormService) ProviderVirtualBackup(ctx context.Context, providerID string) (ProviderVirtualBackup, error) {
 	if _, err := s.requireHandle(); err != nil {
 		return ProviderVirtualBackup{}, err
@@ -101,6 +102,22 @@ func (s *GormService) ProviderVirtualBackup(ctx context.Context, providerID stri
 	if err != nil {
 		return ProviderVirtualBackup{}, err
 	}
+	managed, err := query.Find[record.VirtualModel](ctx, handle, clause.Eq{Column: "managed_provider_id", Value: providerID})
+	if err != nil {
+		return ProviderVirtualBackup{}, db.Translate(err)
+	}
+	anyEnabled := false
+	disabledEndpoints := []string{}
+	for _, row := range managed {
+		if !row.Disabled {
+			anyEnabled = true
+		} else if row.ManagedEndpointSlug != nil {
+			disabledEndpoints = append(disabledEndpoints, *row.ManagedEndpointSlug)
+		}
+	}
+	if anyEnabled {
+		return ProviderVirtualBackup{Enabled: true, DisabledEndpoints: disabledEndpoints}, nil
+	}
 	backup := ProviderVirtualBackup{Enabled: switchedOn(setting), DisabledEndpoints: []string{}}
 	if !backup.Enabled {
 		if setting != nil {
@@ -108,15 +125,7 @@ func (s *GormService) ProviderVirtualBackup(ctx context.Context, providerID stri
 		}
 		return backup, nil
 	}
-	managed, err := query.Find[record.VirtualModel](ctx, handle, clause.Eq{Column: "managed_provider_id", Value: providerID})
-	if err != nil {
-		return ProviderVirtualBackup{}, db.Translate(err)
-	}
-	for _, row := range managed {
-		if row.Disabled && row.ManagedEndpointSlug != nil {
-			backup.DisabledEndpoints = append(backup.DisabledEndpoints, *row.ManagedEndpointSlug)
-		}
-	}
+	backup.DisabledEndpoints = disabledEndpoints
 	return backup, nil
 }
 

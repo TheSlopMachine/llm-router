@@ -1080,7 +1080,6 @@ export type TranslationKey =
   | 'providers.detail.back_to_providers'
   | 'providers.detail.disabled_by_plugin'
   | 'providers.detail.automation'
-  | 'providers.virtual.enable'
   | 'providers.detail.migrating'
   | 'providers.detail.migrating_text'
   | 'providers.detail.migration_failed'

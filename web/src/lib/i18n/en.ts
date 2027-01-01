@@ -1081,7 +1081,6 @@ export const en: TranslationRecord = {
   'providers.detail.back_to_providers': 'Back to providers',
   'providers.detail.disabled_by_plugin': 'Disabled by plugin',
   'providers.detail.automation': 'Automation',
-  'providers.virtual.enable': 'Enable virtual models',
   'providers.detail.migrating': 'Migrating',
   'providers.detail.migrating_text': 'The plugin update is migrating the data of this provider. Requests wait until it finishes.',
   'providers.detail.migration_failed': 'Migration failed',
