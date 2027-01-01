@@ -70,8 +70,8 @@ plugin.provider("compose-budget", { chat = function(ctx, request, reply) reply:f
 `
 
 func TestDockerManifestKeepsCeilingWithoutConfigurable(t *testing.T) {
-	if PluginAPIVersion.String() != "3.0.0" {
-		t.Fatalf("PluginAPIVersion = %s, want 3.0.0", PluginAPIVersion.String())
+	if PluginAPIVersion.String() != "3.1.0" {
+		t.Fatalf("PluginAPIVersion = %s, want 3.1.0", PluginAPIVersion.String())
 	}
 	manifest, err := ParseManifest([]byte(ceilingDockerPlugin))
 	if err != nil {

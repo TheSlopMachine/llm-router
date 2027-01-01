@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"time"
@@ -25,6 +26,7 @@ type DockerHost interface {
 	Stop(ctx context.Context, policy dockerhost.Policy, text string, timeoutSeconds int) (any, error)
 	Remove(ctx context.Context, policy dockerhost.Policy, text string, volumes bool) error
 	Logs(ctx context.Context, policy dockerhost.Policy, text string, tail int) (string, error)
+	PutBlob(ctx context.Context, policy dockerhost.Policy, text, targetPath string, content io.Reader, size int64) error
 	RunCommand(ctx context.Context, policy dockerhost.Policy, text string, command []string, options dockerhost.CommandOptions) (dockerhost.CommandResult, error)
 	Wait(ctx context.Context, policy dockerhost.Policy, text string, port int, timeout time.Duration) (any, error)
 	OpenHTTP(policy dockerhost.Policy, text string, port int, timeout time.Duration) (dockerhost.ContainerHTTP, error)
@@ -575,6 +577,24 @@ func dockerMethods(L *lua.LState) *lua.LTable {
 		}
 		L.Push(lua.LString(text))
 		return 1
+	})
+	set("put_blob", func(target *dockerTarget, L *lua.LState) int {
+		inv := target.inv
+		targetPath := L.CheckString(2)
+		blob, ok := inv.blobFromValue(L, L.Get(3))
+		if !ok {
+			L.ArgError(3, "must be a blob handle")
+		}
+		service, policy := inv.dockerPolicy(L)
+		reader, err := blob.Open()
+		if err != nil {
+			luaerror.Raise(L, luaerror.New(luaerror.CodeInvalidRequest, err.Error()))
+		}
+		defer reader.Close()
+		if err := service.PutBlob(inv.ctx, policy, target.text(), targetPath, reader, blob.Size()); err != nil {
+			inv.dockerFailure(L, "container:put_blob", err)
+		}
+		return 0
 	})
 	set("http", func(target *dockerTarget, L *lua.LState) int {
 		inv := target.inv

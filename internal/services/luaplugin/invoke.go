@@ -16,6 +16,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/credentialcipher"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
@@ -182,7 +183,8 @@ type invocation struct {
 	// billing holds the billing kinds the call set, by credential.
 	billing map[string]string
 	// media counts what a media handler produced.
-	media RequestRecord
+	media     RequestRecord
+	blobScope *blobstore.Scope
 }
 
 func (inv *invocation) onClose(closer func()) {

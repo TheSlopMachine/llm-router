@@ -60,6 +60,11 @@ func (inv *invocation) hasService(service string) bool {
 		return inv.kind != kindProxyFetch && inv.provider != nil && inv.provider.Proxy != nil
 	case "docker":
 		return inv.kind != kindProxyFetch && inv.record.Descriptor != nil && inv.record.Descriptor.Manifest.Docker != nil
+	case "blobs":
+		inv.service.wiringMu.RLock()
+		present := inv.service.blobStore != nil
+		inv.service.wiringMu.RUnlock()
+		return present
 	}
 	return true
 }
@@ -165,6 +170,8 @@ func (inv *invocation) ctxMember(name string) lua.LValue {
 		return inv.jobsValue()
 	case "usage":
 		return inv.usageValue()
+	case "blobs":
+		return inv.blobsValue()
 	}
 	return lua.LNil
 }

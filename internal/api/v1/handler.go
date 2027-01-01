@@ -8,6 +8,7 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/requestsource"
 	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -37,14 +39,16 @@ import (
 
 // Handler holds the dependencies for the v1 API.
 type Handler struct {
-	tokens       *token.GormService
-	router       *router.Service
-	accounting   *accounting.Service
-	budgets      *budgets.Service
-	providerSvc  *provider.GormService
-	modelInfoSvc *modelinfo.GormService
-	virtualSvc   *virtual.GormService
-	logger       *slog.Logger
+	tokens         *token.GormService
+	router         *router.Service
+	accounting     *accounting.Service
+	budgets        *budgets.Service
+	providerSvc    *provider.GormService
+	modelInfoSvc   *modelinfo.GormService
+	virtualSvc     *virtual.GormService
+	blobStore      *blobstore.Store
+	maxUploadBytes func(ctx context.Context) (int64, error)
+	logger         *slog.Logger
 }
 
 // RegisterPeer registers the routes members of a router network may call:
@@ -220,10 +224,6 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request, grant 
 	h.writeJSON(w, http.StatusOK, response)
 }
 
-// maxAudioUploadBytes caps one transcription upload (OpenAI's limit is 25 MB;
-// keep headroom for form overhead).
-const maxAudioUploadBytes = 32 << 20
-
 // audioTranscriptions handles POST /v1/audio/transcriptions
 // @Summary      Create audio transcription
 // @Description  Transcribes an uploaded audio file. Multipart form: file (required),
@@ -302,7 +302,8 @@ func parseTranscriptionRequest(r *http.Request) (*models.TranscriptionRequest, a
 
 // parseMultipartTranscriptionRequest reads the multipart upload variant.
 func parseMultipartTranscriptionRequest(r *http.Request) (*models.TranscriptionRequest, error) {
-	r.Body = http.MaxBytesReader(nil, r.Body, maxAudioUploadBytes)
+	maxUpload := maxUploadBytesFromContext(r.Context())
+	r.Body = http.MaxBytesReader(nil, r.Body, models.MaxMultipartBodyBytes(maxUpload))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		return nil, fmt.Errorf("malformed multipart body: %s", err)
 	}
@@ -1356,7 +1357,18 @@ type authenticatedHandler func(w http.ResponseWriter, r *http.Request, grant *mo
 // It also attaches the report the router fills for the accounting.
 func (h *Handler) auth(next authenticatedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(accounting.WithReport(r.Context()))
+		ctx := accounting.WithReport(r.Context())
+		if h.maxUploadBytes != nil {
+			if limit, err := h.maxUploadBytes(ctx); err == nil && limit > 0 {
+				ctx = withMaxUploadBytes(ctx, limit)
+			}
+		}
+		if h.blobStore != nil {
+			scope := h.blobStore.NewScope(nil)
+			defer scope.Close()
+			ctx = blobstore.WithScope(ctx, scope)
+		}
+		r = r.WithContext(ctx)
 		if sessionHeader := strings.TrimSpace(r.Header.Get("X-Session-ID")); sessionHeader != "" {
 			r = r.WithContext(dialogue.WithClientSessionID(r.Context(), sessionHeader))
 		}

@@ -8,7 +8,7 @@ import (
 )
 
 // PluginAPIVersion is the plugin API contract served by this router.
-var PluginAPIVersion = SemVer{Major: 3, Minor: 0, Patch: 0}
+var PluginAPIVersion = SemVer{Major: 3, Minor: 1, Patch: 0}
 
 func normalizeLegacyIDPart(value string) string {
 	var builder strings.Builder

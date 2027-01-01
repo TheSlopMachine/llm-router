@@ -2,6 +2,7 @@ package plugintest
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"sort"
@@ -249,6 +250,17 @@ func (fake *fakeDocker) Logs(_ context.Context, policy dockerhost.Policy, text s
 		return "", &dockerhost.Fault{Reason: dockerhost.ReasonNotFound, Message: "container " + text + " does not exist"}
 	}
 	return "", nil
+}
+
+func (fake *fakeDocker) PutBlob(_ context.Context, policy dockerhost.Policy, text, _ string, content io.Reader, _ int64) error {
+	fake.mutex.Lock()
+	_, ok := fake.containers[fakeTargetKey(policy.PluginID, text)]
+	fake.mutex.Unlock()
+	if !ok {
+		return &dockerhost.Fault{Reason: dockerhost.ReasonNotFound, Message: "container " + text + " does not exist"}
+	}
+	_, err := io.Copy(io.Discard, content)
+	return err
 }
 
 func (fake *fakeDocker) RunCommand(_ context.Context, policy dockerhost.Policy, text string, _ []string, _ dockerhost.CommandOptions) (dockerhost.CommandResult, error) {

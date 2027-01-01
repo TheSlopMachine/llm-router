@@ -49,6 +49,7 @@ var (
 		{Name: "lifecycle", Type: "Lifecycle", Doc: "Hooks for install, update, uninstall, start and stop."},
 		{Name: "billing", Type: "\"metered\"|\"prepaid\"|\"free\"|\"subscription\"", Doc: "How a keyless provider is paid for."},
 		{Name: "responses_state", Type: "\"router\"|\"upstream\"", Doc: "Who stores Responses API state. Default router."},
+		{Name: "media", Type: "\"inline\"|\"handles\"", Doc: "Pass inline/multipart attachments as blob handles outside Lua memory. Default inline."},
 	}}
 	Videos = Declaration{Name: "Videos", Parent: "Provider", Fields: []Field{
 		{Name: "create", Type: "fun(ctx: Context, request: table): table", Doc: "Starts a video job. Returns the job."},

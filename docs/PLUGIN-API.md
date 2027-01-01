@@ -5,7 +5,7 @@ this file alone. The router enforces every name, argument, return shape and
 limit described here: a violation is a plugin crash with a message that names
 the field.
 
-Plugin API: **3.0.0**. It breaks 2.x on purpose. [Migration from 2.x](#migration-from-2x)
+Plugin API: **3.1.0**. It breaks 2.x on purpose. [Migration from 2.x](#migration-from-2x)
 maps every old name to its replacement.
 
 ## Contents
@@ -644,10 +644,25 @@ loading it into Lua.
 
 ### Input gate
 
-Image, audio and file parts reach `chat` only when the model card lists that
-modality in `input_modalities`, or lists none. Otherwise the router answers
-`400 invalid_request_error` before the call. Models missing from the catalog
-pass the gate.
+Image, audio, video and file parts reach `chat` only when the model card lists
+that modality in `input_modalities`, or lists none. Inline `file` data URLs
+classify by MIME prefix (`video/*`, `audio/*`, `image/*`, else `file`).
+Otherwise the router answers `400 invalid_request_error` before the call.
+Models missing from the catalog pass the gate.
+
+### Blob handles
+
+Providers declaring `media = "handles"` receive inline and multipart binary
+inputs outside the Lua heap as lightweight `blob` userdata handles (`part.blob`
+in `chat`/`responses`, `request.image_blob`/`mask_blob` in `images`,
+`request.file_blob` in `transcriptions`). Blobs spill from RAM (4 MiB per blob,
+`LLM_ROUTER_BLOB_MEMORY_LIMIT` default 256 MiB) to private temp files
+(`LLM_ROUTER_BLOB_DISK_LIMIT` default 4 GiB), expire after `LLM_ROUTER_BLOB_TTL`
+(default 5m), and release automatically when the owning request ends. Pass a
+blob directly to `body = blob`, `multipart` (`{ blob = blob }`), or
+`container:put_blob(path, blob)`. `ctx.blobs:fetch(url)` downloads public
+`http(s)` URLs through `netguard` only when `fetch_remote_urls` is enabled in
+router settings.
 
 ## Models
 
@@ -1326,8 +1341,8 @@ local models = api:get("/models"):json().data
 | `query` | Table encoded into the URL query. Arrays repeat the key. |
 | `json` | Value encoded as the body with `content-type: application/json`. |
 | `form` | Table encoded as `application/x-www-form-urlencoded`. |
-| `multipart` | Array of parts `{ name, value }` or `{ name, data = bytes, filename, content_type }`. |
-| `body` | Raw byte string. Only one of `json`, `form`, `multipart`, `body`. |
+| `multipart` | Array of parts `{ name, value }`, `{ name, data = bytes, filename, content_type }`, or `{ name, blob = blob, filename, content_type }`. Streamed without buffering whole blobs. |
+| `body` | Raw byte string or `blob` handle. Only one of `json`, `form`, `multipart`, `body`. |
 | `bearer` | Sets `authorization: Bearer <value>`. |
 | `basic` | `{ user, password }`. |
 | `base_url` | Prefix for relative URLs. |
@@ -2779,10 +2794,12 @@ the other.
 
 | Object | Members | Section |
 |---|---|---|
-| `ctx` | `kind`, `plugin`, `provider`, `route`, `session`, `event`, `locale`, `cancelled`, `deadline`, `t`, `http`, `attempt`, `credentials`, `proxies`, `storage`, `cache`, `lock`, `docker`, `events`, `jobs`, `log`, `usage` | [Context](#context) |
+| `ctx` | `kind`, `plugin`, `provider`, `route`, `session`, `event`, `locale`, `cancelled`, `deadline`, `t`, `http`, `attempt`, `credentials`, `proxies`, `storage`, `cache`, `lock`, `docker`, `events`, `jobs`, `log`, `usage`, `blobs` | [Context](#context) |
 | `reply` | `text`, `reasoning`, `tool_call`, `tool_arguments`, `refusal`, `annotation`, `image`, `audio`, `logprobs`, `usage`, `consume`, `finish`, `chunk`, `response`, `event`, `result`, `choice`, `started` | [The reply writer](#the-reply-writer) |
 | `try` | `credential`, `http`, `number`, `exit`, `probe`, `observe`, `ok`, `next_proxy`, `next_credential`, `cool`, `refresh`, `reject`, `upstream_fault`, `fail`, `retry` | [Attempts](#attempts) |
 | `ctx.usage` | `observe`, `meter`, `convert` | [The usage service](#the-usage-service) |
+| `ctx.blobs` | `from_data_url`, `fetch` | [Blob handles](#blob-handles) |
+| `blob` | `id`, `size`, `mime_type`, `filename`, `sha256`, `hash`, `read`, `data_url`, `release` | [Blob handles](#blob-handles) |
 | `ctx.credentials` | `usable`, `get`, `all`, `create` | [Credentials](#credentials) |
 | credential | `id`, `label`, `data`, `created_at`, `expires_at`, `state`, `cool`, `reject`, `restore`, `stick`, `update`, `refresh`, `status`, `observe`, `billing` | [Credentials](#credentials) |
 | HTTP client (`ctx.http`, `try.http`, `container:http`) | `request`, `get`, `post`, `put`, `patch`, `delete`, `head`, `with`, `all`, `rotate_proxy`, `websocket` | [HTTP](#http) |
@@ -2796,11 +2813,11 @@ the other.
 | `ctx.jobs` | `trigger` | [Jobs](#jobs) |
 | `ctx.log` | `debug`, `info`, `warn`, `error` | [Logging](#logging) |
 | `ctx.docker` | `container`, `compose`, `list`, `allocation`, `park_exit` | [Docker](#docker) |
-| container, compose project | `ensure`, `up`, `start`, `stop`, `remove`, `status`, `wait`, `exec`, `logs`, `http`, `service` (projects) | [Containers](#containers) |
+| container, compose project | `ensure`, `up`, `start`, `stop`, `remove`, `status`, `wait`, `exec`, `logs`, `put_blob`, `http`, `service` (projects) | [Containers](#containers) |
 | `view` | `state`, `props`, `locale`, `t`, `reset`, `go`, `open_page`, `commit`, `reload`, `toast`, `open`, `close`, `save_credential`, `save_settings` | [The view object](#the-view-object) |
 | regex pattern | `test`, `match`, `find`, `find_all`, `replace`, `split` | [`regex`](#regex) |
 | text buffer | `add`, `add_line`, `length`, `result`, `clear` | [`text`](#text) |
-| test case `t` | `credentials`, `credential`, `settings`, `switches`, `http`, `chat`, `responses`, `migrate`, `meter`, `request_record`, `embeddings`, `images`, `speech`, `transcriptions`, `moderations`, `models`, `fetch_proxies`, `test_credential`, `test_model`, `run_job`, `lifecycle`, `open_view`, `advance`, `equal`, `contains`, `raises`, `truthy` | [Testing plugins](#testing-plugins) |
+| test case `t` | `credentials`, `credential`, `settings`, `switches`, `router_settings`, `http`, `chat`, `responses`, `migrate`, `meter`, `request_record`, `embeddings`, `images`, `speech`, `transcriptions`, `moderations`, `videos`, `models`, `fetch_proxies`, `test_credential`, `test_model`, `run_job`, `lifecycle`, `open_view`, `advance`, `equal`, `contains`, `raises`, `truthy` | [Testing plugins](#testing-plugins) |
 
 ### Declarations
 
@@ -2808,7 +2825,7 @@ the other.
 |---|---|---|
 | Manifest | `id`, `name`, `version`, `api`, `hosts`, `description`, `license`, `homepage`, `icon`, `docker`, `libraries` | [Manifest](#manifest) |
 | Library manifest | `id`, `version`, `api`, `description`, `license`, `homepage`, `libraries` | [Shared libraries](#shared-libraries) |
-| Provider | `icon`, `credentials`, `settings`, `proxy`, `pages`, `models`, `models_per_credential`, `model_overrides`, `meters`, `chat`, `responses`, `embeddings`, `images`, `speech`, `transcriptions`, `moderations`, `videos`, `test_credential`, `test_model`, `test_cooldown`, `jobs`, `lifecycle`, `billing`, `responses_state` | [Providers](#providers) |
+| Provider | `icon`, `credentials`, `settings`, `proxy`, `pages`, `models`, `models_per_credential`, `model_overrides`, `meters`, `chat`, `responses`, `embeddings`, `images`, `speech`, `transcriptions`, `moderations`, `videos`, `test_credential`, `test_model`, `test_cooldown`, `jobs`, `lifecycle`, `billing`, `responses_state`, `media` | [Providers](#providers) |
 | Credentials | methods (array part), `validate`, `refresh`, `label`, `concurrency`, `queue`, `billing`, `on_create`, `on_update`, `on_delete` | [Credentials](#credentials) |
 | Settings | `view`, `pages`, `defaults`, `validate`, `on_change` | [Settings](#settings) |
 | Meter | `title`, `description`, `unit`, `unit_title`, `scope`, `groups`, `window`, `hidden`, `exhaust`, `overage` | [Meters](#meters) |

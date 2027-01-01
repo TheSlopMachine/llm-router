@@ -356,6 +356,12 @@ func (planner *importPlanner) planSettings(ctx context.Context) error {
 	if settings.LogLevel == nil {
 		settings.LogLevel = current.LogLevel
 	}
+	if settings.MaxUploadBytes == nil {
+		settings.MaxUploadBytes = current.MaxUploadBytes
+	}
+	if settings.FetchRemoteURLs == nil {
+		settings.FetchRemoteURLs = current.FetchRemoteURLs
+	}
 	planner.step(SectionSettings, KindSettings, changeAction(true, sameJSON(current, settings)), "settings", func(ctx context.Context) error {
 		return planner.dependencies().Settings.PutSettings(ctx, settings)
 	})

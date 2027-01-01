@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	lua "github.com/TheSlopMachine/gopher-lua"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
@@ -83,25 +85,37 @@ type proxyChoice struct {
 	fallback  string
 }
 
+type multipartPart struct {
+	name        string
+	value       string
+	data        []byte
+	hasData     bool
+	blob        *blobstore.Blob
+	filename    string
+	contentType string
+}
+
 // requestOptions are the merged options of one request.
 type requestOptions struct {
-	headers    map[string]string
-	query      url.Values
-	body       []byte
-	hasBody    bool
-	bodyType   string
-	bearer     string
-	basicUser  string
-	basicPass  string
-	hasBasic   bool
-	baseURL    string
-	timeout    time.Duration
-	stream     bool
-	redirects  int
-	cookies    *cookieJar
-	proxy      proxyChoice
-	decompress bool
-	maxBody    int64
+	headers        map[string]string
+	query          url.Values
+	body           []byte
+	bodyBlob       *blobstore.Blob
+	multipartParts []multipartPart
+	hasBody        bool
+	bodyType       string
+	bearer         string
+	basicUser      string
+	basicPass      string
+	hasBasic       bool
+	baseURL        string
+	timeout        time.Duration
+	stream         bool
+	redirects      int
+	cookies        *cookieJar
+	proxy          proxyChoice
+	decompress     bool
+	maxBody        int64
 }
 
 func defaultRequestOptions() requestOptions {
@@ -164,13 +178,15 @@ func (inv *invocation) mergeOptions(L *lua.LState, base requestOptions, value lu
 		values := stdlib.QueryValues(L, options.TableField("form"), caller+": form")
 		result.body, result.hasBody, result.bodyType = []byte(values.Encode()), true, "application/x-www-form-urlencoded"
 	case options.Has("multipart"):
-		body, contentType, err := buildMultipart(L, options.TableField("multipart"), caller)
-		if err != nil {
-			options.Fail("multipart", "%s", err.Error())
-		}
-		result.body, result.hasBody, result.bodyType = body, true, contentType
+		parts, contentType := readMultipartParts(L, inv, options.TableField("multipart"), caller)
+		result.multipartParts, result.hasBody, result.bodyType = parts, true, contentType
 	case options.Has("body"):
-		result.body, result.hasBody = []byte(options.String("body", "")), true
+		rawBody := options.Get("body")
+		if blob, ok := inv.blobFromValue(L, rawBody); ok {
+			result.bodyBlob, result.body, result.hasBody = blob, nil, true
+		} else {
+			result.body, result.bodyBlob, result.hasBody = []byte(options.String("body", "")), nil, true
+		}
 	}
 	if options.Has("bearer") {
 		result.bearer = options.String("bearer", "")
@@ -228,40 +244,120 @@ func (inv *invocation) readProxyChoice(L *lua.LState, value lua.LValue, caller s
 	return proxyChoice{}
 }
 
-func buildMultipart(L *lua.LState, parts *lua.LTable, caller string) ([]byte, string, error) {
-	var buffer bytes.Buffer
-	writer := multipart.NewWriter(&buffer)
+func readMultipartParts(L *lua.LState, inv *invocation, parts *lua.LTable, caller string) ([]multipartPart, string) {
+	items := make([]multipartPart, 0, parts.Len())
 	for i := 1; i <= parts.Len(); i++ {
-		part := luavalue.CheckOptions(L, parts.RawGetInt(i), fmt.Sprintf("%s: multipart[%d]", caller, i), "name", "value", "data", "filename", "content_type")
+		part := luavalue.CheckOptions(L, parts.RawGetInt(i), fmt.Sprintf("%s: multipart[%d]", caller, i), "name", "value", "data", "blob", "filename", "content_type")
 		name := part.String("name", "")
 		if name == "" {
 			part.Fail("name", "is required")
 		}
-		if part.Has("data") {
-			header := make(textproto.MIMEHeader)
-			disposition := fmt.Sprintf(`form-data; name=%q`, sanitizeHeaderValue(name))
-			if filename := part.String("filename", ""); filename != "" {
-				disposition += fmt.Sprintf(`; filename=%q`, sanitizeHeaderValue(filename))
-			}
-			header.Set("Content-Disposition", disposition)
-			header.Set("Content-Type", part.String("content_type", "application/octet-stream"))
-			target, err := writer.CreatePart(header)
-			if err != nil {
-				return nil, "", err
-			}
-			if _, err := target.Write([]byte(part.String("data", ""))); err != nil {
-				return nil, "", err
-			}
-			continue
+		if part.Has("data") && part.Has("blob") {
+			part.Fail("blob", "cannot be set together with data")
 		}
-		if err := writer.WriteField(name, part.String("value", "")); err != nil {
-			return nil, "", err
+		item := multipartPart{
+			name:        name,
+			value:       part.String("value", ""),
+			filename:    part.String("filename", ""),
+			contentType: part.String("content_type", ""),
 		}
+		if part.Has("blob") {
+			blob, ok := inv.blobFromValue(L, part.Get("blob"))
+			if !ok {
+				part.Fail("blob", "must be a blob handle")
+			}
+			item.blob = blob
+			if item.filename == "" {
+				item.filename = blob.Filename()
+				if item.filename == "" {
+					item.filename = path.Base(name)
+				}
+			}
+			if item.contentType == "" {
+				item.contentType = blob.MIME()
+			}
+		} else if part.Has("data") {
+			item.hasData = true
+			item.data = []byte(part.String("data", ""))
+			if item.contentType == "" {
+				item.contentType = "application/octet-stream"
+			}
+		}
+		items = append(items, item)
 	}
-	if err := writer.Close(); err != nil {
-		return nil, "", err
+	probe := multipart.NewWriter(io.Discard)
+	boundary := probe.Boundary()
+	return items, fmt.Sprintf("multipart/form-data; boundary=%s", boundary)
+}
+
+func openMultipartStream(ctx context.Context, parts []multipartPart, contentType string) io.ReadCloser {
+	boundary := ""
+	if idx := strings.Index(contentType, "boundary="); idx >= 0 {
+		boundary = contentType[idx+len("boundary="):]
 	}
-	return buffer.Bytes(), writer.FormDataContentType(), nil
+	reader, writer := io.Pipe()
+	go func() {
+		formWriter := multipart.NewWriter(writer)
+		if boundary != "" {
+			_ = formWriter.SetBoundary(boundary)
+		}
+		writeAll := func() error {
+			for _, item := range parts {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if item.blob != nil {
+					header := make(textproto.MIMEHeader)
+					disposition := fmt.Sprintf(`form-data; name=%q`, sanitizeHeaderValue(item.name))
+					if item.filename != "" {
+						disposition += fmt.Sprintf(`; filename=%q`, sanitizeHeaderValue(item.filename))
+					}
+					header.Set("Content-Disposition", disposition)
+					header.Set("Content-Type", item.contentType)
+					target, err := formWriter.CreatePart(header)
+					if err != nil {
+						return err
+					}
+					source, err := item.blob.Open()
+					if err != nil {
+						return err
+					}
+					_, copyErr := io.Copy(target, source)
+					closeErr := source.Close()
+					if copyErr != nil {
+						return copyErr
+					}
+					if closeErr != nil {
+						return closeErr
+					}
+					continue
+				}
+				if item.hasData {
+					header := make(textproto.MIMEHeader)
+					disposition := fmt.Sprintf(`form-data; name=%q`, sanitizeHeaderValue(item.name))
+					if item.filename != "" {
+						disposition += fmt.Sprintf(`; filename=%q`, sanitizeHeaderValue(item.filename))
+					}
+					header.Set("Content-Disposition", disposition)
+					header.Set("Content-Type", item.contentType)
+					target, err := formWriter.CreatePart(header)
+					if err != nil {
+						return err
+					}
+					if _, err := target.Write(item.data); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := formWriter.WriteField(item.name, item.value); err != nil {
+					return err
+				}
+			}
+			return formWriter.Close()
+		}
+		_ = writer.CloseWithError(writeAll())
+	}()
+	return reader
 }
 
 func sanitizeHeaderValue(value string) string {
@@ -451,17 +547,50 @@ func (client *httpClient) prepare(L *lua.LState, method, rawURL string, value lu
 	}
 	var body io.Reader
 	if options.hasBody {
-		body = bytes.NewReader(options.body)
+		switch {
+		case options.bodyBlob != nil:
+			opened, openErr := options.bodyBlob.Open()
+			if openErr != nil {
+				L.RaiseError("http: %s", openErr.Error())
+			}
+			body = opened
+		case options.multipartParts != nil:
+			body = openMultipartStream(client.inv.ctx, options.multipartParts, options.bodyType)
+		default:
+			body = bytes.NewReader(options.body)
+		}
 	}
 	request, err := http.NewRequestWithContext(client.inv.ctx, method, parsed.String(), body)
 	if err != nil {
+		if closer, ok := body.(io.Closer); ok {
+			_ = closer.Close()
+		}
 		L.RaiseError("http: %s", err.Error())
 	}
 	if options.hasBody {
-		payload := options.body
-		request.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(payload)), nil }
-		if options.bodyType != "" {
-			request.Header.Set("Content-Type", options.bodyType)
+		switch {
+		case options.bodyBlob != nil:
+			blob := options.bodyBlob
+			request.ContentLength = blob.Size()
+			request.GetBody = func() (io.ReadCloser, error) { return blob.Open() }
+			if options.headers["content-type"] == "" && blob.MIME() != "" {
+				request.Header.Set("Content-Type", blob.MIME())
+			}
+		case options.multipartParts != nil:
+			parts := options.multipartParts
+			contentType := options.bodyType
+			request.GetBody = func() (io.ReadCloser, error) {
+				return openMultipartStream(client.inv.ctx, parts, contentType), nil
+			}
+			if options.bodyType != "" {
+				request.Header.Set("Content-Type", options.bodyType)
+			}
+		default:
+			payload := options.body
+			request.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(payload)), nil }
+			if options.bodyType != "" {
+				request.Header.Set("Content-Type", options.bodyType)
+			}
 		}
 	}
 	for name, value := range options.headers {

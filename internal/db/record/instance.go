@@ -18,6 +18,10 @@ type InstanceSetting struct {
 	ProxyPoolDisabled bool `gorm:"not null;default:false"`
 	// DirectIPv6 lets connections without a proxy use IPv6.
 	DirectIPv6 bool `gorm:"column:direct_ipv6;not null;default:false"`
+	// MaxUploadBytes caps one uploaded or inline attachment in bytes.
+	MaxUploadBytes int64 `gorm:"column:max_upload_bytes;not null;default:33554432;check:max_upload_bytes >= 1048576 AND max_upload_bytes <= 536870912"`
+	// FetchRemoteURLs lets plugins download public http(s) attachment URLs.
+	FetchRemoteURLs bool `gorm:"column:fetch_remote_urls;not null;default:false"`
 	// TimeZone is the IANA zone of calendar periods. Empty follows the host.
 	TimeZone string `gorm:"not null;default:''"`
 	// WeekStart is a time.Weekday. The tag names no default: GORM would

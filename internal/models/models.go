@@ -105,6 +105,7 @@ type ChatMessageContentPart struct {
 	Name        string                   `json:"name,omitempty"`
 	Input       json.RawMessage          `json:"input,omitempty"`
 	ImageURL    *ChatMessageImageURL     `json:"image_url,omitempty"`
+	VideoURL    *ChatMessageVideoURL     `json:"video_url,omitempty"`
 	InputAudio  *ChatMessageInputAudio   `json:"input_audio,omitempty"`
 	File        *ChatMessageFile         `json:"file,omitempty"`
 	Content     []ChatMessageContentPart `json:"-"`
@@ -163,8 +164,16 @@ type ChatMessageImageURL struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// ChatMessageInputAudio is an OpenAI input_audio content part. Data is
-// base64 audio, Format is wav or mp3.
+// ChatMessageVideoURL is an OpenRouter/OpenAI-style video_url content part.
+// URL is either a remote http(s) URL or a base64 data: URL.
+type ChatMessageVideoURL struct {
+	URL        string `json:"url,omitempty"`
+	Processing string `json:"processing,omitempty"`
+}
+
+// ChatMessageInputAudio is an OpenAI/OpenRouter input_audio content part.
+// Data is base64 audio (or a data:/http URL), Format is wav, mp3, aiff, aac,
+// ogg, flac, m4a, pcm16, pcm24, etc.
 type ChatMessageInputAudio struct {
 	Data   string `json:"data,omitempty"`
 	Format string `json:"format,omitempty"`
@@ -179,6 +188,7 @@ func (p *ChatMessageContentPart) UnmarshalJSON(data []byte) error {
 		Name       string          `json:"name,omitempty"`
 		Input      json.RawMessage `json:"input,omitempty"`
 		ImageURL   json.RawMessage `json:"image_url,omitempty"`
+		VideoURL   json.RawMessage `json:"video_url,omitempty"`
 		InputAudio json.RawMessage `json:"input_audio,omitempty"`
 		File       json.RawMessage `json:"file,omitempty"`
 		Content    json.RawMessage `json:"content,omitempty"`
@@ -199,6 +209,13 @@ func (p *ChatMessageContentPart) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		p.ImageURL = &imageURL
+	}
+	if trimmed := strings.TrimSpace(string(raw.VideoURL)); trimmed != "" && trimmed != "null" {
+		var videoURL ChatMessageVideoURL
+		if err := json.Unmarshal(raw.VideoURL, &videoURL); err != nil {
+			return err
+		}
+		p.VideoURL = &videoURL
 	}
 	if trimmed := strings.TrimSpace(string(raw.InputAudio)); trimmed != "" && trimmed != "null" {
 		var inputAudio ChatMessageInputAudio
@@ -240,6 +257,7 @@ func (p ChatMessageContentPart) MarshalJSON() ([]byte, error) {
 		Name       string                 `json:"name,omitempty"`
 		Input      json.RawMessage        `json:"input,omitempty"`
 		ImageURL   *ChatMessageImageURL   `json:"image_url,omitempty"`
+		VideoURL   *ChatMessageVideoURL   `json:"video_url,omitempty"`
 		InputAudio *ChatMessageInputAudio `json:"input_audio,omitempty"`
 		File       *ChatMessageFile       `json:"file,omitempty"`
 		Content    any                    `json:"content,omitempty"`
@@ -247,7 +265,7 @@ func (p ChatMessageContentPart) MarshalJSON() ([]byte, error) {
 	out := rawPart{
 		Type: p.Type, Text: p.Text, ToolUseID: p.ToolUseID,
 		ID: p.ID, Name: p.Name, Input: p.Input,
-		ImageURL: p.ImageURL, InputAudio: p.InputAudio, File: p.File,
+		ImageURL: p.ImageURL, VideoURL: p.VideoURL, InputAudio: p.InputAudio, File: p.File,
 	}
 	if len(p.Content) > 0 {
 		out.Content = p.Content
@@ -465,14 +483,33 @@ func (m ChatMessage) TextContent() string {
 }
 
 // InputModalities lists the non-text input modalities the request's content
-// parts use, in the fixed order image, audio, file.
+// parts use, in the fixed order image, audio, video, file. Inline file data
+// URLs classify by MIME prefix.
 func (r *ChatCompletionRequest) InputModalities() []string {
-	var image, audio, file bool
+	var image, audio, video, file bool
 	for _, message := range r.Messages {
 		for _, part := range message.ContentParts {
-			image = image || part.ImageURL != nil
-			audio = audio || part.InputAudio != nil
-			file = file || part.File != nil
+			if part.ImageURL != nil {
+				image = true
+			}
+			if part.VideoURL != nil {
+				video = true
+			}
+			if part.InputAudio != nil {
+				audio = true
+			}
+			if part.File != nil {
+				switch fileDataMIMEPrefix(part.File.FileData) {
+				case "video/":
+					video = true
+				case "audio/":
+					audio = true
+				case "image/":
+					image = true
+				default:
+					file = true
+				}
+			}
 		}
 	}
 	var used []string
@@ -482,10 +519,51 @@ func (r *ChatCompletionRequest) InputModalities() []string {
 	if audio {
 		used = append(used, "audio")
 	}
+	if video {
+		used = append(used, "video")
+	}
 	if file {
 		used = append(used, "file")
 	}
 	return used
+}
+
+func fileDataMIMEPrefix(dataURL string) string {
+	if !strings.HasPrefix(dataURL, "data:") {
+		return ""
+	}
+	head, _, ok := strings.Cut(dataURL[len("data:"):], ",")
+	if !ok {
+		return ""
+	}
+	mime := strings.ToLower(strings.TrimSpace(head))
+	for _, prefix := range []string{"video/", "audio/", "image/"} {
+		if strings.HasPrefix(mime, prefix) {
+			return prefix
+		}
+	}
+	return ""
+}
+
+// EstimateAttachmentTokens provides a rough fallback token count for non-text
+// attachments in local token estimation endpoints.
+func (r *ChatCompletionRequest) EstimateAttachmentTokens() int {
+	tokens := 0
+	for _, message := range r.Messages {
+		for _, part := range message.ContentParts {
+			switch {
+			case part.ImageURL != nil:
+				tokens += 258
+			case part.VideoURL != nil:
+				tokens += 512
+			case part.InputAudio != nil:
+				tokens += 128
+			case part.File != nil:
+				tokens += 256
+			}
+		}
+	}
+	return tokens
 }
 
 func flattenContentParts(parts []ChatMessageContentPart) string {
@@ -709,17 +787,21 @@ type ChatCompletionUsage struct {
 	Cost *float64 `json:"cost,omitempty"`
 }
 
-// PromptTokensDetails is the OpenAI breakdown of prompt-side token usage.
+// PromptTokensDetails is the OpenAI/OpenRouter breakdown of prompt-side tokens.
 type PromptTokensDetails struct {
 	CachedTokens     int `json:"cached_tokens,omitempty"`
 	AudioTokens      int `json:"audio_tokens,omitempty"`
+	ImageTokens      int `json:"image_tokens,omitempty"`
+	VideoTokens      int `json:"video_tokens,omitempty"`
+	FileTokens       int `json:"file_tokens,omitempty"`
 	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 }
 
-// CompletionTokensDetails is the OpenAI breakdown of completion-side token usage.
+// CompletionTokensDetails is the OpenAI/OpenRouter breakdown of completion-side tokens.
 type CompletionTokensDetails struct {
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
 	AudioTokens     int `json:"audio_tokens,omitempty"`
+	ImageTokens     int `json:"image_tokens,omitempty"`
 }
 
 // StreamChunk is a single SSE data payload for streaming responses.
@@ -2432,6 +2514,12 @@ type RouterConfiguration struct {
 	// DirectIPv6 lets connections to providers without a proxy use IPv6. A
 	// nil value on write keeps the stored setting; the default is IPv4 only.
 	DirectIPv6 *bool `json:"direct_ipv6,omitempty"`
+	// MaxUploadBytes caps one uploaded or inline attachment in bytes. A nil
+	// value on write keeps the stored setting; the default is 32 MiB.
+	MaxUploadBytes *int64 `json:"max_upload_bytes,omitempty"`
+	// FetchRemoteURLs lets plugins download public http(s) attachment URLs
+	// through the router's netguard client. Default is false.
+	FetchRemoteURLs *bool `json:"fetch_remote_urls,omitempty"`
 	// TimeZone is the IANA zone of calendar periods, such as
 	// "Europe/Berlin". Empty follows the zone of the host. A nil value on
 	// write keeps the stored setting.
@@ -2449,6 +2537,37 @@ type RouterConfiguration struct {
 
 // MaxProxyChecks is the highest accepted RouterConfiguration.ProxyMaxChecks.
 const MaxProxyChecks = 2000
+
+// Bounds and default of RouterConfiguration.MaxUploadBytes.
+const (
+	MinMaxUploadBytes      int64 = 1 << 20
+	DefaultMaxUploadBytes  int64 = 32 << 20
+	MaxMaxUploadBytes      int64 = 512 << 20
+	uploadEnvelopeHeadroom int64 = 4 << 20
+)
+
+// MaxJSONBodyBytes derives the JSON body limit from maxUploadBytes, leaving
+// room for base64 expansion (4/3) plus envelope fields.
+func MaxJSONBodyBytes(maxUploadBytes int64) int64 {
+	if maxUploadBytes < MinMaxUploadBytes {
+		maxUploadBytes = DefaultMaxUploadBytes
+	}
+	if maxUploadBytes > MaxMaxUploadBytes {
+		maxUploadBytes = MaxMaxUploadBytes
+	}
+	return (maxUploadBytes*4+2)/3 + uploadEnvelopeHeadroom
+}
+
+// MaxMultipartBodyBytes derives the multipart body limit from maxUploadBytes.
+func MaxMultipartBodyBytes(maxUploadBytes int64) int64 {
+	if maxUploadBytes < MinMaxUploadBytes {
+		maxUploadBytes = DefaultMaxUploadBytes
+	}
+	if maxUploadBytes > MaxMaxUploadBytes {
+		maxUploadBytes = MaxMaxUploadBytes
+	}
+	return maxUploadBytes + uploadEnvelopeHeadroom
+}
 
 // Validate checks the configuration ranges.
 func (c RouterConfiguration) Validate() error {
@@ -2474,6 +2593,9 @@ func (c RouterConfiguration) Validate() error {
 		if _, err := config.ParseLogLevel(*c.LogLevel); err != nil {
 			return fmt.Errorf("log_level: %w", err)
 		}
+	}
+	if c.MaxUploadBytes != nil && (*c.MaxUploadBytes < MinMaxUploadBytes || *c.MaxUploadBytes > MaxMaxUploadBytes) {
+		return fmt.Errorf("max_upload_bytes must be between %d and %d", MinMaxUploadBytes, MaxMaxUploadBytes)
 	}
 	return nil
 }

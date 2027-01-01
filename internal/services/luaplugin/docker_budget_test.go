@@ -2,6 +2,7 @@ package luaplugin
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,9 @@ func (stubDocker) Stop(context.Context, dockerhost.Policy, string, int) (any, er
 func (stubDocker) Remove(context.Context, dockerhost.Policy, string, bool) error { return nil }
 func (stubDocker) Logs(context.Context, dockerhost.Policy, string, int) (string, error) {
 	return "", nil
+}
+func (stubDocker) PutBlob(context.Context, dockerhost.Policy, string, string, io.Reader, int64) error {
+	return nil
 }
 func (stubDocker) RunCommand(context.Context, dockerhost.Policy, string, []string, dockerhost.CommandOptions) (dockerhost.CommandResult, error) {
 	return dockerhost.CommandResult{}, nil

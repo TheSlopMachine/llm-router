@@ -310,7 +310,8 @@ func (h *Handler) moderations(w http.ResponseWriter, r *http.Request, grant *mod
 // http(s) URL. URL audio is not fetched here: the returned loader downloads
 // it, and callers run the loader only after the token rules allow the model.
 func parseJSONTranscriptionRequest(r *http.Request) (*models.TranscriptionRequest, audioLoader, error) {
-	r.Body = http.MaxBytesReader(nil, r.Body, maxAudioUploadBytes)
+	limit := models.MaxJSONBodyBytes(maxUploadBytesFromContext(r.Context()))
+	r.Body = http.MaxBytesReader(nil, r.Body, limit)
 	var body struct {
 		Model          string   `json:"model"`
 		Language       string   `json:"language"`
@@ -405,7 +406,8 @@ func downloadSTTAudio(r *http.Request, target string) ([]byte, error) {
 		logAudioDownloadFailure(r, fmt.Errorf("unexpected status %d", response.StatusCode))
 		return nil, errAudioDownload
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxAudioUploadBytes+1))
+	uploadLimit := maxUploadBytesFromContext(r.Context())
+	raw, err := io.ReadAll(io.LimitReader(response.Body, uploadLimit+1))
 	if err != nil {
 		logAudioDownloadFailure(r, err)
 		return nil, errAudioDownload
@@ -413,7 +415,7 @@ func downloadSTTAudio(r *http.Request, target string) ([]byte, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("downloaded audio is empty")
 	}
-	if len(raw) > maxAudioUploadBytes {
+	if int64(len(raw)) > uploadLimit {
 		return nil, fmt.Errorf("downloaded audio exceeds the size limit")
 	}
 	return raw, nil
@@ -448,9 +450,6 @@ func sttFileShape(format string) (string, string) {
 // Image edits + variations (multipart, same response as generations)
 // ─────────────────────────────────────────────
 
-// maxImageUploadBytes caps one image upload (32 MB headroom for form overhead).
-const maxImageUploadBytes = 32 << 20
-
 // parseImageEditRequest reads the multipart body of POST /v1/images/edits
 // and POST /v1/images/variations. Edits require prompt; variations accept
 // an empty prompt (the router substitutes a variation instruction).
@@ -459,7 +458,7 @@ func parseImageEditRequest(r *http.Request, needPrompt bool) (*models.ImageGener
 	if !strings.HasPrefix(contentType, "multipart/form-data") {
 		return nil, fmt.Errorf("Content-Type must be multipart/form-data")
 	}
-	r.Body = http.MaxBytesReader(nil, r.Body, maxImageUploadBytes)
+	r.Body = http.MaxBytesReader(nil, r.Body, models.MaxMultipartBodyBytes(maxUploadBytesFromContext(r.Context())))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		return nil, fmt.Errorf("malformed multipart body: %s", err)
 	}

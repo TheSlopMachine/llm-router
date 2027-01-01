@@ -531,6 +531,10 @@ export interface RouterConfiguration {
   proxy_pool_enabled?: boolean
   /** lets connections without a proxy use IPv6 */
   direct_ipv6?: boolean
+  /** maximum size in bytes of one uploaded or inline attachment */
+  max_upload_bytes?: number
+  /** lets plugins download public http(s) attachment URLs */
+  fetch_remote_urls?: boolean
   /** IANA zone of the calendar periods; empty follows the router host */
   time_zone?: string
   /** first day of the week, in lower case */

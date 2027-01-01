@@ -1,22 +1,43 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"github.com/TheSlopMachine/llm-router/internal/models"
 )
 
-// maxJSONBodyBytes caps a single JSON request body. Images and files travel
-// inline as base64 data: URLs, so the cap leaves room for about 24 MB of
-// attachments (Gemini takes 20 MB inline); audio uploads use multipart.
-const maxJSONBodyBytes = 32 << 20
+type uploadLimitKey struct{}
 
-// errBodyTooLarge reports a JSON body over maxJSONBodyBytes.
+// withMaxUploadBytes stores the active per-upload limit in ctx.
+func withMaxUploadBytes(ctx context.Context, limit int64) context.Context {
+	if limit <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, uploadLimitKey{}, limit)
+}
+
+func maxUploadBytesFromContext(ctx context.Context) int64 {
+	if ctx != nil {
+		if limit, ok := ctx.Value(uploadLimitKey{}).(int64); ok && limit > 0 {
+			return limit
+		}
+	}
+	return models.DefaultMaxUploadBytes
+}
+
+// maxJSONBodyBytes is the default JSON body cap used by tests and fallback paths.
+var maxJSONBodyBytes = models.MaxJSONBodyBytes(models.DefaultMaxUploadBytes)
+
+// errBodyTooLarge reports a JSON body over the active body size limit.
 var errBodyTooLarge = errors.New("request body too large")
 
-// decodeJSONBody parses a JSON request body under the shared size limit.
+// decodeJSONBody parses a JSON request body under the active upload size limit.
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, target any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	limit := models.MaxJSONBodyBytes(maxUploadBytesFromContext(r.Context()))
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {

@@ -166,6 +166,7 @@ type ProviderDescriptor struct {
 	Lifecycle           []string                   `json:"lifecycle,omitempty"`
 	Billing             string                     `json:"billing,omitempty"`
 	ResponsesState      string                     `json:"responses_state"`
+	Media               string                     `json:"media,omitempty"`
 }
 
 // Serves reports whether the provider declares handler.

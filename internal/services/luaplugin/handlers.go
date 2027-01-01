@@ -18,6 +18,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/dialogue"
 	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luaerror"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin/luavalue"
 )
@@ -293,7 +294,22 @@ func (s *Service) textCall(ctx context.Context, meta HandlerMeta, request *model
 			}
 		}
 		replyValue := (&replyHandle{writer: writer, inv: inv}).value(inv.sb.L)
-		_, err := inv.callFunction(inv.functions.handlers[handler], 0, inv.ctxValue(), inv.push(body), replyValue)
+		var requestValue lua.LValue
+		if inv.provider != nil && inv.provider.Media == "handles" {
+			var convertErr error
+			if handler == HandlerChat {
+				convertErr = inv.convertChatMediaToBlobs(body)
+			} else {
+				convertErr = inv.convertResponsesMediaToBlobs(body)
+			}
+			if convertErr != nil {
+				return &PluginError{PluginID: inv.record.ID, TypeKey: inv.providerKey, Err: luaerror.New(luaerror.CodeInvalidRequest, convertErr.Error())}
+			}
+			requestValue = inv.pushWithBlobs(body)
+		} else {
+			requestValue = inv.push(body)
+		}
+		_, err := inv.callFunction(inv.functions.handlers[handler], 0, inv.ctxValue(), requestValue, replyValue)
 		if err != nil {
 			return err
 		}
@@ -491,6 +507,9 @@ func responsesContent(content any, textType string) []any {
 			case "image_url":
 				image, _ := part["image_url"].(map[string]any)
 				parts = append(parts, map[string]any{"type": "input_image", "image_url": image["url"], "detail": image["detail"]})
+			case "video_url":
+				video, _ := part["video_url"].(map[string]any)
+				parts = append(parts, map[string]any{"type": "input_video", "video_url": video["url"]})
 			case "file":
 				file, _ := part["file"].(map[string]any)
 				parts = append(parts, map[string]any{"type": "input_file", "file_data": file["file_data"], "filename": file["filename"]})
@@ -591,9 +610,14 @@ func (s *Service) Transcribe(ctx context.Context, meta HandlerMeta, request *mod
 		family = "translations"
 	}
 	body := map[string]any{
-		"model": request.Model.Name(), "task": task, "file": string(request.File), "file_name": request.FileName,
+		"model": request.Model.Name(), "task": task, "file_name": request.FileName,
 		"content_type":   request.ContentType,
 		"needs_segments": request.ResponseFormat == "srt" || request.ResponseFormat == "vtt" || request.ResponseFormat == "verbose_json",
+	}
+	if _, provider, lookupErr := s.ProviderDescriptor(meta.TypeKey); lookupErr == nil && provider.Media == "handles" {
+		// Defer storing into inv.blobScope inside mediaCall.
+	} else {
+		body["file"] = string(request.File)
 	}
 	if request.Language != "" {
 		body["language"] = request.Language
@@ -608,10 +632,33 @@ func (s *Service) Transcribe(ctx context.Context, meta HandlerMeta, request *mod
 		body["timestamp_granularities"] = request.TimestampGranularities
 	}
 	var response *models.TranscriptionResponse
-	err := s.mediaCall(ctx, meta, HandlerTranscriptions, family, body, func(inv *invocation, result lua.LValue) error {
+	spec, err := s.requestSpec(ctx, meta, HandlerTranscriptions, family)
+	if err != nil {
+		return nil, err
+	}
+	err = s.recordedCall(meta, spec, func(inv *invocation) error {
+		var requestValue lua.LValue
+		if inv.provider != nil && inv.provider.Media == "handles" {
+			scope, scopeErr := inv.ensureBlobScope()
+			if scopeErr != nil {
+				return scopeErr
+			}
+			blob, putErr := scope.PutBytes(request.File, blobstore.PutOptions{MIME: request.ContentType, Filename: request.FileName, MaxBytes: inv.effectiveMaxUploadBytes()})
+			if putErr != nil {
+				return &PluginError{PluginID: inv.record.ID, TypeKey: inv.providerKey, Err: luaerror.New(luaerror.CodeInvalidRequest, putErr.Error())}
+			}
+			body["file_blob"] = &blobHandle{blob: blob}
+			requestValue = inv.pushWithBlobs(body)
+		} else {
+			requestValue = inv.push(body)
+		}
+		results, callErr := inv.callFunction(inv.functions.handlers[HandlerTranscriptions], 1, inv.ctxValue(), requestValue)
+		if callErr != nil {
+			return callErr
+		}
 		var decoded models.TranscriptionResponse
-		if err := decodeLuaJSON(result, &decoded); err != nil {
-			return err
+		if decodeErr := decodeLuaJSON(results[0], &decoded); decodeErr != nil {
+			return &crashError{cause: HandlerTranscriptions + " returns an invalid result: " + decodeErr.Error(), closeState: false}
 		}
 		if task == "translate" {
 			decoded.Task = &task
@@ -702,12 +749,13 @@ func (s *Service) Speech(ctx context.Context, meta HandlerMeta, request *models.
 func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *models.ImageGenerationRequest) (*models.ImageGenerationResponse, error) {
 	operation := "generate"
 	body := map[string]any{"model": request.Model.Name(), "prompt": request.Prompt}
+	var imageBytes, maskBytes []byte
 	if request.ImageB64 != "" {
-		image, err := base64.StdEncoding.DecodeString(request.ImageB64)
+		decoded, err := base64.StdEncoding.DecodeString(request.ImageB64)
 		if err != nil {
 			return nil, fmt.Errorf("decode image: %w", err)
 		}
-		body["image"] = string(image)
+		imageBytes = decoded
 		body["image_name"] = request.ImageName
 		operation = "variation"
 		if request.Prompt != "" {
@@ -715,11 +763,11 @@ func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *
 		}
 	}
 	if request.MaskB64 != "" {
-		mask, err := base64.StdEncoding.DecodeString(request.MaskB64)
+		decoded, err := base64.StdEncoding.DecodeString(request.MaskB64)
 		if err != nil {
 			return nil, fmt.Errorf("decode mask: %w", err)
 		}
-		body["mask"] = string(mask)
+		maskBytes = decoded
 	}
 	body["operation"] = operation
 	for key, value := range map[string]string{"size": request.Size, "quality": request.Quality, "style": request.Style} {
@@ -731,14 +779,54 @@ func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *
 		body["n"] = request.N
 	}
 	var response *models.ImageGenerationResponse
-	err := s.mediaCall(ctx, meta, HandlerImages, "images", body, func(inv *invocation, result lua.LValue) error {
+	spec, err := s.requestSpec(ctx, meta, HandlerImages, "images")
+	if err != nil {
+		return nil, err
+	}
+	err = s.recordedCall(meta, spec, func(inv *invocation) error {
+		var requestValue lua.LValue
+		if inv.provider != nil && inv.provider.Media == "handles" {
+			scope, scopeErr := inv.ensureBlobScope()
+			if scopeErr != nil {
+				return scopeErr
+			}
+			limit := inv.effectiveMaxUploadBytes()
+			if len(imageBytes) > 0 {
+				blob, putErr := scope.PutBytes(imageBytes, blobstore.PutOptions{MIME: http.DetectContentType(imageBytes), Filename: request.ImageName, MaxBytes: limit})
+				if putErr != nil {
+					return &PluginError{PluginID: inv.record.ID, TypeKey: inv.providerKey, Err: luaerror.New(luaerror.CodeInvalidRequest, putErr.Error())}
+				}
+				body["image_blob"] = &blobHandle{blob: blob}
+			}
+			if len(maskBytes) > 0 {
+				blob, putErr := scope.PutBytes(maskBytes, blobstore.PutOptions{MIME: http.DetectContentType(maskBytes), Filename: "mask.png", MaxBytes: limit})
+				if putErr != nil {
+					return &PluginError{PluginID: inv.record.ID, TypeKey: inv.providerKey, Err: luaerror.New(luaerror.CodeInvalidRequest, putErr.Error())}
+				}
+				body["mask_blob"] = &blobHandle{blob: blob}
+			}
+			requestValue = inv.pushWithBlobs(body)
+		} else {
+			if len(imageBytes) > 0 {
+				body["image"] = string(imageBytes)
+			}
+			if len(maskBytes) > 0 {
+				body["mask"] = string(maskBytes)
+			}
+			requestValue = inv.push(body)
+		}
+		results, callErr := inv.callFunction(inv.functions.handlers[HandlerImages], 1, inv.ctxValue(), requestValue)
+		if callErr != nil {
+			return callErr
+		}
+		result := results[0]
 		table, ok := result.(*lua.LTable)
 		if !ok {
-			return errors.New("the result must be a table")
+			return &crashError{cause: "images returns an invalid result: the result must be a table", closeState: false}
 		}
 		images, ok := table.RawGetString("images").(*lua.LTable)
 		if !ok || images.Len() == 0 {
-			return errors.New("images must hold at least one image")
+			return &crashError{cause: "images returns an invalid result: images must hold at least one image", closeState: false}
 		}
 		response = &models.ImageGenerationResponse{Created: time.Now().Unix()}
 		for i := 1; i <= images.Len(); i++ {
@@ -755,7 +843,7 @@ func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *
 			case image.Has("url"):
 				entry.URL = image.String("url", "")
 			default:
-				return fmt.Errorf("image %d has neither data nor url", i)
+				return &crashError{cause: fmt.Sprintf("images returns an invalid result: image %d has neither data nor url", i), closeState: false}
 			}
 			response.Data = append(response.Data, entry)
 		}
@@ -766,8 +854,8 @@ func (s *Service) GenerateImage(ctx context.Context, meta HandlerMeta, request *
 				OutputTokens int      `json:"output_tokens"`
 				Cost         *float64 `json:"cost"`
 			}
-			if err := decodeLuaJSON(rawUsage, &decoded); err != nil {
-				return err
+			if decodeErr := decodeLuaJSON(rawUsage, &decoded); decodeErr != nil {
+				return &crashError{cause: "images returns an invalid result: " + decodeErr.Error(), closeState: false}
 			}
 			if decoded.InputTokens > 0 || decoded.OutputTokens > 0 {
 				inv.media.Usage = &models.ChatCompletionUsage{
@@ -878,10 +966,30 @@ func (s *Service) SubmitVideo(ctx context.Context, meta HandlerMeta, request *mo
 	}
 	raw["model"] = request.Model.Name()
 	var job *models.VideoGenerationResponse
-	err = s.videoCall(ctx, meta, "create", raw, func(inv *invocation, result lua.LValue) error {
-		parsed, err := videoJob(result)
+	spec, err := s.requestSpec(ctx, meta, HandlerVideos, "videos")
+	if err != nil {
+		return nil, err
+	}
+	err = s.recordedCall(meta, spec, func(inv *invocation) error {
+		var requestValue lua.LValue
+		if inv.provider != nil && inv.provider.Media == "handles" {
+			if convertErr := inv.convertVideoMediaToBlobs(raw); convertErr != nil {
+				return &PluginError{PluginID: inv.record.ID, TypeKey: inv.providerKey, Err: luaerror.New(luaerror.CodeInvalidRequest, convertErr.Error())}
+			}
+			requestValue = inv.pushWithBlobs(raw)
+		} else {
+			requestValue = inv.push(raw)
+		}
+		results, callErr := inv.callFunction(inv.functions.videos["create"], 1, inv.ctxValue(), requestValue)
+		if callErr != nil {
+			return callErr
+		}
+		parsed, parseErr := videoJob(results[0])
+		if parseErr != nil {
+			return &crashError{cause: "videos.create returns an invalid result: " + parseErr.Error()}
+		}
 		job = parsed
-		return err
+		return nil
 	})
 	return job, err
 }

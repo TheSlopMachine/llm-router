@@ -10,6 +10,7 @@
   import BudgetsCard from './BudgetsCard.svelte'
   import CalendarCard from './CalendarCard.svelte'
   import ConnectionsCard from './ConnectionsCard.svelte'
+  import UploadsCard from './UploadsCard.svelte'
   import LoggingCard from './LoggingCard.svelte'
   import DockerCard from './DockerCard.svelte'
   import DataCard from './DataCard.svelte'
@@ -139,6 +140,8 @@
   </Card>
 
   <ConnectionsCard initialIpv6={routerConfig?.direct_ipv6 === true} initialLoaded={routerConfig !== null} initialError={configError} />
+
+  <UploadsCard initialConfig={routerConfig} initialError={configError} />
 
   <LoggingCard initialConfig={routerConfig} initialError={configError} />
 

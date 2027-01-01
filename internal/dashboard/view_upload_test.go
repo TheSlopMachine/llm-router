@@ -76,6 +76,9 @@ func (dashboardUploadDocker) Remove(context.Context, dockerhost.Policy, string, 
 func (dashboardUploadDocker) Logs(context.Context, dockerhost.Policy, string, int) (string, error) {
 	return "", nil
 }
+func (dashboardUploadDocker) PutBlob(context.Context, dockerhost.Policy, string, string, io.Reader, int64) error {
+	return nil
+}
 func (dashboardUploadDocker) RunCommand(context.Context, dockerhost.Policy, string, []string, dockerhost.CommandOptions) (dockerhost.CommandResult, error) {
 	return dockerhost.CommandResult{}, nil
 }

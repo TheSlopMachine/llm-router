@@ -90,14 +90,16 @@ func responseMessageContent(raw json.RawMessage) (string, []ChatMessageContentPa
 		return single, nil, nil
 	}
 	var blocks []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL string `json:"image_url"`
-		Detail   string `json:"detail"`
-		FileID   string `json:"file_id"`
-		FileData string `json:"file_data"`
-		FileURL  string `json:"file_url"`
-		Filename string `json:"filename"`
+		Type       string                 `json:"type"`
+		Text       string                 `json:"text"`
+		ImageURL   string                 `json:"image_url"`
+		VideoURL   string                 `json:"video_url"`
+		Detail     string                 `json:"detail"`
+		FileID     string                 `json:"file_id"`
+		FileData   string                 `json:"file_data"`
+		FileURL    string                 `json:"file_url"`
+		Filename   string                 `json:"filename"`
+		InputAudio *ChatMessageInputAudio `json:"input_audio"`
 	}
 	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return "", nil, nil
@@ -107,11 +109,28 @@ func responseMessageContent(raw json.RawMessage) (string, []ChatMessageContentPa
 	attachments := false
 	for _, block := range blocks {
 		switch block.Type {
+		case "", "input_text", "output_text", "text":
+			if strings.TrimSpace(block.Text) != "" {
+				texts = append(texts, block.Text)
+				parts = append(parts, ChatMessageContentPart{Type: "text", Text: block.Text})
+			}
 		case "input_image":
 			if block.ImageURL == "" {
 				return "", nil, fmt.Errorf("%w: input_image needs image_url; file_id is not supported, the router keeps no file store", ErrInvalidAttachment)
 			}
 			parts = append(parts, ChatMessageContentPart{Type: "image_url", ImageURL: &ChatMessageImageURL{URL: block.ImageURL, Detail: block.Detail}})
+			attachments = true
+		case "input_video":
+			if block.VideoURL == "" {
+				return "", nil, fmt.Errorf("%w: input_video needs video_url", ErrInvalidAttachment)
+			}
+			parts = append(parts, ChatMessageContentPart{Type: "video_url", VideoURL: &ChatMessageVideoURL{URL: block.VideoURL}})
+			attachments = true
+		case "input_audio":
+			if block.InputAudio == nil || block.InputAudio.Data == "" {
+				return "", nil, fmt.Errorf("%w: input_audio needs data", ErrInvalidAttachment)
+			}
+			parts = append(parts, ChatMessageContentPart{Type: "input_audio", InputAudio: &ChatMessageInputAudio{Data: block.InputAudio.Data, Format: block.InputAudio.Format}})
 			attachments = true
 		case "input_file":
 			if block.FileURL != "" {
@@ -127,7 +146,9 @@ func responseMessageContent(raw json.RawMessage) (string, []ChatMessageContentPa
 			if strings.TrimSpace(block.Text) != "" {
 				texts = append(texts, block.Text)
 				parts = append(parts, ChatMessageContentPart{Type: "text", Text: block.Text})
+				continue
 			}
+			return "", nil, fmt.Errorf("%w: unsupported content block type %q", ErrInvalidAttachment, block.Type)
 		}
 	}
 	text := strings.Join(texts, "\n")
@@ -218,9 +239,11 @@ func ResponseObjectFromChat(id string, request *ResponseRequest, response *ChatC
 		})
 	}
 	output.Usage = &ResponseUsage{
-		InputTokens:  response.Usage.PromptTokens,
-		OutputTokens: response.Usage.CompletionTokens,
-		TotalTokens:  response.Usage.TotalTokens,
+		InputTokens:         response.Usage.PromptTokens,
+		OutputTokens:        response.Usage.CompletionTokens,
+		TotalTokens:         response.Usage.TotalTokens,
+		InputTokensDetails:  response.Usage.PromptTokensDetails,
+		OutputTokensDetails: response.Usage.CompletionTokensDetails,
 	}
 	return output
 }

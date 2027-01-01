@@ -104,6 +104,12 @@ var (
 		configuration.Description("key.LUA_PLUGIN_IDLE_MEMORY_LIMIT")))
 	LuaStateIdleTimeout = configuration.Add(Schema, configuration.Duration("LUA_STATE_IDLE_TIMEOUT", 5*time.Minute,
 		configuration.Description("key.LUA_STATE_IDLE_TIMEOUT")))
+	BlobMemoryLimit = configuration.Add(Schema, configuration.New("BLOB_MEMORY_LIMIT", int64(256<<20), parseByteSize(16<<20, 16<<30), formatByteSize,
+		configuration.Description("key.BLOB_MEMORY_LIMIT")))
+	BlobDiskLimit = configuration.Add(Schema, configuration.New("BLOB_DISK_LIMIT", int64(4<<30), parseByteSize(64<<20, 256<<30), formatByteSize,
+		configuration.Description("key.BLOB_DISK_LIMIT")))
+	BlobTTL = configuration.Add(Schema, configuration.Duration("BLOB_TTL", 5*time.Minute,
+		configuration.Description("key.BLOB_TTL")))
 	CredentialsKeyFile = configuration.Add(Schema, configuration.Path("CREDENTIALS_KEY_FILE", directories.Configuration, "credentials.key",
 		configuration.Description("key.CREDENTIALS_KEY_FILE")))
 	CredentialsKey = configuration.Add(Schema, configuration.Text("CREDENTIALS_KEY", "",
@@ -196,6 +202,12 @@ type Config struct {
 	LuaPluginIdleMemoryLimit int64
 	// LuaStateIdleTimeout closes idle states unused this long.
 	LuaStateIdleTimeout time.Duration
+	// BlobMemoryLimit caps RAM retained across active transient blobs.
+	BlobMemoryLimit int64
+	// BlobDiskLimit caps disk bytes retained across spilled transient blobs.
+	BlobDiskLimit int64
+	// BlobTTL is the hard lifetime of transient blobs.
+	BlobTTL time.Duration
 	// CredentialsKey is the base64 AES-256 key encrypting stored credential
 	// data. Empty falls back to CredentialsKeyFile.
 	CredentialsKey string
@@ -223,6 +235,9 @@ func FromValues(values configuration.Values, layout directories.Layout) (*Config
 		LuaStateRetainedLimit:    LuaStateRetainedLimit.From(values),
 		LuaPluginIdleMemoryLimit: LuaPluginIdleMemoryLimit.From(values),
 		LuaStateIdleTimeout:      LuaStateIdleTimeout.From(values),
+		BlobMemoryLimit:          BlobMemoryLimit.From(values),
+		BlobDiskLimit:            BlobDiskLimit.From(values),
+		BlobTTL:                  BlobTTL.From(values),
 		CredentialsKey:           CredentialsKey.From(values),
 		CredentialsKeyFile:       CredentialsKeyFile.From(values),
 	}

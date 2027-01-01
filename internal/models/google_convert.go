@@ -296,6 +296,12 @@ func googleInlineDataPart(contentIndex, partIndex int, blob *GoogleBlob) (ChatMe
 			ImageURL: &ChatMessageImageURL{URL: "data:" + blob.MimeType + ";base64," + blob.Data},
 		}, nil
 	}
+	if strings.HasPrefix(mimeType, "video/") {
+		return ChatMessageContentPart{
+			Type:     "video_url",
+			VideoURL: &ChatMessageVideoURL{URL: "data:" + blob.MimeType + ";base64," + blob.Data},
+		}, nil
+	}
 	if audioFormat, ok := googleAudioFormat(mimeType); ok {
 		return ChatMessageContentPart{
 			Type:       "input_audio",
@@ -315,6 +321,20 @@ func googleAudioFormat(mimeType string) (string, bool) {
 		return "wav", true
 	case "audio/mpeg", "audio/mp3":
 		return "mp3", true
+	case "audio/aiff", "audio/x-aiff":
+		return "aiff", true
+	case "audio/aac":
+		return "aac", true
+	case "audio/ogg", "audio/opus":
+		return "ogg", true
+	case "audio/flac", "audio/x-flac":
+		return "flac", true
+	case "audio/m4a", "audio/x-m4a", "audio/mp4":
+		return "m4a", true
+	case "audio/webm":
+		return "webm", true
+	case "audio/pcm", "audio/l16":
+		return "pcm16", true
 	default:
 		return "", false
 	}
@@ -327,6 +347,12 @@ func googleFileDataPart(contentIndex, partIndex int, fileData *GoogleFileData) (
 	}
 	mimeType := strings.ToLower(strings.TrimSpace(fileData.MimeType))
 	isHTTP := strings.HasPrefix(fileURI, "https://") || strings.HasPrefix(fileURI, "http://")
+	if isHTTP && strings.HasPrefix(mimeType, "video/") {
+		return ChatMessageContentPart{
+			Type:     "video_url",
+			VideoURL: &ChatMessageVideoURL{URL: fileURI},
+		}, nil
+	}
 	if isHTTP && (mimeType == "" || strings.HasPrefix(mimeType, "image/")) {
 		return ChatMessageContentPart{
 			Type:     "image_url",
@@ -593,9 +619,40 @@ func GoogleUsageMetadataFromChat(usage *ChatCompletionUsage) *GoogleUsageMetadat
 	}
 	if usage.CompletionTokensDetails != nil {
 		metadata.ThoughtsTokenCount = usage.CompletionTokensDetails.ReasoningTokens
+		var details []GoogleModalityTokenCount
+		if textTokens := usage.CompletionTokens - usage.CompletionTokensDetails.AudioTokens - usage.CompletionTokensDetails.ImageTokens - usage.CompletionTokensDetails.ReasoningTokens; textTokens > 0 {
+			details = append(details, GoogleModalityTokenCount{Modality: "TEXT", TokenCount: textTokens})
+		}
+		if usage.CompletionTokensDetails.AudioTokens > 0 {
+			details = append(details, GoogleModalityTokenCount{Modality: "AUDIO", TokenCount: usage.CompletionTokensDetails.AudioTokens})
+		}
+		if usage.CompletionTokensDetails.ImageTokens > 0 {
+			details = append(details, GoogleModalityTokenCount{Modality: "IMAGE", TokenCount: usage.CompletionTokensDetails.ImageTokens})
+		}
+		metadata.CandidatesTokensDetails = details
 	}
 	if usage.PromptTokensDetails != nil {
 		metadata.CachedContentTokenCount = usage.PromptTokensDetails.CachedTokens
+		var details []GoogleModalityTokenCount
+		mediaTotal := usage.PromptTokensDetails.ImageTokens + usage.PromptTokensDetails.AudioTokens + usage.PromptTokensDetails.VideoTokens + usage.PromptTokensDetails.FileTokens
+		if mediaTotal > 0 {
+			if textTokens := usage.PromptTokens - mediaTotal; textTokens > 0 {
+				details = append(details, GoogleModalityTokenCount{Modality: "TEXT", TokenCount: textTokens})
+			}
+		}
+		if usage.PromptTokensDetails.ImageTokens > 0 {
+			details = append(details, GoogleModalityTokenCount{Modality: "IMAGE", TokenCount: usage.PromptTokensDetails.ImageTokens})
+		}
+		if usage.PromptTokensDetails.AudioTokens > 0 {
+			details = append(details, GoogleModalityTokenCount{Modality: "AUDIO", TokenCount: usage.PromptTokensDetails.AudioTokens})
+		}
+		if usage.PromptTokensDetails.VideoTokens > 0 {
+			details = append(details, GoogleModalityTokenCount{Modality: "VIDEO", TokenCount: usage.PromptTokensDetails.VideoTokens})
+		}
+		if usage.PromptTokensDetails.FileTokens > 0 {
+			details = append(details, GoogleModalityTokenCount{Modality: "DOCUMENT", TokenCount: usage.PromptTokensDetails.FileTokens})
+		}
+		metadata.PromptTokensDetails = details
 	}
 	return metadata
 }

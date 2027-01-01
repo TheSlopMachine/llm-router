@@ -116,6 +116,35 @@ func (s *Service) DirectIPv6(ctx context.Context) (bool, error) {
 	return row.DirectIPv6, nil
 }
 
+// MaxUploadBytes returns the configured per-upload size limit in bytes.
+func (s *Service) MaxUploadBytes(ctx context.Context) (int64, error) {
+	sqlite, err := s.requireDatabase()
+	if err != nil {
+		return models.DefaultMaxUploadBytes, err
+	}
+	row, err := loadInstanceRow(ctx, sqlite.Handle)
+	if err != nil {
+		return models.DefaultMaxUploadBytes, err
+	}
+	if row.MaxUploadBytes <= 0 {
+		return models.DefaultMaxUploadBytes, nil
+	}
+	return row.MaxUploadBytes, nil
+}
+
+// FetchRemoteURLs reports whether plugins may download public http(s) URLs.
+func (s *Service) FetchRemoteURLs(ctx context.Context) (bool, error) {
+	sqlite, err := s.requireDatabase()
+	if err != nil {
+		return false, err
+	}
+	row, err := loadInstanceRow(ctx, sqlite.Handle)
+	if err != nil {
+		return false, err
+	}
+	return row.FetchRemoteURLs, nil
+}
+
 // LogLevel returns the stored log level override, or "" when unset.
 func (s *Service) LogLevel(ctx context.Context) (string, error) {
 	sqlite, err := s.requireDatabase()
@@ -191,6 +220,15 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 		if configuration.DirectIPv6 == nil {
 			row.DirectIPv6 = existing.DirectIPv6
 		}
+		if configuration.MaxUploadBytes == nil {
+			row.MaxUploadBytes = existing.MaxUploadBytes
+			if row.MaxUploadBytes <= 0 {
+				row.MaxUploadBytes = models.DefaultMaxUploadBytes
+			}
+		}
+		if configuration.FetchRemoteURLs == nil {
+			row.FetchRemoteURLs = existing.FetchRemoteURLs
+		}
 		return upsertInstanceRow(ctx, transaction, row)
 	}); err != nil {
 		translated := db.Translate(err)
@@ -237,7 +275,7 @@ func loadInstanceRow(ctx context.Context, transaction *gorm.DB) (record.Instance
 	row, err := query.First[record.InstanceSetting](ctx, transaction, clause.Eq{Column: "id", Value: instanceRowID})
 	if err != nil {
 		if errors.Is(db.Translate(err), apierrors.ErrNotFound) {
-			return record.InstanceSetting{ID: instanceRowID, ModelsFilter: "all", WeekStart: int(time.Monday)}, nil
+			return record.InstanceSetting{ID: instanceRowID, ModelsFilter: "all", WeekStart: int(time.Monday), MaxUploadBytes: models.DefaultMaxUploadBytes}, nil
 		}
 		return record.InstanceSetting{}, fmt.Errorf("get instance settings: %w", db.Translate(err))
 	}
@@ -280,6 +318,12 @@ func toInstanceRecord(configuration models.RouterConfiguration, updatedAt time.T
 	if configuration.DirectIPv6 != nil {
 		row.DirectIPv6 = *configuration.DirectIPv6
 	}
+	if configuration.MaxUploadBytes != nil {
+		row.MaxUploadBytes = *configuration.MaxUploadBytes
+	}
+	if configuration.FetchRemoteURLs != nil {
+		row.FetchRemoteURLs = *configuration.FetchRemoteURLs
+	}
 	return row
 }
 
@@ -289,6 +333,11 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 	proxyEnabled := !row.ProxyDisabled
 	poolEnabled := !row.ProxyPoolDisabled
 	directIPv6 := row.DirectIPv6
+	maxUploadBytes := row.MaxUploadBytes
+	if maxUploadBytes <= 0 {
+		maxUploadBytes = models.DefaultMaxUploadBytes
+	}
+	fetchRemoteURLs := row.FetchRemoteURLs
 	timeZone := row.TimeZone
 	weekStart := calendar.WeekdayName(time.Weekday(row.WeekStart))
 	logLevel := row.LogLevel
@@ -302,5 +351,7 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 		ProxyEnabled:     &proxyEnabled,
 		ProxyPoolEnabled: &poolEnabled,
 		DirectIPv6:       &directIPv6,
+		MaxUploadBytes:   &maxUploadBytes,
+		FetchRemoteURLs:  &fetchRemoteURLs,
 	}
 }

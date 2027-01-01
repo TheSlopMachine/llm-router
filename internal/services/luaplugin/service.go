@@ -14,6 +14,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
 	"github.com/TheSlopMachine/llm-router/internal/services/events"
 	pluginspec "github.com/TheSlopMachine/llm-router/internal/services/luaplugin/spec"
@@ -216,6 +217,9 @@ type Service struct {
 	markDead         func(url, reason string) bool
 	proxyService     *proxypool.Service
 	directIPv6       netguard.IPv6Setting
+	blobStore        *blobstore.Store
+	maxUploadBytes   func(ctx context.Context) (int64, error)
+	fetchRemoteURLs  func(ctx context.Context) (bool, error)
 	credentials      CredentialStore
 	providers        ProviderDirectory
 	usage            UsageRecorder
@@ -275,6 +279,27 @@ func (s *Service) SetDirectIPv6(setting netguard.IPv6Setting) {
 	s.wiringMu.Lock()
 	defer s.wiringMu.Unlock()
 	s.directIPv6 = setting
+}
+
+// SetBlobStore wires the transient blob store for media handles and fetches.
+func (s *Service) SetBlobStore(store *blobstore.Store) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.blobStore = store
+}
+
+// SetMaxUploadBytes wires the dynamic per-upload size limit lookup.
+func (s *Service) SetMaxUploadBytes(lookup func(ctx context.Context) (int64, error)) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.maxUploadBytes = lookup
+}
+
+// SetFetchRemoteURLs wires the toggle permitting ctx.blobs:fetch downloads.
+func (s *Service) SetFetchRemoteURLs(lookup func(ctx context.Context) (bool, error)) {
+	s.wiringMu.Lock()
+	defer s.wiringMu.Unlock()
+	s.fetchRemoteURLs = lookup
 }
 
 // SetCredentialStore wires credential storage.

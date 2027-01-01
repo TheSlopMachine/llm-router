@@ -1,12 +1,15 @@
 package dockerhost
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -1008,6 +1011,48 @@ func (service *Service) resolveSingleContainer(ctx context.Context, current *ses
 		return parsed, nil, newFault(ReasonNotFound, nil, "container %s does not exist", parsed)
 	}
 	return parsed, containers[0], nil
+}
+
+// PutBlob streams one file into targetPath inside a container as a tar entry.
+func (service *Service) PutBlob(ctx context.Context, policy Policy, text, targetPath string, content io.Reader, size int64) error {
+	cleaned := path.Clean(strings.TrimSpace(targetPath))
+	if !strings.HasPrefix(cleaned, "/") || cleaned == "/" {
+		return specError("path %q must be an absolute file path", targetPath)
+	}
+	current, err := service.session(ctx)
+	if err != nil {
+		return err
+	}
+	parsed, details, err := service.resolveSingleContainer(ctx, current, policy, text)
+	if err != nil {
+		return err
+	}
+	reader, writer := io.Pipe()
+	go func() {
+		archive := tar.NewWriter(writer)
+		writeErr := func() error {
+			header := &tar.Header{
+				Name:     strings.TrimPrefix(cleaned, "/"),
+				Mode:     0o644,
+				Size:     size,
+				Typeflag: tar.TypeReg,
+				ModTime:  time.Unix(0, 0),
+			}
+			if err := archive.WriteHeader(header); err != nil {
+				return err
+			}
+			if _, err := io.Copy(archive, content); err != nil {
+				return err
+			}
+			return archive.Close()
+		}()
+		_ = writer.CloseWithError(writeErr)
+	}()
+	if err := current.client.ContainerPutArchive(ctx, details.ID, "/", reader); err != nil {
+		_ = reader.CloseWithError(err)
+		return service.faultFromError(err, "upload blob to %s:%s", parsed, cleaned)
+	}
+	return nil
 }
 
 // Logs reads the last lines of one container, stdout and stderr merged.

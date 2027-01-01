@@ -1,9 +1,11 @@
 package v1
 
 import (
+	"context"
 	"log/slog"
 
 	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	"github.com/TheSlopMachine/llm-router/internal/services/modelinfo"
 	"github.com/TheSlopMachine/llm-router/internal/services/provider"
@@ -19,23 +21,27 @@ type Params struct {
 	RouterSvc     *router.Service
 	AccountingSvc *accounting.Service
 	// BudgetsSvc blocks router tokens whose budget is spent. Nil blocks none.
-	BudgetsSvc   *budgets.Service
-	ProviderSvc  *provider.GormService
-	ModelInfoSvc *modelinfo.GormService
-	VirtualSvc   *virtual.GormService
-	Logger       *slog.Logger
+	BudgetsSvc     *budgets.Service
+	ProviderSvc    *provider.GormService
+	ModelInfoSvc   *modelinfo.GormService
+	VirtualSvc     *virtual.GormService
+	BlobStore      *blobstore.Store
+	MaxUploadBytes func(ctx context.Context) (int64, error)
+	Logger         *slog.Logger
 }
 
 // New constructs a v1 Handler.
 func New(parameters Params) *Handler {
 	return &Handler{
-		tokens:       parameters.Tokens,
-		router:       parameters.RouterSvc,
-		accounting:   parameters.AccountingSvc,
-		budgets:      parameters.BudgetsSvc,
-		providerSvc:  parameters.ProviderSvc,
-		modelInfoSvc: parameters.ModelInfoSvc,
-		virtualSvc:   parameters.VirtualSvc,
-		logger:       parameters.Logger,
+		tokens:         parameters.Tokens,
+		router:         parameters.RouterSvc,
+		accounting:     parameters.AccountingSvc,
+		budgets:        parameters.BudgetsSvc,
+		providerSvc:    parameters.ProviderSvc,
+		modelInfoSvc:   parameters.ModelInfoSvc,
+		virtualSvc:     parameters.VirtualSvc,
+		blobStore:      parameters.BlobStore,
+		maxUploadBytes: parameters.MaxUploadBytes,
+		logger:         parameters.Logger,
 	}
 }

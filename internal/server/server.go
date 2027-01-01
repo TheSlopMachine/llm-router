@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/TheSlopMachine/lifecycle/version"
@@ -29,6 +30,7 @@ import (
 	"github.com/TheSlopMachine/llm-router/internal/services/accounting"
 	"github.com/TheSlopMachine/llm-router/internal/services/admin"
 	"github.com/TheSlopMachine/llm-router/internal/services/batches"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/budgets"
 	configservice "github.com/TheSlopMachine/llm-router/internal/services/config"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
@@ -73,6 +75,7 @@ type Server struct {
 	budgetsService     *budgets.Service
 	performanceService *performance.Service
 	proxyService       *proxypool.Service
+	blobStore          *blobstore.Store
 	luaService         *luaplugin.Service
 	modelInfoService   *modelinfo.GormService
 	eventsService      *events.Service
@@ -108,9 +111,13 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	var metricsService *metrics.Service
 	var performanceService *performance.Service
 	var meterService *meters.Service
+	var blobStore *blobstore.Store
 	defer func() {
 		if !cleanupOnError {
 			return
+		}
+		if blobStore != nil {
+			blobStore.Close()
 		}
 		if meterService != nil {
 			meterService.Stop()
@@ -144,6 +151,17 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	if err != nil {
 		return nil, fmt.Errorf("init plugin service: %w", err)
 	}
+	blobDir := filepath.Join(filepath.Dir(cachePath), "blobs")
+	blobStore, err = blobstore.New(blobstore.Config{
+		Dir:            blobDir,
+		MaxMemoryBytes: applicationConfig.BlobMemoryLimit,
+		MaxDiskBytes:   applicationConfig.BlobDiskLimit,
+		DefaultTTL:     applicationConfig.BlobTTL,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init blob store: %w", err)
+	}
+	luaService.SetBlobStore(blobStore)
 	luaService.SetLimits(luaplugin.Limits{
 		StateMemory:   applicationConfig.LuaStateMemoryLimit,
 		StateRetained: applicationConfig.LuaStateRetainedLimit,
@@ -233,6 +251,8 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	genericAdapter.SetDirectIPv6(configService.DirectIPv6)
 	proxyService.SetDirectIPv6(configService.DirectIPv6)
 	luaService.SetDirectIPv6(configService.DirectIPv6)
+	luaService.SetMaxUploadBytes(configService.MaxUploadBytes)
+	luaService.SetFetchRemoteURLs(configService.FetchRemoteURLs)
 	repositoryService.SetDirectIPv6(configService.DirectIPv6)
 
 	responsesService := responses.NewGormService(sqliteDatabase.Cache)
@@ -398,7 +418,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	apiV1 := v1.New(v1.Params{
 		Tokens: tokenService, RouterSvc: routerService, AccountingSvc: accountingService, BudgetsSvc: budgetsService,
 		ProviderSvc: providerService, ModelInfoSvc: modelInfoService,
-		VirtualSvc: virtualService, Logger: logger,
+		VirtualSvc: virtualService, BlobStore: blobStore, MaxUploadBytes: configService.MaxUploadBytes, Logger: logger,
 	})
 	networkService.SetPeerHandler(httpapi.BuildPeerMux(apiV1))
 
@@ -452,6 +472,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 		budgetsService:     budgetsService,
 		performanceService: performanceService,
 		proxyService:       proxyService,
+		blobStore:          blobStore,
 		luaService:         luaService,
 		modelInfoService:   modelInfoService,
 		eventsService:      eventsService,
@@ -699,6 +720,9 @@ func (s *Server) Run(ctx context.Context, onListening func()) error {
 		s.metricsService.Stop()
 		s.meterService.Stop()
 		shutdown()
+		if s.blobStore != nil {
+			s.blobStore.Close()
+		}
 		if handler, ok := s.logger.Handler().(*logging.EventsHandler); ok {
 			if !handler.Drain(eventsDrainTimeout) && s.logger != nil {
 				s.logger.Warn("Events drain times out", "wait", eventsDrainTimeout)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/TheSlopMachine/llm-router/internal/db"
 	"github.com/TheSlopMachine/llm-router/internal/models"
+	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/credential"
 	"github.com/TheSlopMachine/llm-router/internal/services/exchangerates"
 	"github.com/TheSlopMachine/llm-router/internal/services/luaplugin"
@@ -74,11 +75,14 @@ type environment struct {
 	clock       *frozenClock
 	http        *mockHTTP
 	docker      *fakeDocker
+	blobs       *blobstore.Store
 	plugin      *luaplugin.PluginRecord
 
-	instances map[string]*models.ProviderInstance
-	settings  map[string]map[string]any
-	switches  map[string]map[string]any
+	instances       map[string]*models.ProviderInstance
+	settings        map[string]map[string]any
+	switches        map[string]map[string]any
+	fetchRemoteURLs bool
+	maxUploadBytes  int64
 	// fixtures maps test credential ids to stored ids, and names back.
 	fixtures map[string]string
 	names    map[string]string
@@ -107,15 +111,26 @@ func newEnvironment(ctx context.Context, directory string, template *databaseTem
 		return nil, err
 	}
 	httpMock := &mockHTTP{}
+	blobDir := filepath.Join(directory, "blobs")
+	blobs, err := blobstore.New(blobstore.Config{Dir: blobDir})
+	if err != nil {
+		_ = database.Release()
+		return nil, err
+	}
 	env := &environment{
 		ctx: ctx, directory: directory, database: database, runtime: runtime, clock: clock, http: httpMock,
 		docker:    newFakeDocker(httpMock, clock),
+		blobs:     blobs,
 		instances: map[string]*models.ProviderInstance{}, settings: map[string]map[string]any{},
 		switches: map[string]map[string]any{}, fixtures: map[string]string{}, names: map[string]string{},
+		maxUploadBytes: 32 << 20,
 	}
 	runtime.SetClock(clock)
 	runtime.SetMockTransport(env.http)
 	runtime.SetDocker(env.docker)
+	runtime.SetBlobStore(env.blobs)
+	runtime.SetMaxUploadBytes(func(context.Context) (int64, error) { return env.maxUploadBytes, nil })
+	runtime.SetFetchRemoteURLs(func(context.Context) (bool, error) { return env.fetchRemoteURLs, nil })
 	env.providers = provider.NewGorm(database)
 	env.providers.SetLogger(logger)
 	env.providers.SetLuaService(runtime)
@@ -147,6 +162,9 @@ func (env *environment) close() {
 		view.close()
 	}
 	env.runtime.Close()
+	if env.blobs != nil {
+		env.blobs.Close()
+	}
 	_ = env.database.Release()
 }
 

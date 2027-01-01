@@ -134,13 +134,21 @@ type GoogleCandidate struct {
 	Index        int           `json:"index"`
 }
 
+// GoogleModalityTokenCount breaks down token usage by modality.
+type GoogleModalityTokenCount struct {
+	Modality   string `json:"modality"`
+	TokenCount int    `json:"tokenCount"`
+}
+
 // GoogleUsageMetadata carries token counts for a Gemini response.
 type GoogleUsageMetadata struct {
-	PromptTokenCount        int `json:"promptTokenCount"`
-	CandidatesTokenCount    int `json:"candidatesTokenCount,omitempty"`
-	TotalTokenCount         int `json:"totalTokenCount"`
-	ThoughtsTokenCount      int `json:"thoughtsTokenCount,omitempty"`
-	CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
+	PromptTokenCount        int                        `json:"promptTokenCount"`
+	CandidatesTokenCount    int                        `json:"candidatesTokenCount,omitempty"`
+	TotalTokenCount         int                        `json:"totalTokenCount"`
+	ThoughtsTokenCount      int                        `json:"thoughtsTokenCount,omitempty"`
+	CachedContentTokenCount int                        `json:"cachedContentTokenCount,omitempty"`
+	PromptTokensDetails     []GoogleModalityTokenCount `json:"promptTokensDetails,omitempty"`
+	CandidatesTokensDetails []GoogleModalityTokenCount `json:"candidatesTokensDetails,omitempty"`
 }
 
 // GoogleCountTokensRequest accepts either direct contents or a wrapped

@@ -176,7 +176,7 @@ func TestEdgeInvalidJSONAndValidationAcrossProtocols(t *testing.T) {
 
 	t.Run("oversized json body returns 413", func(t *testing.T) {
 		t.Parallel()
-		oversized := `{"model":"` + providerID + `/chat","messages":[{"role":"user","content":"` + strings.Repeat("a", maxJSONBodyBytes+32) + `"}]}`
+		oversized := `{"model":"` + providerID + `/chat","messages":[{"role":"user","content":"` + strings.Repeat("a", int(maxJSONBodyBytes)+32) + `"}]}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(oversized))
 		req.Header.Set("Authorization", "Bearer "+rawKey)
 		rec := httptest.NewRecorder()

@@ -1,5 +1,15 @@
 # Changelog
 
+## Done (2027-01-01, v4.2.0)
+
+- **Transient blob handles (Plugin API 3.1.0).** Added hybrid memory and temp-file blob storage with SHA-256 hashing, reference-counted multi-reader access, request-scope cleanup, TTL reaping, and startup/shutdown cleanup. Added opt-in `media = "handles"`, `ctx.blobs` (`from_data_url`, `fetch`), `blob` handles, streaming `body = blob` and `multipart` requests, and `container:put_blob`.
+
+- **Configurable upload limits and remote URL downloads.** Added `max_upload_bytes` (default 32 MiB, range 1 to 512 MiB) and `fetch_remote_urls` (default false) to router settings, backup compatibility, `/v1` request size guards, `ctx.blobs:fetch` (guarded by `netguard`), and Settings -> Uploads.
+
+- **Multimodal edge APIs and usage breakdowns.** Added `video_url`, MIME-based `file` classification for model input modalities, `input_audio` and `input_video` in `/v1/responses`, extended Gemini audio formats, video `inlineData`/`fileData`, attachment token estimates in `countTokens`, Anthropic `document.source.type = "content"`, and modality token breakdowns across OpenAI, OpenRouter, Responses, Anthropic, Gemini, and `reply:usage`.
+
+- **Cleaner proxy sources table.** Removed secondary error and unsupported-count lines from the proxy sources table rows.
+
 ## Done (2026-12-31, v4.1.0)
 
 - **Provider navigation preference.** Added a `Navigation preference` switcher (`Tabs | Scroll`, defaulting to `Scroll`) in Settings -> Appearance after `Background brightness` that switches the provider detail page between the tabbed layout and a single scrolling page with section headers and extra spacing between categories. Moved provider `Settings` after any plugin pages in both modes, hid the category picker in `Scroll` mode, and capped stacked Credentials and Models tables at `60vh` while disabling `grow` in stacked plugin views.

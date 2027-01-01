@@ -640,6 +640,10 @@ func (sb *sandbox) readProvider(L *lua.LState, key string, value lua.LValue) *pr
 	if descriptor.ResponsesState == ResponsesStateUpstream && !descriptor.Serves(HandlerResponses) {
 		options.Fail("responses_state", "\"upstream\" needs a responses handler")
 	}
+	descriptor.Media = options.String("media", "inline")
+	if descriptor.Media != "inline" && descriptor.Media != "handles" {
+		options.Fail("media", "must be \"inline\" or \"handles\"")
+	}
 	return &providerDeclaration{descriptor: descriptor, functions: functions}
 }
 

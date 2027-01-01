@@ -188,7 +188,7 @@ func (h *Handler) executeGoogleCountTokens(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.writeJSON(w, http.StatusOK, models.GoogleCountTokensResponse{
-		TotalTokens: models.EstimateInputTokens(chatRequest.InputTexts()),
+		TotalTokens: models.EstimateInputTokens(chatRequest.InputTexts()) + chatRequest.EstimateAttachmentTokens(),
 	})
 }
 

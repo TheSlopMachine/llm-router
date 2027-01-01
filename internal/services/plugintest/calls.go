@@ -31,6 +31,7 @@ func newCaseObject(L *lua.LState, env *environment) *lua.LTable {
 		"credential":      object.credential,
 		"settings":        object.settings,
 		"switches":        object.switches,
+		"router_settings": object.routerSettings,
 		"chat":            object.chat,
 		"responses":       object.responses,
 		"embeddings":      object.embeddings,
@@ -38,6 +39,7 @@ func newCaseObject(L *lua.LState, env *environment) *lua.LTable {
 		"speech":          object.speech,
 		"transcriptions":  object.transcriptions,
 		"moderations":     object.moderations,
+		"videos":          object.videos,
 		"models":          object.models,
 		"fetch_proxies":   object.fetchProxies,
 		"test_credential": object.testCredential,
@@ -177,6 +179,17 @@ func (object *caseObject) settings(L *lua.LState) int {
 
 func (object *caseObject) switches(L *lua.LState) int {
 	return object.configure(L, object.env.switches)
+}
+
+func (object *caseObject) routerSettings(L *lua.LState) int {
+	options := luavalue.CheckOptions(L, L.CheckTable(2), "t:router_settings", "fetch_remote_urls", "max_upload_bytes")
+	if options.Has("fetch_remote_urls") {
+		object.env.fetchRemoteURLs = options.Bool("fetch_remote_urls", false)
+	}
+	if options.Has("max_upload_bytes") {
+		object.env.maxUploadBytes = options.Size("max_upload_bytes", object.env.maxUploadBytes, 1, 1<<30)
+	}
+	return 0
 }
 
 // meta builds the identity of a call to a provider's model.
@@ -327,6 +340,49 @@ func (object *caseObject) moderations(L *lua.LState) int {
 		func(meta luaplugin.HandlerMeta, request *models.ModerationRequest) (*models.ModerationResponse, error) {
 			return object.env.runtime.Moderate(object.env.ctx, meta, request)
 		})
+}
+
+func (object *caseObject) videos(L *lua.LState) int {
+	key := L.CheckString(2)
+	action := L.CheckString(3)
+	table := L.CheckTable(4)
+	switch action {
+	case "create":
+		var request models.VideoGenerationRequest
+		if err := decodeInto(table, &request); err != nil {
+			L.RaiseError("t:videos(create): %s", err.Error())
+		}
+		meta, _ := object.meta(key, string(request.Model))
+		request.Model = meta.Model
+		job, err := object.env.runtime.SubmitVideo(object.env.ctx, meta, &request)
+		object.check(err)
+		return object.push(job)
+	case "poll":
+		options := luavalue.CheckOptions(L, table, "t:videos(poll)", "model", "job_id")
+		meta, _ := object.meta(key, options.String("model", ""))
+		job, err := object.env.runtime.PollVideo(object.env.ctx, meta, meta.Model, options.String("job_id", ""))
+		object.check(err)
+		return object.push(job)
+	case "content":
+		options := luavalue.CheckOptions(L, table, "t:videos(content)", "model", "job_id", "index")
+		meta, _ := object.meta(key, options.String("model", ""))
+		content, err := object.env.runtime.VideoContent(object.env.ctx, meta, meta.Model, options.String("job_id", ""), options.Integer("index", 0, 0, 100))
+		object.check(err)
+		data := content.Video
+		if content.Body != nil {
+			var readErr error
+			data, readErr = io.ReadAll(content.Body)
+			object.check(errors.Join(readErr, content.Body.Close()))
+		}
+		result := L.NewTable()
+		result.RawSetString("data", lua.LString(data))
+		result.RawSetString("content_type", lua.LString(content.ContentType))
+		L.Push(result)
+		return 1
+	default:
+		L.ArgError(3, "action must be \"create\", \"poll\" or \"content\"")
+		return 0
+	}
 }
 
 // transcriptions takes { model, file, file_name, content_type, language,

@@ -379,9 +379,11 @@ func (item ResponseOutputItem) MarshalJSON() ([]byte, error) {
 
 // ResponseUsage mirrors chat usage for response objects.
 type ResponseUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
-	TotalTokens  int `json:"total_tokens"`
+	InputTokens         int                      `json:"input_tokens"`
+	OutputTokens        int                      `json:"output_tokens"`
+	TotalTokens         int                      `json:"total_tokens"`
+	InputTokensDetails  *PromptTokensDetails     `json:"input_tokens_details,omitempty"`
+	OutputTokensDetails *CompletionTokensDetails `json:"output_tokens_details,omitempty"`
 }
 
 // ResponseRequest is the incoming POST /v1/responses body. Input accepts a
@@ -954,10 +956,11 @@ type AnthropicCacheControl struct {
 
 // AnthropicContentSource is an image or document source.
 type AnthropicContentSource struct {
-	Type      string `json:"type"`
-	MediaType string `json:"media_type,omitempty"`
-	Data      string `json:"data,omitempty"`
-	URL       string `json:"url,omitempty"`
+	Type      string          `json:"type"`
+	MediaType string          `json:"media_type,omitempty"`
+	Data      string          `json:"data,omitempty"`
+	URL       string          `json:"url,omitempty"`
+	Content   json.RawMessage `json:"content,omitempty"`
 }
 
 // AnthropicContentBlock is one typed content block in a message, tool
@@ -968,6 +971,7 @@ type AnthropicContentBlock struct {
 	Type         string                  `json:"type"`
 	Text         string                  `json:"text,omitempty"`
 	Title        string                  `json:"title,omitempty"`
+	Context      string                  `json:"context,omitempty"`
 	Thinking     string                  `json:"thinking,omitempty"`
 	Source       *AnthropicContentSource `json:"source,omitempty"`
 	ID           string                  `json:"id,omitempty"`
@@ -1028,8 +1032,10 @@ type AnthropicMessageRequest struct {
 
 // AnthropicUsage carries token usage for messages.
 type AnthropicUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 }
 
 // AnthropicMessage is the non-stream /v1/messages answer.
