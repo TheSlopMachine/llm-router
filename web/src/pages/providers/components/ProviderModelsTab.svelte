@@ -14,7 +14,7 @@
   import { openFormModal } from '$lib/modal-helpers'
   import { ModelChecks, isFailingModel, isSkippedResult, reportCheck, reportTest, statusOrder, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
   import { RowSelection } from '$lib/row-selection.svelte'
-  import { Persisted, oneOf } from '$lib/persisted.svelte'
+  import { Persisted } from '$lib/persisted.svelte'
   import { viewport } from '$lib/viewport.svelte'
   import type { Credential, MeterScopeState, Provider, ProviderMeter, ProviderModel, SurfaceMeter } from '$lib/types'
   import MeterBars from '../../../components/domain/MeterBars.svelte'
@@ -98,7 +98,7 @@
   const effectiveDiscoveryFailed = $derived(discoveryFailed || (loadedModels === null && effectiveAccount === '' && Boolean(initialModelsError)))
 
   type ModelFilter = 'all' | 'enabled' | 'disabled'
-  const filterChoice = $derived(new Persisted<ModelFilter>(`llm-router:model-filter:${providerId}`, 'all', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
+  let filter = $state<ModelFilter>('all')
   const checks = new ModelChecks()
   const selection = new RowSelection<string>()
 
@@ -183,8 +183,8 @@
   const filteredRows = $derived.by(() => {
     if (checks.batchShown) return rows.filter((row) => checks.inBatch(providerId, row.id))
     let list = rows
-    if (filterChoice.value === 'enabled') list = list.filter((row) => !row.disabled)
-    if (filterChoice.value === 'disabled') list = list.filter((row) => row.disabled)
+    if (filter === 'enabled') list = list.filter((row) => !row.disabled)
+    if (filter === 'disabled') list = list.filter((row) => row.disabled)
     if (featureFilter.length > 0) list = list.filter((row) => featureFilter.every((key) => hasFeature(row, key)))
     return filterByFields(list, modelSearch, (row) => [row.id, row.name])
   })
@@ -197,16 +197,9 @@
     await reloadModels({ credentialId: next, peek: true })
   }
 
-  async function saveModelsFilter(next: ModelFilter | 'testing'): Promise<void> {
+  function selectFilter(next: ModelFilter | 'testing'): void {
     checks.batchShown = next === 'testing'
-    if (next === 'testing') return
-    filterChoice.value = next
-    try {
-      const routerConfig = await api.config.get()
-      await api.config.update({ ...routerConfig, models_filter: next })
-    } catch (e) {
-      error = getErrorMessage(e)
-    }
+    if (next !== 'testing') filter = next
   }
 
   async function reloadModels(options: { credentialId?: string; peek?: boolean; silent?: boolean } = {}): Promise<void> {
@@ -436,7 +429,7 @@
       <Toolbar overflow="wrap">
         <Picker
           pickerStyle="segmented"
-          value={checks.batchShown ? 'testing' : filterChoice.value}
+          value={checks.batchShown ? 'testing' : filter}
           options={[
             ...(checks.testing ? [{ value: 'testing', label: t('models.filter.testing'), badge: checks.batchSize }] : []),
             { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
@@ -444,7 +437,7 @@
             { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
           ]}
           ariaLabel={t('models.filter.visibility')}
-          onchange={(next) => void saveModelsFilter(next as ModelFilter | 'testing')}
+          onchange={(next) => selectFilter(next as ModelFilter | 'testing')}
         />
         {#if showAccountPicker}
           <Picker

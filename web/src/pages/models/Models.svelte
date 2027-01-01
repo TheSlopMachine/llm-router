@@ -20,12 +20,12 @@
   import { setPendingClone } from '$lib/virtual-clone'
   import { Persisted, oneOf } from '$lib/persisted.svelte'
 
-  // Which models the table lists: real or virtual ones, all or only enabled or disabled.
-  // Both choices are kept in this browser.
+  // Which models the table lists: real or virtual ones (kept in this browser), and all,
+  // enabled, or disabled for the current visit.
   type ModelKind = 'real' | 'virtual'
   type ModelStatus = 'all' | 'enabled' | 'disabled'
   const kindChoice = new Persisted<ModelKind>('llm-router:models-kind', 'real', { parse: oneOf(['real', 'virtual'] as const) })
-  const statusChoice = new Persisted<ModelStatus>('llm-router:models-status', 'all', { parse: oneOf(['all', 'enabled', 'disabled'] as const) })
+  let status = $state<ModelStatus>('all')
 
   const checks = new ModelChecks()
   const selection = new RowSelection<string>()
@@ -41,7 +41,7 @@
 
   function selectStatus(next: ModelStatus | 'testing'): void {
     checks.batchShown = next === 'testing'
-    if (next !== 'testing') statusChoice.value = next
+    if (next !== 'testing') status = next
   }
 
   // replaced as a whole on load, never mutated: raw state keeps the rows out of deep proxies
@@ -52,7 +52,6 @@
   let error = $state('')
   let query = $state('')
   let kind = $derived(kindChoice.value)
-  let status = $derived(statusChoice.value)
   // A running check lists its own models and sets the filters aside until it ends.
   const batchShown = $derived(kind === 'real' && checks.batchShown)
   const shownQuery = $derived(batchShown ? '' : query)

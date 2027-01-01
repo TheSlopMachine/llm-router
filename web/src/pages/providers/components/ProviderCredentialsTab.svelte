@@ -12,7 +12,6 @@
   import { isAutoDisabled, isPluginDisabled } from '$lib/credential-state'
   import { formatDisableReason } from '$lib/format'
   import { t, tx, type TranslationKey } from '$lib/i18n.svelte'
-  import { Persisted, oneOf } from '$lib/persisted.svelte'
   import { viewport } from '$lib/viewport.svelte'
   import type { Credential, MeterScopeState, Provider, ProviderMeter, SurfaceMeter, TestResult } from '$lib/types'
   import MeterBars from '../../../components/domain/MeterBars.svelte'
@@ -59,7 +58,7 @@
   let cardMenu = $state<{ cred: Credential; anchor: HTMLElement } | null>(null)
 
   type CredentialFilter = 'all' | 'enabled' | 'disabled'
-  const filterChoice = $derived(new Persisted<CredentialFilter>(`llm-router:credential-filter:${provider.id}`, 'all', { parse: oneOf(['all', 'enabled', 'disabled'] as const) }))
+  let filter = $state<CredentialFilter>('all')
 
   const filterCounts = $derived({
     all: credentials.length,
@@ -69,8 +68,8 @@
 
   const filteredCredentials = $derived.by(() => {
     let list = credentials
-    if (filterChoice.value === 'enabled') list = list.filter((c) => !c.disabled)
-    if (filterChoice.value === 'disabled') list = list.filter((c) => c.disabled)
+    if (filter === 'enabled') list = list.filter((c) => !c.disabled)
+    if (filter === 'disabled') list = list.filter((c) => c.disabled)
     return filterByFields(list, credentialSearch, (c) => [
       c.label || t('common.labels.unnamed'),
       t(BILLING[c.billing]),
@@ -331,14 +330,14 @@
     <Toolbar overflow="wrap">
       <Picker
         pickerStyle="segmented"
-        value={filterChoice.value}
+        value={filter}
         options={[
           { value: 'all', label: t('common.actions.all'), badge: filterCounts.all },
           { value: 'enabled', label: t('common.labels.enabled'), badge: filterCounts.enabled },
           { value: 'disabled', label: t('common.labels.disabled'), badge: filterCounts.disabled },
         ]}
         ariaLabel={t('credentials.filter.visibility')}
-        onchange={(next) => { filterChoice.value = next as CredentialFilter }}
+        onchange={(next) => { filter = next as CredentialFilter }}
       />
       <ToolbarSpacer />
       <ToolbarItem priority={1}>

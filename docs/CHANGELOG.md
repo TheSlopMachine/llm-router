@@ -4,7 +4,7 @@
 
 - **Always show per-endpoint virtual models.** Removed the provider-wide `Enable virtual models` toggle from the Virtual models tab so individual per-endpoint toggles are always shown. `SyncProviderModels` now ensures managed virtual model rows exist for enabled providers (new rows start disabled unless the provider's legacy setting is on), and `ProviderVirtualBackup` exports enabled state from managed rows.
 
-- **Default visibility filters to `All`.** Changed the default `All / Enabled / Disabled` filter from `Enabled` to `All` on the Models page, provider Models tab, and provider Credentials tab.
+- **Always open visibility filters on `All`.** Changed `All / Enabled / Disabled` filters on the Models page, provider Models tab, and provider Credentials tab to ephemeral component state defaulting to `All` instead of persisting the last choice in `localStorage` or `models_filter`.
 
 - **Models table responsive collapse order.** Reordered `ModelsTable` column folding and tightened column minimums (including `modalities` from `160px` to `120px`, `context` to `100px`, and `status` to `130px`) with a single width calculation per layout mode so narrow desktop tables fold in order: hide `Price`, hide `Status`, merge `Modalities` and `Capabilities`, merge those with `Context`, and switch to mobile cards below `640px`.
 
