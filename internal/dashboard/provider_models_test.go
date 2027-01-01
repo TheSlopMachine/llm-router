@@ -243,3 +243,20 @@ func TestPerAccountModelUnionAndAggregation(t *testing.T) {
 		t.Fatalf("model-a provider-level healthy status = %+v, want healthy without 0/N counts", status)
 	}
 }
+
+func TestModelStatusSkippedState(t *testing.T) {
+	inputs := modelStatusInputs{
+		enabledCredentials: []string{"cred-1", "cred-2"},
+		credentialSet:      map[string]bool{"cred-1": true, "cred-2": true},
+		checksByKey: map[modelCheckKey]modelinfo.ModelCheckRecord{
+			{modelName: "video-1", credentialID: "cred-1"}: {Code: "skipped", Summary: "health check skipped", Error: "no probe for videos"},
+			{modelName: "video-1", credentialID: "cred-2"}: {Code: "unsupported", Summary: "health check not supported", Error: "unsupported"},
+		},
+	}
+	if status := inputs.statusForCredential("video-1", "", "cred-1"); status.State != modelStatusSkipped {
+		t.Fatalf("cred-1 skipped status = %+v, want skipped", status)
+	}
+	if status := inputs.aggregateStatus("video-1", ""); status.State != modelStatusSkipped || status.TotalAccounts != 2 {
+		t.Fatalf("aggregate skipped status = %+v, want skipped across 2 accounts", status)
+	}
+}

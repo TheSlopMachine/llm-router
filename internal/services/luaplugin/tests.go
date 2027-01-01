@@ -20,6 +20,7 @@ const (
 	TestHealthy   = "healthy"
 	TestLimited   = "limited"
 	TestUnhealthy = "unhealthy"
+	TestSkipped   = "skipped"
 	TestUnknown   = "unknown"
 )
 
@@ -31,7 +32,7 @@ type TestResult struct {
 	Sample     string        `json:"sample,omitempty"`
 }
 
-func readTestResult(results []lua.LValue) (TestResult, error) {
+func readTestResult(results []lua.LValue, allowSkipped bool) (TestResult, error) {
 	status, ok := results[0].(lua.LString)
 	if !ok {
 		return TestResult{}, errors.New("a test returns a status string first")
@@ -39,6 +40,10 @@ func readTestResult(results []lua.LValue) (TestResult, error) {
 	result := TestResult{Status: string(status)}
 	switch result.Status {
 	case TestHealthy, TestLimited, TestUnhealthy, TestUnknown:
+	case TestSkipped:
+		if !allowSkipped {
+			return TestResult{}, fmt.Errorf("unknown test status %q", result.Status)
+		}
 	default:
 		return TestResult{}, fmt.Errorf("unknown test status %q", result.Status)
 	}
@@ -86,7 +91,7 @@ func (s *Service) TestCredential(ctx context.Context, providerID, typeKey string
 		if err != nil {
 			return err
 		}
-		result, err = readTestResult(results)
+		result, err = readTestResult(results, false)
 		if err != nil {
 			return &crashError{cause: "test_credential: " + err.Error()}
 		}
@@ -146,7 +151,7 @@ func (s *Service) TestModel(ctx context.Context, meta HandlerMeta, family, input
 		if err != nil {
 			return err
 		}
-		result, err = readTestResult(results)
+		result, err = readTestResult(results, true)
 		if err != nil {
 			return &crashError{cause: "test_model: " + err.Error()}
 		}

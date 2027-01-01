@@ -234,7 +234,7 @@
       }
     }
     await load()
-    reportCheck(outcome.tested, outcome.failedCount, disabledCount)
+    reportCheck(outcome.tested, outcome.failedCount, disabledCount, outcome.skippedCount)
   }
 
   const visibleRealModels = $derived(kind === 'real' ? tableModels.map((row) => row.source as AvailableModel) : [])

@@ -16,13 +16,14 @@ const (
 	modelStatusLimited     = "limited"
 	modelStatusUnavailable = "unavailable"
 	modelStatusFailed      = "failed"
+	modelStatusSkipped     = "skipped"
 	modelStatusUnchecked   = "unchecked"
 )
 
 // ModelAccountStatus describes a model's live state for a single account or
 // aggregated across all enabled accounts that own the model.
 type ModelAccountStatus struct {
-	State               string     `json:"state" enums:"healthy,limited,unavailable,failed,unchecked"`
+	State               string     `json:"state" enums:"healthy,limited,unavailable,failed,skipped,unchecked"`
 	LatencyMs           int64      `json:"latency_ms,omitempty"`
 	Code                string     `json:"code,omitempty"`
 	Summary             string     `json:"summary,omitempty"`
@@ -75,6 +76,10 @@ func isUnavailableCheckCode(code string) bool {
 
 func isQuotaCheckCode(code string) bool {
 	return code == "quota_exceeded" || code == "rate_limit"
+}
+
+func isSkippedCheckCode(code string) bool {
+	return code == "skipped" || code == "unsupported"
 }
 
 func blockCoversModel(block luaplugin.Block, modelName, group string) bool {
@@ -201,6 +206,8 @@ func (inputs modelStatusInputs) statusFromCheck(check modelinfo.ModelCheckRecord
 		status.State = modelStatusUnavailable
 	case isQuotaCheckCode(check.Code):
 		status.State = modelStatusLimited
+	case isSkippedCheckCode(check.Code):
+		status.State = modelStatusSkipped
 	default:
 		status.State = modelStatusFailed
 	}
@@ -290,11 +297,12 @@ func (inputs modelStatusInputs) aggregateStatus(modelName, group string) ModelAc
 		}
 		return ModelAccountStatus{State: modelStatusUnchecked}
 	}
-	healthyCount, unavailableCount, limitedCount, failedCount := 0, 0, 0, 0
+	healthyCount, unavailableCount, limitedCount, failedCount, skippedCount := 0, 0, 0, 0, 0
 	var bestHealthy *ModelAccountStatus
 	var chosenUnavailable *ModelAccountStatus
 	var chosenLimited *ModelAccountStatus
 	var chosenFailed *ModelAccountStatus
+	var chosenSkipped *ModelAccountStatus
 	for _, credentialID := range owners {
 		status := inputs.statusForCredential(modelName, group, credentialID)
 		switch status.State {
@@ -326,6 +334,12 @@ func (inputs modelStatusInputs) aggregateStatus(modelName, group string) ModelAc
 				copyStatus := status
 				chosenFailed = &copyStatus
 			}
+		case modelStatusSkipped:
+			skippedCount++
+			if chosenSkipped == nil || (status.CheckedAt != nil && (chosenSkipped.CheckedAt == nil || status.CheckedAt.After(*chosenSkipped.CheckedAt))) {
+				copyStatus := status
+				chosenSkipped = &copyStatus
+			}
 		}
 	}
 	total := len(owners)
@@ -343,8 +357,10 @@ func (inputs modelStatusInputs) aggregateStatus(modelName, group string) ModelAc
 		return withCounts(*bestHealthy)
 	case unavailableCount+limitedCount == total && chosenLimited != nil:
 		return withCounts(*chosenLimited)
-	case unavailableCount+limitedCount+failedCount == total && chosenFailed != nil:
+	case failedCount > 0 && unavailableCount+limitedCount+failedCount+skippedCount == total && chosenFailed != nil:
 		return withCounts(*chosenFailed)
+	case skippedCount > 0 && unavailableCount+limitedCount+failedCount+skippedCount == total && chosenSkipped != nil:
+		return withCounts(*chosenSkipped)
 	default:
 		if check, ok := inputs.checksByKey[modelCheckKey{modelName: modelName, credentialID: ""}]; ok {
 			result := inputs.statusFromCheck(check)

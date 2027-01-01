@@ -39,6 +39,12 @@ func (result TestResult) ModelUnavailable() bool {
 	return result.Code == codeModelUnavailable
 }
 
+// Skipped reports a probe that deliberately did not run because the model
+// family or provider has no probe.
+func (result TestResult) Skipped() bool {
+	return result.Code == "skipped" || result.Code == "unsupported"
+}
+
 // NonTerminalFailure reports a transient or inconclusive probe failure where
 // the model's availability could not be determined and warrants a later re-check.
 func (result TestResult) NonTerminalFailure() bool {
@@ -171,6 +177,9 @@ func (s *Service) logProbeResult(model models.ModelId, result TestResult) {
 	case result.QuotaExceeded:
 		s.info("Probing model reports quota exhaustion",
 			append(arguments, "code", result.Code, "reason", "quota_exhausted", "error", result.Error)...)
+	case result.Skipped():
+		s.debug("Probing model skipped",
+			append(arguments, "code", result.Code, "reason", result.Summary, "error", result.Error)...)
 	default:
 		s.debug("Probing model fails",
 			append(arguments, "code", result.Code, "reason", result.Summary, "error", result.Error)...)
@@ -313,6 +322,12 @@ func (s *Service) TestModelForCredential(ctx context.Context, modelID models.Mod
 			reason = "health check reported unhealthy"
 		}
 		result = TestResult{Error: reason, Code: codeModelUnavailable, Summary: "model unavailable", Latency: latency}
+	case luaplugin.TestSkipped:
+		reason := health.Message
+		if reason == "" {
+			reason = "health check skipped"
+		}
+		result = TestResult{Error: reason, Code: "skipped", Summary: "health check skipped", Latency: latency}
 	default:
 		recordProbe(502, "unknown")
 		reason := health.Message

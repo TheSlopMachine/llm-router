@@ -34,6 +34,7 @@ export interface ProbeOutcome {
 export interface RunOutcome {
   tested: number
   failedCount: number
+  skippedCount: number
   /** models whose failure proves them missing or unavailable */
   failing: CheckTarget[]
   /** models already disabled by the backend during single-account probing */
@@ -79,14 +80,20 @@ export function isFailingModel(result: TestResult): boolean {
   return result.code === 'model_unavailable' || result.code === 'not_found'
 }
 
-/** sort key of the status column: healthy, limited, failed, unavailable, unchecked */
+/** Skipped probes (no probe for the model family or provider) never count as errors. */
+export function isSkippedResult(result: TestResult): boolean {
+  return result.code === 'skipped' || result.code === 'unsupported'
+}
+
+/** sort key of the status column: healthy, limited, failed, unavailable, skipped, unchecked */
 export function statusOrder(status: ModelAccountStatus): number {
   switch (status.state) {
     case 'healthy': return 0
     case 'limited': return 1
     case 'failed': return 2
     case 'unavailable': return 3
-    case 'unchecked': return 4
+    case 'skipped': return 4
+    case 'unchecked': return 5
   }
 }
 
@@ -96,20 +103,30 @@ export function reportTest(name: string, result: TestResult, disabled = 0): void
     toast.success(tx('models.test.ok', { name, ms: result.latency_ms }))
     return
   }
+  if (isSkippedResult(result)) {
+    toast.info(tx('models.test.skipped', { name, reason: failureReason(result) }))
+    return
+  }
   let text = tx('models.test.failed', { name, reason: failureReason(result) })
   if (disabled > 0) text += ' ' + tx('models.test.disabled', { count: disabled })
   toast.error(text)
 }
 
 /** one toast per check of several models: the picked ones or all of them */
-export function reportCheck(tested: number, failed: number, disabled: number): void {
+export function reportCheck(tested: number, failed: number, disabled: number, skipped = 0): void {
   if (tested === 0) return
-  let text = failed === 0
-    ? tx('models.test.batch_ok', { count: tested })
-    : tx('models.test.batch_failed', { count: tested, ok: tested - failed, failed })
+  if (failed === 0 && skipped === 0) {
+    toast.success(tx('models.test.batch_ok', { count: tested }))
+    return
+  }
+  if (failed === 0) {
+    toast.info(tx('models.test.batch_skipped', { count: tested, ok: tested - skipped, skipped }))
+    return
+  }
+  let text = tx('models.test.batch_failed', { count: tested, ok: tested - failed - skipped, failed })
+  if (skipped > 0) text += ' ' + tx('models.test.skipped_count', { count: skipped })
   if (disabled > 0) text += ' ' + tx('models.test.disabled', { count: disabled })
-  if (failed === 0) toast.success(text)
-  else toast.error(text)
+  toast.error(text)
 }
 
 export class ModelChecks {
@@ -144,7 +161,7 @@ export class ModelChecks {
     for (const target of targets) {
       if (!isBatchCheckEligible(target)) continue
       eligible.push(target)
-      if (target.status.state !== 'healthy') newOrFailed.push(target)
+      if (target.status.state !== 'healthy' && target.status.state !== 'skipped') newOrFailed.push(target)
     }
     if (newOrFailed.length > 0) return { mode: 'new_or_failed', targets: newOrFailed }
     return { mode: 'all', targets: eligible }
@@ -198,7 +215,7 @@ export class ModelChecks {
       this.#cancelled = true
       return undefined
     }
-    const outcome: RunOutcome = { tested: 0, failedCount: 0, failing: [], disabledCount: 0, cancelled: false }
+    const outcome: RunOutcome = { tested: 0, failedCount: 0, skippedCount: 0, failing: [], disabledCount: 0, cancelled: false }
     const batch = targets.filter((target) =>
       options.picked ? target.local : isBatchCheckEligible(target),
     )
@@ -215,8 +232,12 @@ export class ModelChecks {
         outcome.tested++
         if (probed.result.disabled) outcome.disabledCount++
         if (!probed.result.ok) {
-          outcome.failedCount++
-          if (isFailingModel(probed.result)) outcome.failing.push(target)
+          if (isSkippedResult(probed.result)) {
+            outcome.skippedCount++
+          } else {
+            outcome.failedCount++
+            if (isFailingModel(probed.result)) outcome.failing.push(target)
+          }
         }
       }
       outcome.cancelled = this.#cancelled

@@ -140,6 +140,17 @@ func TestProbeModelInvalidID(t *testing.T) {
 	}
 }
 
+func TestProbeModelSkippedVerdict(t *testing.T) {
+	service, providerID := setupModelProbeRouter(t, `    return "skipped", "no probe for " .. model.family`)
+	result := service.TestModel(context.Background(), models.ModelId(providerID+"/happywan"), "video")
+	if result.OK || result.Code != "skipped" || !result.Skipped() || result.ModelUnavailable() || result.NonTerminalFailure() {
+		t.Fatalf("skipped verdict mismatch: %+v", result)
+	}
+	if result.Summary != "health check skipped" || result.Error != "no probe for videos" {
+		t.Fatalf("skipped details mismatch: %+v", result)
+	}
+}
+
 func TestTestResultNonTerminalFailure(t *testing.T) {
 	cases := []struct {
 		name   string

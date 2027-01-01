@@ -71,6 +71,14 @@
       {#if status.until}{t('meters.opens.label')} <RelativeTime date={status.until} />{:else if status.checked_at}<RelativeTime date={status.checked_at} />{/if}
     </Text>
   </VStack>
+{:else if status.state === 'skipped'}
+  {@const label = reasonOf(t('models.status.skipped'))}
+  <VStack spacing="tight">
+    <Label icon="remove_circle_outline" tint="neutral" text={label} title={fullTitle(label)} />
+    {#if status.checked_at}
+      <Text size="xs" foregroundStyle="tertiary"><RelativeTime date={status.checked_at} /></Text>
+    {/if}
+  </VStack>
 {:else if status.state === 'failed'}
   {@const label = failureReason({ ok: false, latency_ms: status.latency_ms ?? 0, error: status.error, summary: status.summary, code: status.code })}
   <VStack spacing="tight">

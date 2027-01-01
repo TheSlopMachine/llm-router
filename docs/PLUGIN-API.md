@@ -747,8 +747,9 @@ test_credential = function(ctx, credential) return status, message, retry_after 
 test_model = function(ctx, model) return status, message, sample end
 ```
 
-Both tests return one of the same four statuses: `"healthy"`, `"limited"`
-(rate limit, quota or balance: usable later), `"unhealthy"` and `"unknown"`.
+Both tests return `"healthy"`, `"limited"` (rate limit, quota or balance:
+usable later), `"unhealthy"` or `"unknown"`. `test_model` also accepts
+`"skipped"`.
 
 ### `test_credential`
 
@@ -785,6 +786,7 @@ including `cost`) so probes count toward metrics, budgets and meters.
 | `"healthy"` | Keeps routing. `sample` is a short excerpt of the answer. |
 | `"limited"` | Skips without disabling. |
 | `"unhealthy"` | Disables the model when the provider's "Disable failed models" switch is on. |
+| `"skipped"` | Records the check as skipped without disabling or counting as an error (for families with no probe). |
 | `"unknown"` | Changes nothing. |
 
 ## Errors

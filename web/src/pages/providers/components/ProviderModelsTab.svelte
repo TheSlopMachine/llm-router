@@ -12,7 +12,7 @@
   import { filterByFields } from '$lib/filter'
   import { t, tx } from '$lib/i18n.svelte'
   import { openFormModal } from '$lib/modal-helpers'
-  import { ModelChecks, isFailingModel, reportCheck, reportTest, statusOrder, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
+  import { ModelChecks, isFailingModel, isSkippedResult, reportCheck, reportTest, statusOrder, type CheckTarget, type ProbeOutcome } from '$lib/model-checks.svelte'
   import { RowSelection } from '$lib/row-selection.svelte'
   import { Persisted, oneOf } from '$lib/persisted.svelte'
   import { viewport } from '$lib/viewport.svelte'
@@ -247,7 +247,9 @@
       const result = await api.models.import(providerId)
       await reloadModels({ peek: true })
       const tested = Object.values(result.checks)
-      reportCheck(tested.length, tested.filter((check) => !check.ok).length, result.disabled.length)
+      const skippedCount = tested.filter((check) => isSkippedResult(check)).length
+      const failedCount = tested.filter((check) => !check.ok && !isSkippedResult(check)).length
+      reportCheck(tested.length, failedCount, result.disabled.length, skippedCount)
     } catch (e) {
       modelsError = `${t('models.discovery_failed')}: ${getErrorMessage(e)}`
     } finally {
@@ -317,7 +319,7 @@
       }
     }
     await reloadModels({ peek: true, silent: true })
-    reportCheck(outcome.tested, outcome.failedCount, disabledCount)
+    reportCheck(outcome.tested, outcome.failedCount, disabledCount, outcome.skippedCount)
   }
 
   let bulkBusy = $state(false)

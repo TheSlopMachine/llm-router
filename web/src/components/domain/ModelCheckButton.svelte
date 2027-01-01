@@ -18,6 +18,7 @@
     if (running) return { icon: 'progress_activity', title: t('credentials.testing') }
     if (status.state === 'unchecked') return { icon: 'network_check', title: t('models.actions.test') }
     if (status.state === 'healthy') return { icon: 'check_circle', title: `OK · ${status.latency_ms ?? 0}ms` }
+    if (status.state === 'skipped') return { icon: 'remove_circle_outline', title: status.error || status.summary || t('models.status.skipped') }
     return { icon: 'error', title: status.error || status.summary || t('common.state.failed') }
   })
 </script>

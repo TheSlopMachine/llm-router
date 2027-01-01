@@ -110,7 +110,7 @@ export interface ModelReasoning {
   mandatory?: boolean
 }
 
-export type ModelStatusState = 'healthy' | 'limited' | 'unavailable' | 'failed' | 'unchecked'
+export type ModelStatusState = 'healthy' | 'limited' | 'unavailable' | 'failed' | 'skipped' | 'unchecked'
 
 export interface ModelAccountStatus {
   state: ModelStatusState
