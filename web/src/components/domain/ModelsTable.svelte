@@ -87,52 +87,86 @@
   let sortKey = $state<string | null>(null)
   let sortDir = $state<TableSortDir | null>(null)
 
-  // Responsive merge stages: when narrow, context folds into modalities
-  // first, then everything folds into one column. The Table measures its
-  // width; it only sees the resulting column set.
-  // null until the first layout
-  let tableWidth = $state<number | null>(null)
-  const fullMinWidth = $derived(
-    (select ? 42 : 0)
-    + 200
-    + 110
-    + (showPrices ? 110 : 0)
-    + 160
-    + 120
-    + (status ? 140 : 0)
-    + (!readonly ? 110 : 0)
-    + 24
-  )
+  // Responsive collapse order as the table narrows (FUI Table switches to cards below 640px):
+  // full -> hide price -> hide status -> merge modalities + capabilities -> merge with context -> cards.
+  // null until the first layout.
+  type LayoutMode = 'full' | 'no-price' | 'no-status' | 'merged-features' | 'merged-all'
+  const SCROLLBAR_ALLOWANCE = 16
+  const SELECT_TRACK_WIDTH = 36 // var(--fui-checkbox-box) + outer/inner cell padding
+  const COL_MIN = {
+    model: 200,
+    modelCompact: 160,
+    context: 100,
+    price: 110,
+    modalities: 120,
+    capabilities: 120,
+    status: 130,
+    actions: 110,
+    features: 210,
+    ctxfeatures: 160,
+  } as const
 
-  const mode = $derived.by((): 'full' | 'merged' | 'compact' => {
+  let tableWidth = $state<number | null>(null)
+
+  function minWidthFor(layoutMode: LayoutMode): number {
+    const hasStatus = Boolean(status) && (layoutMode === 'full' || layoutMode === 'no-price')
+    const middle =
+      layoutMode === 'full'
+        ? COL_MIN.context + (showPrices ? COL_MIN.price : 0) + COL_MIN.modalities + COL_MIN.capabilities
+        : layoutMode === 'no-price' || layoutMode === 'no-status'
+          ? COL_MIN.context + COL_MIN.modalities + COL_MIN.capabilities
+          : layoutMode === 'merged-features'
+            ? COL_MIN.context + COL_MIN.features
+            : COL_MIN.ctxfeatures
+    const modelMin = layoutMode === 'merged-all' ? COL_MIN.modelCompact : COL_MIN.model
+    return (select ? SELECT_TRACK_WIDTH : 0)
+      + modelMin
+      + middle
+      + (hasStatus ? COL_MIN.status : 0)
+      + (!readonly ? COL_MIN.actions : 0)
+      + SCROLLBAR_ALLOWANCE
+  }
+
+  const mode = $derived.by((): LayoutMode => {
     const w = tableWidth
-    if (w == null) return 'full'
-    if (w < 640) return 'compact'
-    if (w < fullMinWidth) return 'merged'
-    return 'full'
+    if (w == null || w >= minWidthFor('full')) return 'full'
+    if (showPrices && w >= minWidthFor('no-price')) return 'no-price'
+    if (status && w >= minWidthFor('no-status')) return 'no-status'
+    if (w >= minWidthFor('merged-features')) return 'merged-features'
+    return 'merged-all'
   })
 
-  function modeColumns(mode: 'full' | 'merged' | 'compact', readonly: boolean, sortable: boolean): TableColumn[] {
-    if (mode === 'full') {
+  const showStatusColumn = $derived(Boolean(status) && (mode === 'full' || mode === 'no-price'))
+
+  function modeColumns(layoutMode: LayoutMode, readonly: boolean, sortable: boolean): TableColumn[] {
+    const contextCol: TableColumn = { key: 'context', title: t('models.context.title'), width: '0.9fr', minWidth: `${COL_MIN.context}px`, sortable }
+    const priceCol: TableColumn = { key: 'price', title: t('models.price.title'), width: '1.1fr', minWidth: `${COL_MIN.price}px`, sortable }
+    const modalitiesCol: TableColumn = { key: 'modalities', title: t('models.modalities.title'), width: '1.2fr', minWidth: `${COL_MIN.modalities}px`, sortable, align: 'center' }
+    const capabilitiesCol: TableColumn = { key: 'capabilities', title: t('models.capabilities.title'), width: readonly ? '1.1fr' : '1.2fr', minWidth: `${COL_MIN.capabilities}px`, sortable, align: 'left' }
+
+    if (layoutMode === 'full') return [contextCol, ...(showPrices ? [priceCol] : []), modalitiesCol, capabilitiesCol]
+    if (layoutMode === 'no-price' || layoutMode === 'no-status') return [contextCol, modalitiesCol, capabilitiesCol]
+    if (layoutMode === 'merged-features') {
       return [
-        { key: 'context', title: t('models.context.title'), width: '0.9fr', minWidth: 'var(--fui-table-col-md)', sortable },
-        ...(showPrices ? [{ key: 'price', title: t('models.price.title'), width: '1.1fr', minWidth: 'var(--fui-table-col-md)', sortable }] : []),
-        { key: 'modalities', title: t('models.modalities.title'), width: '1.2fr', minWidth: 'var(--fui-table-col-2xl)', sortable, align: 'center' as const },
-        { key: 'capabilities', title: t('models.capabilities.title'), width: readonly ? '1.1fr' : '1.2fr', minWidth: 'var(--fui-table-col-lg)', sortable, align: 'left' as const },
+        contextCol,
+        { key: 'features', title: t('models.modalities_capabilities'), width: '2fr', minWidth: `${COL_MIN.features}px`, sortable, align: 'left' },
       ]
     }
-    if (mode === 'merged') {
-      return [{ key: 'ctxmods', title: t('models.context_modalities'), width: '2.1fr', minWidth: '180px', sortable }]
-    }
-    return [{ key: 'all', title: t('models.capabilities.title'), width: '2.5fr' }]
+    return [{ key: 'ctxfeatures', title: t('common.labels.details'), width: '2.1fr', minWidth: `${COL_MIN.ctxfeatures}px`, sortable, align: 'left' }]
   }
 
   const columns = $derived<TableColumn[]>([
-    ...(select && mode !== 'compact' ? [{ key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' }] : []),
-    { key: 'model', title: t('models.list.title'), width: readonly ? '3.6fr' : '3.2fr', minWidth: mode === 'full' ? '200px' : '160px', sortable },
+    ...(select ? [{ key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' }] : []),
+    {
+      key: 'model',
+      title: t('models.list.title'),
+      width: readonly ? '3.6fr' : '3.2fr',
+      minWidth: `${mode === 'merged-all' ? COL_MIN.modelCompact : COL_MIN.model}px`,
+      sortable,
+    },
     ...modeColumns(mode, readonly, sortable),
-    ...(status && mode !== 'compact' ? [{ key: 'status', title: t('models.status.title'), width: '1.2fr', minWidth: 'var(--fui-table-col-xl)', sortable }] : []),
-    ...(!readonly ? [{ key: 'actions', title: '', width: '0.9fr', minWidth: 'var(--fui-table-col-md)', align: 'right' as const }] : []),
+    ...(showStatusColumn ? [{ key: 'status', title: t('models.status.title'), width: '1.2fr', minWidth: `${COL_MIN.status}px`, sortable }] : []),
+    ...(!readonly ? [{ key: 'actions', title: '', width: '0.9fr', minWidth: `${COL_MIN.actions}px`, align: 'right' as const }] : []),
   ])
 
   const sortedModels = $derived.by(() => {
@@ -155,12 +189,13 @@
       case 'model':
         return model.kind === 'virtual' ? model.id : (model.name || model.id)
       case 'context':
-      case 'ctxmods':
+      case 'ctxfeatures':
         return model.contextWindow ?? 0
       case 'price':
         // unpriced models stay apart from free ones
         return model.pricing?.input ?? model.pricing?.output ?? -1
       case 'modalities':
+      case 'features':
         return `${model.inputModalities?.join(',') ?? ''}|${model.outputModalities?.join(',') ?? ''}`
       case 'capabilities':
         return (model.capabilities ?? []).join(',')
@@ -311,18 +346,35 @@
         {@render modsBlock({ model })}
       {:else if column.key === 'capabilities'}
         {@render capsBlock({ model })}
-      {:else if column.key === 'ctxmods'}
+      {:else if column.key === 'features'}
+        <VStack spacing="tight" halign="start">
+          {#if hasModalities(model)}
+            <ModalitiesFlow
+              modalities={{ input: model.inputModalities, output: model.outputModalities }}
+              chipsDirection="horizontal"
+              size="sm"
+            />
+          {/if}
+          {#if hasCapabilities(model)}
+            {@render capsBlock({ model }, 'sm')}
+          {/if}
+          {#if !hasModalities(model) && !hasCapabilities(model)}
+            <Text size="sm" foregroundStyle="tertiary">—</Text>
+          {/if}
+        </VStack>
+      {:else if column.key === 'ctxfeatures'}
         <VStack spacing="tight" halign="start">
           {@render ctxBlock({ model })}
-          {#if showPrices}{@render priceBlock({ model })}{/if}
-          {@render modsBlock({ model }, 'sm', 'horizontal')}
-        </VStack>
-      {:else if column.key === 'all'}
-        <VStack halign="start">
-          {@render ctxBlock({ model })}
-          {#if showPrices}{@render priceBlock({ model })}{/if}
-          {@render modsBlock({ model }, 'sm', 'horizontal')}
-          {@render capsBlock({ model }, 'sm')}
+          {#if hasModalities(model)}
+            <ModalitiesFlow
+              modalities={{ input: model.inputModalities, output: model.outputModalities }}
+              chipsDirection="horizontal"
+              size="sm"
+            />
+          {/if}
+          {#if hasCapabilities(model)}
+            {@render capsBlock({ model }, 'sm')}
+          {/if}
         </VStack>
       {:else if column.key === 'actions'}
         <HStack halign="end">

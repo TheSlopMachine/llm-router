@@ -249,7 +249,7 @@ export const en: TranslationRecord = {
   'models.move_down': 'Move down',
   'models.context.title': 'Context',
   'models.modalities.title': 'Modalities',
-  'models.context_modalities': 'Context & Modalities',
+  'models.modalities_capabilities': 'Modalities & Capabilities',
   'models.capabilities.title': 'Capabilities',
   'models.context.lowercase': 'context',
   'models.output.lowercase': 'output',

@@ -247,7 +247,7 @@ export type TranslationKey =
   | 'models.move_down'
   | 'models.context.title'
   | 'models.modalities.title'
-  | 'models.context_modalities'
+  | 'models.modalities_capabilities'
   | 'models.capabilities.title'
   | 'models.context.lowercase'
   | 'models.output.lowercase'

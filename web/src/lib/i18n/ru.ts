@@ -249,7 +249,7 @@ export const ru: TranslationRecord = {
   'models.move_down': 'Переместить вниз',
   'models.context.title': 'Контекст',
   'models.modalities.title': 'Модальности',
-  'models.context_modalities': 'Контекст и модальности',
+  'models.modalities_capabilities': 'Модальности и возможности',
   'models.capabilities.title': 'Возможности',
   'models.context.lowercase': 'контекст',
   'models.output.lowercase': 'вывод',
