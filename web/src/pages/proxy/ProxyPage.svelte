@@ -400,12 +400,10 @@
             {@const src = row as MergedSource}
             {#if column.key === 'name'}
               <Text variant="value">{src.name}</Text>
-              {#if src.configuration?.last_error}<Text tint="danger" variant="caption">{src.configuration.last_error}</Text>{/if}
             {:else if column.key === 'fetched'}
               {@const lf = src.configuration?.last_fetch_at}<Text size="sm">{#if lf && !lf.startsWith('0001-')}<RelativeTime date={lf} />{:else}—{/if}</Text>
             {:else if column.key === 'candidates'}
               <Text size="sm">{src.configuration ? src.configuration.total : '—'}</Text>
-              {#if src.configuration && src.configuration.unsupported > 0}<Text variant="caption">{t('proxy.sources.unsupported')}: {src.configuration.unsupported}</Text>{/if}
             {:else if column.key === 'alive'}
               <Text size="sm" tint="success">{src.live?.alive ?? '—'}</Text>
             {:else if column.key === 'suspect'}
