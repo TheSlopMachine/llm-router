@@ -88,7 +88,7 @@ Run every long-running command (tests, builds, type checks, installs, linters, f
 
 ## Edit and verification discipline
 
-- After completing any user-visible or behavioral fix, feature, or breaking change, update `docs/CHANGELOG.md` using the `release-workflow` skill (check the latest `v*` git tag, prepend the next unreleased semver section if none exists, or upgrade the unreleased version if the change widens scope: patch -> minor -> major). Skip for pure doc, skill, test, or behavior-neutral internal changes.
+- After completing any user-visible or behavioral fix, feature, or breaking change, update `docs/CHANGELOG.md` using the `release-workflow` skill (check the latest `v*` git tag, always write unreleased items under `## Unreleased (vX.Y.Z)`, never edit a `## Done` section, and upgrade the unreleased version in place if scope widens: patch -> minor -> major; rename to `## Done (YYYY-MM-DD, vX.Y.Z)` only when releasing). Skip for pure doc, skill, test, or behavior-neutral internal changes.
 - Re-read the target region before every edit, batch edits per file, and inspect imports immediately after deleting code.
 - Review `git diff` of every modified file before moving on. Leave zero `TODO`s, draft notes, or reasoning asides.
 - Verify changes before finishing (on Windows run every `make` target natively, never through WSL's `C:\Windows\System32\bash.exe`):

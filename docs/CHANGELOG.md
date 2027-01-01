@@ -1,8 +1,12 @@
 # Changelog
 
-## Done (2027-01-01, v4.2.0)
+## Unreleased (v4.3.0)
+
+- **Video model probe routing.** Mapped the `video` and `moderation` probe endpoints to their `videos` and `moderations` test families so probing a video model no longer sends a chat request or auto-disables the model.
 
 - **Per-account Models filter, persisted checks, and terminal-only credential blocks.** Added an account dropdown (`All accounts` or one credential) to the provider Models tab backed by `GET /api/llm-router/dashboard/providers/{id}/models?credential_id=...&peek=...` and optional `credential_id` on `POST /api/llm-router/dashboard/models/test`. Persisted model probe outcomes per `(provider, model, credential)` in `cache.db` (`model_check_states`), retiring browser `localStorage` model checks and unifying statuses on both Models pages with aggregated owner counts and live block/meter states. Added `code` to `credential_blocks` (cache migration 23) so `exhaustionError` returns the real error code when every owning credential fails with a non-retryable reason instead of `429 every credential is cooling down`, `reject()` records `authentication_error`, `TestCredential("limited")` records `rate_limit`, and single-account probes only auto-disable a model when every enabled owner is `unavailable`. Filtered `GET /api/llm-router/dashboard/credentials` blocks and the Credentials tab to terminal whole-account errors only, while keeping `MeterBars` and account-level status labels. Added `ModelCredentials` and `ForgetCredentials` cleanup on credential deletion and reset.
+
+## Done (2027-01-01, v4.2.0)
 
 - **Transient blob handles (Plugin API 3.1.0).** Added hybrid memory and temp-file blob storage with SHA-256 hashing, reference-counted multi-reader access, request-scope cleanup, TTL reaping, and startup/shutdown cleanup. Added opt-in `media = "handles"`, `ctx.blobs` (`from_data_url`, `fetch`), `blob` handles, streaming `body = blob` and `multipart` requests, and `container:put_blob`.
 

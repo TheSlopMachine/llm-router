@@ -60,16 +60,16 @@ Updating `docs/CHANGELOG.md` is mandatory after completing any user-visible or b
 | Minor | Feature: new capability | New command, setting, route, dashboard page, or plugin API minor bump |
 | Patch | Fix: behavior aligns with docs and UI | Crash, wrong output, layout defect, or plugin API patch bump |
 
-`docs/CHANGELOG.md` collects unreleased commits in one top entry: `## Done (YYYY-MM-DD, vX.Y.Z)`.
+`docs/CHANGELOG.md` collects unreleased commits in one top entry: `## Unreleased (vX.Y.Z)`. Every `## Done (YYYY-MM-DD, vX.Y.Z)` heading is already published and frozen: never add items to it. Rename `## Unreleased (vX.Y.Z)` to `## Done (YYYY-MM-DD, vX.Y.Z)` only when finalizing and shipping the release.
 
 1. Read the latest release tag from the first line of `git tag --list 'v*' --sort=-v:refname`. Never read the current version from the changelog, `package.json`, or memory. Treat short tags without a patch segment as `.0` (`v1.2` equals `v1.2.0`).
-2. Compare the top `docs/CHANGELOG.md` heading against that normalized latest tag. A top entry matching an existing tag is frozen; prepend a new `## Done (YYYY-MM-DD, vX.Y.Z)` entry above it.
+2. Compare the top `docs/CHANGELOG.md` heading against that normalized latest tag. A `## Done` top entry (or one matching an existing tag) is frozen; prepend a new `## Unreleased (vX.Y.Z)` entry above it.
 3. Compute the unreleased version by bumping the latest tag by the highest level among all unreleased items:
    - fixes only (patch): `v1.2.0` -> `v1.2.1`
    - at least one feature (minor): `v1.2.0` -> `v1.3.0`
    - at least one breaking change (major): `v1.2.0` -> `v2.0.0`
-4. If an unreleased top entry already exists and the new change has a wider scope, upgrade the heading in place while keeping all accumulated items: `patch -> minor` resets patch to `0` (`v1.2.1` -> `v1.3.0`), and `minor -> major` resets minor and patch to `0` (`v1.3.0` -> `v2.0.0`).
-5. Set the heading date to the date of the latest added item and write each bullet as `- **Short title.**` followed by plain user-facing behavior (no internal mechanics). Never keep two unreleased entries.
+4. If an `## Unreleased` top entry already exists and the new change has a wider scope, upgrade the heading in place while keeping all accumulated items: `patch -> minor` resets patch to `0` (`v1.2.1` -> `v1.3.0`), and `minor -> major` resets minor and patch to `0` (`v1.3.0` -> `v2.0.0`).
+5. When releasing, rename `## Unreleased (vX.Y.Z)` to `## Done (YYYY-MM-DD, vX.Y.Z)` with the release date. Write each bullet as `- **Short title.**` followed by plain user-facing behavior (no internal mechanics). Never keep two unreleased entries.
 
 ## Dependency release order
 

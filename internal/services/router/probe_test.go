@@ -118,7 +118,11 @@ func TestProbeModelEndpointPassthrough(t *testing.T) {
 	service, providerID := setupModelProbeRouter(t, `    return "healthy", nil, model.family .. ":" .. model.input`)
 	cases := map[string]string{
 		"": "chat:text", "chat": "chat:text", "vision": "chat:image", "speech": "speech:text",
-		"transcription": "transcriptions:audio", "image": "images:text", "embeddings": "embeddings:text",
+		"transcription": "transcriptions:audio", "translation": "translations:audio",
+		"image": "images:text", "images": "images:text",
+		"video": "videos:text", "videos": "videos:text",
+		"moderation": "moderations:text", "moderations": "moderations:text",
+		"embeddings": "embeddings:text", "embedding": "embeddings:text",
 	}
 	for endpoint, want := range cases {
 		result := service.TestModel(context.Background(), models.ModelId(providerID+"/chat"), endpoint)

@@ -148,8 +148,12 @@ func testFamily(endpoint string) (string, string) {
 		return "embeddings", "text"
 	case "image", "images":
 		return "images", "text"
-	case "speech", "moderations", "videos":
-		return endpoint, "text"
+	case "video", "videos":
+		return "videos", "text"
+	case "moderation", "moderations":
+		return "moderations", "text"
+	case "speech":
+		return "speech", "text"
 	}
 	return "chat", "text"
 }
