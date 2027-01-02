@@ -117,7 +117,7 @@ Suffix conventions:
 'settings.password.change': 'Change password',
 'data.export': 'Export',
 'data.purge': 'Purge',
-'metrics.period.day.label': 'This Day',
+'metrics.period.day.label': 'Today',
 'metrics.usage.title': 'Usage',
 'time.units.minute.one': 'minute',
 'time.units.minute.many': 'minutes',

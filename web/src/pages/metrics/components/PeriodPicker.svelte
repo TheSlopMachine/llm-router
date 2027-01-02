@@ -361,7 +361,6 @@
   width={autoWidth ? undefined : 'full'}
   align={autoWidth ? 'center' : 'start'}
   maxWidth="full"
-  icon={{ name: 'calendar_today' }}
   ariaLabel={t('metrics.period.label')}
   onclick={togglePopover}
 >
