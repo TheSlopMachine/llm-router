@@ -836,7 +836,7 @@ An error object has `code`, `message`, `status`, `retry_after`, `param`,
 |---|---|
 | `transport` | `connection_refused`, `connection_reset`, `broken_pipe`, `early_eof`, `unexpected_eof`, `dns_resolution`, `tls_certificate_verification`, `tls_handshake`, `timeout`, `body_too_large`, `target_blocked`, `network`. Plus `proxy_fault` (boolean) and `retryable` (boolean). |
 | `docker` | See [Docker](#docker). |
-| `proxy` | `disabled`, `timeout`, `no_match`, `auto_pool_rejected`. |
+| `proxy` | `disabled`, `timeout`, `no_match`. |
 
 | Helper | Use |
 |---|---|
@@ -1436,7 +1436,7 @@ socket:close()
 proxy = {
   countries = { "US", "CA" },   -- default countries, the operator may change them
   direct_fallback = true,       -- allow direct when the pool has nothing (default true)
-  auto_pool = true,             -- allow the free pool (default true)
+  auto_pool = true,             -- recommend the free pool; false only advises against it (default true)
   view = proxy_view,            -- optional extra fields below the switch, saved into settings
 }
 ```

@@ -152,9 +152,6 @@ func (inv *invocation) luaPick(L *lua.LState, pool string) int {
 	if pool == "" {
 		return empty("no_match", "the provider routes direct")
 	}
-	if models.IsAutoProxyPool(pool) && !inv.provider.Proxy.AutoPool {
-		return empty("auto_pool_rejected", "the provider does not allow the free proxy pool")
-	}
 	inv.service.wiringMu.RLock()
 	proxyService := inv.service.proxyService
 	inv.service.wiringMu.RUnlock()
@@ -196,7 +193,7 @@ func (inv *invocation) luaSnapshot(L *lua.LState, pool string) int {
 	inv.service.wiringMu.RLock()
 	proxyService := inv.service.proxyService
 	inv.service.wiringMu.RUnlock()
-	if pool == "" || proxyService == nil || (models.IsAutoProxyPool(pool) && !inv.provider.Proxy.AutoPool) {
+	if pool == "" || proxyService == nil {
 		L.Push(rows)
 		return 1
 	}

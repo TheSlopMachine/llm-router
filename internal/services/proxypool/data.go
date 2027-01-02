@@ -195,23 +195,23 @@ func (s *Service) ClearProxies(context.Context) error {
 	return nil
 }
 
-// ClearPools deletes every manual pool. The switches, the check cap and the
-// discovered proxies stay. Pools that providers still reference survive and
-// are reported in the error.
+// ClearPools deletes every manual pool and clears proxy settings on
+// providers that used one. The switches, the check cap and the discovered
+// proxies stay.
 func (s *Service) ClearPools(ctx context.Context) error {
 	pools, err := s.ListCustomPools(ctx)
 	if err != nil {
 		return err
 	}
-	var inUse []string
+	var failed []string
 	for _, pool := range pools {
 		if err := s.DeleteCustomPool(ctx, pool.ID); err != nil {
-			inUse = append(inUse, pool.Name)
+			failed = append(failed, pool.Name)
 		}
 	}
-	s.currentLogger().Info("Cleared proxy pools", "pools_deleted", len(pools)-len(inUse), "pools_kept", len(inUse))
-	if len(inUse) > 0 {
-		return fmt.Errorf("proxy pools still used by providers were kept: %s", strings.Join(inUse, ", "))
+	s.currentLogger().Info("Cleared proxy pools", "pools_deleted", len(pools)-len(failed), "pools_failed", len(failed))
+	if len(failed) > 0 {
+		return fmt.Errorf("failed to delete proxy pools: %s", strings.Join(failed, ", "))
 	}
 	return nil
 }

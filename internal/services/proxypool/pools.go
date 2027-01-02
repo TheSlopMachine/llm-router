@@ -163,9 +163,11 @@ func (s *Service) SaveCustomPool(ctx context.Context, pool *models.CustomProxyPo
 	return saved, nil
 }
 
-// DeleteCustomPool removes a custom pool by ID. Entries cascade from the
-// pool foreign key. Built-in rows refuse: the free pool is not custom. A
-// zero-row delete reports the not-found sentinel.
+// DeleteCustomPool removes a custom pool by ID. Any provider using the pool
+// has its proxy settings cleared in the same transaction so the pool foreign
+// key allows the delete and traffic moves to direct routing. Entries cascade
+// from the pool foreign key. Built-in rows refuse: the free pool is not
+// custom. A zero-row delete reports the not-found sentinel.
 func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error {
 	if strings.TrimSpace(identifier) == "" {
 		err := fmt.Errorf("custom proxy pool id is required")
@@ -178,6 +180,7 @@ func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error
 		return err
 	}
 	trimmed := strings.TrimSpace(identifier)
+	var detachedProviderIDs []string
 	err = database.Handle.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		existing, err := query.First[record.ProxyPool](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
@@ -189,6 +192,30 @@ func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error
 		}
 		if existing.Builtin {
 			return fmt.Errorf("proxy pool %q is built-in: %w", trimmed, apierrors.ErrInvalidInput)
+		}
+		referencing, err := query.Find[record.ProviderInstance](ctx, transaction, clause.Eq{Column: "proxy_pool_id", Value: trimmed})
+		if err != nil {
+			return db.Translate(err)
+		}
+		if len(referencing) > 0 {
+			updatedAt := util.Now().UTC()
+			detachedProviderIDs = make([]string, 0, len(referencing))
+			for i := range referencing {
+				// Clear every proxy column so detached providers match a disabled
+				// proxy switch instead of keeping stale countries, fallback, or TTL.
+				referencing[i].ProxyPoolID = nil
+				referencing[i].ProxyCountries = nil
+				referencing[i].ProxyFallback = ""
+				referencing[i].ProxyStickyTTLSeconds = 0
+				referencing[i].UpdatedAt = updatedAt
+				detachedProviderIDs = append(detachedProviderIDs, referencing[i].ID)
+			}
+			if err := query.CreateInBatches(ctx, transaction, &referencing, 500, clause.OnConflict{
+				Columns:   []clause.Column{{Name: "id"}},
+				UpdateAll: true,
+			}); err != nil {
+				return db.Translate(err)
+			}
 		}
 		affected, err := query.Delete[record.ProxyPool](ctx, transaction, clause.Eq{Column: "id", Value: trimmed})
 		if err != nil {
@@ -204,7 +231,13 @@ func (s *Service) DeleteCustomPool(ctx context.Context, identifier string) error
 		return err
 	}
 	s.invalidateCustomPools()
-	s.currentLogger().Info("Deleting custom proxy pool", "pool", trimmed)
+	for _, providerID := range detachedProviderIDs {
+		s.InvalidateProviderPolicy(providerID)
+	}
+	if len(detachedProviderIDs) > 0 {
+		s.notifyPolicyChanged()
+	}
+	s.currentLogger().Info("Deleting custom proxy pool", "pool", trimmed, "detached_providers", detachedProviderIDs)
 	return nil
 }
 

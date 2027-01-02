@@ -2182,7 +2182,7 @@ type ProviderProxyHints struct {
 	AllowAutoPool       *bool    `json:"allow_auto_pool,omitempty"`
 }
 
-// AutoPoolAllowed reports whether the type accepts the built-in auto proxy pool.
+// AutoPoolAllowed reports whether the type recommends the built-in auto proxy pool.
 func (h ProviderProxyHints) AutoPoolAllowed() bool {
 	return h.AllowAutoPool == nil || *h.AllowAutoPool
 }
@@ -2250,6 +2250,9 @@ func ParseProviderProxyConfig(providerConfig map[string]any) (ProviderProxyConfi
 			return parsed, fmt.Errorf("proxy.pool must be a string")
 		}
 		parsed.Pool = strings.TrimSpace(str)
+		if IsAutoProxyPool(parsed.Pool) {
+			parsed.Pool = DefaultProxyPool
+		}
 	}
 	if cVal, exists := raw["countries"]; exists && cVal != nil {
 		countries, err := parseISOCountryList(cVal)

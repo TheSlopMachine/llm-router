@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/models"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	proxypoollib "github.com/TheSlopMachine/proxypool/v2"
@@ -26,7 +25,6 @@ type ProxyRouteOverrides struct {
 	Countries           []string
 	Fallback            string
 	AllowDirectFallback *bool
-	AllowAutoPool       *bool
 	StickyKey           string
 	StickyTTL           time.Duration
 	Avoid               []string
@@ -60,6 +58,7 @@ type customCooldown struct {
 type routerState struct {
 	providerLookup      func(ctx context.Context, providerID string) (models.ProviderProxyConfig, error)
 	providerHintsLookup func(ctx context.Context, providerID string) (models.ProviderProxyHints, error)
+	onPolicyChanged     func()
 
 	policyMu    sync.RWMutex
 	policyCache map[string]models.ProviderProxyConfig
@@ -121,6 +120,27 @@ func (s *Service) SetProviderHintsLookup(fn func(ctx context.Context, providerID
 	st.policyMu.Lock()
 	st.providerHintsLookup = fn
 	st.policyMu.Unlock()
+}
+
+// SetOnPolicyChanged wires a callback fired after a pool deletion clears
+// proxy settings on referencing providers.
+func (s *Service) SetOnPolicyChanged(fn func()) {
+	st := s.ensureRouterState()
+	st.policyMu.Lock()
+	st.onPolicyChanged = fn
+	st.policyMu.Unlock()
+}
+
+func (s *Service) notifyPolicyChanged() {
+	if s == nil || s.router == nil {
+		return
+	}
+	s.router.policyMu.RLock()
+	fn := s.router.onPolicyChanged
+	s.router.policyMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // InvalidateProviderPolicy drops the cached proxy policy and hints for providerID.
@@ -271,9 +291,6 @@ func (s *Service) IsProviderDirect(ctx context.Context, providerID string) (bool
 	hints, err := s.providerProxyHints(ctx, providerID)
 	if err != nil {
 		return false, err
-	}
-	if models.IsAutoProxyPool(cfg.Pool) && !hints.AutoPoolAllowed() {
-		return false, nil
 	}
 	if !hints.DirectFallbackAllowed() {
 		return false, nil
@@ -523,10 +540,6 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 		}
 	}
 
-	allowAutoPool := hints.AutoPoolAllowed()
-	if overrides.AllowAutoPool != nil && !*overrides.AllowAutoPool {
-		allowAutoPool = false
-	}
 	allowDirectFallback := hints.DirectFallbackAllowed()
 	if overrides.AllowDirectFallback != nil && !*overrides.AllowDirectFallback {
 		allowDirectFallback = false
@@ -537,9 +550,6 @@ func (s *Service) ResolvePolicy(ctx context.Context, providerID string, override
 	}
 
 	direct := overrides.ForceDirect || cfg.Pool == ""
-	if !direct && models.IsAutoProxyPool(cfg.Pool) && !allowAutoPool {
-		return proxypoollib.RoutePolicy{}, "", apierrors.ErrAutoProxyPoolRejected
-	}
 	fallback := proxypoollib.FallbackFail
 	if overrides.Fallback != "" {
 		fallback = proxypoollib.FallbackMode(overrides.Fallback)

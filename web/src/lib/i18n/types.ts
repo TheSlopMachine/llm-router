@@ -1087,8 +1087,6 @@ export type TranslationKey =
   | 'providers.detail.route_pool'
   | 'providers.detail.auto_pool'
   | 'providers.detail.auto_pool_not_allowed_hint'
-  | 'providers.detail.auto_pool_rejected_active'
-  | 'providers.detail.auto_pool_rejected_no_pools'
   | 'providers.detail.proxy_pool'
   | 'providers.detail.proxy_countries'
   | 'providers.detail.proxy_countries_placeholder'

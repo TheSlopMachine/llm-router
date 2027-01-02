@@ -19,7 +19,6 @@ export type ApiErrorCode =
   | 'network_no_reachable_member'
   | 'provider_unshareable'
   | 'provider_offered_by_network'
-  | 'auto_proxy_pool_rejected'
   | 'view_session_missing'
   | 'view_stale'
   | 'view_busy'

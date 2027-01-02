@@ -136,6 +136,11 @@ func wireInvalidation(logger *slog.Logger, providerService *provider.GormService
 		}
 	}
 	providerService.SetOnChanged(invalidate)
+	if proxyService != nil && dockerService != nil {
+		proxyService.SetOnPolicyChanged(func() {
+			dockerService.NotifyPolicyChanged("")
+		})
+	}
 	luaService.SetOnChanged(func(typeKey string) {
 		if proxyService != nil {
 			_ = proxyService.RequestIngest()

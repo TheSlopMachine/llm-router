@@ -19,7 +19,6 @@ import (
 	"time"
 
 	lua "github.com/TheSlopMachine/gopher-lua"
-	apierrors "github.com/TheSlopMachine/llm-router/internal/errors"
 	"github.com/TheSlopMachine/llm-router/internal/netguard"
 	"github.com/TheSlopMachine/llm-router/internal/services/blobstore"
 	"github.com/TheSlopMachine/llm-router/internal/services/dockerhost"
@@ -669,7 +668,6 @@ func (client *httpClient) roundTripper(options requestOptions) (http.RoundTrippe
 		return transport.router, "", nil
 	}
 	direct := inv.provider.Proxy.DirectFallback
-	auto := inv.provider.Proxy.AutoPool
 	transport.router = proxyService.NewHTTPTransport(proxypool.HTTPTransportOptions{
 		ProviderID:      inv.instance.ID,
 		PluginID:        inv.record.ID,
@@ -680,7 +678,6 @@ func (client *httpClient) roundTripper(options requestOptions) (http.RoundTrippe
 			Countries:           options.proxy.countries,
 			Fallback:            options.proxy.fallback,
 			AllowDirectFallback: &direct,
-			AllowAutoPool:       &auto,
 			StickyKey:           stickyKey,
 			StickyTTL:           stickyExitTTL,
 			AllowList:           client.guard.allowList,
@@ -818,9 +815,6 @@ func (client *httpClient) transportError(err error, direct bool) *luaerror.Error
 	switch {
 	case errors.Is(err, proxypoollib.ErrNoProxy):
 		transport.Source, transport.Reason, transport.Status, transport.Code = luaerror.SourceProxy, "no_match", 503, luaerror.CodeUnavailable
-		return transport
-	case errors.Is(err, apierrors.ErrAutoProxyPoolRejected):
-		transport.Source, transport.Reason, transport.Status, transport.Code = luaerror.SourceProxy, "auto_pool_rejected", 503, luaerror.CodeUnavailable
 		return transport
 	case errors.Is(err, proxypoollib.ErrProxyDisabled):
 		transport.Source, transport.Reason, transport.Status, transport.Code = luaerror.SourceProxy, "disabled", 503, luaerror.CodeUnavailable

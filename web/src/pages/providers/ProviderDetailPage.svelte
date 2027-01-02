@@ -57,7 +57,6 @@
   let proxiesEnabled = $state(false)
   let allowAutoPool = $state(true)
   let poolOptions = $state<ProxyPool[]>([])
-  let poolsLoaded = $state(false)
 
   let initialModels = $state.raw<ProviderModel[] | undefined>(undefined)
   let initialModelsError = $state('')
@@ -170,8 +169,6 @@
       poolOptions = await api.proxies.pools.list()
     } catch (e) {
       error = getErrorMessage(e)
-    } finally {
-      poolsLoaded = true
     }
   }
 
@@ -430,7 +427,6 @@
       bind:provider={() => p, (next) => { provider = next }}
       {surface}
       {poolOptions}
-      {poolsLoaded}
       {allowAutoPool}
       active={isScroll || activeTab === 'proxy'}
     />

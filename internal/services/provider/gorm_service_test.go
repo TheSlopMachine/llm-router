@@ -746,16 +746,17 @@ plugin.provider("noauto", {
 		t.Fatalf("install plugin: %v", err)
 	}
 
+	seedProxyPool(t, ctx, database, "auto")
 	if _, err := service.Create(ctx, CreateOptions{
 		Name:    "No Auto",
 		TypeKey: "noauto",
 		Config:  map[string]any{"proxy": map[string]any{"pool": "auto"}},
-	}); !stdErrors.Is(err, apierrors.ErrAutoProxyPoolRejected) {
-		t.Fatalf("Create with auto pool: got %v, want ErrAutoProxyPoolRejected", err)
+	}); err != nil {
+		t.Fatalf("Create with auto pool: unexpected error %v", err)
 	}
 
 	created, err := service.Create(ctx, CreateOptions{
-		Name:    "No Auto",
+		Name:    "No Auto Two",
 		TypeKey: "noauto",
 	})
 	if err != nil {
@@ -765,8 +766,8 @@ plugin.provider("noauto", {
 	if _, err := service.Update(ctx, created.ID, UpdateOptions{
 		Name:   created.Name,
 		Config: map[string]any{"proxy": map[string]any{"pool": "AUTO"}},
-	}); !stdErrors.Is(err, apierrors.ErrAutoProxyPoolRejected) {
-		t.Fatalf("Update with auto pool: got %v, want ErrAutoProxyPoolRejected", err)
+	}); err != nil {
+		t.Fatalf("Update with auto pool: unexpected error %v", err)
 	}
 
 	seedProxyPool(t, ctx, database, "team")
@@ -777,7 +778,6 @@ plugin.provider("noauto", {
 		t.Fatalf("Update with custom pool: %v", err)
 	}
 
-	seedProxyPool(t, ctx, database, "auto")
 	if err := service.Restore(ctx, &models.ProviderInstance{
 		ID:      "restored-noauto",
 		Name:    "Restored No Auto",

@@ -152,7 +152,7 @@ var (
 	ProxySurface = Declaration{Name: "Proxy surface", Parent: "", Fields: []Field{
 		{Name: "countries", Type: "string[]", Doc: "Country codes the provider works from."},
 		{Name: "direct_fallback", Type: "boolean", Doc: "Goes direct when no proxy is left. Default true."},
-		{Name: "auto_pool", Type: "boolean", Doc: "Uses the shared proxy pool. Default true."},
+		{Name: "auto_pool", Type: "boolean", Doc: "Recommends the shared proxy pool; false only advises against it. Default true."},
 		{Name: "view", Type: "View", Doc: "View shown with the proxy settings."},
 	}}
 	ProxySource = Declaration{Name: "Proxy source", Parent: "", Fields: []Field{

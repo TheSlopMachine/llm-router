@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Banner, Field, Form, FormRow, Picker, Section, Text, TextField, Toggle, VStack } from '@fuckyouryan/fui'
+  import { Banner, Field, Form, FormRow, Picker, Section, TextField, Toggle, VStack } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { t } from '$lib/i18n.svelte'
@@ -10,14 +10,12 @@
     provider = $bindable(),
     surface,
     poolOptions = [],
-    poolsLoaded = false,
     allowAutoPool = true,
     active = false,
   }: {
     provider: Provider
     surface: ProviderSurface | null
     poolOptions: ProxyPool[]
-    poolsLoaded: boolean
     allowAutoPool: boolean
     active: boolean
   } = $props()
@@ -33,37 +31,36 @@
     return (p.config?.proxy ?? null) as ProxyConfig | null
   }
 
+  function normalizePool(raw: unknown): string {
+    if (typeof raw !== 'string') return ''
+    return raw.trim().toLowerCase() === 'auto' ? 'auto' : raw
+  }
+
   // Writable deriveds stay in sync with provider config and still allow immediate local edits.
   let proxyEnabled = $derived(typeof readProxy(provider)?.pool === 'string' && readProxy(provider)?.pool !== '')
-  let proxyPool = $derived(typeof readProxy(provider)?.pool === 'string' ? (readProxy(provider)?.pool ?? '') : '')
+  let proxyPool = $derived(normalizePool(readProxy(provider)?.pool))
   let proxyCountries = $derived(Array.isArray(readProxy(provider)?.countries) ? (readProxy(provider)?.countries ?? []).join(', ') : '')
   let proxyFallback = $derived(typeof readProxy(provider)?.fallback === 'string' && readProxy(provider)?.fallback ? readProxy(provider)!.fallback! : 'fail')
   let proxyStickyTTL = $derived(typeof readProxy(provider)?.sticky_ttl_seconds === 'number' ? String(readProxy(provider)!.sticky_ttl_seconds) : '0')
   let savingProxy = $state(false)
   let error = $state('')
 
-  const availablePoolOptions = $derived.by(() => [
-    ...(allowAutoPool ? [{ value: 'auto', label: t('providers.detail.auto_pool') }] : []),
+  const availablePoolOptions = $derived([
+    { value: 'auto', label: t('providers.detail.auto_pool') },
     ...poolOptions.map((p) => ({ value: p.id, label: p.name })),
   ])
-  const autoPoolRejected = $derived(proxyEnabled && !allowAutoPool && proxyPool === 'auto')
-  const noSelectablePools = $derived(!allowAutoPool && poolsLoaded && poolOptions.length === 0)
+  const showAutoPoolHint = $derived(proxyEnabled && !allowAutoPool && proxyPool === 'auto')
 
   function handleProxyToggle(enabled: boolean): void {
-    if (enabled) {
-      if (!allowAutoPool && (proxyPool === '' || proxyPool === 'auto')) {
-        if (poolOptions.length === 0) return
-        proxyPool = poolOptions[0].id
-      } else if (allowAutoPool && proxyPool === '') {
-        proxyPool = 'auto'
-      }
+    if (enabled && proxyPool === '') {
+      proxyPool = !allowAutoPool && poolOptions.length > 0 ? poolOptions[0].id : 'auto'
     }
     proxyEnabled = enabled
     void saveProxyConfig()
   }
 
   async function saveProxyConfig(): Promise<void> {
-    const selectedPool = proxyPool || (allowAutoPool ? 'auto' : poolOptions[0]?.id ?? '')
+    const selectedPool = proxyPool || (!allowAutoPool && poolOptions[0]?.id ? poolOptions[0].id : 'auto')
     if (proxyEnabled && !selectedPool) return
     savingProxy = true
     error = ''
@@ -104,19 +101,14 @@
   <VStack spacing="group">
     <Toggle
       checked={proxyEnabled}
-      disabled={savingProxy || (!proxyEnabled && !allowAutoPool && (!poolsLoaded || poolOptions.length === 0))}
+      disabled={savingProxy}
       label={t('providers.detail.route_pool')}
       onchange={handleProxyToggle}
     />
-    {#if autoPoolRejected}
-      <Banner tint="danger" text={t('providers.detail.auto_pool_rejected_active')} />
-    {:else if !proxyEnabled && noSelectablePools}
-      <Text variant="caption" foregroundStyle="secondary">{t('providers.detail.auto_pool_rejected_no_pools')}</Text>
-    {/if}
-    {#if proxyEnabled && availablePoolOptions.length > 0}
+    {#if proxyEnabled}
       <Form>
         <FormRow>
-          <Field label={t('providers.detail.proxy_pool')} hint={!allowAutoPool ? t('providers.detail.auto_pool_not_allowed_hint') : ''}>
+          <Field label={t('providers.detail.proxy_pool')} hint={showAutoPoolHint ? t('providers.detail.auto_pool_not_allowed_hint') : ''}>
             <Picker
               bind:value={proxyPool}
               options={availablePoolOptions}

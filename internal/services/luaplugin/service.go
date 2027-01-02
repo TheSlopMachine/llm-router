@@ -645,7 +645,7 @@ func (s *Service) HealthCooldown(typeKey string) time.Duration {
 	return provider.TestCooldown
 }
 
-// ProxyHints returns the proxy routing defaults of a provider key.
+// ProxyHints returns the proxy routing defaults and recommendations of a provider key.
 func (s *Service) ProxyHints(typeKey string) models.ProviderProxyHints {
 	_, provider, err := s.ProviderDescriptor(typeKey)
 	if err != nil || provider.Proxy == nil {

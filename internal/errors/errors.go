@@ -99,10 +99,6 @@ var (
 	// ErrProviderOfferedByNetwork marks a delete of a network-backed
 	// provider that a network peer still offers.
 	ErrProviderOfferedByNetwork = errors.New("a network node still offers this provider; disable it to stop using it")
-
-	// ErrAutoProxyPoolRejected is returned when a provider's plugin type rejects
-	// the built-in auto proxy pool.
-	ErrAutoProxyPoolRejected = errors.New("auto proxy pool is not allowed for this provider")
 )
 
 // NotFoundError wraps ErrNotFound with context about what was not found

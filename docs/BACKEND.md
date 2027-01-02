@@ -313,7 +313,8 @@ the kiro keys peers share, pooled under that id. No id names a network.
 - Credential, settings and proxy forms are views. The declaration is checked at
   install, and unknown fields fail.
 - `proxy = { countries, direct_fallback, auto_pool, view }` declares the proxy
-  hints of a provider and its extra proxy form fields.
+  hints of a provider and its extra proxy form fields (`auto_pool = false` is a
+  dashboard recommendation, not a block).
 - `jobs.<name> = { every, on_start, timeout, run }` validates at install.
   `every` is 1m to 24h, `timeout` is 1s to 15m. `run` gets `{ job, reason }`.
   Runs of one job never overlap. `ctx.jobs:trigger(name)` starts a job early.

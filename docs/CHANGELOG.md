@@ -2,6 +2,10 @@
 
 ## Unreleased (v4.3.0)
 
+- **Detach providers when deleting a custom proxy pool.** `DeleteCustomPool` now clears `proxy_pool_id`, `proxy_countries`, `proxy_fallback`, and `proxy_sticky_ttl_seconds` on providers using the pool inside the same transaction instead of failing with `invalid input` from the `ON DELETE RESTRICT` foreign key, invalidates cached provider proxy policies, and notifies Docker uplinks to refresh routing. `ClearPools` reuses the same path.
+
+- **Auto proxy pool as a recommendation.** Changed `proxy.auto_pool = false` from a hard block to a recommendation. Providers can now select and save the auto pool, and the router and Lua runtime no longer reject it. Removed `ErrAutoProxyPoolRejected`, `auto_proxy_pool_rejected`, and `auto_pool_rejected`. The Proxy tab always lists `Auto pool`, keeps the toggle enabled without custom pools, defaults to the first custom pool when one exists, and shows a quiet hint under `Proxy pool` only when the auto pool is selected.
+
 - **Remove Share column from Metrics models table.** Removed the `Share` column (table, sorting, mobile cards, and `metrics.usage.share.label` i18n key) from `ModelUsageTable` and widened the `Model` column from `2fr` to `3fr` to take the freed space.
 
 - **Plugin auto-update and toolbar settings.** Added `plugins_auto_update` (default `false`, database migration 36) to router settings and a periodic maintenance pass (`6h` interval) that refreshes repositories and installs compatible updates without widening permissions or downgrading. Replaced the Plugins toolbar `Manage` and `Refresh` text buttons with an icon-only `text` refresh button on the left and a filled `settings` gear `prominent` button on the right opening Plugin settings (auto-update toggle and repositories). Balanced the Plugins toolbar spacing (`Section` `spacing="group"`).

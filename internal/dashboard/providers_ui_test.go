@@ -598,15 +598,15 @@ plugin.provider("noauto", {
 		t.Fatalf("noauto surface: %+v", surface)
 	}
 
+	if err := proxypool.EnsureBuiltinFreePool(ctx, database); err != nil {
+		t.Fatalf("seed builtin auto pool: %v", err)
+	}
 	req := httptest.NewRequest(http.MethodPut, "/api/llm-router/dashboard/providers/"+noAutoProv.ID, strings.NewReader(`{"name":"No Auto","config":{"proxy":{"pool":"auto"}}}`))
 	req.SetPathValue("id", noAutoProv.ID)
 	rec := httptest.NewRecorder()
 	h.apiProvidersUpdate(rec, req)
-	if rec.Code != http.StatusBadRequest {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT auto pool: got %d, body %s", rec.Code, rec.Body.String())
-	}
-	if code := responseErrorCode(t, rec); code != errorCodeAutoProxyPoolRejected {
-		t.Fatalf("PUT auto pool code: got %q, want %q", code, errorCodeAutoProxyPoolRejected)
 	}
 }
 
