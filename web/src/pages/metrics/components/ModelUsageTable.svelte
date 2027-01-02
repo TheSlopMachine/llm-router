@@ -24,8 +24,7 @@
 
   const columns: TableColumn[] = [
     { key: 'select', title: '', contentWidth: 'var(--fui-checkbox-box)' },
-    { key: 'model', title: t('metrics.usage.model.label'), width: '2fr', minWidth: 'var(--fui-table-col-2xl)', priority: 1, sortable: true },
-    { key: 'share', title: t('metrics.usage.share.label'), minWidth: 'var(--fui-table-col-xs)', align: 'right', priority: 2, sortable: true },
+    { key: 'model', title: t('metrics.usage.model.label'), width: '3fr', minWidth: 'var(--fui-table-col-2xl)', priority: 1, sortable: true },
     { key: 'requests', title: t('metrics.usage.requests.label'), minWidth: 'var(--fui-table-col-md)', align: 'right', priority: 1, sortable: true },
     { key: 'errors', title: t('metrics.usage.errors.label'), minWidth: 'var(--fui-table-col-sm)', align: 'right', priority: 1, sortable: true },
     { key: 'input', title: t('metrics.usage.input.label'), minWidth: 'var(--fui-table-col-sm)', align: 'right', priority: 2, sortable: true },
@@ -36,10 +35,8 @@
   let sortKey = $state<string | null>(null)
   let sortDir = $state<TableSortDir | null>(null)
 
-  const totalRequests = $derived(rows.reduce((total, row) => total + row.requests, 0))
   const pickedRows = $derived(rows.filter((row) => picked.includes(row.model)).length)
 
-  const share = (usage: MetricsModelUsage): string => formatPercent(totalRequests === 0 ? 0 : (usage.requests / totalRequests) * 100)
   const errorRate = (usage: MetricsModelUsage): number => (usage.requests === 0 ? 0 : (usage.errors / usage.requests) * 100)
   const cost = (usage: MetricsModelUsage): string => (usage.priced_requests === 0 ? '-' : formatMoney(usage.charge_usd))
 
@@ -47,7 +44,6 @@
     switch (key) {
       case 'model':
         return usage.model
-      case 'share':
       case 'requests':
         return usage.requests
       case 'errors':
@@ -136,8 +132,6 @@
         <SeriesMark tint={tints.get(usage.model) ?? CHART_NEUTRAL} />
         <Text lineLimit={1} title={usage.model} foregroundStyle={left(usage)}>{usage.model}</Text>
       </HStack>
-    {:else if column.key === 'share'}
-      <Text mono foregroundStyle={left(usage) ?? 'secondary'}>{share(usage)}</Text>
     {:else if column.key === 'requests'}
       <Text mono foregroundStyle={left(usage)}>{formatCount(usage.requests)}</Text>
     {:else if column.key === 'errors'}
@@ -161,7 +155,6 @@
         </HStack>
         <HStack spacing="tight" valign="center" wrap>
           <Text variant="caption" mono foregroundStyle={left(usage)}>{t('metrics.usage.requests.label')}: {formatCount(usage.requests)}</Text>
-          <Text variant="caption" mono foregroundStyle={left(usage) ?? 'secondary'}>· {share(usage)}</Text>
           {#if usage.errors > 0}
             <Text variant="caption" mono tint="danger">· {t('metrics.usage.errors.label')}: {formatPercent(errorRate(usage))}</Text>
           {/if}

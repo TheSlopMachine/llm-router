@@ -972,7 +972,6 @@ export const en: TranslationRecord = {
   'metrics.usage.approximate.label': '{start} (time is approximate)',
   'metrics.usage.models.title': 'Models',
   'metrics.usage.model.label': 'Model',
-  'metrics.usage.share.label': 'Share',
   'metrics.usage.input.label': 'Input',
   'metrics.usage.output.label': 'Output',
   'metrics.usage.whole_range.action': 'Whole Period',

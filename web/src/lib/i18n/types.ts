@@ -971,7 +971,6 @@ export type TranslationKey =
   | 'metrics.usage.approximate.label'
   | 'metrics.usage.models.title'
   | 'metrics.usage.model.label'
-  | 'metrics.usage.share.label'
   | 'metrics.usage.input.label'
   | 'metrics.usage.output.label'
   | 'metrics.usage.whole_range.action'

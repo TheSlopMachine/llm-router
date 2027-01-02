@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.3.0)
 
+- **Remove Share column from Metrics models table.** Removed the `Share` column (table, sorting, mobile cards, and `metrics.usage.share.label` i18n key) from `ModelUsageTable` and widened the `Model` column from `2fr` to `3fr` to take the freed space.
+
 - **Plugin auto-update and toolbar settings.** Added `plugins_auto_update` (default `false`, database migration 36) to router settings and a periodic maintenance pass (`6h` interval) that refreshes repositories and installs compatible updates without widening permissions or downgrading. Replaced the Plugins toolbar `Manage` and `Refresh` text buttons with an icon-only `text` refresh button on the left and a filled `settings` gear `prominent` button on the right opening Plugin settings (auto-update toggle and repositories). Balanced the Plugins toolbar spacing (`Section` `spacing="group"`).
 
 - **Tighter table rows, headers, provider spacing, wrapped code snippets, and unclipped token actions.** With FUI `v6.6`, tightened `Table` header and row padding (`8px` header, `9px` body), centered plain table headers on their cap height, raised `--fui-spacing-tight` to `5px`, trimmed icon sidebearings in icon+text and `bleed` buttons, added `bleed` and `iconSize` props to `CopyButton` (matched to adjacent text sizes in `ModelsTable` and `ProviderVirtualModelsTab`), moved `ModelsTable` and `ProviderVirtualModelsTab` cells to `RowText`, balanced `CodeBlock` snippet padding and wrapping, sized `Banner` status icons to match text lines, removed double category spacing on provider scroll pages, dropped the redundant `Automation` headings from provider Credentials and Models tabs, and sized the `Tokens` actions column to its five buttons so `Regenerate` is no longer clipped.

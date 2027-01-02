@@ -972,7 +972,6 @@ export const ru: TranslationRecord = {
   'metrics.usage.approximate.label': '{start} (время примерное)',
   'metrics.usage.models.title': 'Модели',
   'metrics.usage.model.label': 'Модель',
-  'metrics.usage.share.label': 'Доля',
   'metrics.usage.input.label': 'Вход',
   'metrics.usage.output.label': 'Выход',
   'metrics.usage.whole_range.action': 'Весь период',
