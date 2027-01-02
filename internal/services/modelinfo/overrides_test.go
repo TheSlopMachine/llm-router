@@ -103,3 +103,43 @@ func TestModelOverrides_Validation(t *testing.T) {
 		t.Error("expected error for missing model name")
 	}
 }
+
+func TestModelOverrides_Hidden(t *testing.T) {
+	service, ctx, database := setupGormModelInfo(t)
+	seedGormProvider(t, database, ctx, "modelinfo-test", "Test")
+
+	if err := service.SetOverride(ctx, models.ModelOverride{ProviderID: "modelinfo-test", Name: "mock-model", Hidden: true}); err != nil {
+		t.Fatalf("set hidden override: %v", err)
+	}
+	if err := service.SetOverride(ctx, models.ModelOverride{ProviderID: "modelinfo-test", Name: "custom-hidden", Custom: true, Hidden: true}); err != nil {
+		t.Fatalf("set custom hidden override: %v", err)
+	}
+	if enabled, err := service.IsModelEnabled(ctx, "modelinfo-test", "mock-model"); err != nil || !enabled {
+		t.Fatalf("hidden model must remain enabled: enabled=%v err=%v", enabled, err)
+	}
+	views, err := service.MergedView(ctx, "modelinfo-test")
+	if err != nil {
+		t.Fatalf("merged view: %v", err)
+	}
+	found := map[string]ModelView{}
+	for _, view := range views {
+		found[view.Name] = view
+	}
+	if !found["mock-model"].Hidden || found["mock-model"].Disabled {
+		t.Fatalf("unexpected live model flags: %+v", found["mock-model"])
+	}
+	if !found["custom-hidden"].Hidden || !found["custom-hidden"].Custom || found["custom-hidden"].Disabled {
+		t.Fatalf("unexpected custom model flags: %+v", found["custom-hidden"])
+	}
+
+	if err := service.DisableModel(ctx, "modelinfo-test", "mock-model"); err != nil {
+		t.Fatalf("disable model: %v", err)
+	}
+	override, err := service.GetOverride(ctx, "modelinfo-test", "mock-model")
+	if err != nil {
+		t.Fatalf("get override: %v", err)
+	}
+	if !override.Disabled || !override.Hidden {
+		t.Fatalf("DisableModel must preserve Hidden: %+v", override)
+	}
+}

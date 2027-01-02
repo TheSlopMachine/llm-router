@@ -202,6 +202,8 @@ export type TranslationKey =
   | 'models.filter.account'
   | 'models.filter.all_accounts'
   | 'models.actions.copy_id'
+  | 'models.actions.hide_from_api'
+  | 'models.actions.show_in_api'
   | 'models.test.ok'
   | 'models.test.skipped'
   | 'models.test.failed'

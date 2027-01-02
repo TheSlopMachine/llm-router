@@ -112,9 +112,9 @@ func (h *Handler) apiVirtualModelsGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // managedUpdateIsToggleOnly reports whether an update to a managed virtual
-// model touches nothing but the disabled toggle. Stored aggregates and ids
-// are recomputed server-side and ignored here; an omitted marker counts as
-// unchanged.
+// model touches nothing but the disabled or hidden toggles. Stored aggregates
+// and ids are recomputed server-side and ignored here; an omitted marker
+// counts as unchanged.
 func managedUpdateIsToggleOnly(existing *models.VirtualModel, incoming *models.VirtualModel) bool {
 	if existing.Name != incoming.Name ||
 		existing.Description != incoming.Description ||
@@ -162,14 +162,15 @@ func (h *Handler) apiVirtualModelsUpdate(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Managed virtual models are system-owned: members refresh from the
-	// provider list, so only the disabled toggle is user-editable.
+	// provider list, so only the disabled and hidden toggles are user-editable.
 	if existing, err := h.gormVirtualService.Get(r.Context(), id); err == nil && existing.ManagedBy != "" {
 		if !managedUpdateIsToggleOnly(existing, &virtualModel) {
-			h.jsonErr(w, http.StatusBadRequest, "managed virtual model is read-only except for the disabled toggle")
+			h.jsonErr(w, http.StatusBadRequest, "managed virtual model is read-only except for the disabled and hidden toggles")
 			return
 		}
 		preserved := *existing
 		preserved.Disabled = virtualModel.Disabled
+		preserved.Hidden = virtualModel.Hidden
 		virtualModel = preserved
 	}
 

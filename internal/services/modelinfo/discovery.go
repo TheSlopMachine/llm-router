@@ -42,6 +42,7 @@ type inflightCall struct {
 type ModelView struct {
 	models.ModelInfo
 	Disabled      bool    `json:"disabled"`
+	Hidden        bool    `json:"hidden"`
 	Custom        bool    `json:"custom"`
 	ProbeEndpoint string  `json:"probe_endpoint"`
 	Rank          float64 `json:"rank,omitempty"`
@@ -765,6 +766,7 @@ func mergeModelViews(modelList []models.ModelInfo, peers []PeerModel, overrides 
 		view := ModelView{ModelInfo: model, Local: entry.local, Nodes: nodes[model.Name]}
 		if override, ok := byName[model.Name]; ok {
 			view.Disabled = override.Disabled
+			view.Hidden = override.Hidden
 			view.Custom = override.Custom
 			if override.DisplayName != "" {
 				view.DisplayName = override.DisplayName
@@ -796,6 +798,7 @@ func mergeModelViews(modelList []models.ModelInfo, peers []PeerModel, overrides 
 		views = append(views, ModelView{
 			ModelInfo:     model,
 			Disabled:      override.Disabled,
+			Hidden:        override.Hidden,
 			Custom:        true,
 			ProbeEndpoint: model.ProbeEndpoint(),
 			Local:         true,

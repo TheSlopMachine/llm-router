@@ -1558,12 +1558,13 @@ func (m *ModelInfo) DeriveCapabilities() {
 }
 
 // ModelOverride is the per-provider admin override for a single model:
-// disable from routing and /v1/models, register a custom model the upstream
-// does not list, or adjust display metadata.
+// disable from routing, hide from API model listings, register a custom
+// model the upstream does not list, or adjust display metadata.
 type ModelOverride struct {
 	ProviderID   string   `json:"provider_id"`
 	Name         string   `json:"name"`
 	Disabled     bool     `json:"disabled,omitempty"`
+	Hidden       bool     `json:"hidden,omitempty"`
 	Custom       bool     `json:"custom,omitempty"`
 	DisplayName  string   `json:"display_name,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
@@ -2434,6 +2435,8 @@ type VirtualModel struct {
 	ManagedBy string `json:"managed_by,omitempty"`
 	// Disabled takes the virtual model out of routing. Probes still run.
 	Disabled bool `json:"disabled,omitempty"`
+	// Hidden omits the virtual model from API model listings while keeping it routable.
+	Hidden bool `json:"hidden,omitempty"`
 	// AutoSort orders the members by the model ranking, best first, on
 	// every read. Provider-managed models follow their provider's
 	// sort_models switch instead.

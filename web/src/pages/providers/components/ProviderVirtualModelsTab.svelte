@@ -9,6 +9,7 @@
   import { getErrorMessage } from '$lib/errors'
   import { t, type TranslationKey } from '$lib/i18n.svelte'
   import type { ProviderVMGroup, VirtualModel } from '$lib/types'
+  import ModelVisibilityButton from '../../../components/domain/ModelVisibilityButton.svelte'
 
   let { providerId, initial, initialError = '' }: {
     providerId: string
@@ -28,7 +29,7 @@
   const columns: TableColumn[] = [
     { key: 'vm', title: t('virtual.model'), width: '1.4fr', minWidth: 'var(--fui-table-col-xl)', priority: 1 },
     { key: 'endpoint', title: t('providers.models.endpoint'), width: '1.2fr', minWidth: 'var(--fui-table-col-xl)', priority: 2 },
-    { key: 'toggle', contentWidth: 'var(--fui-switch-sm-w)', align: 'right', priority: 1 },
+    { key: 'toggle', contentWidth: 'var(--fui-ctl-sm) + var(--fui-switch-sm-w) + var(--fui-spacing-default)', align: 'right', priority: 1 },
   ]
 
   let groups = $derived<ProviderVMGroup[]>(initial ?? [])
@@ -67,6 +68,15 @@
     }
   }
 
+  async function toggleHidden(virtualModel: VirtualModel, hidden: boolean): Promise<void> {
+    try {
+      await api.virtualModels.update(virtualModel.id, { ...virtualModel, hidden })
+      await reload()
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    }
+  }
+
   const endpointOf = (group: ProviderVMGroup): { path: string; hint: TranslationKey } =>
     ENDPOINTS[group.endpoint] ?? { path: group.endpoint, hint: group.label as TranslationKey }
 </script>
@@ -74,7 +84,10 @@
 {#snippet virtualToggle(group: ProviderVMGroup)}
   {#if group.virtual}
     {@const virtualModel = group.virtual}
-    <Toggle checked={!virtualModel.disabled} ariaLabel={t('common.labels.enabled')} onchange={(next) => void toggle(virtualModel, next)} />
+    <HStack valign="center" halign="end">
+      <ModelVisibilityButton hidden={Boolean(virtualModel.hidden)} buttonStyle="text" onclick={() => void toggleHidden(virtualModel, !virtualModel.hidden)} />
+      <Toggle checked={!virtualModel.disabled} ariaLabel={t('common.labels.enabled')} onchange={(next) => void toggle(virtualModel, next)} />
+    </HStack>
   {/if}
 {/snippet}
 
@@ -87,6 +100,7 @@
     {columns}
     rows={groups}
     rowKey={(group) => group.endpoint}
+    rowDisabled={(group) => Boolean(group.virtual?.disabled || group.virtual?.hidden)}
   >
     {#snippet cell({ column, row })}
       {@const group = row as ProviderVMGroup}

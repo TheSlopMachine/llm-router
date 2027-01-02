@@ -96,6 +96,7 @@ export interface ModelOverride {
   provider_id: string
   name: string
   disabled?: boolean
+  hidden?: boolean
   custom?: boolean
   display_name?: string
   capabilities?: string[]
@@ -142,6 +143,7 @@ export interface ProviderModel {
   /** endpoint a model test uses */
   probe_endpoint: string
   disabled: boolean
+  hidden: boolean
   custom: boolean
   /** place in the model ranking; absent when unranked */
   rank?: number
@@ -488,6 +490,8 @@ export interface AvailableModel {
   supported_parameters?: string[]
   /** listed only when the request includes disabled models */
   disabled: boolean
+  /** omitted from API model listings while remaining routable */
+  hidden: boolean
   custom: boolean
   /** endpoint a model test uses */
   probe_endpoint: string
@@ -511,6 +515,7 @@ export interface VirtualModel {
   instruction: string
   managed_by?: string
   disabled?: boolean
+  hidden?: boolean
   /** members follow the model ranking, best first */
   auto_sort: boolean
   version: number

@@ -869,7 +869,11 @@ func (h *Handler) collectVisibleModels(r *http.Request, grant *models.Grant) []v
 					if memberView.Disabled {
 						continue
 					}
+					// Keep hidden enabled models indexed so visible virtual models preserve folded metadata.
 					byFullID[providerInstance.ID+"/"+memberView.Name] = memberView
+					if memberView.Hidden {
+						continue
+					}
 					records = append(records, visibleModelRecord{
 						entry:     modelEntryFromView(providerInstance, memberView),
 						endpoints: memberView.Endpoints,
@@ -891,7 +895,7 @@ func (h *Handler) collectVisibleModels(r *http.Request, grant *models.Grant) []v
 			var resolvedVirtuals []resolvedVirtual
 			var waitGroup sync.WaitGroup
 			for _, agent := range agents {
-				if agent.Disabled {
+				if agent.Disabled || agent.Hidden {
 					continue
 				}
 				waitGroup.Add(1)
@@ -1112,7 +1116,7 @@ func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, gra
 	var virtualAgent *models.VirtualModel
 	var virtualMetadata virtual.Metadata
 	if providerID == provider.TypeVirtual && h.virtualSvc != nil {
-		if agent, err := h.virtualSvc.Get(r.Context(), modelName); err == nil && !agent.Disabled {
+		if agent, err := h.virtualSvc.Get(r.Context(), modelName); err == nil && !agent.Disabled && !agent.Hidden {
 			if h.modelInfoSvc != nil {
 				need := map[string][]string{}
 				for _, entry := range agent.Models {
@@ -1188,7 +1192,7 @@ func (h *Handler) lookupVisibleModel(w http.ResponseWriter, r *http.Request, gra
 			created = providerInstance.CreatedAt.Unix()
 			if views, err := h.modelInfoSvc.MergedView(r.Context(), providerID); err == nil {
 				for i := range views {
-					if views[i].Name == modelName && !views[i].Disabled {
+					if views[i].Name == modelName && !views[i].Disabled && !views[i].Hidden {
 						exists = true
 						modelView = &views[i]
 						break

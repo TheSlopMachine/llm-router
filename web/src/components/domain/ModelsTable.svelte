@@ -16,6 +16,7 @@
     outputModalities?: string[]
     capabilities?: string[]
     disabled?: boolean
+    hidden?: boolean
     custom?: boolean
     pricing?: ModelPricing
     priceSource?: PriceSource
@@ -101,10 +102,19 @@
     modalities: 120,
     capabilities: 120,
     status: 130,
-    actions: 110,
+    actionsReal: 160,
+    actionsVirtual: 196,
     features: 210,
     ctxfeatures: 160,
   } as const
+
+  const hasVirtualRows = $derived(models.some((model) => model.kind === 'virtual'))
+  const actionsMinWidth = $derived(hasVirtualRows ? COL_MIN.actionsVirtual : COL_MIN.actionsReal)
+  const actionsContentWidth = $derived(
+    hasVirtualRows
+      ? '4 * var(--fui-ctl-sm) + var(--fui-switch-sm-w) + 4 * var(--fui-spacing-default)'
+      : '3 * var(--fui-ctl-sm) + var(--fui-switch-sm-w) + 3 * var(--fui-spacing-default)',
+  )
 
   let tableWidth = $state<number | null>(null)
 
@@ -123,7 +133,7 @@
       + modelMin
       + middle
       + (hasStatus ? COL_MIN.status : 0)
-      + (!readonly ? COL_MIN.actions : 0)
+      + (!readonly ? actionsMinWidth : 0)
       + SCROLLBAR_ALLOWANCE
   }
 
@@ -166,7 +176,7 @@
     },
     ...modeColumns(mode, readonly, sortable),
     ...(showStatusColumn ? [{ key: 'status', title: t('models.status.title'), width: '1.2fr', minWidth: `${COL_MIN.status}px`, sortable }] : []),
-    ...(!readonly ? [{ key: 'actions', title: '', width: '0.9fr', minWidth: `${COL_MIN.actions}px`, align: 'right' as const }] : []),
+    ...(!readonly ? [{ key: 'actions', title: '', contentWidth: actionsContentWidth, align: 'right' as const }] : []),
   ])
 
   const sortedModels = $derived.by(() => {
@@ -305,7 +315,10 @@
     {sortKey}
     {sortDir}
     onsort={handleSort}
-    rowDisabled={(model) => Boolean((model as ModelsTableModel).disabled)}
+    rowDisabled={(model) => {
+      const item = model as ModelsTableModel
+      return Boolean(item.disabled || item.hidden)
+    }}
     empty={empty}
   >
     {#snippet headerCell({ column })}

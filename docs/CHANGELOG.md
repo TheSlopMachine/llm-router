@@ -2,6 +2,8 @@
 
 ## Unreleased (v4.3.0)
 
+- **Hide models from API listings.** Added a `hidden` flag (migration 37) and an eye icon button for real, custom, manual virtual, and managed virtual models across the Models page and provider Models and Virtual models tabs. Hidden models stay dimmed in the dashboard UI and remain selectable and fully routable for direct requests and virtual models, while being omitted from OpenAI/Anthropic `/v1/models`, Gemini `/v1beta/models`, Google internal `fetchAvailableModels`, `/v1/videos/models`, and model retrieve endpoints (`404`). Visible virtual models keep folded metadata from hidden enabled members. Backups export and restore `hidden` for model overrides and manual virtual models.
+
 - **Detach providers when deleting a custom proxy pool.** `DeleteCustomPool` now clears `proxy_pool_id`, `proxy_countries`, `proxy_fallback`, and `proxy_sticky_ttl_seconds` on providers using the pool inside the same transaction instead of failing with `invalid input` from the `ON DELETE RESTRICT` foreign key, invalidates cached provider proxy policies, and notifies Docker uplinks to refresh routing. `ClearPools` reuses the same path.
 
 - **Auto proxy pool as a recommendation.** Changed `proxy.auto_pool = false` from a hard block to a recommendation. Providers can now select and save the auto pool, and the router and Lua runtime no longer reject it. Removed `ErrAutoProxyPoolRejected`, `auto_proxy_pool_rejected`, and `auto_pool_rejected`. The Proxy tab always lists `Auto pool`, keeps the toggle enabled without custom pools, defaults to the first custom pool when one exists, and shows a quiet hint under `Proxy pool` only when the auto pool is selected.

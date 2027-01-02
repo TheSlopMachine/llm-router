@@ -23,6 +23,7 @@
   import ModelFeatureFilter from '../../../components/domain/ModelFeatureFilter.svelte'
   import ModelRetestButton from '../../../components/domain/ModelRetestButton.svelte'
   import ModelSelectionBar from '../../../components/domain/ModelSelectionBar.svelte'
+  import ModelVisibilityButton from '../../../components/domain/ModelVisibilityButton.svelte'
   import ModelsTable, { type ModelsTableModel } from '../../../components/domain/ModelsTable.svelte'
   import RankingNotice from '../../../components/domain/RankingNotice.svelte'
   import AddCustomModelModal from './AddCustomModelModal.svelte'
@@ -166,6 +167,7 @@
     outputModalities: m.output_modalities,
     capabilities: m.capabilities,
     disabled: m.disabled,
+    hidden: m.hidden,
     custom: m.custom,
     pricing: m.pricing,
     priceSource: m.price_source,
@@ -253,6 +255,15 @@
   async function toggleModel(m: ProviderModel, enabled: boolean): Promise<void> {
     try {
       await api.models.setOverride(providerId, m.name, { disabled: !enabled })
+      await reloadModels({ peek: true })
+    } catch (e) {
+      modelsError = getErrorMessage(e)
+    }
+  }
+
+  async function toggleModelHidden(m: ProviderModel, hidden: boolean): Promise<void> {
+    try {
+      await api.models.setOverride(providerId, m.name, { hidden })
       await reloadModels({ peek: true })
     } catch (e) {
       modelsError = getErrorMessage(e)
@@ -362,6 +373,7 @@
     {#if m.custom}
       <DeleteButton label={t('models.actions.delete_custom')} onclick={(e) => void deleteCustomModel(m, e.currentTarget as HTMLElement)} />
     {/if}
+    <ModelVisibilityButton hidden={m.hidden} onclick={() => void toggleModelHidden(m, !m.hidden)} />
     <Toggle checked={!m.disabled} ariaLabel={t('common.labels.enabled')} onchange={(next) => toggleModel(m, next)} />
   </HStack>
 {/snippet}

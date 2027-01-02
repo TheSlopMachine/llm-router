@@ -204,6 +204,8 @@ export const en: TranslationRecord = {
   'models.filter.account': 'Account',
   'models.filter.all_accounts': 'All accounts',
   'models.actions.copy_id': 'Copy model id',
+  'models.actions.hide_from_api': 'Hide from API',
+  'models.actions.show_in_api': 'Show in API',
   'models.test.ok': '{name}: works · {ms} ms',
   'models.test.skipped': '{name}: skipped ({reason})',
   'models.test.failed': '{name}: {reason}',

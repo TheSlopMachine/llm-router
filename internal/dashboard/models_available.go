@@ -26,6 +26,7 @@ type availableModelView struct {
 	Reasoning           *models.ModelReasoning `json:"reasoning,omitempty"`
 	SupportedParameters []string               `json:"supported_parameters,omitempty"`
 	Disabled            bool                   `json:"disabled,omitempty"`
+	Hidden              bool                   `json:"hidden,omitempty"`
 	Custom              bool                   `json:"custom,omitempty"`
 	ProbeEndpoint       string                 `json:"probe_endpoint"`
 	Rank                float64                `json:"rank,omitempty"`
@@ -120,6 +121,7 @@ func (h *Handler) availableModels(ctx context.Context, includeDisabled bool, loc
 				Reasoning:           modelInfo.Reasoning,
 				SupportedParameters: modelInfo.SupportedParameters,
 				Disabled:            modelInfo.Disabled,
+				Hidden:              modelInfo.Hidden,
 				Custom:              modelInfo.Custom,
 				ProbeEndpoint:       modelInfo.ProbeEndpoint,
 				Rank:                modelInfo.Rank,

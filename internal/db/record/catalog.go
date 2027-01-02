@@ -20,13 +20,15 @@ func (PluginCatalog) TableName() string {
 }
 
 // ModelOverride is the per-provider admin override for one model: disabled
-// from routing, registered as custom, or display-adjusted. Lists normalize
-// into child rows because the router filters on them.
+// from routing, hidden from API model listings, registered as custom, or
+// display-adjusted. Lists normalize into child rows because the router
+// filters on them.
 type ModelOverride struct {
 	ProviderID  string           `gorm:"primaryKey"`
 	Provider    ProviderInstance `gorm:"foreignKey:ProviderID;references:ID;belongsTo;constraint:OnDelete:CASCADE"`
 	ModelName   string           `gorm:"primaryKey"`
 	Disabled    bool             `gorm:"not null"`
+	Hidden      bool             `gorm:"not null;default:false"`
 	Custom      bool             `gorm:"not null"`
 	DisplayName string           `gorm:"not null"`
 }

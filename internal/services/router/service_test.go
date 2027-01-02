@@ -238,6 +238,35 @@ func TestRouterService_TestModel_BypassesManualDisable(t *testing.T) {
 	}
 }
 
+func TestRouterService_Complete_AllowsHiddenModel(t *testing.T) {
+	service, credentialService, modelInfoService, _ := setupRouterService(t)
+	if _, err := credentialService.Add(context.Background(), credential.AddOptions{
+		ProviderID: "mock",
+		Label:      "Cred 1",
+		Data:       map[string]any{"api_key": "key1"},
+	}); err != nil {
+		t.Fatalf("add credential: %v", err)
+	}
+	if err := modelInfoService.SetOverride(context.Background(), models.ModelOverride{
+		ProviderID: "mock",
+		Name:       "test-model",
+		Hidden:     true,
+	}); err != nil {
+		t.Fatalf("hide model: %v", err)
+	}
+	request := &models.ChatCompletionRequest{
+		Model:    "mock/test-model",
+		Messages: []models.ChatMessage{{Role: "user", Content: "test"}},
+	}
+	response, err := service.Complete(context.Background(), request, nil)
+	if err != nil {
+		t.Fatalf("hidden model must stay routable: %v", err)
+	}
+	if response == nil || len(response.Choices) == 0 {
+		t.Fatalf("unexpected empty response for hidden model: %+v", response)
+	}
+}
+
 func TestRouterService_Complete_AuthErrorSingleAttempt(t *testing.T) {
 	t.Parallel()
 	service, credentialService, _, mock := setupRouterService(t)

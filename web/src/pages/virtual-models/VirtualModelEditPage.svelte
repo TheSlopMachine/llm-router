@@ -128,6 +128,7 @@
         instruction,
         models: models.map((model_id) => ({ model_id })),
         auto_sort: autoSort,
+        hidden: vm?.hidden,
         version: vm?.version || 0,
       }
       if (vm) await api.virtualModels.update(vm.id, payload)

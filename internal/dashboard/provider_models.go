@@ -80,13 +80,13 @@ func (h *Handler) apiProviderModels(w http.ResponseWriter, r *http.Request) {
 
 // apiProviderModelSetOverride creates or updates the override for one model
 // @Summary      Set model override
-// @Description  Disables/enables a model, adjusts display metadata, or registers a custom model.
+// @Description  Disables/enables a model, hides/shows it in API listings, adjusts display metadata, or registers a custom model.
 // @Tags         Providers
 // @Accept       json
 // @Produce      json
 // @Param        id path string true "Provider ID"
 // @Param        model path string true "Model name"
-// @Param        body body object{disabled=bool,custom=bool,display_name=string,capabilities=[]string,input_modalities=[]string,output_modalities=[]string} true "Override"
+// @Param        body body object{disabled=bool,hidden=bool,custom=bool,display_name=string,capabilities=[]string,input_modalities=[]string,output_modalities=[]string} true "Override"
 // @Success      200 {object} models.ModelOverride
 // @Failure      400 {object} models.ErrorResponse
 // @Failure      401 {object} models.ErrorResponse
@@ -101,6 +101,7 @@ func (h *Handler) apiProviderModelSetOverride(w http.ResponseWriter, r *http.Req
 	}
 	var body struct {
 		Disabled         *bool    `json:"disabled"`
+		Hidden           *bool    `json:"hidden"`
 		Custom           *bool    `json:"custom"`
 		DisplayName      *string  `json:"display_name"`
 		Capabilities     []string `json:"capabilities"`
@@ -126,6 +127,9 @@ func (h *Handler) apiProviderModelSetOverride(w http.ResponseWriter, r *http.Req
 	}
 	if body.Disabled != nil {
 		override.Disabled = *body.Disabled
+	}
+	if body.Hidden != nil {
+		override.Hidden = *body.Hidden
 	}
 	if body.Custom != nil {
 		override.Custom = *body.Custom

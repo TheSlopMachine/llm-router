@@ -93,6 +93,7 @@ function toProviderModel(r: Record<string, unknown>): ProviderModel {
     endpoints: r.endpoints as string[] | undefined,
     probe_endpoint: r.probe_endpoint as string,
     disabled: (r.disabled as boolean) ?? false,
+    hidden: (r.hidden as boolean) ?? false,
     custom: (r.custom as boolean) ?? false,
     local: r.local as boolean,
     nodes: r.nodes as number,
@@ -379,7 +380,7 @@ export const api = {
       return records.map(toProviderModel)
     },
 
-    setOverride: (providerId: string, model: string, payload: { disabled?: boolean; custom?: boolean; display_name?: string; capabilities?: string[]; input_modalities?: string[]; output_modalities?: string[] }) =>
+    setOverride: (providerId: string, model: string, payload: { disabled?: boolean; hidden?: boolean; custom?: boolean; display_name?: string; capabilities?: string[]; input_modalities?: string[]; output_modalities?: string[] }) =>
       putJson(`/api/llm-router/dashboard/providers/${providerId}/models/${model}`, payload),
 
     deleteOverride: (providerId: string, model: string) =>
@@ -419,6 +420,7 @@ export const api = {
         reasoning: r.reasoning as AvailableModel['reasoning'],
         supported_parameters: r.supported_parameters as string[] | undefined,
         disabled: r.disabled === true,
+        hidden: r.hidden === true,
         custom: r.custom === true,
         probe_endpoint: r.probe_endpoint as string,
         rank: r.rank as number | undefined,

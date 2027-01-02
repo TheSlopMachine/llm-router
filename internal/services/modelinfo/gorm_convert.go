@@ -25,6 +25,7 @@ func modelOverrideRecordFromModel(override models.ModelOverride) record.ModelOve
 		ProviderID:  override.ProviderID,
 		ModelName:   override.Name,
 		Disabled:    override.Disabled,
+		Hidden:      override.Hidden,
 		Custom:      override.Custom,
 		DisplayName: override.DisplayName,
 	}
@@ -78,6 +79,7 @@ func modelOverrideFromRecords(base record.ModelOverride, capabilities, inputModa
 		ProviderID:       base.ProviderID,
 		Name:             base.ModelName,
 		Disabled:         base.Disabled,
+		Hidden:           base.Hidden,
 		Custom:           base.Custom,
 		DisplayName:      base.DisplayName,
 		Capabilities:     capabilities,

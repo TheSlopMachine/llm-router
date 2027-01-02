@@ -173,6 +173,39 @@ func TestSyncProviderModelsDropsEmptiedGroup(t *testing.T) {
 	}
 }
 
+func TestSyncProviderModelsKeepsHiddenMembersAndFlag(t *testing.T) {
+	service, modelInfoService := newSyncTestStack(t)
+	ctx := context.Background()
+
+	if err := modelInfoService.SetOverride(ctx, models.ModelOverride{
+		ProviderID: "demo",
+		Name:       "voice-a",
+		Hidden:     true,
+	}); err != nil {
+		t.Fatalf("hide model: %v", err)
+	}
+	groups, err := service.SyncProviderModels(ctx, "demo")
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	speech := groupByEndpoint(groups)["speech"]
+	if speech.Virtual == nil || len(speech.Models) != 1 || speech.Models[0] != "voice-a" {
+		t.Fatalf("hidden enabled model must remain a managed member: %+v", speech)
+	}
+	hidden := *speech.Virtual
+	hidden.Hidden = true
+	if err := service.Update(ctx, hidden.ID, &hidden); err != nil {
+		t.Fatalf("hide managed virtual model: %v", err)
+	}
+	again, err := service.SyncProviderModels(ctx, "demo")
+	if err != nil {
+		t.Fatalf("resync: %v", err)
+	}
+	if !groupByEndpoint(again)["speech"].Virtual.Hidden {
+		t.Fatal("resync must preserve hidden flag on managed virtual model")
+	}
+}
+
 func TestSyncProviderModelsDisabledDeletesManaged(t *testing.T) {
 	database := testutil.SetupTestSQLite(t)
 	ctx := context.Background()

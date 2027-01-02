@@ -199,8 +199,9 @@ func (h *Handler) listVideoModels(w http.ResponseWriter, r *http.Request, grant 
 					if memberView.Disabled {
 						continue
 					}
+					// Keep hidden enabled models indexed so visible virtual models still advertise video support.
 					byFullID[providerInstance.ID+"/"+memberView.Name] = memberView
-					if !memberView.SupportsEndpoint(models.EndpointVideos) {
+					if memberView.Hidden || !memberView.SupportsEndpoint(models.EndpointVideos) {
 						continue
 					}
 					entries = append(entries, models.VideoModel{
@@ -220,7 +221,7 @@ func (h *Handler) listVideoModels(w http.ResponseWriter, r *http.Request, grant 
 			var resolved []*models.VirtualModel
 			var waitGroup sync.WaitGroup
 			for _, agent := range agents {
-				if agent.Disabled {
+				if agent.Disabled || agent.Hidden {
 					continue
 				}
 				waitGroup.Add(1)

@@ -204,6 +204,8 @@ export const ru: TranslationRecord = {
   'models.filter.account': 'Аккаунт',
   'models.filter.all_accounts': 'Все аккаунты',
   'models.actions.copy_id': 'Скопировать ID модели',
+  'models.actions.hide_from_api': 'Скрыть из API',
+  'models.actions.show_in_api': 'Показать в API',
   'models.test.ok': '{name}: работает · {ms} мс',
   'models.test.skipped': '{name}: пропущена ({reason})',
   'models.test.failed': '{name}: {reason}',

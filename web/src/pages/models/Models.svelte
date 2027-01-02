@@ -6,6 +6,7 @@
   import ModelFeatureFilter from '../../components/domain/ModelFeatureFilter.svelte'
   import ModelRetestButton from '../../components/domain/ModelRetestButton.svelte'
   import ModelSelectionBar from '../../components/domain/ModelSelectionBar.svelte'
+  import ModelVisibilityButton from '../../components/domain/ModelVisibilityButton.svelte'
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
@@ -72,6 +73,7 @@
     outputModalities: model.output_modalities,
     capabilities: model.capabilities,
     disabled: model.disabled,
+    hidden: model.hidden,
     custom: model.custom,
     pricing: model.pricing,
     priceSource: model.price_source,
@@ -114,6 +116,7 @@
         outputModalities: union((m) => m?.output_modalities),
         capabilities: union((m) => m?.capabilities),
         disabled: vm.disabled,
+        hidden: vm.hidden,
         source: vm,
       }
     }),
@@ -175,6 +178,15 @@
   async function toggleModel(model: AvailableModel, enabled: boolean): Promise<void> {
     try {
       await api.models.setOverride(model.provider_id, model.model_name, { disabled: !enabled })
+      await load()
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  }
+
+  async function toggleModelHidden(model: AvailableModel, hidden: boolean): Promise<void> {
+    try {
+      await api.models.setOverride(model.provider_id, model.model_name, { hidden })
       await load()
     } catch (e) {
       error = getErrorMessage(e)
@@ -274,6 +286,15 @@
   async function toggleVirtualModel(vm: VirtualModel, enabled: boolean): Promise<void> {
     try {
       await api.virtualModels.update(vm.id, { ...vm, disabled: !enabled })
+      await load()
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  }
+
+  async function toggleVirtualModelHidden(vm: VirtualModel, hidden: boolean): Promise<void> {
+    try {
+      await api.virtualModels.update(vm.id, { ...vm, hidden })
       await load()
     } catch (e) {
       error = getErrorMessage(e)
@@ -393,6 +414,7 @@
             <Button buttonStyle="text" icon={{ name: 'edit' }} ariaLabel={t('common.actions.edit')} title={t('common.actions.edit')} onclick={() => openEditVirtualModel(vm)} />
             <DeleteButton onclick={(e) => void deleteVirtualModel(vm, e.currentTarget as HTMLElement)} />
           {/if}
+          <ModelVisibilityButton hidden={Boolean(vm.hidden)} buttonStyle="text" onclick={() => void toggleVirtualModelHidden(vm, !vm.hidden)} />
           <Toggle checked={!vm.disabled} ariaLabel={t('common.labels.enabled')} onchange={(enabled) => void toggleVirtualModel(vm, enabled)} />
         </HStack>
       {:else}
@@ -404,6 +426,7 @@
           {#if realModel.custom}
             <DeleteButton label={t('models.actions.delete_custom')} onclick={(e) => void deleteCustomModel(realModel, e.currentTarget as HTMLElement)} />
           {/if}
+          <ModelVisibilityButton hidden={realModel.hidden} onclick={() => void toggleModelHidden(realModel, !realModel.hidden)} />
           <Toggle checked={!realModel.disabled} ariaLabel={t('common.labels.enabled')} onchange={(enabled) => void toggleModel(realModel, enabled)} />
         </HStack>
       {/if}
