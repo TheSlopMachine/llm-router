@@ -334,6 +334,7 @@ func New(applicationConfig *config.Config, logger *slog.Logger, updater dashboar
 	maintenanceService.SetModelProber(routerService)
 	routerService.SetModelVerifier(maintenanceService)
 	maintenanceService.SetSessionCleanup(adminService.CleanupExpiredSessions)
+	maintenanceService.SetPluginAutoUpdater(configService.PluginsAutoUpdate, repositoryService, luaService)
 	maintenanceService.SetCacheCleanup(func(ctx context.Context) error {
 		storageRemoved, storageError := luaService.PruneExpiredStorageSQLite(ctx)
 		if storageError != nil {

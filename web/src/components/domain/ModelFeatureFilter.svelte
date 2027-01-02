@@ -30,7 +30,7 @@
 {#snippet content()}
   <Grid cols="max-content 1fr" valign="center">
     {#if modalityOptions.length > 0}
-      <Text size="sm" foregroundStyle="secondary">{t('models.filter.modalities')}</Text>
+      <Text size="sm" trim foregroundStyle="secondary">{t('models.filter.modalities')}</Text>
       <HStack spacing="tight" wrap valign="center">
         {#each modalityOptions as mod (mod)}
           <Chip
@@ -44,7 +44,7 @@
       </HStack>
     {/if}
     {#if capabilityOptions.length > 0}
-      <Text size="sm" foregroundStyle="secondary">{t('models.filter.capabilities')}</Text>
+      <Text size="sm" trim foregroundStyle="secondary">{t('models.filter.capabilities')}</Text>
       <HStack spacing="tight" wrap valign="center">
         {#each capabilityOptions as cap (cap)}
           {@const meta = CAPABILITY_META[cap]}

@@ -188,7 +188,7 @@
     {#if plugin.version}
       <Text size="sm" foregroundStyle="secondary">{plugin.update ? describeUpdate(plugin.update) : `v${plugin.version}`}</Text>
     {/if}
-    <Button buttonStyle="text" size="sm" bleed icon={{ name: 'info' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
+    <Button buttonStyle="text" size="sm" bleed icon={{ name: 'info', size: 'md' }} title={t('plugins.details')} ariaLabel={t('plugins.details')}
       onclick={(e) => openDetails(plugin, e.currentTarget as HTMLElement)} />
     {#if inlineChips}{@render chips(plugin)}{/if}
   {/snippet}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Provider models tab: unified filters, account selector, and catalog actions above the table, automation section below.
+  // Provider models tab: unified filters, account selector, and catalog actions above the table, toggles below.
   import { onMount } from 'svelte'
   import {
     Banner, Button, Checkbox, ContentUnavailable, DeleteButton, Grid, HStack,
@@ -401,7 +401,7 @@
   {/if}
   <Banner tint="danger" text={effectiveError} />
 {:else}
-  <VStack grow={!boundedLayout} spacing="section" minHeight={boundedLayout ? undefined : 'var(--app-section-min-h)'}>
+  <VStack grow={!boundedLayout} spacing="group" minHeight={boundedLayout ? undefined : 'var(--app-section-min-h)'}>
     {#if showSharedLimits}
       <Section title={t('meters.title')}>
         {#if metersError}
@@ -521,7 +521,7 @@
       {/if}
     </div>
 
-    <Section title={t('providers.detail.automation')}>
+    <Section>
       <Grid min="lg" halign="start">
         {#if !networkBacked}
           <Toggle checked={disableFailedModels} label={t('providers.detail.disable_failing')} onchange={(next) => { disableFailedModels = next; void saveAutomation() }} />

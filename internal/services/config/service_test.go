@@ -145,7 +145,7 @@ func TestConfigPutSettingsRoundTrip(t *testing.T) {
 	service := setupSQLiteService(t)
 
 	uploadLimit := int64(64 << 20)
-	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true), DirectIPv6: flag(true), MaxUploadBytes: &uploadLimit, FetchRemoteURLs: flag(true), TimeZone: text("Asia/Kathmandu"), WeekStart: text("sunday"), LogLevel: text("debug")}
+	want := models.RouterConfiguration{DisableTelemetry: true, ModelsFilter: "enabled", ProxyMaxChecks: checks(0), ProxyEnabled: flag(true), ProxyPoolEnabled: flag(true), DirectIPv6: flag(true), MaxUploadBytes: &uploadLimit, FetchRemoteURLs: flag(true), PluginsAutoUpdate: flag(true), TimeZone: text("Asia/Kathmandu"), WeekStart: text("sunday"), LogLevel: text("debug")}
 	if err := service.PutSettings(ctx, want); err != nil {
 		t.Fatalf("put settings: %v", err)
 	}

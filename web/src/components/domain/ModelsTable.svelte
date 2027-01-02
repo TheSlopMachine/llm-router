@@ -26,7 +26,7 @@
 </script>
 
 <script lang="ts">
-  import { Table, type TableColumn, type TableSortDir, Chip, Icon, VStack, HStack, Text, CopyButton } from '@fuckyouryan/fui'
+  import { Table, type TableColumn, type TableSortDir, Chip, Icon, VStack, HStack, RowText, Text, CopyButton } from '@fuckyouryan/fui'
   import { isSortActive } from '$lib/ui-helpers'
   import { CAPABILITY_META, hasModalities, hasCapabilities } from '../../lib/capabilities'
   import { priceHint, priceText } from '$lib/price'
@@ -315,29 +315,27 @@
       {@const model = row as ModelsTableModel}
       {#if column.key === 'model'}
         {@const lineLimit = lazy ? 1 : undefined}
-        <VStack spacing="tight">
-          {#if model.kind === 'virtual'}
-            <HStack spacing="tight" valign="center">
-              <Text mono size="sm" {lineLimit} text={`virtual/${model.id}`} />
-              <CopyButton text={fullId(model)} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
-            </HStack>
-            <Text size="sm" foregroundStyle="secondary" {lineLimit}>{model.description || '—'}</Text>
-          {:else}
-            <Text size="md" weight="medium" {lineLimit}>{model.name || model.id}</Text>
+        {#if model.kind === 'virtual'}
+          {#snippet virtualCopy()}
+            <CopyButton bleed iconSize="md" text={fullId(model)} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
+          {/snippet}
+          <RowText title={`virtual/${model.id}`} mono {lineLimit} subtitle={model.description || '—'} accessories={virtualCopy} />
+        {:else}
+          <RowText title={model.name || model.id} {lineLimit}>
             <HStack spacing="tight" valign="center">
               <Text mono size="sm" {lineLimit}>{fullId(model)}</Text>
-              <CopyButton text={fullId(model)} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
+              <CopyButton bleed iconSize="sm" text={fullId(model)} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
             </HStack>
-          {/if}
-          {#if showProviderNameLink(model)}
-            <HStack spacing="none">
-              <a class="provider-link" href={`#/providers/${model.providerId}`}>
-                <Text size="sm" {lineLimit}>{model.providerName}</Text>
-                <Icon name="chevron_right" size="sm" />
-              </a>
-            </HStack>
-          {/if}
-        </VStack>
+            {#if showProviderNameLink(model)}
+              <HStack spacing="none">
+                <a class="provider-link" href={`#/providers/${model.providerId}`}>
+                  <Text size="sm" {lineLimit}>{model.providerName}</Text>
+                  <Icon name="chevron_right" size="sm" />
+                </a>
+              </HStack>
+            {/if}
+          </RowText>
+        {/if}
       {:else if column.key === 'context'}
         {@render ctxBlock({ model })}
       {:else if column.key === 'price'}

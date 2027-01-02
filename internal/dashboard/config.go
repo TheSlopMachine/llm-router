@@ -62,9 +62,21 @@ func (h *Handler) apiConfigPut(w http.ResponseWriter, r *http.Request) {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	var wasAutoUpdate bool
+	if body.PluginsAutoUpdate != nil && *body.PluginsAutoUpdate {
+		current, err := h.configService.PluginsAutoUpdate(r.Context())
+		if err != nil {
+			h.logWarn("Read previous plugin auto-update setting fails", "error", err)
+		} else {
+			wasAutoUpdate = current
+		}
+	}
 	if err := h.configService.PutSettings(r.Context(), body); err != nil {
 		h.jsonErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if !wasAutoUpdate && body.PluginsAutoUpdate != nil && *body.PluginsAutoUpdate && h.maintenanceService != nil {
+		h.maintenanceService.ResetPluginAutoUpdate()
 	}
 	if h.proxyService != nil {
 		if err := h.proxyService.ApplyConfiguration(body); err != nil {

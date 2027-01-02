@@ -22,6 +22,8 @@ type InstanceSetting struct {
 	MaxUploadBytes int64 `gorm:"column:max_upload_bytes;not null;default:33554432;check:max_upload_bytes >= 1048576 AND max_upload_bytes <= 536870912"`
 	// FetchRemoteURLs lets plugins download public http(s) attachment URLs.
 	FetchRemoteURLs bool `gorm:"column:fetch_remote_urls;not null;default:false"`
+	// PluginsAutoUpdate installs compatible non-widening repository updates automatically.
+	PluginsAutoUpdate bool `gorm:"column:plugins_auto_update;not null;default:false"`
 	// TimeZone is the IANA zone of calendar periods. Empty follows the host.
 	TimeZone string `gorm:"not null;default:''"`
 	// WeekStart is a time.Weekday. The tag names no default: GORM would

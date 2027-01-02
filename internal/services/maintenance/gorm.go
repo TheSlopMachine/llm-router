@@ -86,6 +86,12 @@ type GormService struct {
 	cacheCleanup     func(ctx context.Context) error
 	lastCacheCleanup time.Time
 
+	pluginAutoUpdateEnabled      func(ctx context.Context) (bool, error)
+	pluginAutoUpdateRepositories PluginAutoUpdateSource
+	pluginAutoUpdatePlugins      PluginAutoUpdateStore
+	lastPluginAutoUpdate         time.Time
+	pluginAutoUpdateRunning      bool
+
 	mutex       sync.Mutex
 	lastRun     map[string]time.Time
 	running     map[string]bool
@@ -203,6 +209,7 @@ func (s *GormService) runCycle(ctx context.Context) {
 	s.cleanupCache(ctx, now)
 	s.cleanupSessions(ctx, now)
 	s.pruneModelChecks(now)
+	s.runPluginAutoUpdate(ctx, now)
 }
 
 // cleanupCache runs the cache cleanup once per interval. The loop goroutine

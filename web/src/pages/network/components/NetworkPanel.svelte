@@ -28,7 +28,7 @@
   ]
 
   // A node row is a name over an address; an open invite is one line in a row of the same height.
-  const NODE_ROW_HEIGHT = 'calc(var(--fui-ctl-xl) + var(--fui-ctl-xs))'
+  const NODE_ROW_HEIGHT = 'calc(var(--fui-ctl-lg) + var(--fui-spacing-group))'
 
   let removed = $derived(Boolean(network.removed_by))
   let nodeRows = $derived<NodeRow[]>([

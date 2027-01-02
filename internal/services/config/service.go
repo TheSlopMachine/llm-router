@@ -145,6 +145,19 @@ func (s *Service) FetchRemoteURLs(ctx context.Context) (bool, error) {
 	return row.FetchRemoteURLs, nil
 }
 
+// PluginsAutoUpdate reports whether compatible repository updates install automatically.
+func (s *Service) PluginsAutoUpdate(ctx context.Context) (bool, error) {
+	sqlite, err := s.requireDatabase()
+	if err != nil {
+		return false, err
+	}
+	row, err := loadInstanceRow(ctx, sqlite.Handle)
+	if err != nil {
+		return false, err
+	}
+	return row.PluginsAutoUpdate, nil
+}
+
 // LogLevel returns the stored log level override, or "" when unset.
 func (s *Service) LogLevel(ctx context.Context) (string, error) {
 	sqlite, err := s.requireDatabase()
@@ -228,6 +241,9 @@ func (s *Service) PutSettings(ctx context.Context, configuration models.RouterCo
 		}
 		if configuration.FetchRemoteURLs == nil {
 			row.FetchRemoteURLs = existing.FetchRemoteURLs
+		}
+		if configuration.PluginsAutoUpdate == nil {
+			row.PluginsAutoUpdate = existing.PluginsAutoUpdate
 		}
 		return upsertInstanceRow(ctx, transaction, row)
 	}); err != nil {
@@ -324,6 +340,9 @@ func toInstanceRecord(configuration models.RouterConfiguration, updatedAt time.T
 	if configuration.FetchRemoteURLs != nil {
 		row.FetchRemoteURLs = *configuration.FetchRemoteURLs
 	}
+	if configuration.PluginsAutoUpdate != nil {
+		row.PluginsAutoUpdate = *configuration.PluginsAutoUpdate
+	}
 	return row
 }
 
@@ -338,20 +357,22 @@ func toRouterConfiguration(row record.InstanceSetting) models.RouterConfiguratio
 		maxUploadBytes = models.DefaultMaxUploadBytes
 	}
 	fetchRemoteURLs := row.FetchRemoteURLs
+	pluginsAutoUpdate := row.PluginsAutoUpdate
 	timeZone := row.TimeZone
 	weekStart := calendar.WeekdayName(time.Weekday(row.WeekStart))
 	logLevel := row.LogLevel
 	return models.RouterConfiguration{
-		TimeZone:         &timeZone,
-		WeekStart:        &weekStart,
-		LogLevel:         &logLevel,
-		DisableTelemetry: row.DisableTelemetry,
-		ModelsFilter:     row.ModelsFilter,
-		ProxyMaxChecks:   &maxChecks,
-		ProxyEnabled:     &proxyEnabled,
-		ProxyPoolEnabled: &poolEnabled,
-		DirectIPv6:       &directIPv6,
-		MaxUploadBytes:   &maxUploadBytes,
-		FetchRemoteURLs:  &fetchRemoteURLs,
+		TimeZone:          &timeZone,
+		WeekStart:         &weekStart,
+		LogLevel:          &logLevel,
+		DisableTelemetry:  row.DisableTelemetry,
+		ModelsFilter:      row.ModelsFilter,
+		ProxyMaxChecks:    &maxChecks,
+		ProxyEnabled:      &proxyEnabled,
+		ProxyPoolEnabled:  &poolEnabled,
+		DirectIPv6:        &directIPv6,
+		MaxUploadBytes:    &maxUploadBytes,
+		FetchRemoteURLs:   &fetchRemoteURLs,
+		PluginsAutoUpdate: &pluginsAutoUpdate,
 	}
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api } from '$lib/api'
-  import { Banner, Button, ContentUnavailable, FilePicker, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, modal, toast } from '@fuckyouryan/fui'
+  import { Banner, Button, ContentUnavailable, FilePicker, Header, Picker, ProgressView, SearchField, Section, Swap, Toolbar, ToolbarItem, VStack, modal, toast } from '@fuckyouryan/fui'
   import PluginsTable from './components/PluginsTable.svelte'
   import ManageRepositoriesModal from './components/ManageRepositoriesModal.svelte'
   import { createPluginState } from './components/plugin-state.svelte'
@@ -132,7 +132,7 @@
 
   function openManageRepositories(): void {
     modal.open({
-      title: t('plugins.repo.manage'),
+      title: t('plugins.settings.title'),
       content: ManageRepositoriesModal,
       size: 'md',
       props: {
@@ -161,7 +161,7 @@
   {:else if view === 'catalog'}
     {#if repos.length === 0}
       {#snippet manageAction()}
-        <Button buttonStyle="prominent" icon={{ name: 'source' }} onclick={openManageRepositories}>{t('plugins.repo.manage')}</Button>
+        <Button buttonStyle="prominent" icon={{ name: 'settings', filled: true }} onclick={openManageRepositories}>{t('plugins.settings.title')}</Button>
       {/snippet}
       <ContentUnavailable icon="download" title={t('plugins.repo.empty')} caption={t('plugins.repo.add_short')} action={manageAction} />
     {:else}
@@ -183,7 +183,7 @@
 {:else if pluginsError && plugins.length === 0 && repos.length === 0}
   <Banner tint="danger" text={pluginsError} />
 {:else}
-  <Section grow>
+  <Section grow spacing="group">
     <Toolbar overflow="menu" moreLabel={t('providers.detail.more_actions')}>
       <Picker
         pickerStyle="segmented"
@@ -199,21 +199,20 @@
       <ToolbarItem pinned fill="md">
         <SearchField bind:value={query} placeholder={t('plugins.search')} />
       </ToolbarItem>
-      {#if view === 'catalog'}
-        <ToolbarItem priority={1}>
-          <Button buttonStyle="prominent" icon={{ name: 'source' }} text={t('plugins.repo.manage')} onclick={openManageRepositories} />
-        </ToolbarItem>
-        <ToolbarItem priority={2}>
+      {#if view === 'catalog' || view === 'updates'}
+        <ToolbarItem pinned>
           <Button
-            buttonStyle="neutral"
+            buttonStyle="text"
             icon={{ name: 'sync' }}
-            text={refreshing || storeLoading ? t('plugins.repo.refreshing') : t('plugins.repo.refresh')}
+            loading={refreshing || storeLoading}
             disabled={refreshing || storeLoading}
             onclick={() => void refreshRepos()}
+            title={t('plugins.repo.refresh')}
             ariaLabel={t('plugins.repo.refresh')}
           />
         </ToolbarItem>
-      {:else if view === 'installed'}
+      {/if}
+      {#if view === 'installed'}
         <FilePicker
           accept=".lua"
           label={t('plugins.upload_file')}
@@ -223,7 +222,7 @@
           disabled={pluginState.installingFile}
           onpick={(files) => { void pluginState.reviewFile(files[0], null) }}
         />
-      {:else}
+      {:else if view === 'updates'}
         <ToolbarItem priority={1}>
           <Button
             buttonStyle="prominent"
@@ -234,19 +233,30 @@
           />
         </ToolbarItem>
       {/if}
+      <ToolbarItem pinned>
+        <Button
+          buttonStyle="prominent"
+          icon={{ name: 'settings', filled: true }}
+          title={t('plugins.settings.title')}
+          ariaLabel={t('plugins.settings.title')}
+          onclick={openManageRepositories}
+        />
+      </ToolbarItem>
     </Toolbar>
 
-    {#if view !== 'installed' && storeError}
-      <Banner tint="danger" text={storeError} />
-    {/if}
+    <VStack grow spacing="default">
+      {#if view !== 'installed' && storeError}
+        <Banner tint="danger" text={storeError} />
+      {/if}
 
-    {#if view === 'catalog'}
-      {#each failedRepos as entry (entry.repo.id)}
-        <Banner tint="danger" text={`${entry.repo.title || entry.repo.id}: ${entry.error}`} />
-      {/each}
-    {/if}
+      {#if view === 'catalog'}
+        {#each failedRepos as entry (entry.repo.id)}
+          <Banner tint="danger" text={`${entry.repo.title || entry.repo.id}: ${entry.error}`} />
+        {/each}
+      {/if}
 
-    <PluginsTable rows={visibleRows} loading={tableLoading} {pluginState} {empty} />
+      <PluginsTable rows={visibleRows} loading={tableLoading} {pluginState} {empty} />
+    </VStack>
   </Section>
 {/if}
 </Swap>

@@ -2520,6 +2520,9 @@ type RouterConfiguration struct {
 	// FetchRemoteURLs lets plugins download public http(s) attachment URLs
 	// through the router's netguard client. Default is false.
 	FetchRemoteURLs *bool `json:"fetch_remote_urls,omitempty"`
+	// PluginsAutoUpdate installs compatible repository plugin updates
+	// automatically when they do not widen permissions. Default is false.
+	PluginsAutoUpdate *bool `json:"plugins_auto_update,omitempty"`
 	// TimeZone is the IANA zone of calendar periods, such as
 	// "Europe/Berlin". Empty follows the zone of the host. A nil value on
 	// write keeps the stored setting.

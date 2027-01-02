@@ -49,6 +49,7 @@ var RegistryDatabase = []migrate.Migration{
 	{Version: 33, Name: "log_level", Up: upLogLevel},
 	{Version: 34, Name: "drop_provider_status", Up: upDropProviderStatus},
 	{Version: 35, Name: "upload_settings", Up: upUploadSettings},
+	{Version: 36, Name: "plugins_auto_update", Up: upPluginsAutoUpdate},
 }
 
 type instanceSettingSnapshot struct {

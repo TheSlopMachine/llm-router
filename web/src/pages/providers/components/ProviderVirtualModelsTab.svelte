@@ -2,7 +2,7 @@
   // Provider virtual models tab: table of per-endpoint groups with individual toggles.
   import { onMount } from 'svelte'
   import {
-    Banner, ContentUnavailable, CopyButton, HStack, Table, Text, Toggle, VStack, toast,
+    Banner, ContentUnavailable, CopyButton, HStack, RowText, Table, Text, Toggle, VStack, toast,
     type TableColumn,
   } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
@@ -92,11 +92,12 @@
       {@const group = row as ProviderVMGroup}
       {#if column.key === 'vm'}
         {#if group.virtual}
-          <Text size="md" weight="medium">{group.virtual.name}</Text>
-          <HStack spacing="tight" valign="center">
-            <Text mono size="sm">virtual/{group.virtual.id}</Text>
-            <CopyButton text={`virtual/${group.virtual.id}`} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
-          </HStack>
+          <RowText title={group.virtual.name}>
+            <HStack spacing="tight" valign="center">
+              <Text mono size="sm">virtual/{group.virtual.id}</Text>
+              <CopyButton bleed iconSize="sm" text={`virtual/${group.virtual.id}`} title={t('models.actions.copy_id')} ariaLabel={t('models.actions.copy_id')} />
+            </HStack>
+          </RowText>
         {:else}
           <Text foregroundStyle="tertiary">—</Text>
         {/if}

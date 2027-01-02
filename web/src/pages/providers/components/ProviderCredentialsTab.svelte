@@ -88,7 +88,7 @@
 
   const isShared = (state: MeterScopeState): boolean => !state.credential_id
   const showLimits = $derived(Boolean(metersError) || hasSharedMeters || overageMeters.length > 0)
-  // Desktop shares the viewport between the table and Automation/Limits; mobile and stacked
+  // Desktop shares the viewport between the table and the toggle/Limits below; mobile and stacked
   // scroll mode cap the table height so the page scrolls to the sections below.
   const boundedLayout = $derived(viewport.mobile || stacked)
   const tableBounds = $derived(
@@ -321,7 +321,7 @@
   <Toggle checked={!cred.disabled} ariaLabel={t('common.labels.enabled')} onchange={(v) => toggleCredential(cred, v)} />
 {/snippet}
 
-<VStack grow={!boundedLayout} spacing="section" minHeight={boundedLayout ? undefined : 'var(--app-section-min-h)'}>
+<VStack grow={!boundedLayout} spacing="group" minHeight={boundedLayout ? undefined : 'var(--app-section-min-h)'}>
   {#if error}
     <Banner tint="danger" text={error} />
   {/if}
@@ -426,13 +426,11 @@
     </Table>
   </div>
 
-  <Section title={t('providers.detail.automation')}>
-    <Toggle
-      checked={disableFailedCredentials}
-      label={t('credentials.disable_failing')}
-      onchange={(v) => { disableFailedCredentials = v; void saveCredAutomation().then(() => { if (v && !testingAllCreds) void testAllCredentials() }) }}
-    />
-  </Section>
+  <Toggle
+    checked={disableFailedCredentials}
+    label={t('credentials.disable_failing')}
+    onchange={(v) => { disableFailedCredentials = v; void saveCredAutomation().then(() => { if (v && !testingAllCreds) void testAllCredentials() }) }}
+  />
 
   {#if showLimits}
     <Section title={t('meters.title')}>

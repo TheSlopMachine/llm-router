@@ -496,10 +496,3 @@
 {/if}
 {/if}
 </Swap>
-
-<style>
-  /* Keeps the double section gap between top-level categories in Scroll mode without a divider line. */
-  .category + .category {
-    margin-top: var(--fui-spacing-section);
-  }
-</style>

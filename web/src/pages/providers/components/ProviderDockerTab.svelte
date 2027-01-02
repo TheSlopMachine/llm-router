@@ -134,10 +134,12 @@
     {#if !docker.configured}
       <Banner tint="info" text={t('providers.docker.unconfigured.hint')} />
     {:else if docker.view.error}
-      <Banner tint="warning" text={docker.view.error} />
-      {#if docker.view.error_stage}
-        <Text size="sm">{stageHint(docker.view.error_stage)}</Text>
-      {/if}
+      <VStack spacing="tight">
+        <Banner tint="warning" text={docker.view.error} />
+        {#if docker.view.error_stage}
+          <Text size="sm">{stageHint(docker.view.error_stage)}</Text>
+        {/if}
+      </VStack>
     {/if}
   {/if}
 {/snippet}

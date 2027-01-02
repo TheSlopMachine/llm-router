@@ -295,39 +295,8 @@ func (h *Handler) withResolvedPermissions(ctx context.Context, version pluginrep
 	return version
 }
 
-// pluginUpdate reports whether target updates an installed plugin: replacing
-// an incompatible installed plugin with a compatible version, upgrading to a
-// newer plugin version, moving to a newer commit of the same version, or
-// locking newer shared libraries for the same commit.
 func (h *Handler) pluginUpdate(ctx context.Context, installed *luaplugin.PluginRecord, target pluginrepo.RepoVersion) (bool, []luaplugin.LibraryUpdate, error) {
-	none := []luaplugin.LibraryUpdate{}
-	if target.Error != "" || target.Compatibility == nil || !target.Compatibility.Compatible {
-		return false, none, nil
-	}
-	if installed.Descriptor == nil || luaplugin.CheckAPI(installed.PluginAPI) != nil {
-		return true, none, nil
-	}
-	comparison, err := luaplugin.CompareVersions(target.Version, installed.Version)
-	if err != nil {
-		return false, none, err
-	}
-	if comparison != 0 || installed.Origin.Manual || installed.Origin.RepoID != target.RepoID {
-		return comparison > 0, none, nil
-	}
-	if installed.Origin.Commit != "" && target.CommitHash != "" && installed.Origin.Commit != target.CommitHash {
-		return true, none, nil
-	}
-	candidate := installed
-	if installed.Origin.Commit == "" && target.CommitHash != "" {
-		copied := *installed
-		copied.Origin.Commit = target.CommitHash
-		candidate = &copied
-	}
-	libraries, err := h.luaService.LibraryUpdates(ctx, candidate)
-	if err != nil {
-		return false, none, err
-	}
-	return len(libraries) > 0, libraries, nil
+	return pluginrepo.NeedsUpdate(ctx, installed, target, h.luaService.LibraryUpdates)
 }
 
 // apiPluginsInstallFromRepo downloads a file and installs it.

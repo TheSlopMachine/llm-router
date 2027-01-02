@@ -18,7 +18,7 @@
     { key: 'created', title: t('common.actions.created'), width: 'var(--fui-table-col-xl)', minWidth: 'var(--fui-table-col-lg)', priority: 3 },
     { key: 'used', title: t('credentials.last_used'), width: '1fr', minWidth: 'var(--fui-table-col-xl)', priority: 2 },
     { key: 'budget', title: t('tokens.budget.title'), width: '1fr', minWidth: 'var(--fui-table-col-xl)', priority: 2 },
-    { key: 'actions', title: t('common.labels.actions'), width: 'var(--fui-table-col-2xl)', minWidth: 'var(--fui-table-col-2xl)', align: 'right', priority: 1 },
+    { key: 'actions', title: t('common.labels.actions'), contentWidth: '5 * var(--fui-ctl-sm) + 4 * var(--fui-spacing-default)', align: 'right', priority: 1 },
   ]
 
   const resource = createListResource<{ tokens: Token[]; providers: Provider[]; tokenUsage: Record<string, TokenUsageInfo>; budgets: Budget[] }>(

@@ -554,6 +554,8 @@ export interface RouterConfiguration {
   max_upload_bytes?: number
   /** lets plugins download public http(s) attachment URLs */
   fetch_remote_urls?: boolean
+  /** installs compatible repository plugin updates automatically when permissions do not widen */
+  plugins_auto_update?: boolean
   /** IANA zone of the calendar periods; empty follows the router host */
   time_zone?: string
   /** first day of the week, in lower case */

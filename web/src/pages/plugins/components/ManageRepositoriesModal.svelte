@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Body of the Manage repositories modal. Rendered by the shared Modal shell.
-  import { Banner, Button, Chip, DeleteButton, Field, HStack, List, ListRow, ModalChrome, RelativeTime, Text, TextField, confirmAt } from '@fuckyouryan/fui'
+  // Body of the Plugin settings modal (auto-update and repositories). Rendered by the shared Modal shell.
+  import { onMount } from 'svelte'
+  import { Banner, Button, Chip, DeleteButton, Field, HStack, List, ListRow, ModalChrome, RelativeTime, Text, TextField, Toggle, confirmAt } from '@fuckyouryan/fui'
   import { api } from '$lib/api'
   import { getErrorMessage } from '$lib/errors'
   import { t, n } from '$lib/i18n.svelte'
@@ -25,6 +26,34 @@
   let adding = $state(false)
   let syncingIds = $state<string[]>([])
   let error = $state('')
+  let autoUpdate = $state(false)
+  let autoUpdateLoaded = $state(false)
+  let savingAutoUpdate = $state(false)
+
+  onMount(async () => {
+    try {
+      autoUpdate = (await api.config.get()).plugins_auto_update === true
+      autoUpdateLoaded = true
+    } catch (e) {
+      error = getErrorMessage(e)
+    }
+  })
+
+  async function saveAutoUpdate(plugins_auto_update: boolean): Promise<void> {
+    if (savingAutoUpdate) return
+    const previous = autoUpdate
+    autoUpdate = plugins_auto_update
+    savingAutoUpdate = true
+    error = ''
+    try {
+      await api.config.update({ ...(await api.config.get()), plugins_auto_update })
+    } catch (e) {
+      autoUpdate = previous
+      error = getErrorMessage(e)
+    } finally {
+      savingAutoUpdate = false
+    }
+  }
 
   async function syncRepo(id: string): Promise<void> {
     if (syncingIds.includes(id)) return
@@ -76,6 +105,13 @@
 {#if error}
   <Banner tint="danger" text={error} />
 {/if}
+
+<Toggle
+  checked={autoUpdate}
+  label={t('plugins.auto_update.label')}
+  disabled={!autoUpdateLoaded || savingAutoUpdate}
+  onchange={(checked) => void saveAutoUpdate(checked)}
+/>
 
 <Field label={t('plugins.repo.url_label')} hint={t('plugins.repo.url_hint')}>
   <HStack valign="center">
